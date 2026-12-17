@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resonate — publishing flow mockup (#70)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* ── Tokens. These names and values are the proposed design system (plan §5). ── */
+:root{
+  --rs-canvas:#f7f7f4;      /* page background, warm off-white */
+  --rs-surface:#ffffff;     /* panels, sheets, inputs */
+  --rs-sunken:#efefe9;      /* second neutral: rails, table headers, wells */
+  --rs-ink:#111827;         /* primary text */
+  --rs-ink-muted:#4b5563;   /* secondary text */
+  --rs-ink-subtle:#646b79;  /* tertiary text, placeholders */
+  --rs-line:rgba(17,24,39,.12);
+  --rs-line-strong:rgba(17,24,39,.22);
+  --rs-action:#15616d;      /* the one action colour */
+  --rs-action-hover:#104d56;
+  --rs-action-soft:#e4f0f1;
+  --rs-on-action:#ffffff;
+  --rs-attention:#8a4b00;   --rs-attention-soft:#fff3e2; --rs-attention-mark:#e06c00;
+  --rs-danger:#a32318;      --rs-danger-soft:#fdeeec;
+  --rs-success:#17663a;     --rs-success-soft:#e7f4ea;
+  --rs-radius-control:8px;  --rs-radius-panel:12px;
+  --rs-font:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --rs-text-xs:12px; --rs-text-sm:13px; --rs-text-md:14px; --rs-text-lg:16px; --rs-text-xl:20px; --rs-text-2xl:24px;
+  --rs-shadow-overlay:0 18px 48px -12px rgba(17,24,39,.28), 0 2px 6px rgba(17,24,39,.08);
+}
+*{box-sizing:border-box}
+html{font-family:var(--rs-font);font-size:var(--rs-text-md);line-height:1.5;color:var(--rs-ink);background:var(--rs-canvas);-webkit-font-smoothing:antialiased}
+body{margin:0}
+::selection{background:var(--rs-action-soft)}
+h1,h2,h3,p{margin:0}
+h1{font-size:var(--rs-text-2xl);font-weight:600;letter-spacing:-.015em;line-height:1.2}
+h2{font-size:var(--rs-text-lg);font-weight:600;line-height:1.3}
+h3{font-size:var(--rs-text-md);font-weight:600}
+a{color:var(--rs-action);text-underline-offset:3px}
+button,input,select,textarea{font:inherit;color:inherit}
+input[type=checkbox]{accent-color:var(--rs-action);width:15px;height:15px}
+:focus-visible{outline:2px solid var(--rs-action);outline-offset:2px;border-radius:4px}
+.muted{color:var(--rs-ink-muted)} .subtle{color:var(--rs-ink-subtle)} .sm{font-size:var(--rs-text-sm)} .xs{font-size:var(--rs-text-xs)}
+.num{font-variant-numeric:tabular-nums}
+.ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ico.fill{fill:currentColor;stroke:none}
+.row{display:flex;align-items:center;gap:8px} .between{justify-content:space-between} .wrap{flex-wrap:wrap}
+.stack>*+*{margin-top:var(--gap,12px)}
+
+/* ── Primitives ── */
+.btn{text-decoration:none;color:var(--rs-ink);display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--rs-radius-control);border:1px solid var(--rs-line-strong);background:var(--rs-surface);font-weight:500;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.btn:hover{background:var(--rs-sunken)}
+.btn.primary,a.btn.primary{background:var(--rs-action);border-color:var(--rs-action);color:var(--rs-on-action)}
+.btn.primary:hover{background:var(--rs-action-hover)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:rgba(17,24,39,.06)}
+.btn.sm{height:28px;padding:0 9px;font-size:var(--rs-text-sm)}
+.btn.icon{width:34px;padding:0;justify-content:center}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:var(--rs-text-xs);font-weight:500;white-space:nowrap;background:var(--rs-sunken);color:var(--rs-ink-muted)}
+.pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.scheduled{background:var(--rs-action-soft);color:var(--rs-action-hover)}
+.pill.published{background:var(--rs-success-soft);color:var(--rs-success)}
+.pill.attention{background:var(--rs-attention-soft);color:var(--rs-attention)}
+.pill.yours{background:#ece9f7;color:#4a3a8c}
+.pill.danger{background:var(--rs-danger-soft);color:var(--rs-danger)}
+.panel{background:var(--rs-surface);border:1px solid var(--rs-line);border-radius:var(--rs-radius-panel)}
+.field label{display:block;font-size:var(--rs-text-sm);font-weight:500;margin-bottom:5px}
+.input,.select{width:100%;height:36px;padding:0 10px;border:1px solid var(--rs-line-strong);border-radius:var(--rs-radius-control);background:var(--rs-surface)}
+.select{appearance:none;padding-right:28px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%234b5563' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center}
+.inline-select{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 9px;border:1px solid var(--rs-line-strong);border-radius:var(--rs-radius-control);background:var(--rs-surface);font-weight:500;cursor:pointer}
+.notice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--rs-radius-control);border:1px solid var(--rs-line);background:var(--rs-surface)}
+.notice.attention{background:var(--rs-attention-soft);border-color:rgba(224,108,0,.28);color:var(--rs-attention)}
+.notice.attention .ico{color:var(--rs-attention-mark);margin-top:2px}
+.avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;color:#fff;background:var(--rs-action);flex:none}
+.avatar.sq{border-radius:7px} .avatar.person{background:#4a3a8c} .avatar.db{background:#3d4a2f} .avatar.sm{width:18px;height:18px;font-size:9px}
+.chan{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;flex:none}
+.chan.li{background:#0a66c2} .chan.blog{background:var(--rs-ink)}
+kbd{font:inherit;font-size:var(--rs-text-xs);padding:1px 5px;border:1px solid var(--rs-line-strong);border-radius:5px;background:var(--rs-surface)}
+code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12.5px}
+
+/* ── Prototype chrome (not part of the product) ── */
+.proto{position:sticky;top:0;z-index:50;background:#1b1f23;color:#d7dbdf;font-size:12px;padding:6px 16px;display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.proto b{color:#fff;margin-right:10px;font-weight:600}
+.proto a{color:#c3c9cf;text-decoration:none;padding:3px 8px;border-radius:6px}
+.proto a.on{background:#3a4148;color:#fff}
+.shot .proto{display:none}
+.screen{display:none} .screen.on{display:block}
+
+/* ── App shell ── */
+.nav{background:var(--rs-surface);border-bottom:1px solid var(--rs-line)}
+.nav-in{max-width:1280px;margin:0 auto;padding:0 24px;height:52px;display:flex;align-items:center;gap:22px}
+.brand{font-weight:600;font-size:var(--rs-text-lg);letter-spacing:-.01em;color:var(--rs-action)}
+.nav-links{display:flex;gap:2px;height:100%}
+.nav-links a{display:flex;align-items:center;padding:0 11px;color:var(--rs-ink-muted);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
+.nav-links a:hover{color:var(--rs-ink)}
+.nav-links a.on{color:var(--rs-ink);border-bottom-color:var(--rs-action)}
+.nav-right a.on{background:var(--rs-action-soft);color:var(--rs-action-hover)}
+.nav-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.page{max-width:1280px;margin:0 auto;padding:24px 24px 56px}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.page-head p{margin-top:4px;color:var(--rs-ink-muted);max-width:68ch}
+
+/* ── Calendar ── */
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid var(--rs-line-strong);border-radius:var(--rs-radius-control);overflow:hidden;background:var(--rs-surface)}
+.seg button{border:0;background:transparent;height:32px;padding:0 12px;font-weight:500;color:var(--rs-ink-muted);cursor:pointer}
+.seg button.on{background:var(--rs-action-soft);color:var(--rs-action-hover)}
+.needs{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:9px 12px;margin-bottom:12px;border:1px solid var(--rs-line);border-radius:var(--rs-radius-control);background:var(--rs-surface)}
+.needs a{font-weight:500}
+.cal{border:1px solid var(--rs-line);border-radius:var(--rs-radius-panel);background:var(--rs-surface);overflow:hidden}
+.cal-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--rs-sunken);border-bottom:1px solid var(--rs-line)}
+.cal-head div{padding:7px 10px;font-size:var(--rs-text-xs);font-weight:600;color:var(--rs-ink-muted);letter-spacing:.02em}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.day{min-height:122px;padding:6px 6px 8px;border-right:1px solid var(--rs-line);border-bottom:1px solid var(--rs-line);position:relative}
+.day:nth-child(7n){border-right:0}
+.day.out{background:#fbfbf9}.day.out .dnum{color:var(--rs-ink-subtle)}
+.dtop{display:flex;align-items:center;justify-content:space-between;height:24px;margin-bottom:4px}
+.dnum{font-size:var(--rs-text-sm);font-weight:500;width:24px;height:24px;display:grid;place-items:center;border-radius:50%}
+.day.today .dnum{background:var(--rs-action);color:#fff;font-weight:600}
+.day.today{background:#f4f9f9}
+.add{width:22px;height:22px;border-radius:6px;border:0;background:transparent;color:var(--rs-ink-subtle);display:grid;place-items:center;cursor:pointer;opacity:0}
+.day:hover .add,.add:focus-visible,.day.show-add .add{opacity:1}
+.add:hover{background:var(--rs-action-soft);color:var(--rs-action)}
+.chip{display:block;width:100%;text-align:left;border:1px solid var(--rs-line);background:var(--rs-surface);border-radius:7px;padding:5px 7px;cursor:pointer;margin-top:4px}
+.chip:hover{border-color:var(--rs-line-strong)}
+.chip.sel{border-color:var(--rs-action);box-shadow:0 0 0 1px var(--rs-action)}
+.chip .t{display:flex;gap:6px;align-items:center;font-size:var(--rs-text-sm);font-weight:500;line-height:1.3}
+.chip .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip .m{display:flex;gap:6px;align-items:center;margin-top:3px;font-size:var(--rs-text-xs);color:var(--rs-ink-muted)}
+.st{display:inline-flex;align-items:center;gap:4px;font-weight:500}
+.st i{width:7px;height:7px;border-radius:50%;background:currentColor;display:block}
+.st.draft{color:var(--rs-ink-subtle)} .st.draft i{background:transparent;border:1.5px solid currentColor}
+.st.scheduled{color:var(--rs-action)} .st.published{color:var(--rs-success)} .st.attention{color:var(--rs-attention-mark)} .st.yours{color:#4a3a8c}
+
+/* ── Sheet (post editor) ── */
+.scrim{position:fixed;inset:0;background:rgba(17,24,39,.32)}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(1000px,100vw);background:var(--rs-surface);box-shadow:var(--rs-shadow-overlay);display:flex;flex-direction:column}
+.shot .scrim,.shot .sheet{position:absolute}
+.sheet-head{padding:14px 20px 12px;border-bottom:1px solid var(--rs-line)}
+.sheet-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sheet-body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
+.write{padding:18px 20px;overflow:auto}
+.editor{width:100%;min-height:330px;border:1px solid var(--rs-line-strong);border-radius:var(--rs-radius-control);padding:12px 14px;line-height:1.6;white-space:pre-wrap}
+.preview{background:var(--rs-sunken);border-left:1px solid var(--rs-line);padding:18px 20px;overflow:auto}
+.li-card{background:#fff;border:1px solid var(--rs-line);border-radius:10px;padding:12px 14px}
+.li-card p{font-size:var(--rs-text-sm);line-height:1.55;margin-top:10px}
+.sheet-foot{border-top:1px solid var(--rs-line);padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.review{border-top:1px solid var(--rs-line);background:#f4f9f9;padding:16px 20px}
+.review dl{display:grid;grid-template-columns:110px 1fr;gap:6px 14px;margin:10px 0 14px}
+.review dt{color:var(--rs-ink-muted)} .review dd{margin:0;font-weight:500}
+.blockers{border-top:1px solid var(--rs-line);background:var(--rs-attention-soft);padding:16px 20px}
+.blockers li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid rgba(224,108,0,.2)}
+.blockers ul{list-style:none;margin:10px 0 0;padding:0}
+
+/* ── Lists / tables ── */
+.list{border:1px solid var(--rs-line);border-radius:var(--rs-radius-panel);background:var(--rs-surface);overflow:hidden}
+.list-head,.list-row{display:grid;align-items:center;gap:14px;padding:0 16px}
+.list-head{height:34px;background:var(--rs-sunken);font-size:var(--rs-text-xs);font-weight:600;color:var(--rs-ink-muted);border-bottom:1px solid var(--rs-line)}
+.list-row{min-height:58px;padding-top:9px;padding-bottom:9px;border-bottom:1px solid var(--rs-line)}
+.list-row:last-child{border-bottom:0}
+.list-row:hover{background:#fbfbf9}
+.parts{display:flex;gap:3px}
+.parts i{width:14px;height:6px;border-radius:3px;background:var(--rs-line-strong);display:block}
+.parts i.p{background:var(--rs-success)} .parts i.s{background:var(--rs-action)} .parts i.y{background:#4a3a8c}
+
+/* ── Wizard ── */
+.wiz{max-width:820px}
+.steps{display:flex;gap:0;margin:18px 0 22px;border:1px solid var(--rs-line);border-radius:var(--rs-radius-control);background:var(--rs-surface);overflow:hidden}
+.steps div{flex:1;display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:500;color:var(--rs-ink-subtle);border-right:1px solid var(--rs-line);font-size:var(--rs-text-sm)}
+.steps div:last-child{border-right:0}
+.steps b{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;border:1.5px solid currentColor}
+.steps .done{color:var(--rs-success)} .steps .done b{background:var(--rs-success);border-color:var(--rs-success);color:#fff}
+.steps .now{color:var(--rs-ink);background:var(--rs-action-soft)} .steps .now b{background:var(--rs-action);border-color:var(--rs-action);color:#fff}
+.src-add{display:grid;grid-template-columns:1fr auto;gap:8px}
+.part{display:grid;grid-template-columns:22px 28px 1fr auto;gap:10px;align-items:flex-start;padding:13px 14px;border-bottom:1px solid var(--rs-line)}
+.part:last-child{border-bottom:0}
+.part .n{width:24px;height:24px;border-radius:50%;background:var(--rs-sunken);display:grid;place-items:center;font-size:var(--rs-text-xs);font-weight:600}
+.grip{color:var(--rs-ink-subtle);margin-top:4px;cursor:grab}
+.wiz-foot{display:flex;justify-content:space-between;align-items:center;margin-top:20px}
+
+/* ── Settings ── */
+.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:32px}
+.subnav a{display:block;padding:7px 10px;border-radius:var(--rs-radius-control);color:var(--rs-ink-muted);text-decoration:none;font-weight:500}
+.subnav a.on{background:var(--rs-action-soft);color:var(--rs-action-hover)}
+.fix{margin:10px 0 2px 38px;padding:12px 14px;border-radius:var(--rs-radius-control);background:var(--rs-sunken)}
+.fix ol{margin:8px 0 0;padding-left:18px} .fix li{margin-top:6px}
+.cmd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;padding:7px 8px 7px 10px;background:var(--rs-surface);border:1px solid var(--rs-line);border-radius:6px}
+
+/* ── Phone + email ── */
+.duo{display:grid;grid-template-columns:390px minmax(0,560px);gap:40px;align-items:flex-start}
+.phone{border:1px solid var(--rs-line-strong);border-radius:28px;background:var(--rs-surface);overflow:hidden}
+.phone-in{padding:16px}
+.step{display:grid;grid-template-columns:26px 1fr;gap:10px;padding:12px 0;border-top:1px solid var(--rs-line)}
+.step b{width:24px;height:24px;border-radius:50%;background:var(--rs-sunken);display:grid;place-items:center;font-size:var(--rs-text-xs)}
+.step.done b{background:var(--rs-success);color:#fff}
+.mail{border:1px solid var(--rs-line);border-radius:var(--rs-radius-panel);background:var(--rs-surface)}
+.mail-top{padding:14px 18px;border-bottom:1px solid var(--rs-line)}
+.mail-body{padding:18px}
+.quote{border:1px solid var(--rs-line);border-radius:var(--rs-radius-control);padding:12px 14px;background:#fbfbf9;font-size:var(--rs-text-sm);line-height:1.6;white-space:pre-wrap}
+@media (max-width:900px){.sheet-body{grid-template-columns:1fr}.preview{display:none}.settings,.duo{grid-template-columns:1fr}.nav-links{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-left" viewBox="0 0 16 16"><path d="m10 3-5 5 5 5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2 14.3 13H1.7L8 2.2ZM8 6.5v3M8 11.3v.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.6v1.7M8 12.7v1.7M1.6 8h1.7M12.7 8h1.7M3.5 3.5l1.2 1.2M11.3 11.3l1.2 1.2M12.5 3.5l-1.2 1.2M4.7 11.3l-1.2 1.2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.9.9M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.9-.9"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-7L9.5 2ZM9.5 2v3.5H13M5.5 9h5M5.5 11.5h3"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><path d="M6 4v.1M10 4v.1M6 8v.1M10 8v.1M6 12v.1M10 12v.1" stroke-width="2.2"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.5 8v.1M8 8v.1M12.5 8v.1" stroke-width="2.4"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M11.5 9.5v2.5A1.5 1.5 0 0 1 10 13.5H4A1.5 1.5 0 0 1 2.5 12V6A1.5 1.5 0 0 1 4 4.5h2.5"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 16 16"><path d="M8 1.2a6.9 6.9 0 0 0-2.2 13.4c.35.07.47-.15.47-.33v-1.2c-1.9.42-2.3-.8-2.3-.8-.3-.8-.77-1-.77-1-.63-.43.05-.42.05-.42.7.05 1.07.72 1.07.72.62 1.06 1.63.75 2.03.57.06-.45.24-.75.44-.92-1.52-.17-3.12-.76-3.12-3.4 0-.75.27-1.36.71-1.84-.07-.17-.31-.87.07-1.82 0 0 .58-.18 1.9.71a6.6 6.6 0 0 1 3.44 0c1.32-.9 1.9-.71 1.9-.71.38.95.14 1.65.07 1.82.44.48.71 1.1.71 1.84 0 2.65-1.6 3.23-3.13 3.4.25.21.47.63.47 1.27v1.88c0 .18.12.4.47.33A6.9 6.9 0 0 0 8 1.2Z"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6"/><path d="m2.5 5 5.5 4 5.5-4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V3M5 5.8 8 3l3 2.8M3 11v1.2A1.3 1.3 0 0 0 4.3 13.5h7.4A1.3 1.3 0 0 0 13 12.2V11"/></symbol>
+</svg>
+
+<div class="proto">
+  <b>Prototype 70 · publishing flow</b>
+  <a href="#calendar">1 Calendar</a><a href="#editor">2 Post editor</a><a href="#review">3 Schedule review</a><a href="#blocked">4 Blocked</a>
+  <a href="#series">5 Series</a><a href="#source">6 New series: source</a><a href="#outline">7 Outline</a><a href="#drafts">8 Drafts</a><a href="#schedule">9 Schedule</a><a href="#detail">10 Series detail (later)</a>
+  <a href="#connections">11 Connections</a><a href="#manual">12 Post it yourself + email</a>
+</div>
+
+<!-- Shared top navigation; cloned into every screen by the script below. -->
+<template id="nav-tpl">
+  <header class="nav"><div class="nav-in">
+    <span class="brand">Resonate</span>
+    <nav class="nav-links" aria-label="Main">
+      <a data-k="calendar" href="#calendar">Calendar</a><a data-k="series" href="#series">Series</a><a data-k="ideas" href="#calendar">Ideas</a><a data-k="research" href="#calendar">Research</a>
+    </nav>
+    <div class="nav-right">
+      <button class="btn ghost">More <svg class="ico"><use href="#i-down"/></svg></button>
+      <a class="btn ghost" data-k="settings" href="#connections">Settings</a>
+      <button class="btn primary"><svg class="ico"><use href="#i-plus"/></svg>New</button>
+      <span class="avatar person" style="margin-left:6px">JB</span>
+    </div>
+  </div></header>
+</template>
+
+<!-- 1 · CALENDAR (also the backdrop for 2, 3, 4) -->
+<section class="screen" data-screen="calendar editor review blocked" data-nav="calendar">
+  <div class="navslot"></div>
+  <main class="page">
+    <div class="page-head">
+      <div class="row" style="gap:14px">
+        <h1>December 2026</h1>
+        <div class="row" style="gap:4px">
+          <button class="btn icon" aria-label="Previous month"><svg class="ico"><use href="#i-left"/></svg></button>
+          <button class="btn">Today</button>
+          <button class="btn icon" aria-label="Next month"><svg class="ico"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="seg" role="group" aria-label="View"><button class="on">Month</button><button>Week</button><button>List</button></div>
+        <button class="btn primary"><svg class="ico"><use href="#i-plus"/></svg>New post</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <button class="inline-select"><span class="avatar sq sm">C</span>Corvo Labs <svg class="ico"><use href="#i-down"/></svg></button>
+      <button class="inline-select">All channels <svg class="ico"><use href="#i-down"/></svg></button>
+      <button class="inline-select">All statuses <svg class="ico"><use href="#i-down"/></svg></button>
+      <button class="inline-select">All series <svg class="ico"><use href="#i-down"/></svg></button>
+      <span class="sm subtle" style="margin-left:auto">Times in Pacific Time</span>
+    </div>
+
+    <div class="needs">
+      <span class="sm" style="font-weight:600">Needs you</span>
+      <span class="sm row" style="gap:6px"><span class="st yours"><i></i></span>1 post to publish yourself today · <a href="#manual">Open</a></span>
+      <span class="sm row" style="gap:6px"><span class="st attention"><i></i></span>1 post did not go out · <a href="#blocked">See why</a></span>
+      <span class="sm row" style="gap:6px"><span class="st draft"><i></i></span>2 drafts waiting for your review this week · <a href="#editor">Open</a></span>
+    </div>
+
+    <div class="cal">
+      <div class="cal-head"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
+      <div class="cal-grid" id="grid"></div>
+    </div>
+    <p class="sm subtle" style="margin-top:10px">Published <span class="num">4</span> · Scheduled <span class="num">1</span> · Drafts <span class="num">2</span> this month</p>
+  </main>
+
+  <!-- 2 / 3 / 4 · POST EDITOR SHEET -->
+  <div class="overlay" data-for="editor review blocked">
+    <div class="scrim"></div>
+    <aside class="sheet" aria-label="Edit post">
+      <div class="sheet-head">
+        <div class="row between">
+          <div class="row" style="gap:10px"><span class="chan li">in</span><h2 class="sheet-title">Why we stopped grading retrieval by vibes</h2><span class="pill sheet-pill"><span class="dot"></span>Draft</span></div>
+          <div class="row"><button class="btn ghost icon" aria-label="More actions"><svg class="ico"><use href="#i-more"/></svg></button><button class="btn ghost icon" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="sheet-meta">
+          <button class="inline-select"><span class="avatar sq sm">C</span>Corvo Labs page <svg class="ico"><use href="#i-down"/></svg></button>
+          <button class="inline-select when"><svg class="ico"><use href="#i-clock"/></svg><span>Tue, Dec 22 · 9:00 AM</span> <svg class="ico"><use href="#i-down"/></svg></button>
+          <button class="inline-select">Building Lantern · Part 1 of 5 <svg class="ico"><use href="#i-down"/></svg></button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <div class="write">
+          <div class="editor" role="textbox" aria-label="Post text">We spent three weeks tuning a retrieval pipeline that was, by every dashboard we had, getting better.
+
+It wasn't. Our graders agreed with each other 68.8% of the time, which means a third of our "improvements" were noise we had talked ourselves into.
+
+Here is what changed when we stopped trusting the average and started reading the disagreements:
+
+1. We wrote down what "relevant" meant before looking at results.
+2. We scored the graders, not just the retriever.
+3. We kept the cases where two careful people disagreed. Those turned out to be the product.
+
+Part 1 of 5 on building Lantern in the open.</div>
+          <div class="row between" style="margin-top:8px">
+            <button class="btn ghost sm"><svg class="ico"><use href="#i-plus"/></svg>Add a first comment</button>
+            <span class="xs subtle num">642 of 3,000 characters</span>
+          </div>
+          <details style="margin-top:14px"><summary class="sm muted" style="cursor:pointer">Sources used (4) · Delivery details</summary></details>
+        </div>
+        <div class="preview">
+          <p class="xs" style="font-weight:600;color:var(--rs-ink-muted);margin-bottom:8px">Approximate preview</p>
+          <div class="li-card">
+            <div class="row"><span class="avatar sq" style="width:36px;height:36px">C</span><div><div style="font-weight:600">Corvo Labs</div><div class="xs subtle">Now</div></div></div>
+            <p>We spent three weeks tuning a retrieval pipeline that was, by every dashboard we had, getting better.</p>
+            <p style="margin-top:8px">It wasn't. Our graders agreed with each other 68.8% of the time, which means a third of our "improvements" were noise we had… <span class="subtle">see more</span></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="review" data-for="review">
+        <h3>Review and schedule</h3>
+        <dl>
+          <dt>Goes out from</dt><dd class="row"><span class="avatar sq sm">C</span>Corvo Labs · LinkedIn page</dd>
+          <dt>When</dt><dd>Tuesday, December 22 at 9:00 AM Pacific</dd>
+          <dt>Exact text</dt><dd><div class="quote" style="max-height:132px;overflow:auto;font-weight:400">We spent three weeks tuning a retrieval pipeline that was, by every dashboard we had, getting better.
+
+It wasn't. Our graders agreed with each other 68.8% of the time, which means a third of our "improvements" were noise we had talked ourselves into.
+
+Here is what changed when we stopped trusting the average and started reading the disagreements:
+
+1. We wrote down what "relevant" meant before looking at results.
+2. We scored the graders, not just the retriever.
+3. We kept the cases where two careful people disagreed. Those turned out to be the product.
+
+Part 1 of 5 on building Lantern in the open.</div><div class="xs subtle" style="margin-top:6px;font-weight:400">642 characters · no first comment · no image</div></dd>
+          <dt>Checks</dt><dd class="row" style="color:var(--rs-success)"><svg class="ico"><use href="#i-check"/></svg>Account connected · room in the queue · text is final</dd>
+        </dl>
+        <div class="row"><button class="btn primary">Confirm and schedule</button><button class="btn ghost">Keep editing</button><span class="sm subtle">While it is waiting you can ask to cancel it.</span></div>
+      </div>
+
+      <div class="blockers" data-for="blocked">
+        <h3 class="row" style="color:var(--rs-attention)"><svg class="ico" style="color:var(--rs-attention-mark)"><use href="#i-alert"/></svg>Two things to fix before this can be scheduled</h3>
+        <ul>
+          <li><span><b>The time has passed.</b> <span class="muted">It was set for Tuesday, December 15 at 9:00 AM.</span></span><button class="btn sm">Pick a new time</button></li>
+          <li><span><b>Resonate could not reach the Corvo Labs page.</b> <span class="muted">The check through Buffer failed just now. Connections shows what it found.</span></span><a class="btn sm" href="#connections">Open Connections</a></li>
+        </ul>
+      </div>
+
+      <div class="sheet-foot" data-for="editor blocked">
+        <span class="sm subtle row"><svg class="ico"><use href="#i-check"/></svg>Saved just now</span>
+        <div class="row"><button class="btn dfm">Draft it for me</button><button class="btn primary sched">Schedule…</button></div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- 5 · SERIES LIST -->
+<section class="screen" data-screen="series" data-nav="series">
+  <div class="navslot"></div>
+  <main class="page">
+    <div class="page-head">
+      <div><h1>Series</h1><p>A series is a set of related posts published in order. Start one from source material and Resonate drafts each part in the brand's voice, or start empty and write them yourself.</p></div>
+      <a class="btn primary" href="#source"><svg class="ico"><use href="#i-plus"/></svg>New series</a>
+    </div>
+    <div class="list">
+      <div class="list-head" style="grid-template-columns:minmax(0,2.2fr) 1.3fr 1.1fr 1.2fr 96px"><span>Series</span><span>Publishes from</span><span>Progress</span><span>Next</span><span></span></div>
+      <div class="list-row" style="grid-template-columns:minmax(0,2.2fr) 1.3fr 1.1fr 1.2fr 96px">
+        <div><div style="font-weight:600">Building Lantern</div><div class="sm muted">Corvo Labs · 5 LinkedIn posts · weekly on Tuesdays</div></div>
+        <div class="row sm"><span class="avatar sq sm">C</span>Corvo Labs page</div>
+        <div><div class="parts" aria-hidden="true"><i class="s"></i><i></i><i></i><i></i><i></i></div><div class="xs muted" style="margin-top:4px">1 scheduled · 4 drafts</div></div>
+        <div class="sm">Part 1 · Tue, Dec 22</div>
+        <a class="btn sm" href="#detail">Open</a>
+      </div>
+      <div class="list-row" style="grid-template-columns:minmax(0,2.2fr) 1.3fr 1.1fr 1.2fr 96px">
+        <div><div style="font-weight:600">The 80 labels problem</div><div class="sm muted">Corvo Labs · 1 article with 3 supporting posts</div></div>
+        <div class="row sm"><span class="chan blog">B</span>Corvo blog <span class="subtle">+ page</span></div>
+        <div><div class="parts" aria-hidden="true"><i class="p"></i><i class="p"></i><i class="p"></i><i class="y"></i></div><div class="xs muted" style="margin-top:4px">3 published · 1 to post yourself</div></div>
+        <div class="sm">Recap · today</div>
+        <a class="btn sm" href="#detail">Open</a>
+      </div>
+      <div class="list-row" style="grid-template-columns:minmax(0,2.2fr) 1.3fr 1.1fr 1.2fr 96px">
+        <div><div style="font-weight:600">FreshProof history</div><div class="sm muted">FreshProof · 6 LinkedIn posts · setting up</div></div>
+        <div class="row sm"><span class="avatar person sm">JB</span>Jake Butler profile</div>
+        <div><span class="pill">Outline ready</span></div>
+        <div class="sm muted">Not on the calendar yet</div>
+        <a class="btn sm" href="#outline">Continue</a>
+      </div>
+    </div>
+    <p class="sm muted" style="margin-top:12px">Already have finished files? <a href="#series">Import prepared files</a></p>
+  </main>
+</section>
+
+<!-- 6 · NEW SERIES: SOURCE -->
+<section class="screen" data-screen="source outline drafts schedule" data-nav="series">
+  <div class="navslot"></div>
+  <main class="page"><div class="wiz">
+    <a class="sm" href="#series">← Series</a>
+    <h1 style="margin-top:6px">Building Lantern</h1>
+    <p class="muted" style="margin-top:4px">Corvo Labs · 5 LinkedIn posts · Corvo Labs voice · <a href="#source">Change</a></p>
+    <div class="steps" aria-label="Setup steps"></div>
+
+    <div data-for="source" class="stack" style="--gap:16px">
+      <div><h2>What should this series draw on?</h2><p class="muted">Add the notes, results or outlines behind it. Resonate drafts from what you add here and shows which passages each part used. Nothing you add is published as is.</p></div>
+      <div class="panel" style="padding:14px">
+        <div class="row" style="margin-bottom:10px"><div class="seg"><button class="on">GitHub issue</button><button>File</button><button>Paste text</button></div></div>
+        <div class="src-add"><input class="input" value="https://github.com/example/lantern/issues/42" aria-label="GitHub issue link"><button class="btn">Add</button></div>
+        <p class="xs subtle" style="margin-top:6px">Pulls the issue and its comments. Works for the private repositories you have allowed Resonate to read.</p>
+      </div>
+      <div class="list">
+        <div class="list-row" style="grid-template-columns:20px minmax(0,1fr) auto auto">
+          <svg class="ico fill"><use href="#i-gh"/></svg>
+          <div><div style="font-weight:500">Lab notebook: retrieval evals <span class="subtle">· example/lantern #42</span></div><div class="sm muted">Issue and 14 comments · 86 passages found</div></div>
+          <button class="btn sm">Review passages</button><button class="btn ghost sm icon" aria-label="Remove"><svg class="ico"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="list-row" style="grid-template-columns:20px minmax(0,1fr) auto auto">
+          <svg class="ico"><use href="#i-file"/></svg>
+          <div><div style="font-weight:500">series-outline.md</div><div class="sm muted">Uploaded file · 12 passages found</div></div>
+          <button class="btn sm">Review passages</button><button class="btn ghost sm icon" aria-label="Remove"><svg class="ico"><use href="#i-x"/></svg></button>
+        </div>
+      </div>
+      <div class="notice attention"><svg class="ico"><use href="#i-alert"/></svg><div><b>3 passages mention file paths on your computer.</b> They are not sent to the drafting model. <a href="#source" style="color:inherit">Review them</a></div></div>
+      <div class="wiz-foot"><a class="sm" href="#detail">Skip this, I'll write the posts myself</a><a class="btn primary" href="#outline">Propose an outline</a></div>
+    </div>
+
+    <div data-for="outline" class="stack" style="--gap:16px">
+      <div class="row between"><div><h2>Outline</h2><p class="muted">Five parts proposed from your sources. Edit anything; the drafts follow this.</p></div><button class="btn">Propose again</button></div>
+      <div class="panel" id="outline-list"></div>
+      <div class="row between"><button class="btn sm"><svg class="ico"><use href="#i-plus"/></svg>Add a part</button><span class="sm muted">Drafting in the Corvo Labs voice · <a href="#connections">View voice</a></span></div>
+      <div class="wiz-foot"><a class="btn ghost" href="#source">Back</a><a class="btn primary" href="#drafts">Draft all five parts</a></div>
+    </div>
+
+    <div data-for="drafts" class="stack" style="--gap:16px">
+      <div class="row between"><div><h2>Drafts</h2><p class="muted">Read each one. Open it to edit, or ask for another take.</p></div><span class="sm muted">5 of 5 drafted</span></div>
+      <div class="panel" id="draft-list"></div>
+      <div class="wiz-foot"><a class="btn ghost" href="#outline">Back</a><a class="btn primary" href="#schedule">Choose dates</a></div>
+    </div>
+
+    <div data-for="schedule" class="stack" style="--gap:16px">
+      <div><h2>Schedule</h2><p class="muted">Pick a rhythm. Each part lands on the calendar as a draft; nothing goes out until you schedule it.</p></div>
+      <div class="panel" style="padding:16px">
+        <div class="row wrap" style="gap:8px;font-weight:500">One part every <button class="inline-select">week <svg class="ico"><use href="#i-down"/></svg></button> on <button class="inline-select">Tuesday <svg class="ico"><use href="#i-down"/></svg></button> at <button class="inline-select">9:00 AM <svg class="ico"><use href="#i-down"/></svg></button> starting <button class="inline-select">Dec 22 <svg class="ico"><use href="#i-down"/></svg></button></div>
+        <div class="row" style="margin-top:12px;gap:8px"><span class="muted">Publishing from</span><button class="inline-select"><span class="avatar sq sm">C</span>Corvo Labs page <svg class="ico"><use href="#i-down"/></svg></button></div>
+        <label class="row sm" style="margin-top:12px"><input type="checkbox"> Also plan a repost from <b style="font-weight:600">Jake Butler profile</b> about four hours after each part is live</label>
+      </div>
+      <div class="list" id="date-list"></div>
+      <div class="wiz-foot"><a class="btn ghost" href="#drafts">Back</a><a class="btn primary" href="#detail">Add 5 drafts to the calendar</a></div>
+    </div>
+  </div></main>
+</section>
+
+<!-- 10 · SERIES DETAIL -->
+<section class="screen" data-screen="detail" data-nav="series">
+  <div class="navslot"></div>
+  <main class="page">
+    <a class="sm" href="#series">← Series</a>
+    <div class="page-head" style="margin-top:6px">
+      <div><h1>Building Lantern</h1><p>Corvo Labs · 5 LinkedIn posts · weekly on Tuesdays at 9:00 AM · from Corvo Labs page</p></div>
+      <div class="row"><a class="btn" href="#calendar">View on calendar</a><button class="btn"><svg class="ico"><use href="#i-plus"/></svg>Add a part</button><button class="btn primary">Schedule selected (2)</button></div>
+    </div>
+    <div class="list" id="detail-list"></div>
+    <div class="panel" style="padding:14px 16px;margin-top:16px">
+      <div class="row between"><div><h3>Sources</h3><p class="sm muted">Lab notebook: retrieval evals (example/lantern #42) · series-outline.md · 98 passages</p></div><button class="btn sm">Add or review sources</button></div>
+    </div>
+  </main>
+</section>
+
+<!-- 11 · CONNECTIONS -->
+<section class="screen" data-screen="connections" data-nav="settings">
+  <div class="navslot"></div>
+  <main class="page">
+    <div class="page-head"><h1>Settings</h1></div>
+    <div class="settings">
+      <nav class="subnav" aria-label="Settings"><a class="on" href="#connections">Connections</a><a href="#connections">Voice</a><a href="#connections">Reminders</a><a href="#connections">About</a></nav>
+      <div class="stack" style="--gap:28px">
+        <section>
+          <div class="row between" style="margin-bottom:10px"><div><h2>Accounts</h2><p class="sm muted">Where posts go out. A brand can use more than one, and you choose per post or per series.</p></div><button class="btn"><svg class="ico"><use href="#i-plus"/></svg>Add account</button></div>
+          <div class="list">
+            <div class="list-row" style="grid-template-columns:28px minmax(0,1fr) auto auto">
+              <span class="avatar sq">C</span>
+              <div><div style="font-weight:600">Corvo Labs <span class="subtle" style="font-weight:400">· LinkedIn page</span></div><div class="sm muted">Default for Corvo Labs · posts go out automatically through Buffer · checked 5 minutes ago</div></div>
+              <span class="pill published"><span class="dot"></span>Connected</span><button class="btn sm">Details</button>
+            </div>
+            <div class="list-row" style="grid-template-columns:28px minmax(0,1fr) auto auto">
+              <span class="avatar person">JB</span>
+              <div><div style="font-weight:600">Jake Butler <span class="subtle" style="font-weight:400">· LinkedIn profile</span></div><div class="sm muted">Used by Corvo Labs, FreshProof and Personal · you post these yourself, with a reminder email that morning</div></div>
+              <span class="pill yours"><span class="dot"></span>You post</span><button class="btn sm">Details</button>
+            </div>
+            <div class="list-row" style="grid-template-columns:28px minmax(0,1fr) auto auto">
+              <span class="avatar sq db">dB</span>
+              <div><div style="font-weight:600">the lower dB <span class="subtle" style="font-weight:400">· LinkedIn page</span></div><div class="sm muted">Default for the lower dB · posts go out automatically through Buffer · checked 5 minutes ago</div></div>
+              <span class="pill published"><span class="dot"></span>Connected</span><button class="btn sm">Details</button>
+            </div>
+            <div class="list-row" style="grid-template-columns:28px minmax(0,1fr) auto auto">
+              <span class="avatar sq" style="background:var(--rs-ink-subtle)">F</span>
+              <div><div style="font-weight:600">FreshProof <span class="subtle" style="font-weight:400">· no LinkedIn page of its own</span></div><div class="sm muted">Its posts go out from your profile until a page is added.</div></div>
+              <span class="pill"><span class="dot"></span>Not set up</span><button class="btn sm">Add account</button>
+            </div>
+          </div>
+        </section>
+        <section>
+          <div class="row between" style="margin-bottom:10px"><div><h2>Services</h2><p class="sm muted">What Resonate relies on behind the scenes.</p></div><button class="btn">Check all now</button></div>
+          <div class="list">
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto"><div><div style="font-weight:600">Buffer</div><div class="sm muted">Finds your channels · verified 5 minutes ago<br>Sends scheduled LinkedIn posts · last sent Dec 15</div></div><span class="pill published"><span class="dot"></span>Working</span></div>
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto"><div><div style="font-weight:600">GitHub</div><div class="sm muted">Reads issues you add as sources · verified today at 8:12 AM<br>Opens blog pull requests · verified Dec 15</div></div><span class="pill published"><span class="dot"></span>Working</span></div>
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto"><div><div style="font-weight:600">Drafting</div><div class="sm muted">Writes outlines and drafts in each brand's voice</div></div><span class="pill published"><span class="dot"></span>Connected</span></div>
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto"><div><div style="font-weight:600">Email</div><div class="sm muted">Sends the morning reminder for posts you publish yourself</div></div><span class="pill published"><span class="dot"></span>Connected</span></div>
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start">
+              <div>
+                <div style="font-weight:600">Firecrawl</div><div class="sm muted">Reads websites for AEO/SEO research. Publishing does not need it.</div>
+                <div class="fix" style="margin-left:0">
+                  <b>No key is set, so site research cannot run.</b>
+                  <ol class="sm">
+                    <li>Copy your key from the Firecrawl dashboard. <a href="#connections">Open Firecrawl <svg class="ico" style="width:12px;height:12px;vertical-align:-1px"><use href="#i-ext"/></svg></a></li>
+                    <li>Add it as <code>FIRECRAWL_API_KEY</code> in the database server's settings: Convex dashboard, Settings, Environment Variables. <a href="#connections">Open Convex <svg class="ico" style="width:12px;height:12px;vertical-align:-1px"><use href="#i-ext"/></svg></a></li>
+                    <li>Come back and press <b>Check again</b>.</li>
+                  </ol>
+                  <p class="xs subtle" style="margin-top:8px">Keys are kept in the server's settings, never in this app or your browser.</p>
+                </div>
+              </div>
+              <div class="row"><span class="pill attention"><span class="dot"></span>Needs a key</span><button class="btn sm">Check again</button></div>
+            </div>
+            <div class="list-row" style="grid-template-columns:minmax(0,1fr) auto"><div><div style="font-weight:600">Reddit</div><div class="sm muted">Not set up. Reddit posts can still be scheduled for you to publish yourself.</div></div><span class="pill"><span class="dot"></span>Not set up</span></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</section>
+
+<!-- 12 · POST IT YOURSELF (phone) + MORNING EMAIL -->
+<section class="screen" data-screen="manual" data-nav="calendar">
+  <div class="navslot"></div>
+  <main class="page">
+    <div class="page-head"><div><h1>Posts you publish yourself</h1><p>For accounts Resonate cannot post to. Left: the guide on your phone. Right: the email that arrives that morning.</p></div></div>
+    <div class="duo">
+      <div class="phone"><div class="phone-in">
+        <div class="row between"><span class="brand">Resonate</span><span class="pill yours"><span class="dot"></span>Post today</span></div>
+        <h2 style="margin-top:14px">The 80 labels problem: what we learned</h2>
+        <p class="sm muted row" style="margin-top:4px"><span class="avatar person sm">JB</span>Jake Butler profile · today at 9:00 AM</p>
+        <div style="margin-top:14px">
+          <div class="step done"><b><svg class="ico" style="width:12px;height:12px"><use href="#i-check"/></svg></b><div><div style="font-weight:600">Copy the post</div><p class="sm muted">Copied 812 characters.</p></div></div>
+          <div class="step"><b>2</b><div><div style="font-weight:600">Open LinkedIn and paste</div><p class="sm muted">Start a post from your profile, paste, and check the line breaks.</p><a class="btn sm" style="margin-top:8px" href="#manual">Open LinkedIn <svg class="ico"><use href="#i-ext"/></svg></a></div></div>
+          <div class="step"><b>3</b><div><div style="font-weight:600">Add the first comment</div><p class="sm muted">This post has one. After posting, paste it as a comment.</p><button class="btn sm" style="margin-top:8px"><svg class="ico"><use href="#i-copy"/></svg>Copy comment</button></div></div>
+          <div class="step"><b>4</b><div><div style="font-weight:600">Paste the link to your post</div><p class="sm muted">On LinkedIn: the three dots on your post, then “Copy link to post”.</p><input class="input" style="margin-top:8px" placeholder="https://www.linkedin.com/posts/…" aria-label="Link to your post"></div></div>
+        </div>
+        <button class="btn primary" style="width:100%;justify-content:center;height:42px;margin-top:6px" disabled>Mark as posted</button>
+        <button class="btn ghost" style="width:100%;justify-content:center;margin-top:6px">Move to another day</button>
+      </div></div>
+
+      <div class="mail">
+        <div class="mail-top">
+          <div class="row"><svg class="ico"><use href="#i-mail"/></svg><b>1 post to publish yourself today</b></div>
+          <div class="sm muted" style="margin-top:2px">Resonate &lt;reminders@corvolabs.com&gt; · 7:00 AM</div>
+        </div>
+        <div class="mail-body stack" style="--gap:14px">
+          <p>Good morning Jake. One post is waiting on you today. It takes about two minutes.</p>
+          <div>
+            <div style="font-weight:600">9:00 AM · Jake Butler profile on LinkedIn</div>
+            <div class="sm muted">The 80 labels problem: what we learned · part of “The 80 labels problem”</div>
+          </div>
+          <div class="quote">We asked two careful people to label the same 80 answers. They disagreed on 25 of them.
+
+That was the most useful afternoon of the project…</div>
+          <ol class="sm" style="margin:0;padding-left:18px;line-height:1.7">
+            <li>Open the guide below. It has a copy button for the full text.</li>
+            <li>Paste it into a new post on your LinkedIn profile and publish.</li>
+            <li>Add the first comment the guide gives you.</li>
+            <li>Paste your post's link into the guide and press Mark as posted.</li>
+          </ol>
+          <div><a class="btn primary" href="#manual">Open the posting guide</a></div>
+          <p class="xs subtle">You get this email only on days with something to post. Change the time or turn it off in Settings.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</section>
+
+<script>
+/* Sample data. Dates match December 2026 (the 1st is a Tuesday; today is Thursday the 17th). */
+const posts = {
+  "12-1":[{c:"li",t:"Why we stopped trusting the average",h:"9:00",s:"published",l:"Published"}],
+  "12-3":[{c:"blog",t:"Production notes: the eval loop",h:"9:00",s:"published",l:"Published"}],
+  "12-8":[{c:"li",t:"Two graders, one answer",h:"9:00",s:"published",l:"Published"}],
+  "12-10":[{c:"li",t:"The 80 labels problem",h:"9:00",s:"published",l:"Published"}],
+  "12-15":[{c:"li",t:"What disagreement told us",h:"9:00",s:"attention",l:"Did not go out"}],
+  "12-17":[{c:"li",t:"The 80 labels problem: what we learned",h:"9:00",s:"yours",l:"Post today",a:"JB"}],
+  "12-18":[{c:"blog",t:"Retrieval evals, the long version",h:"10:00",s:"draft",l:"Draft"}],
+  "12-22":[{c:"li",t:"Why we stopped grading retrieval by vibes",h:"9:00",s:"scheduled",l:"Scheduled",sel:true},{c:"li",t:"Repost: grading by vibes",h:"After 9:00",s:"yours",l:"You post",a:"JB"}],
+  "12-29":[{c:"li",t:"Score the graders first",h:"9:00",s:"draft",l:"Draft"}]
+};
+const grid = document.getElementById("grid");
+const days = [[11,29],[11,30]].concat(Array.from({length:31},(_,i)=>[12,i+1]),[[1,1],[1,2]]);
+days.forEach(([m,d])=>{
+  const key=m+"-"+d, out=m!==12, today=m===12&&d===17;
+  const el=document.createElement("div");
+  el.className="day"+(out?" out":"")+(today?" today":"")+(m===12&&d===24?" show-add":"");
+  el.innerHTML=`<div class="dtop"><span class="dnum num">${d}</span><button class="add" aria-label="New post on ${m}/${d}"><svg class="ico"><use href="#i-plus"/></svg></button></div>`+
+    (posts[key]||[]).map(p=>`<button class="chip${p.sel?" sel":""}"><span class="t"><span class="chan ${p.c}">${p.c==="li"?"in":"B"}</span><span>${p.t}</span></span><span class="m"><span class="num">${p.h}</span><span class="st ${p.s}"><i></i>${p.l}</span>${p.a?`<span class="avatar person sm" style="margin-left:auto">${p.a}</span>`:""}</span></button>`).join("");
+  grid.appendChild(el);
+});
+
+const parts=[
+ ["Why we stopped grading retrieval by vibes","The dashboards said better. The graders agreed 68.8% of the time. What that gap cost us.",9,"Tue, Dec 22","scheduled","Scheduled"],
+ ["Score the graders first","Measuring agreement before measuring the system, and the one-page rubric that made it possible.",7,"Tue, Dec 29","draft","Draft"],
+ ["The cases where careful people disagree","Why the 25 contested answers out of 80 became the roadmap.",8,"Tue, Jan 5","draft","Draft"],
+ ["A false accept rate of zero is a choice","What we gave up to get there, and when that trade is wrong.",6,"Tue, Jan 12","draft","Draft"],
+ ["What we would do differently","Five rounds of repair in hindsight, and the order we should have run them in.",11,"Tue, Jan 19","draft","Draft"]];
+document.getElementById("outline-list").innerHTML=parts.map((p,i)=>`<div class="part"><svg class="ico grip"><use href="#i-grip"/></svg><span class="n num">${i+1}</span><div><div style="font-weight:600">${p[0]}</div><div class="sm muted" style="margin-top:2px">${p[1]}</div><div class="xs subtle" style="margin-top:5px">Draws on ${p[2]} passages</div></div><div class="row"><button class="btn ghost sm">Edit</button><button class="btn ghost sm icon" aria-label="Remove part ${i+1}"><svg class="ico"><use href="#i-x"/></svg></button></div></div>`).join("");
+document.getElementById("draft-list").innerHTML=parts.map((p,i)=>`<div class="part" style="grid-template-columns:28px 1fr auto"><span class="n num">${i+1}</span><div><div style="font-weight:600">${p[0]}</div><div class="sm muted" style="margin-top:2px">${i===0?"We spent three weeks tuning a retrieval pipeline that was, by every dashboard we had, getting better. It wasn't…":p[1]}</div>${i===2?`<div class="xs row" style="margin-top:6px;color:var(--rs-attention)"><svg class="ico" style="width:13px;height:13px;color:var(--rs-attention-mark)"><use href="#i-alert"/></svg>Opens almost the same way as part 1. Worth a look.</div>`:`<div class="xs subtle num" style="margin-top:5px">${[642,811,734,590,902][i]} characters · ${p[2]} passages used</div>`}</div><div class="row"><button class="btn sm">Open</button><button class="btn ghost sm">Another take…</button></div></div>`).join("");
+document.getElementById("date-list").innerHTML=parts.map((p,i)=>`<div class="list-row" style="grid-template-columns:28px minmax(0,1fr) auto;min-height:44px"><span class="part" style="padding:0;border:0;display:block"><span class="n num">${i+1}</span></span><div style="font-weight:500">${p[0]}</div><div class="sm num">${p[3]} · 9:00 AM</div></div>`).join("");
+document.getElementById("detail-list").innerHTML=`<div class="list-head" style="grid-template-columns:20px 28px minmax(0,1fr) 150px 130px auto"><span></span><span>#</span><span>Part</span><span>Date</span><span>Status</span><span></span></div>`+parts.map((p,i)=>`<div class="list-row" style="grid-template-columns:20px 28px minmax(0,1fr) 150px 130px auto"><input type="checkbox" aria-label="Select part ${i+1}" ${i===1||i===2?"checked":""} ${i===0?"disabled":""}><span class="num muted">${i+1}</span><div><div style="font-weight:600">${p[0]}</div><div class="sm muted">${p[1]}</div></div><div class="sm num">${p[3]} · 9:00 AM</div><div><span class="pill ${p[4]}"><span class="dot"></span>${p[5]}</span></div><button class="btn sm">Open</button></div>`).join("");
+
+const stepNames=["Basics","Sources","Outline","Drafts","Schedule"], stepOf={source:1,outline:2,drafts:3,schedule:4};
+function show(){
+  const k=(location.hash||"#calendar").slice(1);
+  document.querySelectorAll(".screen").forEach(s=>{
+    const on=s.dataset.screen.split(" ").includes(k); s.classList.toggle("on",on); if(!on)return;
+    const slot=s.querySelector(".navslot"); if(!slot.firstChild){slot.appendChild(document.getElementById("nav-tpl").content.cloneNode(true));}
+    slot.querySelectorAll("[data-k]").forEach(a=>a.classList.toggle("on",a.dataset.k===s.dataset.nav));
+    s.querySelectorAll("[data-for]").forEach(e=>{e.style.display=e.dataset.for.split(" ").includes(k)?"":"none";});
+    const st=s.querySelector(".steps"); if(st){const n=stepOf[k];st.innerHTML=stepNames.map((name,i)=>`<div class="${i<n?"done":i===n?"now":""}"><b>${i<n?'<svg class="ico" style="width:11px;height:11px;stroke-width:2.4"><use href="#i-check"/></svg>':i+1}</b>${name}</div>`).join("");}
+    const pill=s.querySelector(".sheet-pill"), when=s.querySelector(".when span"), sched=s.querySelector(".sched");
+    if(pill){ if(k==="blocked"){pill.className="pill attention sheet-pill";pill.innerHTML='<span class="dot"></span>Did not go out';when.textContent="Tue, Dec 15 · 9:00 AM";sched.disabled=true;s.querySelector(".sheet-title").textContent="What disagreement told us";s.querySelector(".dfm").style.display="none";}
+      else{pill.className="pill sheet-pill";pill.innerHTML='<span class="dot"></span>Draft';when.textContent="Tue, Dec 22 · 9:00 AM";sched.disabled=false;s.querySelector(".sheet-title").textContent="Why we stopped grading retrieval by vibes";s.querySelector(".dfm").style.display="";} }
+  });
+  document.querySelectorAll(".proto a").forEach(a=>a.classList.toggle("on",a.getAttribute("href")==="#"+k));
+  window.scrollTo(0,0);
+}
+if(new URLSearchParams(location.search).has("shot"))document.documentElement.classList.add("shot");
+addEventListener("hashchange",show); show();
+</script>
+</body>
+</html>
