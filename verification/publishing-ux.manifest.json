@@ -836,6 +836,30 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/queue.test.ts"
+    },
+    {
+      "id": "ux-43-outline-workspace",
+      "name": "Outline proposal, manual writing, stable part editing, passage review and scoped mutations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Invented outlines and passages only. Covers proposal state, manual titles, blur saves, stable part ids after server reorder, focus and announcements, add/remove confirmation and count boundaries, passage paging and live access loss, replacement choice, keyboard actions and vocabulary."
+    },
+    {
+      "id": "ux-43-save-ordering",
+      "name": "Finish title and angle saves before acceptance, navigation, reordering and replacement",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Dirty fields are keyed by stable part id; delayed saves precede acceptShape and onAccepted/onNext. Refused 201-character titles and 601-character angles retain typed text and prevent conflicting actions. Covers multiple dirty parts, failed blur saves, pending-save access loss, unmount, navigation guard cleanup and nested frame flush."
+    },
+    {
+      "id": "ux-43-refusals-recovery",
+      "name": "Show server refusals, costs, draft preflight and lease recovery without displaying discarded answers",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Covers each UX-43 proposal refusal, no chosen voice and return link, server configuration, frame restrictions, server budget and draft-input refusal, acceptance refusal, accepted read-only navigation and guarded reopening. Both server-clock subscriptions refresh on lease expiry; retry preserves spend and ignores late responses."
     }
   ]
 }
