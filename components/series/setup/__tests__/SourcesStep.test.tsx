@@ -6,7 +6,7 @@ import { SourcesStep } from "../SourcesStep";
 import type { SetupStepProps } from "../SeriesSetup";
 
 const state = vi.hoisted(() => ({
-  sources: [] as unknown[], sourceError: false, loading: false,
+  sources: [] as unknown[], sourceError: false as boolean | string, loading: false,
   pages: {} as Record<string, unknown>, pageError: false,
   importIssue: vi.fn(), attachSource: vi.fn(), queries: vi.fn(),
 }));
@@ -17,7 +17,7 @@ vi.mock("convex/react", () => ({
     state.queries(queries);
     return Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => [key,
       getFunctionName(query) === "seriesSources:listSources"
-        ? state.sourceError ? new Error("private source diagnostic") : state.loading ? undefined : state.sources
+        ? state.sourceError ? new Error(typeof state.sourceError === "string" ? state.sourceError : "private source diagnostic") : state.loading ? undefined : state.sources
         : state.pageError ? new Error("private passage diagnostic") : state.pages[args.cursor ?? "first"],
     ]));
   },
@@ -155,6 +155,18 @@ describe("Sources setup", () => {
     expect(state.queries.mock.lastCall?.[0]).toEqual(expect.objectContaining({ sources: expect.objectContaining({ args: { campaignId: "series-campaign" } }) }));
     const pageArgs = Object.values(state.queries.mock.lastCall?.[0] ?? {}).map(q => (q as { args: unknown }).args);
     expect(pageArgs).toContainEqual({ campaignId: "series-campaign", sourceId: "source-one", cursor: "cursor-21" });
+  });
+  it("keeps size refusals distinct from access loss without exposing diagnostic text", async () => {
+    const error = "Private detail. These sources are too large to read together. Remove a source or use a shorter one, then try again.";
+    state.attachSource.mockRejectedValueOnce(new Error(error));
+    const view = render(<SourcesStep {...props()} />);
+    await add();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/too large/);
+    state.sourceError = error;
+    view.rerender(<SourcesStep {...props()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/too large/);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Private detail|access/);
+    expect(screen.queryByLabelText("GitHub issue link")).not.toBeInTheDocument();
   });
   it.each(["list", "page", "attach"])("clears all private rows and previews after a %s access refusal", async kind => {
     state.sources = [source()]; state.pages.first = { passages: [passage(1)], nextCursor: "next", hasMore: true };

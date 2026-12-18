@@ -14,7 +14,7 @@ import { List } from "@/components/ui/list";
 import { Notice } from "@/components/ui/notice";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { SetupStepProps } from "./SeriesSetup";
-import { cutCopy, eligibilityCopy, invalidIssueLink, sourceAccessNotice, sourceErrorCopy } from "./sourceCopy";
+import { cutCopy, eligibilityCopy, invalidIssueLink, sourceAccessNotice, sourceLimitNotice, sourceErrorCopy } from "./sourceCopy";
 
 type Source = FunctionReturnType<typeof api.seriesSources.listSources>[number];
 type Page = FunctionReturnType<typeof api.seriesSources.listSourcePassages>;
@@ -108,7 +108,11 @@ function SourcesWorkspace({ setup, onNext, onBack }: SetupStepProps) {
     finally { navigationInFlight.current = false; if (active.current) setNavigating(false); }
   }
 
-  if (refused) return <Notice tone="danger">{sourceAccessNotice}</Notice>;
+  if (refused) {
+    const errors = Object.values(results).filter(result => result instanceof Error);
+    const onlySizeErrors = !accessRefused && errors.length > 0 && errors.every(error => sourceErrorCopy(error) === sourceLimitNotice);
+    return <Notice tone="danger">{onlySizeErrors ? sourceLimitNotice : sourceAccessNotice}</Notice>;
+  }
   return <div className="space-y-5">
     <Panel title="What should this series draw on?">
       <p className="mb-4 text-rs-ink-muted">Paste the link to a GitHub issue. Resonate reads the issue and its comments.</p>

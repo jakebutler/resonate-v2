@@ -2,7 +2,8 @@ import type { Cut } from "@/lib/githubIssueSource";
 
 export const invalidIssueLink = "That is not a GitHub issue link. It should look like https://github.com/owner/repo/issues/42.";
 export const sourceAccessNotice = "You don't have access to one of the sources of this series.";
-const attachmentMessages = [sourceAccessNotice, "A series can draw on up to ten sources."];
+export const sourceLimitNotice = "These sources are too large to read together. Remove a source or use a shorter one, then try again.";
+const attachmentMessages = [sourceAccessNotice, sourceLimitNotice, "A series can draw on up to ten sources."];
 
 // Convex wraps ordinary server Errors. Extract only known interface messages;
 // transport diagnostics and arbitrary server strings must never reach the page.
