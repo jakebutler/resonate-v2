@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildSeriesRequests, inputBudget, parseOutline } from "../seriesDrafting";
+import { buildSeriesRequests, inputBudget, parseDraft, parseOutline } from "../seriesDrafting";
 
 const first = "corpus://corvo/fiction#excerpt-1";
 const second = "corpus://corvo/fiction#excerpt-2";
@@ -72,4 +72,24 @@ it("validates every field in first-use order and uses the plan's Unicode code po
     { citations: null }, { title: "[TITLE: fill]" }, { angle: "[ANGLE: fill]" },
     { extra: excluded },
   ]) expect(parse(changes)).toBeNull();
+});
+
+it("lifts markers from every returned field, deduplicates citations and keeps only clean post copy", () => {
+  const parse = (changes: object) => parseDraft({ content: "Fly.", citations: [], ...changes }, [first, second]);
+  expect(parse({})).toEqual({ content: "Fly.", citations: [] });
+  expect(parse({ content: " Fly [" + second + "]. ", title: "Lift [" + first + "]", citations: [second] }))
+    .toEqual({ content: "Fly.", citations: [second, first] });
+  for (const field of ["title", "firstComment", "linkedinFirstComment"]) {
+    expect(parse({ [field]: "Lift [" + first + "]" })).toEqual({ content: "Fly.", citations: [first] });
+    expect(parse({ [field]: "Lift [" + excluded + "]" })).toBeNull();
+    expect(parse({ [field]: "Lift " + excluded })).toBeNull();
+  }
+  for (const changes of [
+    { content: "  " }, { content: "[" + first + "]" }, { content: "Fly " + first },
+    { content: "[TITLE: here]" }, { content: "Fly {{later}}" }, { content: "See http://localhost:3000" },
+    { content: "Fly [" + excluded + "]" }, { firstComment: "[TODO: here]" }, { title: 4 },
+    { citations: [excluded] }, { citations: null }, { citations: [false] }, { extra: { label: excluded } },
+  ]) expect(parse(changes)).toBeNull();
+  expect(parseDraft({ content: "Fly." }, [])).toBeNull();
+  expect(parseDraft(null, [])).toBeNull();
 });

@@ -767,6 +767,27 @@
         "ux-36c-series-sources"
       ],
       "description": "Invented example/field-notes fixtures cover reading, every import refusal, ten-source and access refusals, retry without reimporting, ordered counts, all cut reasons, local-path explanations, live eligibility independent of stored exclusion and voice, 1051 passages via 50-row cursor pages, next-page revocation clearing private rows, cancellation on Back/unmount/access loss, and keyboard paste/add/review/page/continue. Parent-owned server setStep guard and route E2E are separate checks."
+    },
+    {
+      "id": "ux-39a-responses",
+      "name": "Clean source markers, validate returned draft citations across all fields and reject unsafe text",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-39a-drafts",
+      "name": "Draft unplaced parts atomically with live access, sequential charges, lease recovery and current sequence notes",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-39a-article",
+      "name": "Preserve existing article plan drafting with the stubbed gateway",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts"
     }
   ]
 }

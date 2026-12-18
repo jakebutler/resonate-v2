@@ -901,7 +901,7 @@ export default defineSchema({
   seriesDraftRuns: defineTable({
     campaignId: v.id("campaigns"),
     userId: v.string(),
-    kind: v.literal("outline"),
+    kind: v.union(v.literal("outline"), v.literal("drafts")),
     status: v.union(v.literal("running"), v.literal("stored"), v.literal("discarded"), v.literal("failed")),
     snapshot: v.string(),
     voiceProfileId: v.id("voiceProfiles"),
