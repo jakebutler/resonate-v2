@@ -67,6 +67,7 @@ function visualPanelsEnabled() {
 type PersistedCalendarItem = {
   post: {
     _id: Id<"v2Posts">;
+    updatedAt: number;
     brandId: BrandId;
     channelId: ChannelId;
     platformId: string;
@@ -174,6 +175,11 @@ const statusOptions: Array<{ id: PostStatus; label: string }> = [
   { id: "unavailable", label: "Unavailable" },
   { id: "pr-created", label: "PR Created" },
 ];
+
+const defaultBrands = brandOptions.map(option => option.id);
+const defaultPlatforms = platformOptions.map(option => option.id);
+const defaultStatuses = statusOptions.map(option => option.id)
+  .filter(id => id !== "cancelled" && id !== "removed") as PostStatus[];
 
 const BLOG_CATEGORIES = [
   "strategy",
@@ -293,7 +299,9 @@ function addDays(date: Date, days: number) {
 
 function addMonths(date: Date, months: number) {
   const next = new Date(date);
-  next.setMonth(next.getMonth() + months);
+  // Clamp the day so paging from the 31st never skips a shorter month.
+  next.setMonth(next.getMonth() + months + 1, 0);
+  next.setDate(Math.min(date.getDate(), next.getDate()));
   return next;
 }
 
@@ -400,21 +408,21 @@ export function PersistedPublishingPanel({
   devMode?: boolean;
 } = {}) {
   const [seriesFilter, setSeriesFilter] = useState(initialSeriesId ?? "");
-  const [brandFilters, setBrandFilters] = useState<BrandId[]>(["corvo"]);
-  const [platformFilters, setPlatformFilters] = useState<ChannelId[]>([
-    "linkedin",
-    "reddit",
-    "corvo-blog",
-  ]);
-  const [statusFilters, setStatusFilters] = useState<PostStatus[]>([
-    "draft",
-    "scheduled",
-    "submitted", "queued", "publishing", "published", "cancel-requested", "cancelled", "removed", "provider-draft",
-    "needs-review",
-    "pr-created",
-  ]);
+  const [brandFilters, setBrandFilters] = useState(defaultBrands);
+  const [platformFilters, setPlatformFilters] = useState(defaultPlatforms);
+  const [statusFilters, setStatusFilters] = useState(defaultStatuses);
+  const filtersChanged = Boolean(seriesFilter) || brandFilters.length !== defaultBrands.length ||
+    platformFilters.length !== defaultPlatforms.length || statusFilters.length !== defaultStatuses.length ||
+    defaultStatuses.some(id => !statusFilters.includes(id));
+
+  function resetFilters() {
+    setSeriesFilter("");
+    setBrandFilters(defaultBrands);
+    setPlatformFilters(defaultPlatforms);
+    setStatusFilters(defaultStatuses);
+  }
   const [calendarView, setCalendarView] = useState<CalendarView>("month");
-  const [calendarAnchor, setCalendarAnchor] = useState<string | null>(null);
+  const [calendarAnchor, setCalendarAnchor] = useState(() => formatYMD(new Date()));
   const [manualSelectedPostId, setManualSelectedPostId] = useState<
     Id<"v2Posts"> | null | undefined
   >(undefined);
@@ -437,36 +445,16 @@ export function PersistedPublishingPanel({
     api.publishing.listBrands,
     isConvexAuthenticated ? {} : "skip"
   );
-  const deepLinkedPost = useQuery(
-    api.publishing.getPostById,
-    isConvexAuthenticated && initialPostId ? { postId: initialPostId } : "skip"
-  );
-  const linkedBrandId = deepLinkedPost?.brandId;
-  const linkedChannelId = deepLinkedPost?.channelId;
-  const linkedStatus = deepLinkedPost?.status;
-  useEffect(() => {
-    if (!linkedBrandId || !linkedChannelId || !linkedStatus) return;
-    // An explicit composer link should open even when the calendar filters
-    // initially exclude this owned post's brand, channel, or status.
-    setBrandFilters((current) =>
-      current.includes(linkedBrandId) ? current : [...current, linkedBrandId]
-    );
-    setPlatformFilters((current) =>
-      current.includes(linkedChannelId) ? current : [...current, linkedChannelId]
-    );
-    setStatusFilters((current) =>
-      current.includes(linkedStatus) ? current : [...current, linkedStatus]
-    );
-  }, [linkedBrandId, linkedChannelId, linkedStatus]);
-
   const seriesList = useQuery(api.series.list, isConvexAuthenticated ? {} : "skip") as import("@/convex/_generated/dataModel").Doc<"postSeries">[] | undefined;
   const activeSeries = seriesList?.find(s => s._id === seriesFilter);
   const seriesResolved = !seriesFilter || Boolean(activeSeries);
   const unavailableSeries = Boolean(seriesFilter && seriesList !== undefined && !activeSeries);
   const effectiveBrandFilters = activeSeries ? [activeSeries.brandId] : brandFilters;
+  // Empty arrays mean unrestricted on the server. No boxes checked means no matches here.
+  const noMatches = !effectiveBrandFilters.length || !platformFilters.length || !statusFilters.length;
   const items = useQuery(
     api.publishing.listCalendarItems,
-    isConvexAuthenticated && seriesResolved
+    isConvexAuthenticated && seriesResolved && !noMatches
       ? {
           ...(activeSeries ? {seriesId: activeSeries._id} : {}),
           brandIds: effectiveBrandFilters,
@@ -496,8 +484,8 @@ export function PersistedPublishingPanel({
   const bufferLiveEnabled = bufferLiveGate?.enabled === true;
 
   const isSeeded = (brands?.length ?? 0) > 0;
-  const visibleItems = useMemo(() => items ?? [], [items]);
-  const loading = brands === undefined || items === undefined;
+  const visibleItems = useMemo(() => noMatches ? [] : items ?? [], [items, noMatches]);
+  const loading = brands === undefined || !seriesResolved || (!noMatches && items === undefined);
   const workspaceReady = isSeeded && !loading;
 
   useEffect(() => {
@@ -508,15 +496,7 @@ export function PersistedPublishingPanel({
       setMessage(message);
     });
   }, [brands, seedWorkspace]);
-  const firstScheduledDate = visibleItems
-    .map((item) => itemScheduledDate(item))
-    .find((date): date is string => Boolean(date));
-  const anchorDate = useMemo(() => {
-    const candidate = calendarAnchor ?? firstScheduledDate;
-    if (!candidate) return new Date();
-    const parsed = parseScheduledDate(candidate);
-    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-  }, [calendarAnchor, firstScheduledDate]);
+  const anchorDate = useMemo(() => parseScheduledDate(calendarAnchor), [calendarAnchor]);
   const displayTimezone = fallbackDisplayTimezone();
   const visibleDates = useMemo(
     () => datesForView(calendarView, anchorDate),
@@ -557,16 +537,26 @@ export function PersistedPublishingPanel({
     return () => clearInterval(timer);
   }, []);
   const providerSummary = useMemo(() => deliverySummary(visibleItems, deliveryClock), [visibleItems, deliveryClock]);
-  const autoSelectedPostId = useMemo(() => {
-    if (!initialPostId || loading) return null;
-    return visibleItems.find((item) => item.post._id === initialPostId)?.post._id ?? null;
-  }, [initialPostId, loading, visibleItems]);
-  const selectedPostId =
-    manualSelectedPostId === undefined ? autoSelectedPostId : manualSelectedPostId;
-  const selectedItem = useMemo(
-    () => visibleItems.find((item) => item.post._id === selectedPostId) ?? null,
-    [selectedPostId, visibleItems]
-  );
+  const today = formatYMD(new Date(deliveryClock));
+  const selectedPostId = manualSelectedPostId === undefined ? initialPostId : manualSelectedPostId;
+  const listedItem = visibleItems.find(item => item.post._id === selectedPostId);
+  const lookup = isConvexAuthenticated && selectedPostId && !listedItem && (!loading || unavailableSeries);
+  const fallbackItem = useQuery(
+    api.publishing.getCalendarItem,
+    lookup ? { postId: selectedPostId } : "skip"
+  ) as PersistedCalendarItem | null | undefined;
+  // Keep the same editor mounted while a filter change swaps subscriptions.
+  const [lastItem, setLastItem] = useState<PersistedCalendarItem | null>(null);
+  const currentItem = listedItem ?? (isConvexAuthenticated && selectedPostId ? fallbackItem : null);
+  useEffect(() => {
+    if (lookup && fallbackItem === null) setManualSelectedPostId(null);
+    if (currentItem !== undefined) {
+      setLastItem(previous => previous?.post._id === currentItem?.post._id &&
+        previous?.post.updatedAt === currentItem?.post.updatedAt ? previous : currentItem);
+    }
+  }, [currentItem, lookup, fallbackItem]);
+  const selectedItem = currentItem === undefined && lastItem?.post._id === selectedPostId
+    ? lastItem : currentItem;
   const visualUiEnabled = visualPanelsEnabled();
   const approvalReview = useQuery(api.publishing.getApprovalReview, visualUiEnabled && isConvexAuthenticated && selectedItem?.post.channelId === "corvo-blog" ? { postId: selectedItem.post._id } : "skip");
   const approvalReviewMatches = Boolean(selectedItem && approvalReview && approvalReview.articleSignature === approvalArticleSignature(selectedItem.post) && approvalReview.metadataSignature === publicationMetadataSignature(selectedItem.post));
@@ -617,7 +607,7 @@ export function PersistedPublishingPanel({
   }
 
   async function handleApprove(postId: Id<"v2Posts">) {
-    const item = visibleItems.find(item => item.post._id === postId);
+    const item = selectedItem?.post._id === postId ? selectedItem : visibleItems.find(item => item.post._id === postId);
     if (visualUiEnabled && item?.post.channelId === "corvo-blog") {
       if (selectedItem?.post._id !== postId) { setManualSelectedPostId(postId); setMessage("Review the saved article and visuals in the composer before approving."); return; }
       if (!approvalReviewMatches || !approvalReview || approvalReview.blockedReason) { setMessage(approvalReview?.blockedReason ?? "Wait for the current saved article and visual review before approving."); return; }
@@ -1092,6 +1082,10 @@ export function PersistedPublishingPanel({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="rounded-md border border-black/15 px-3 py-2 text-sm font-medium hover:bg-black/5"
+                    onClick={() => setCalendarAnchor(formatYMD(new Date()))}>
+                    Today
+                  </button>
                   <div className="inline-grid grid-cols-2 rounded-md border border-black/10 bg-black/[0.03] p-1">
                     {(["month", "week"] as const).map((view) => (
                       <button
@@ -1144,7 +1138,16 @@ export function PersistedPublishingPanel({
               <p className="p-4 text-sm text-gray-600">Loading your publishing calendar...</p>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && (
+              <div className="p-4 text-center">
+                <p>No posts match your filters.</p>
+                <button type="button" className="mt-2 rounded-md border px-3 py-2 text-sm" onClick={resetFilters}>
+                  Reset filters
+                </button>
+              </div>
+            )}
+
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && !filtersChanged && (
               <div className="p-8 text-center">
                 <h3 className="text-lg font-semibold text-gray-900">Your calendar is empty</h3>
                 <p className="mx-auto mt-2 max-w-md text-sm text-gray-600">
@@ -1183,7 +1186,7 @@ export function PersistedPublishingPanel({
               </div>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length > 0 && (
+            {isConvexAuthenticated && !loading && (
               <>
                 <div className="grid grid-cols-7 border-b border-black/10 bg-black/[0.02] text-center text-[11px] font-semibold uppercase text-gray-500">
                   {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
@@ -1211,10 +1214,13 @@ export function PersistedPublishingPanel({
                         } ${
                           outsideMonth ? "bg-black/[0.025] text-gray-400" : "bg-white"
                         }`}
+                        aria-current={dateKey === today ? "date" : undefined}
                         key={dateKey}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold">{date.getDate()}</span>
+                          <span className="text-xs font-semibold">{date.getDate()}{dateKey === today && (
+                            <span className="block text-[10px] font-bold text-[#15616d]">Today</span>
+                          )}</span>
                           {dayItems.length > 0 && (
                             <span className="rounded-full bg-[#15616d]/10 px-2 py-0.5 text-[11px] font-semibold text-[#15616d]">
                               {dayItems.length}
@@ -1302,6 +1308,7 @@ export function PersistedPublishingPanel({
         </MainCard>
         {selectedItem && (
           <div className="order-1 min-w-0 lg:order-2">
+            {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
               key={selectedItem.post._id}
               bufferLiveBusy={bufferLiveBusyPostId === selectedItem.post._id}
