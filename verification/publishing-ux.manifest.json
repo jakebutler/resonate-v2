@@ -754,6 +754,19 @@
         "ux-42a-entry"
       ],
       "description": "Named sync fixture registers through registry.ts. Requires the parent build and auth-bypass E2E environment. Browser execution and responsive screenshots belong to the parent verification pass."
+    },
+    {
+      "id": "ux-42b-sources",
+      "name": "Series Sources validates issue links, contains refusals, retries attachment, pages live passages and gates Continue on live counts",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/SourcesStep.test.tsx",
+      "dependsOn": [
+        "ux-36a-reader",
+        "ux-36b-rules",
+        "ux-36c-series-sources"
+      ],
+      "description": "Invented example/field-notes fixtures cover reading, every import refusal, ten-source and access refusals, retry without reimporting, ordered counts, all cut reasons, local-path explanations, live eligibility independent of stored exclusion and voice, 1051 passages via 50-row cursor pages, next-page revocation clearing private rows, cancellation on Back/unmount/access loss, and keyboard paste/add/review/page/continue. Parent-owned server setStep guard and route E2E are separate checks."
     }
   ]
 }
