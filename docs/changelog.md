@@ -5867,3 +5867,29 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - codex/corvo-voice-overlay
+
+## 12/18/2026 13:40:10 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	lib/humanizer/__tests__/invisible.test.ts
+- M	lib/humanizer/__tests__/signals.test.ts
+- M	lib/humanizer/invisible.ts
+- M	lib/humanizer/patterns.ts
+- M	lib/humanizer/signals.ts
+
+### Working Tree Snapshot
+
+- M  lib/humanizer/__tests__/invisible.test.ts
+- M  lib/humanizer/__tests__/signals.test.ts
+- M  lib/humanizer/invisible.ts
+- M  lib/humanizer/patterns.ts
+- M  lib/humanizer/signals.ts
+
+### Branch
+
+- codex/humanizer-li-port

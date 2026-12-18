@@ -1,6 +1,6 @@
 // Adapted from blader/humanizer, harshaneel/humanize and
 // Jakeschincariol/linkedin-agent-skill (MIT, see NOTICE).
-import { invisible } from "./invisible";
+import { invisible, unusualSpace } from "./invisible";
 import { linkedin } from "./linkedin";
 import { contractions, specificity } from "./signals";
 import { brandFindings, hype } from "./brandRules";
@@ -24,7 +24,7 @@ function rhythm(units: RegExp, uniform: (cv: number) => boolean) {
 }
 
 export const patterns = [
-  specificity, contractions, invisible, ...linkedin,
+  specificity, contractions, invisible, unusualSpace, ...linkedin,
   rule("vocabulary", "vocabulary", "revise", "Use a specific verb or describe what changed.",
     /\b(?:delv(?:e|es|ing)|seamless(?:ly)?|unleash(?:ing)?|unlock the power|ever-evolving|multifaceted|dive\s+deep\s+into|leveraging|transformative|unparalleled|synergy|needle-moving)\b/gi),
   // Literal uses are common enough that these words alone never trigger a model call.

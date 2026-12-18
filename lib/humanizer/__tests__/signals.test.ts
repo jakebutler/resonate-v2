@@ -4,11 +4,11 @@ import { revisionBody } from "../revision";
 
 const abstract = "We keep looking for better ways to work together and share what we learn with the people who need it most as our work changes.";
 
-it.each(["personal", "corvo"])("gives %s one whole-text specificity note, excluded from edit requests", brand => {
+it.each(["personal", "corvo"])("gives %s one specificity note anchored on the first sentence, excluded from edit requests", brand => {
   const text = abstract + " " + abstract;
   const findings = detect(text, { brand });
   expect(findings).toEqual([expect.objectContaining({
-    ruleId: "specificity", family: "specificity", severity: "note", start: 0, end: text.length, excerpt: text,
+    ruleId: "specificity", family: "specificity", severity: "note", start: 0, end: abstract.length, excerpt: abstract,
   })]);
   const request = JSON.parse(revisionBody("model", "voice", text, findings));
   expect(JSON.parse(request.messages[1].content).findings).toEqual([]);

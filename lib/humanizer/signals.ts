@@ -1,6 +1,12 @@
 // Adapted from Jakeschincariol/linkedin-agent-skill (MIT, see NOTICE).
 import { rule } from "./rule";
 
+// A whole-text signal points at the opening sentence so the editor highlight stays readable.
+function firstSentence(text: string): RegExpMatchArray[] {
+  const match = text.match(/\S[^\n.!?]*[.!?]?/);
+  return match ? [match] : [];
+}
+
 const words = /\p{L}+(?:['’]\p{L}+)*|\p{Nd}+(?:[.,/-]\p{Nd}+)*/gu;
 
 const calendar = /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December)$/;
@@ -18,7 +24,7 @@ export const specificity = rule("specificity", "specificity", "note",
         previousEnd > 0 && !/[.!?\n]/.test(text.slice(previousEnd, index)))) names.add(word);
       previousEnd = index + word.length;
     }
-    return (numbers + names.size) * 100 < 4 * count ? Array.from(text.matchAll(/^[\s\S]+/g)) : [];
+    return (numbers + names.size) * 100 < 4 * count ? firstSentence(text) : [];
   });
 
 export const contractions = rule("contractions", "voice", "note",
@@ -27,5 +33,5 @@ export const contractions = rule("contractions", "voice", "note",
     if (count < 80) return [];
     // Limit ’s to common contractions so a person's possessive doesn't count.
     const hits = text.match(/\b(?:[a-z]+n['’]t|[a-z]+['’](?:re|ve|ll|d|m)|(?:he|she|it|that|there|here|what|who|where|how|let)['’]s)\b/gi);
-    return (hits?.length ?? 0) * 100 < count ? Array.from(text.matchAll(/^[\s\S]+/g)) : [];
+    return (hits?.length ?? 0) * 100 < count ? firstSentence(text) : [];
   });
