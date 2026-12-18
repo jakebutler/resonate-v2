@@ -12,6 +12,11 @@ import { Notice } from "@/components/ui/notice";
 import { Panel } from "@/components/ui/panel";
 import { voiceHref, type SeriesSetupData, type SetupBasics, type SetupVoice } from "./types";
 
+function saveFailure(error: unknown) {
+  if (error instanceof Error && error.message === "The connection was interrupted.") return error.message;
+  return "The series could not be saved. Try again.";
+}
+
 type Values = Pick<SetupBasics, "title" | "brandId" | "partCount">;
 export function BasicsStep({ setup, seriesId, authenticated, save, onContinue }: {
   setup?: SeriesSetupData; seriesId?: string; authenticated: boolean;
@@ -54,7 +59,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue }:
       setStatus(JSON.stringify(snapshot) === JSON.stringify(latest.current) ? "saved" : "idle");
       return id;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The series could not be saved. Try again.");
+      setError(saveFailure(e));
       setStatus("error");
       throw e;
     } finally { pending.current = null; }
@@ -66,7 +71,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue }:
       let id = await persist();
       if (JSON.stringify(latest.current) !== JSON.stringify(valuesAtSave.current)) id = await persist();
       await onContinue(id);
-    } catch (e) { setError(e instanceof Error ? e.message : "The series could not be saved. Try again."); setStatus("error"); }
+    } catch (e) { setError(saveFailure(e)); setStatus("error"); }
   }
   const link = voiceHref(values.brandId, seriesId);
   return <Panel title="Basics"><form className="space-y-5" onSubmit={e => { e.preventDefault(); void proceed(); }}>

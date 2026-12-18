@@ -72,3 +72,13 @@ it("ties invalid fields to explanations, retries a failed save and shows chosen 
   fireEvent.change(screen.getByRole("spinbutton", { name: "Number of parts" }), { target: { value: "13" } });
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
+it("keeps unexpected server diagnostics out of the save error", async () => {
+  mocks.start.mockRejectedValueOnce(new Error("[Request ID: internal] Server Error: fixture detail"));
+  render(<SeriesSetup />);
+  const title = screen.getByRole("textbox", { name: "Title" });
+  fireEvent.change(title, {target: {value: "Lantern"}});
+  fireEvent.blur(title);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The series could not be saved. Try again.");
+  expect(screen.queryByText(/fixture detail/)).not.toBeInTheDocument();
+  expect(title).toHaveValue("Lantern");
+});
