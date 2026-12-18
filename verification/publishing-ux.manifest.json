@@ -12,6 +12,11 @@
       "name": "voice",
       "module": "e2e/test-support/fixtures/voice.fixture.ts",
       "description": "Invented offline voices with empty, none-chosen, chosen, no-grant, refused-save and error modes."
+    },
+    {
+      "name": "series-setup",
+      "module": "e2e/test-support/fixtures/seriesSetup.fixture.ts",
+      "description": "Invented series setup, save failures, linked accounts and voice choices."
     }
   ],
   "criteria": [
@@ -701,6 +706,54 @@
       "tier": "offline-fixture",
       "target": "convex/__tests__/seriesPlacement.test.ts",
       "description": "Checks ownership, editor access, guarded saves, calendar and picker visibility, the latest schedule record, approval and dispatch refusals, mixed memberships, sequence checks, local dates, partial placement, retries and concurrent calls."
+    },
+    {
+      "id": "ux-42a-setup",
+      "name": "Series setup creates linked rows atomically, retains part IDs, enforces brand editors and resumes safely",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesSetup.test.ts",
+      "dependsOn": [
+        "ux-34a-membership",
+        "ux-35a-sequence-plans",
+        "ux-37a-voice"
+      ],
+      "description": "Covers title and part limits, no-grant setup, both-brand editor checks before writes, source and outline locks, old-screen refusal, ownership and kind refusal, saved progress, live eligible-source guard, metadata-only voice, account and read-only interrupted recovery."
+    },
+    {
+      "id": "ux-42a-basics",
+      "name": "Basics saves once, validates accessible fields, shows voice and account notices and restores setup progress",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesSetup.test.tsx",
+      "dependsOn": [
+        "ux-42a-setup"
+      ]
+    },
+    {
+      "id": "ux-42a-entry",
+      "name": "Series retains its existing controls and adds New series plus unfinished setup links",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesWorkspace.test.tsx",
+      "dependsOn": [
+        "ux-42a-setup"
+      ]
+    },
+    {
+      "id": "ux-42a-resume",
+      "name": "Start, leave and resume a series without a voice; empty visits create nothing",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/series-setup.spec.ts",
+      "fixtures": [
+        "series-setup"
+      ],
+      "dependsOn": [
+        "ux-42a-basics",
+        "ux-42a-entry"
+      ],
+      "description": "Named sync fixture registers through registry.ts. Requires the parent build and auth-bypass E2E environment. Browser execution and responsive screenshots belong to the parent verification pass."
     }
   ]
 }

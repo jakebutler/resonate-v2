@@ -58,6 +58,7 @@ import type * as series from "../series.js";
 import type * as seriesDrafting from "../seriesDrafting.js";
 import type * as seriesPlacement from "../seriesPlacement.js";
 import type * as seriesReview from "../seriesReview.js";
+import type * as seriesSetup from "../seriesSetup.js";
 import type * as seriesSources from "../seriesSources.js";
 import type * as settings from "../settings.js";
 import type * as shapes from "../shapes.js";
@@ -144,6 +145,7 @@ declare const fullApi: ApiFromModules<{
   seriesDrafting: typeof seriesDrafting;
   seriesPlacement: typeof seriesPlacement;
   seriesReview: typeof seriesReview;
+  seriesSetup: typeof seriesSetup;
   seriesSources: typeof seriesSources;
   settings: typeof settings;
   shapes: typeof shapes;

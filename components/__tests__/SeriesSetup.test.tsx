@@ -1,0 +1,84 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { SeriesSetup } from "@/components/series/setup/SeriesSetup";
+import { useQuery, useMutation } from "convex/react";
+const mocks = vi.hoisted(() => ({ replace: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
+vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQuery: vi.fn(), useMutation: vi.fn() }));
+vi.mock("@/convex/_generated/api", () => ({ api: { seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels" }, voice: { listForBrand: "voice" } } }));
+const data = { series: { _id: "series_1", title: "Lantern", brandId: "corvo", setupStep: "sources" }, campaignId: "campaign_1", step: "sources", basics: { title: "Lantern", brandId: "corvo", partCount: 5, brandLocked: false, partCountLocked: false }, voice: { state: "not-set-up" }, modelActionsDisabled: true, account: null };
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.start.mockResolvedValue("series_1"); mocks.save.mockResolvedValue(null); mocks.step.mockResolvedValue(null);
+  vi.mocked(useMutation).mockImplementation(((ref: string) => mocks[ref as "start" | "save" | "step"]) as never);
+  vi.mocked(useQuery).mockImplementation(((ref: string, args: unknown) => args === "skip" ? undefined : ref === "get" ? data : []) as never);
+});
+it("focuses Title and creates no row for an empty visit", () => {
+  render(<SeriesSetup />);
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+  fireEvent.blur(screen.getByRole("textbox", { name: "Title" }));
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.getByText(/No voice set up yet for Corvo Labs/)).toBeInTheDocument();
+  expect(screen.getByText(/No LinkedIn account is connected/)).toBeInTheDocument();
+});
+it("deduplicates overlapping initial saves and replaces the URL", async () => {
+  let resolve!: (value: string) => void;
+  mocks.start.mockReturnValue(new Promise<string>(r => { resolve = r; }));
+  render(<SeriesSetup />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Lantern" } });
+  fireEvent.blur(screen.getByRole("textbox", { name: "Title" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await act(async () => { resolve("series_1"); });
+  await waitFor(() => expect(mocks.step).toHaveBeenCalledWith({ seriesId: "series_1", step: "sources" }));
+  expect(mocks.start).toHaveBeenCalledTimes(1);
+  expect(mocks.start).toHaveBeenCalledWith({ brandId: "corvo", title: "Lantern", partCount: 5 });
+  expect(mocks.replace).toHaveBeenCalledWith("/series/new?id=series_1", { scroll: false });
+});
+it("resumes Sources with one disabled model flag and no forward Stepper action", () => {
+  render(<SeriesSetup initialSeriesId="series_1" />);
+  expect(screen.getByText(/No voice yet/)).toBeInTheDocument();
+  expect(document.querySelector('[aria-current="step"]')).toHaveTextContent("Sources");
+  expect(screen.queryByRole("button", { name: "Outline" })).not.toBeInTheDocument();
+  expect(screen.getByTestId("series-setup")).toHaveAttribute("data-model-actions-disabled", "true");
+  const link = screen.getByRole("link", { name: "Set up a voice" });
+  expect(link.getAttribute("href")).toBe("/settings/voice?brand=corvo&return=%2Fseries%2Fnew%3Fid%3Dseries_1");
+});
+it("shows a missing setup and routes done setups to the series", () => {
+  vi.mocked(useQuery).mockReturnValue(null);
+  const view = render(<SeriesSetup initialSeriesId="invalid" />);
+  expect(screen.getByText("This series could not be found.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Back to Series" })).toHaveAttribute("href", "/series");
+  vi.mocked(useQuery).mockReturnValue({ ...data, step: "done" });
+  view.rerender(<SeriesSetup initialSeriesId="series_1" />);
+  expect(mocks.replace).toHaveBeenCalledWith("/series?seriesId=series_1");
+});
+it("ties invalid fields to explanations, retries a failed save and shows chosen voice metadata", async () => {
+  vi.mocked(useQuery).mockImplementation(((ref: string) => ref === "get" ? { ...data, step: "basics", voice: { state: "chosen", name: "Clear notes", version: 3 } } : []) as never);
+  mocks.save.mockRejectedValueOnce(new Error("The connection was interrupted."));
+  render(<SeriesSetup initialSeriesId="series_1" />);
+  expect(screen.getByText("Voice: Clear notes, version 3")).toBeInTheDocument();
+  const title = screen.getByRole("textbox", { name: "Title" });
+  fireEvent.change(title, { target: { value: "x".repeat(121) } });
+  expect(title).toHaveAttribute("aria-invalid", "true");
+  expect(title).toHaveAccessibleDescription(/120/);
+  fireEvent.change(title, { target: { value: "New title" } });
+  fireEvent.blur(title);
+  await screen.findByText("The connection was interrupted.");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("Saved");
+  expect(mocks.save).toHaveBeenCalledTimes(2);
+  expect(mocks.save).toHaveBeenLastCalledWith({ seriesId: "series_1", title: "New title", brandId: "corvo", partCount: 5 });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Number of parts" }), { target: { value: "13" } });
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+});
+it("keeps unexpected server diagnostics out of the save error", async () => {
+  mocks.start.mockRejectedValueOnce(new Error("[Request ID: internal] Server Error: fixture detail"));
+  render(<SeriesSetup />);
+  const title = screen.getByRole("textbox", { name: "Title" });
+  fireEvent.change(title, {target: {value: "Lantern"}});
+  fireEvent.blur(title);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The series could not be saved. Try again.");
+  expect(screen.queryByText(/fixture detail/)).not.toBeInTheDocument();
+  expect(title).toHaveValue("Lantern");
+});
