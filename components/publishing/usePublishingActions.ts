@@ -15,7 +15,7 @@ import {
   blogPrRecordingMessage,
   visualPublicationReviewReason,
 } from "./BlogFields";
-import type { PersistedCalendarItem } from "./calendarItem";
+import { hasSubmissionRoute, type PersistedCalendarItem } from "./calendarItem";
 import type { CalendarState } from "./useCalendarState";
 
 export type ComposerValues = {
@@ -225,6 +225,7 @@ export function usePublishingActions(calendar: CalendarState) {
   }
 
   async function handleSubmit(item: PersistedCalendarItem) {
+    if (!hasSubmissionRoute(item)) return;
     const postId = item.post._id;
     if (bufferLiveBusyPostId) return;
     if (item.post.channelId === "linkedin" && bufferLiveEnabled) {
@@ -274,6 +275,7 @@ export function usePublishingActions(calendar: CalendarState) {
   }
 
   async function handleRetry(item: PersistedCalendarItem) {
+    if (!hasSubmissionRoute(item)) return;
     const postId = item.post._id;
     if (bufferLiveBusyPostId) return;
     if (item.post.channelId === "linkedin" && bufferLiveEnabled) {

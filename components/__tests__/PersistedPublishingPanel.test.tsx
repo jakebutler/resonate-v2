@@ -117,6 +117,7 @@ const generateUploadUrlMock = vi.fn().mockResolvedValue("https://upload.example"
 const deletePostMock = vi.fn().mockResolvedValue({ deleted: true });
 
 const unapprovedItem = {
+  route: { kind: "brand-route" },
   saveVersion: "original",
   post: {
     _id: "post_1",

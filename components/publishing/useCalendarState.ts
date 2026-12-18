@@ -140,7 +140,9 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
     if (lookup && fallbackItem === null) setManualSelectedPostId(null);
     if (currentItem !== undefined) {
       setLastItem(previous => previous?.post._id === currentItem?.post._id &&
-        previous?.post.updatedAt === currentItem?.post.updatedAt ? previous : currentItem);
+        previous?.post.updatedAt === currentItem?.post.updatedAt &&
+        previous?.route?.kind === currentItem?.route?.kind &&
+        previous?.route?.destinationIdentity === currentItem?.route?.destinationIdentity ? previous : currentItem);
     }
   }, [currentItem, lookup, fallbackItem]);
   const selectedItem = currentItem === undefined && lastItem?.post._id === selectedPostId

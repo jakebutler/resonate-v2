@@ -9,7 +9,7 @@ import {providerScheduleHold} from "./bufferAttempts";
 import {companionSubmissionHold,latestPublication} from "./articleDependencies";
 import {consumeReservation} from "./queuePlanning";
 import { linkedInPayload } from "../lib/socialPayload";
-import { destinationSubmissionHold, readDestination } from "./bufferDestinations";
+import { channelRoutable, destinationSubmissionHold, readPublishRoute } from "./bufferDestinations";
 import { applyRefresh } from "./bufferDelivery";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { ownedSeries } from "./series";
@@ -28,7 +28,8 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { requireBrandAccess, requireUserId } from "./campaignAccess";
-import { brandHasBufferLinkedInMapping, fingerprintPostContent } from "@/lib/domain";
+import { routeRefusal } from "../lib/publishRoute";
+import { fingerprintPostContent } from "@/lib/domain";
 import {
   providerForChannel as providerForChannelOrNull,
 } from "@/lib/providerAdapters";
@@ -590,7 +591,7 @@ function isCalendarPost(post: Doc<"v2Posts">) {
   return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
 }
 
-async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
+async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2]) {
   const intent = await latestIntent(ctx, post._id);
   if (intent?.placement === "unplaced") return null;
   const providerState = intent
@@ -609,7 +610,13 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
         .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
         .take(11)
     : [];
+  const { route } = await readPublishRoute(ctx, post, cache);
   return {
+    route: {
+      kind: route.kind,
+      ...(route.kind === "brand-route" && route.destinationIdentity
+        ? { destinationIdentity: route.destinationIdentity } : {}),
+    },
     post,
     intent,
     saveVersion: postSaveVersion({ post, intent }),
@@ -706,7 +713,8 @@ export const listCalendarItems = query({
         (post) => !args.platformIds?.length || args.platformIds.includes(post.platformId)
       );
 
-    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post)));
+    const cache: Parameters<typeof readPublishRoute>[2] = new Map();
+    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post, cache)));
     return hydrated.filter(row => row !== null).sort((a, b) => b.post.updatedAt - a.post.updatedAt);
   },
 });
@@ -1417,16 +1425,15 @@ export const submitMockProvider = mutation({
     const intent = await latestIntent(ctx, args.postId);
     refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
-    const channel = await ctx.db
-      .query("v2Channels")
-      .withIndex("by_brand_and_channel", (q) =>
-        q.eq("brandId", post.brandId).eq("channelId", post.channelId)
-      )
-      .first();
+    const { route } = await readPublishRoute(ctx, post);
+    if (route.kind === "account" || (route.kind === "unassigned" && post.channelId === "linkedin"))
+      return { submitted: false, reason: routeRefusal(route) };
+    // Non-LinkedIn simulations use their own channel, never a Buffer destination.
+    const routable = route.kind === "brand-route" ? route.routable : await channelRoutable(ctx, post);
     const now = Date.now();
 
     const ineligibleReason = providerSubmissionIneligibilityReason({
-      routable: Boolean(channel?.routable),
+      routable,
       approvalState: post.approvalState==="approved"?intent.approvalState:post.approvalState,
       scheduledDate: intent.scheduledDate,
       contentFingerprint: intent.contentFingerprint,
@@ -2154,6 +2161,8 @@ export async function bufferSubmissionContext(
   } catch {
     return { eligible: false as const, reason: "Brand access denied" };
   }
+  const { route, row } = await readPublishRoute(ctx, post);
+  if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
   const intent = await latestIntent(ctx, args.postId);
   if (intent?.placement === "unplaced")
     return { eligible: false as const, brandId: post.brandId, intentId: intent._id, reason: UNPLACED_MESSAGE };
@@ -2164,11 +2173,11 @@ export async function bufferSubmissionContext(
       reason: "Buffer live submission is only available for LinkedIn posts.",
     };
   }
-  if (!brandHasBufferLinkedInMapping(post.brandId)) {
+  if (route.kind === "unassigned") {
     return {
       eligible: false as const,
       brandId: post.brandId,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${post.brandId}.`,
+      reason: routeRefusal(route),
     };
   }
 
@@ -2180,15 +2189,8 @@ export async function bufferSubmissionContext(
     };
   }
 
-  const channel = await ctx.db
-    .query("v2Channels")
-    .withIndex("by_brand_and_channel", (q) =>
-      q.eq("brandId", post.brandId).eq("channelId", post.channelId),
-    )
-    .first();
-
   const ineligibleReason = providerSubmissionIneligibilityReason({
-    routable: Boolean(channel?.routable),
+    routable: route.routable,
     approvalState: intent.approvalState,
     scheduledDate: intent.scheduledDate,
     contentFingerprint: intent.contentFingerprint,
@@ -2224,7 +2226,7 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: articleReason,
     };
-  const destinationReason = await destinationSubmissionHold(ctx, post);
+  const destinationReason = destinationSubmissionHold(post, row);
   if (destinationReason)
     return {
       eligible: false as const,
@@ -2232,11 +2234,7 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: destinationReason,
     };
-  const reviewedDestination = (await readDestination(
-    ctx,
-    post.userId,
-    post.brandId,
-  ))!.destination!;
+  const reviewedDestination = row!.destination!;
 
   const priorReason = await priorDispatchHold(ctx, post._id);
   if (priorReason)
@@ -2305,6 +2303,7 @@ export async function bufferSubmissionContext(
 
   return {
     eligible: true as const,
+    route,
     brandId: post.brandId,
     intentId: intent._id,
     retryCount: previousAttempts.length,
@@ -2436,6 +2435,13 @@ export const claimBufferSubmission = internalMutation({
       retryCount: v.number(),
       idempotencyKey: v.string(),
       contentFingerprint: v.string(),
+      route: v.object({
+        kind: v.literal("brand-route"),
+        brandId: brandIdValidator,
+        channelName: v.string(),
+        routable: v.boolean(),
+        destinationIdentity: v.optional(v.string()),
+      }),
       submission: v.object({
         postId: v.string(),
         brandId: brandIdValidator,
@@ -2578,6 +2584,7 @@ export const claimBufferSubmission = internalMutation({
       retryCount: previousAttempts.length,
       idempotencyKey,
       contentFingerprint: intent.contentFingerprint,
+      route: context.route,
       submission: {
         ...submissionSnapshot,
         idempotencyKey,
@@ -2739,7 +2746,7 @@ export const recordBufferSubmitResult = internalMutation({
         updatedAt: now,
       });
     if (args.sanitizedResponse?.firstCommentUnsupported === true) {
-      const destination = await readDestination(ctx, post.userId, post.brandId);
+      const { row: destination } = await readPublishRoute(ctx, post);
       if (destination?.destination && attempt.submissionSnapshot.firstComment)
         await ctx.db.patch(destination._id, {
           destination: {
@@ -2842,7 +2849,7 @@ export const recordBufferSubmitResult = internalMutation({
             : undefined,
         destination:
           allocation?.destination ??
-          (await readDestination(ctx, post.userId, post.brandId))?.destination,
+          (await readPublishRoute(ctx, post)).row?.destination,
 
         updatedAt: now,
       };
@@ -3063,7 +3070,7 @@ export const isCurrentBlogSync = internalQuery({
 
 /** Last server check after provider account discovery, immediately before createPost. */
 export const revalidateBufferClaim = internalMutation({
-  args: { attemptId: v.id("v2PublishAttempts"), userId: v.string() },
+  args: { attemptId: v.id("v2PublishAttempts"), userId: v.string(), channelName: v.optional(v.string()) },
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     const attempt = await ctx.db.get(args.attemptId);
@@ -3077,6 +3084,8 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
+    const { route, row } = await readPublishRoute(ctx, post);
+    if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);
     if (intent?.placement === "unplaced") return UNPLACED_MESSAGE;
     if (
@@ -3088,18 +3097,13 @@ export const revalidateBufferClaim = internalMutation({
         contentFingerprint(post.title, post.content, post.linkedinFirstComment)
     )
       return "Editorial approval or intent changed after the claim.";
-    const channel = await ctx.db
-      .query("v2Channels")
-      .withIndex("by_brand_and_channel", (q) =>
-        q.eq("brandId", post.brandId).eq("channelId", post.channelId),
-      )
-      .first();
-    if (!channel?.routable) return "Destination routing changed.";
+    if (!route.routable || (args.channelName !== undefined && route.channelName !== args.channelName))
+      return "Destination routing changed.";
     if (postScheduleVersion(post) !== postScheduleVersion(intent))
       return "Post and intent schedule changed.";
     const article = await companionSubmissionHold(ctx, post);
     if (article) return article;
-    const destination = await destinationSubmissionHold(ctx, post);
+    const destination = destinationSubmissionHold(post, row);
     if (destination) return destination;
     const claim = await ctx.db
       .query("queueDispatchClaims")

@@ -47,6 +47,7 @@ vi.mock("@/components/EditorialFigurePanel", () => ({ EditorialFigurePanel: () =
 vi.mock("@/components/LinkedFigureEvidencePanel", () => ({ LinkedFigureEvidencePanel: () => <section data-testid="linked-figure-evidence" /> }));
 
 const linkedin = {
+  route: { kind: "brand-route" },
   post: {
     _id: "post_linkedin", updatedAt: 10, brandId: "corvo", channelId: "linkedin",
     platformId: "linkedin", title: "LinkedIn draft", content: "Saved LinkedIn content.",

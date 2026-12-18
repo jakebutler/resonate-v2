@@ -2,7 +2,7 @@ import { MainCard } from "@/components/shell/MainCard";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { brandHasBufferLinkedInMapping, type ChannelId } from "@/lib/domain";
+import type { ChannelId } from "@/lib/domain";
 import { useQuery } from "convex/react";
 import {
   Ban,
@@ -26,7 +26,7 @@ import {
   blogPrReady,
   visualPublicationReviewReason,
 } from "./BlogFields";
-import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, statusLabel } from "./calendarItem";
+import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
 import { formatDateTime, formatRangeLabel, formatYMD } from "./calendarView";
 import { Badge, KeyValue, Metric, OpenPrButton, PrStatusBadge } from "./PostDetail";
 import type { CalendarState } from "./useCalendarState";
@@ -454,6 +454,7 @@ function AgendaItem(props: {
     item.lastAttempt?.status === "retryable-failure" ||
     item.lastAttempt?.status === "ambiguous";
   const isLinkedIn = post.channelId === "linkedin";
+  const hasRoute = hasSubmissionRoute(item);
   const showLiveBuffer = isLinkedIn && props.bufferLiveEnabled;
   const showSimulate =
     props.devMode &&
@@ -464,8 +465,7 @@ function AgendaItem(props: {
     !intent?.scheduledDate ||
     ["submitted","queued","publishing","published","cancel-requested","cancelled","removed"].includes(providerState?.status ?? "") ||
     providerIntentRecorded ||
-    props.bufferLiveBusy ||
-    (showLiveBuffer && !brandHasBufferLinkedInMapping(post.brandId));
+    props.bufferLiveBusy;
   const openPrDisabled =
     !approved || !blogPrReady(post, null, targetVisualHero) || Boolean(existingPrUrl) || Boolean(reviewReason);
 
@@ -512,7 +512,7 @@ function AgendaItem(props: {
             <CheckCircle2 size={14} />
             Approve
           </button>
-          {showLiveBuffer && (
+          {showLiveBuffer && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0f4a53] disabled:opacity-50"
               disabled={submitDisabled}
@@ -524,7 +524,7 @@ function AgendaItem(props: {
               Submit to Buffer
             </button>
           )}
-          {showSimulate && (
+          {showSimulate && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
               disabled={submitDisabled}
@@ -601,7 +601,7 @@ function AgendaItem(props: {
               )}
             </>
           )}
-          {showLiveBuffer && retryableAttempt && (
+          {showLiveBuffer && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-2.5 py-1.5 text-xs font-medium text-[#15616d] hover:bg-[#15616d]/10 disabled:opacity-50"
               disabled={props.bufferLiveBusy}
@@ -612,7 +612,7 @@ function AgendaItem(props: {
               Retry Buffer submit
             </button>
           )}
-          {showSimulate && retryableAttempt && (
+          {showSimulate && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-2.5 py-1.5 text-xs font-medium text-[#15616d] hover:bg-[#15616d]/10"
               onClick={() => props.onRetry(item)}

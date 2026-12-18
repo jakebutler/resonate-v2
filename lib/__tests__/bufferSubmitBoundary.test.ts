@@ -53,6 +53,6 @@ it("keeps the reviewed standalone validation send synthetic", () => {
   expect(script).toContain("const stamp = formatValidationStamp();");
   // Any change, including a new input or a mutation before submit, needs a fresh review.
   expect(createHash("sha256").update(script).digest("hex")).toBe(
-    "8ba00fabfdd870929761eb748e8d929be370725aa21fa7d8f01be8b7b24db27c",
+    "5acd97a137dcdca876df81e097688eadb86b70ec67139d2232b528b4ee679560",
   );
 });

@@ -13,6 +13,7 @@ import {
   type ProviderSubmission,
 } from "@/lib/providerAdapters";
 
+const route = { kind: "brand-route", brandId: "corvo", channelName: "corvo-labs-us", routable: true } as const;
 const submission: ProviderSubmission = {
   postId: "post_1",
   brandId: "corvo",
@@ -454,6 +455,7 @@ describe("v2 provider adapters", () => {
       .mockResolvedValue(new Response(JSON.stringify({ data: {} }), { status: 200 }));
     runProviderAdapterContractSuite(bufferProviderAdapter, {
       approvedContext: (overrides = {}) => ({
+        route,
         env: {
           BUFFER_API_KEY: "buffer-secret",
           BUFFER_LIVE_SUBMISSION: "approved",
@@ -525,6 +527,7 @@ describe("v2 provider adapters", () => {
       );
 
     const result = await bufferProviderAdapter.submit({ ...submission, firstComment }, {
+      route,
       env: {
         BUFFER_API_KEY: "buffer-secret",
         BUFFER_LIVE_SUBMISSION: "approved",

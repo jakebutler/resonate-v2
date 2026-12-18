@@ -1,4 +1,6 @@
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
+import { brandTarget, serverRoute } from "./bufferDestinations";
+import { ACCOUNTS_NOT_READY } from "../lib/publishRoute";
 import { queueCapacity } from "./queuePlanning";
 import { v } from "convex/values";
 import {
@@ -62,6 +64,7 @@ export const prepare = mutation({
       | null = null;
     for (const id of args.postIds) {
       const post = await seriesPost(ctx, userId, args.brandId, id);
+      if (serverRoute(post).kind === "account") throw new Error(ACCOUNTS_NOT_READY);
       refuseUnplaced(await latestIntent(ctx, id));
       if (post.channelId !== "linkedin")
         throw new Error("Queue review accepts LinkedIn posts only.");
@@ -196,7 +199,7 @@ export const latest = query({
     if (!review) return null;
     const result = await rows(ctx, review._id);
     let stale = Date.now() - review.createdAt > 300000;
-    const sharedCapacity = await queueCapacity(ctx, userId, review.brandId);
+    const sharedCapacity = await queueCapacity(ctx, brandTarget(userId, review.brandId));
     let packetHold = await reviewReservationsHold(ctx, review, sharedCapacity);
     if (review.seriesId) {
       const series = await ownedSeries(ctx, userId, review.seriesId);
@@ -283,8 +286,7 @@ export const begin = internalMutation({
       };
     const sharedCapacity = await queueCapacity(
       ctx,
-      args.userId,
-      review.brandId,
+      brandTarget(args.userId, review.brandId),
     );
     let reason: string | null =
       Date.now() - review.createdAt > 300000

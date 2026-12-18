@@ -41,6 +41,7 @@ it("shows the refusal after clicking Submit to Buffer without reporting success"
       case "publishing:listCalendarItems":
         return [
           {
+            route: { kind: "brand-route" },
             post: {
               ...schedule,
               _id: "post_li",
