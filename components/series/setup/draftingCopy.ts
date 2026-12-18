@@ -9,14 +9,14 @@ export function recoveryFor(code: string) {
   return {
     voice: code === "voice-not-chosen" || code === "input-too-large",
     sources: isAccessRefusal(code),
-    outline: ["part-without-passages", "no-usable-passages", "input-too-large", "over-limit"].includes(code),
+    outline: ["invalid-title", "part-without-passages", "no-usable-passages", "input-too-large", "over-limit"].includes(code),
     retry: ["expired", "interrupted", "stale", "invalid-draft", "drafting-failed", "drafting-interrupted"].includes(code),
   };
 }
 export function draftingRefusal(data: DraftingData, launch?: DraftingRefusal | null) {
   if (isAccessRefusal(data.refusal?.code)) return data.refusal;
-  if (data.budgetRefusal) return data.budgetRefusal;
   if (data.parts.length) return null;
+  if (data.budgetRefusal) return data.budgetRefusal;
   if (launch) return launch;
   if (data.refusal && data.refusal.code !== "already-running") return data.refusal;
   const run = data.latestRun;
