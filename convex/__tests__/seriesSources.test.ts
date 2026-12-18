@@ -30,8 +30,8 @@ afterEach(() => {
   expect(network).not.toHaveBeenCalled();
 });
 
-async function fixture(userId = subject) {
-  const t = convexTest(schema, modules);
+async function fixture(userId = subject, limits: { documentsRead?: number } = {}) {
+  const t = convexTest({ schema, modules, transactionLimits: limits });
   const user = t.withIdentity({ subject: userId });
   const ids = await t.run(async ctx => {
     for (const actor of [subject, "user_ungranted"]) {
@@ -67,11 +67,12 @@ async function fixture(userId = subject) {
     user.query(api.seriesSources.listSourcePassages, { campaignId, sourceId, cursor });
   const digest = () => user.run(ctx => sourceInputDigest(ctx, userId, campaignId));
   const eligible = () => user.run(ctx => eligiblePassagesForCampaign(ctx, userId, campaignId));
+  const input = () => user.run(ctx => eligiblePassagesForCampaign(ctx, userId, campaignId, { includeDigest: true }));
   const state = () => t.run(ctx => ctx.db.get(campaignId));
-  return { ...ids, t, user, attach, detach, list, page, digest, eligible, state };
+  return { ...ids, t, user, attach, detach, list, page, digest, eligible, input, state };
 }
 
-it.each(["attach", "attach-new", "detach", "list", "page", "digest", "eligible"])(
+it.each(["attach", "attach-new", "detach", "list", "page", "digest", "eligible", "input"])(
   "enforces the live grant on %s and refuses without disclosure or writes", async name => {
     const success = vi.fn();
     async function check(actor: string) {
@@ -81,7 +82,7 @@ it.each(["attach", "attach-new", "detach", "list", "page", "digest", "eligible"]
       const operations: Record<string, () => Promise<unknown>> = {
         attach: () => f.attach(f.file), "attach-new": () => f.attach(f.issue),
         detach: () => f.detach(f.paste), list: f.list, page: () => f.page(f.paste),
-        digest: f.digest, eligible: f.eligible,
+        digest: f.digest, eligible: f.eligible, input: f.input,
       };
       try {
         await operations[name]();
@@ -218,3 +219,104 @@ it("reviews documents in import order with stable id ties and rejects a cursor f
   expect((await f.page()).passages.map(row => row._id)).toEqual([f.excerpt, ...ids.sort()]);
   await expect(f.page(f.paste, f.excerpt)).rejects.toThrow("Reload the passages to continue.");
 });
+
+it("reads only a page, checks every attachment once and resumes across sequence ties", async () => {
+  // Fifty passages, ten sources and their memberships, the campaign and its membership.
+  const f = await fixture(subject, { documentsRead: 73 });
+  await f.t.run(async ctx => {
+    const ids = [f.paste, f.issue];
+    for (let i = 0; i < 8; i++) ids.push(await ctx.db.insert("corpora", {
+      origin: "upload", version: i + 1, status: "active", brandId, createdAt: 1,
+    }));
+    await ctx.db.patch(f.campaignId, { corpusIds: ids });
+    for (let i = 0; i < 110; i++) {
+      await ctx.db.insert("corpusDocuments", { corpusId: f.issue, name: "Empty", kind: "md" });
+      await ctx.db.insert("corpusExcerpts", {
+        corpusId: f.issue, documentId: f.documentId, seq: 2 + Math.floor(i / 2),
+        text: "Line " + i, provenance: "Finch", sensitivity: "public-safe", reviewState: "accepted",
+      });
+    }
+  });
+  const first = await f.page();
+  expect(first.passages).toHaveLength(50);
+  await expect(f.page(f.paste, first.nextCursor!)).rejects.toThrow("Reload the passages");
+  const second = await f.page(f.issue, first.nextCursor!);
+  expect(second.passages).toHaveLength(50);
+  const third = await f.page(f.issue, second.nextCursor!);
+  expect(third.hasMore).toBe(false);
+  const rows = [...first.passages, ...second.passages, ...third.passages];
+  expect(new Set(rows.map(row => row._id)).size).toBe(111);
+  expect(rows.map(row => row.seq)).toEqual([1, ...Array.from({ length: 110 }, (_, i) => 2 + Math.floor(i / 2))]);
+});
+
+it("never returns legacy secrets even when an earlier eligibility check wins", async () => {
+  const f = await fixture();
+  const token = "ghp_" + "x".repeat(24);
+  await f.t.run(async ctx => {
+    await ctx.db.patch(f.documentId, { name: token, meta: { title: token, cut: { ...cut, extra: token } } });
+    await ctx.db.patch(f.excerpt, { provenance: token, labels: [token] });
+    for (const [index, change] of ([
+      { sensitivity: "internal-only" }, { reviewState: "flagged" }, { provenance: "/Users/finch/notes.md" },
+    ] as const).entries()) {
+      await ctx.db.insert("corpusExcerpts", {
+        corpusId: f.issue, documentId: f.documentId, seq: index + 2, text: token,
+        provenance: "Finch", sensitivity: "public-safe", reviewState: "accepted", ...change,
+      } as const);
+    }
+  });
+  expect(JSON.stringify(await f.list())).not.toContain(token);
+  const page = await f.page();
+  expect(JSON.stringify(page)).not.toContain(token);
+  expect(page.passages.map(p => p.eligibility)).toEqual(
+    ["secret", "internal", "not-accepted", "local-path"].map(reason => ({ eligible: false, reason })),
+  );
+  expect((await f.eligible()).map(row => row.text)).toEqual(["Notes"]);
+  await f.t.run(ctx => ctx.db.patch(f.excerpt, { provenance: "Finch" }));
+  const input = await f.input();
+  expect(input.passages.map(row => row.text)).toEqual(["Notes", "Private passage"]);
+  expect(JSON.stringify(input)).not.toContain(token);
+});
+
+it("builds prompt passages and the complete digest from one bounded read", async () => {
+  const f = await fixture(subject, { documentsRead: 128 });
+  await f.t.run(async ctx => {
+    for (let seq = 2; seq <= 110; seq++) await ctx.db.insert("corpusExcerpts", {
+      corpusId: f.issue, documentId: f.documentId, seq, text: "Line " + seq, provenance: "Finch",
+      sensitivity: "public-safe", reviewState: seq === 110 ? "excluded" : "accepted",
+    });
+  });
+  const input = await f.input();
+  expect(input.passages).toHaveLength(110);
+  expect(input.digest).toEqual(await f.digest());
+  expect(input.passages).toEqual(await f.eligible());
+});
+
+it("refuses excessive total bytes across sources before Convex aborts, and keeps review pageable", async () => {
+  const f = await fixture();
+  const labels = ["🌿".repeat(240_000)];
+  for (const corpusId of [f.paste, f.issue]) {
+    await f.t.run(async ctx => {
+      const document = await ctx.db.query("corpusDocuments").withIndex("by_corpus", q => q.eq("corpusId", corpusId)).first();
+      for (let seq = 2; seq <= 11; seq++) await ctx.db.insert("corpusExcerpts", {
+        corpusId, documentId: document!._id, seq, text: "Line " + seq, provenance: "Finch",
+        sensitivity: "internal-only", reviewState: "accepted", labels,
+      });
+    });
+  }
+  for (const read of [f.list, f.eligible, f.digest, f.input]) await expect(read()).rejects.toThrow("Remove a source");
+  const first = await f.page();
+  expect(first.hasMore).toBe(true);
+  expect(first.passages[0].text).toBe("Private passage");
+  expect(JSON.stringify(first).length).toBeLessThan(10_000);
+  const seen = first.passages.map(row => row.seq);
+  let page = first;
+  while (page.hasMore) {
+    page = await f.page(f.issue, page.nextCursor!);
+    expect(page.passages.length || !page.hasMore).toBeTruthy();
+    seen.push(...page.passages.map(row => row.seq));
+    expect(seen.length).toBeLessThanOrEqual(11);
+  }
+  expect(seen).toEqual(Array.from({ length: 11 }, (_, i) => i + 1));
+  vi.stubEnv(setting, "[]");
+  await expect(f.list()).rejects.toThrow(denied);
+}, 30000);
