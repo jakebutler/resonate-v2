@@ -215,6 +215,82 @@ it.each(["part", "voice", "classification", "grant", "passage", "excluded", "tit
   },
 );
 
+function useDirectDrafting() {
+  vi.stubEnv("CORTEX_API_KEY", "");
+  vi.stubEnv("OPENAI_API_KEY", "fixture-credential");
+  vi.stubEnv("CAMPAIGN_DRAFT_MODEL", "");
+}
+
+it("budgets and sends the strict outline contract and restores only offered citations", async () => {
+  const f = await fixture();
+  useDirectDrafting();
+  const cost = await f.cost();
+  network.mockResolvedValueOnce(response(f.answer.map(part => ({ ...part, citations: [1] }))));
+  expect(await f.propose()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(1);
+  const body = String(network.mock.calls[0][1]?.body);
+  const wire = JSON.parse(body);
+  expect(cost.input.requestBytes).toEqual([Buffer.byteLength(body)]);
+  expect(wire.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true,
+    schema: { additionalProperties: false, required: ["parts"], properties: { parts: {
+      minItems: 5, maxItems: 5, items: { additionalProperties: false, required: ["title", "angle", "citations"],
+        properties: { citations: { minItems: 1, items: { type: "integer", minimum: 1, maximum: 1 } } } },
+    } } } } });
+  expect(body).not.toContain(f.citation);
+  expect(JSON.parse(wire.messages[1].content).passages).toEqual([{ citation: 1, text: "A silver kite", provenance: "Field report" }]);
+  expect((await f.plan()).parts.map(p => p.excerptCitations)).toEqual(f.answer.map(() => [f.citation]));
+});
+
+it.each(["cortex", "override"])("preserves the original wire format for %s", async route => {
+  const f = await fixture();
+  if (route === "override") useDirectDrafting();
+  vi.stubEnv("CAMPAIGN_DRAFT_MODEL", route === "cortex" ? "gpt-4o" : "example-model");
+  expect(await f.propose()).toMatchObject({ ok: true });
+  const wire = JSON.parse(String(network.mock.calls[0][1]?.body));
+  expect(wire.response_format).toBeUndefined();
+  expect(JSON.parse(wire.messages[1].content).passages[0].citation).toBe(f.citation);
+});
+
+it.each([0, -1, 1.5, "1", null])("rejects invalid numeric citation %j without coercion", async ref => {
+  const f = await fixture();
+  useDirectDrafting();
+  const before = await f.plan();
+  network.mockResolvedValueOnce(response(f.answer.map(part => ({ ...part, citations: [1, ref] }))));
+  expect(await f.propose()).toMatchObject({ code: "invalid-outline" });
+  expect(await f.plan()).toEqual(before);
+  expect(await f.history()).toMatchObject([{ status: "failed", failureCategory: "citation", callsMade: 1 }]);
+});
+
+it.each(["http-rejected", "rate-limit", "service-error", "transport", "refusal", "truncated", "invalid-json", "citation", "validation"] as const)(
+  "keeps only a safe %s category for an unsuccessful outline", async category => {
+    const f = await fixture();
+    useDirectDrafting();
+    const before = await f.plan();
+    const secret = "sensitive gateway diagnostic";
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
+    network.mockImplementationOnce(async () => {
+      if (category === "transport") throw new Error(secret);
+      if (category === "rate-limit" || category === "http-rejected" || category === "service-error") {
+        return new Response(secret, { status: category === "rate-limit" ? 429 : category === "service-error" ? 503 : 400 });
+      }
+      const parts = f.answer.map(part => ({ ...part, citations: [category === "citation" ? 2 : 1] }));
+      if (category === "validation") parts.pop();
+      const content = category === "invalid-json" ? secret : JSON.stringify({ parts });
+      return Response.json({ choices: [{ finish_reason: category === "truncated" ? "length" : "stop",
+        message: { content, refusal: category === "refusal" ? secret : null } }] });
+    });
+    const result = await f.propose();
+    expect(result.ok).toBe(false);
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(await f.plan()).toEqual(before);
+    const cost = await f.cost();
+    expect(cost).toMatchObject({ spentCents: 4, latestRun: { status: "failed", callsMade: 1, failureCategory: category } });
+    const audit = await f.t.run(ctx => ctx.db.query("v2AuditEvents").collect());
+    expect(JSON.stringify([result, cost, await f.history(), audit, logs.map(log => log.mock.calls)]))
+      .not.toMatch(/sensitive gateway diagnostic|fixture-credential|silver kite|Fixture voice/);
+  },
+);
+
 it.each([401, 403])("reports HTTP %i without treating rejected credentials as a malformed outline", async status => {
   const f = await fixture();
   vi.stubEnv("CORTEX_API_KEY", "");
@@ -236,6 +312,7 @@ it.each([401, 403])("reports HTTP %i without treating rejected credentials as a 
   expect(JSON.stringify([cost, await f.history(), audit, logs.map(log => log.mock.calls)]))
     .not.toMatch(/Confidential|fixture-credential|silver kite|Fixture voice/);
   vi.stubEnv("OPENAI_API_KEY", "replacement");
+  network.mockResolvedValueOnce(response(f.answer.map(part => ({ ...part, citations: [1] }))));
   expect(await f.propose()).toMatchObject({ ok: true });
   expect(network).toHaveBeenCalledTimes(2);
   expect(await f.cost()).toMatchObject({ spentCents: 8, latestRun: { status: "stored", message: null } });
@@ -336,8 +413,12 @@ it("retains failed and discarded spend, admits the exact ceiling and refuses the
   expect(network).toHaveBeenCalledTimes(2);
 });
 
-it("matches the wire-size limit exactly and refuses one extra byte without a claim", async () => {
+it.each(["gateway", "structured"])("matches the %s wire-size limit exactly and refuses one extra byte without a claim", async mode => {
   const f = await fixture();
+  if (mode === "structured") {
+    useDirectDrafting();
+    network.mockResolvedValueOnce(response(f.answer.map(part => ({ ...part, citations: [1] }))));
+  }
   const text = 'A silver kite🌿"';
   await f.t.run(ctx => ctx.db.patch(f.excerpt, { text }));
   const padding = 200_000 - (await f.cost()).input.totalBytes;
@@ -516,6 +597,24 @@ it.each([
   }
   expect([await f.output(), await f.history(), await f.plan()]).toEqual(before);
   expect(network).not.toHaveBeenCalled();
+});
+
+it("maps numeric references separately for each draft and does not offer other parts' passages", async () => {
+  const f = await accepted();
+  useDirectDrafting();
+  network.mockImplementation(async (_, init) => {
+    const wire = JSON.parse(String(init?.body));
+    const { passages } = JSON.parse(wire.messages[1].content);
+    return draftResponse("Flying.", { citations: passages.length ? [passages.length] : [] });
+  });
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(5);
+  for (const [, init] of network.mock.calls) {
+    const wire = JSON.parse(String(init?.body));
+    expect(wire.response_format.json_schema.schema).toMatchObject({ required: ["content", "citations"], additionalProperties: false });
+    expect(String(init?.body)).not.toMatch(/corpus:\/\/|Excluded text/);
+  }
+  expect((await f.read()).parts.map(row => row.post.sourceExcerptIds)).toEqual([[f.third], [f.citation], [f.third], [f.third], []]);
 });
 
 it("stops on a credential rejection mid-series without storing partial drafts", async () => {

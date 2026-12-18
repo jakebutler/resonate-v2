@@ -3,6 +3,7 @@ import { containsPlaceholderTokens } from "./campaignDrafts";
 import { partLengthError } from "./campaignShapes";
 import { extractSourceMarkers, findUnpublishable } from "./publishableText";
 import { checkReturnedCitations } from "./sourceSafety";
+import { SeriesDraftFailure } from "./seriesDraftFailure";
 
 export type DraftKind = "outline" | "drafts";
 export const requestVersion = "series-v1";
@@ -11,6 +12,7 @@ const runLimitBytes = 1_000_000;
 
 type SeriesContext = {
   model: string;
+  structured?: boolean;
   title: string;
   channel: string;
   voice: string;
@@ -29,6 +31,24 @@ const prompts = {
   outline: instructions + ` Propose exactly partCount parts in order. Give each a specific title (1–200 characters) and angle (1–600 characters). Each part must cite at least one supplied passage. Use {"parts":[{"title":"...","angle":"...","citations":["<exact passage citation>"]}] }.`,
   drafts: instructions + ` Write one post for the indicated partNumber in the sequence. Do not put citations in the post. Use {"content":"...","citations":[]}.`,
 };
+
+function responseFormat(kind: DraftKind, partCount: number, passageCount: number) {
+  const object = (properties: Record<string, unknown>) => ({
+    type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+  });
+  // Only positions in this request go into the schema. No private text or source identifiers.
+  const citations = passageCount
+    ? { type: "array", items: { type: "integer", minimum: 1, maximum: passageCount }, minItems: kind === "outline" ? 1 : 0 }
+    : { type: "array", items: { type: "integer" }, maxItems: 0 };
+  const schema = kind === "outline" ? object({
+    parts: { type: "array", minItems: partCount, maxItems: partCount, items: object({
+      title: { type: "string", minLength: 1, maxLength: 200 },
+      angle: { type: "string", minLength: 1, maxLength: 600 },
+      citations,
+    }) },
+  }) : object({ content: { type: "string", minLength: 1 }, citations });
+  return { type: "json_schema", json_schema: { name: "series_" + kind, strict: true, schema } };
+}
 
 export function inlineCitations(text: string): string[] {
   return (text.match(/corpus:\/\/[^\s[\](){}<>"'`,;]*/gi) ?? [])
@@ -54,14 +74,26 @@ export function buildSeriesRequests(input: SeriesContext, kind: DraftKind) {
   function request(part?: typeof outline[number]) {
     const subset = part && new Set(part.citations);
     const selected = subset ? passages.filter(p => subset.has(p.citation)) : passages;
+    const offered = selected.map(p => p.citation);
+    const positions = new Map(offered.map((ref, index) => [ref, index + 1]));
+    const numbered = input.structured === true;
     const content = JSON.stringify({
-      format: requestVersion, title, channel, partCount: parts.length, voice, outline,
-      partNumber: part?.seq, passages: selected,
+      format: numbered ? "series-numbered-v1" : requestVersion, title, channel, partCount: parts.length, voice,
+      outline: numbered ? outline.map(row => ({
+        ...row, citations: row.citations.flatMap(ref => positions.get(ref) ?? []),
+      })) : outline,
+      partNumber: part?.seq,
+      passages: numbered ? selected.map((row, i) => ({ ...row, citation: i + 1 })) : selected,
     });
+    const prompt = numbered ? instructions +
+      " Cite only the integer citation numbers from passages in this request, in the citations array and never in the copy." +
+      (kind === "outline" ? " Propose exactly partCount parts in order. Give each a specific title and angle with at least one citation."
+        : " Write one post for partNumber. Use an empty citations array if no passages were used.") : prompts[kind];
     const body = JSON.stringify({
-      model, messages: [{ role: "system", content: prompts[kind] }, { role: "user", content }],
+      model, messages: [{ role: "system", content: prompt }, { role: "user", content }],
+      ...(numbered ? { response_format: responseFormat(kind, parts.length, selected.length) } : {}),
     });
-    return { body, offered: selected.map(p => p.citation), includeTitle: part?.title !== undefined };
+    return { body, offered, numbered, includeTitle: part?.title !== undefined };
   }
   return kind === "outline" ? [request()] : outline.map(request);
 }
@@ -124,22 +156,51 @@ export function parseDraft(value: unknown, offered: string[]): PartDraft | null 
   return content && checked.ok ? { content, citations: checked.citations } : null;
 }
 
-export class DraftingAuthError extends Error {}
+// Restore full references before the existing validators check all text and citations.
+function restoreCitations(value: unknown, offered: string[]): unknown {
+  if (!value || typeof value !== "object" || !("citations" in value) || !Array.isArray(value.citations)) {
+    throw new SeriesDraftFailure("validation");
+  }
+  const citations = value.citations.map((n: unknown) => {
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > offered.length) {
+      throw new SeriesDraftFailure("citation");
+    }
+    return offered[n - 1];
+  });
+  return { ...value, citations };
+}
 
 // Only the body returned by authorization crosses this boundary. Never forward
 // provider diagnostics, request text or credentials into a run's failure reason.
-export async function callSeriesGateway(body: string): Promise<unknown> {
+export async function callSeriesGateway(call: { body: string; offered: string[]; numbered: boolean }, kind: DraftKind): Promise<unknown> {
   const config = campaignDraftingCredential(process.env);
-  if (!config) return null;
-  const response = await fetch(config.baseUrl + "/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: "Bearer " + config.apiKey, "Content-Type": "application/json" },
-    body,
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (response.status === 401 || response.status === 403) throw new DraftingAuthError();
-  if (!response.ok) return null;
-  const data = await response.json() as { choices?: { message?: { content?: unknown } }[] };
-  const answer = data?.choices?.[0]?.message?.content;
-  return typeof answer === "string" ? JSON.parse(answer) : null;
+  if (!config) throw new SeriesDraftFailure("auth");
+  let response: Response;
+  try {
+    response = await fetch(config.baseUrl + "/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + config.apiKey, "Content-Type": "application/json" },
+      body: call.body,
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw new SeriesDraftFailure("transport");
+  }
+  if (response.status === 401 || response.status === 403) throw new SeriesDraftFailure("auth");
+  if (response.status === 429) throw new SeriesDraftFailure("rate-limit");
+  if (!response.ok) throw new SeriesDraftFailure(response.status >= 500 ? "service-error" : "http-rejected");
+  const data = await response.json().catch(() => { throw new SeriesDraftFailure("invalid-json"); });
+  const choice = data?.choices?.[0];
+  if (choice?.message?.refusal || choice?.finish_reason === "content_filter") throw new SeriesDraftFailure("refusal");
+  if (choice?.finish_reason === "length") throw new SeriesDraftFailure("truncated");
+  const answer = choice?.message?.content;
+  if (typeof answer !== "string") throw new SeriesDraftFailure("invalid-json");
+  let value: unknown;
+  try { value = JSON.parse(answer); } catch { throw new SeriesDraftFailure("invalid-json"); }
+  if (!call.numbered) return value;
+  if (kind === "drafts") return restoreCitations(value, call.offered);
+  if (!value || typeof value !== "object" || !("parts" in value) || !Array.isArray(value.parts)) {
+    throw new SeriesDraftFailure("validation");
+  }
+  return { ...value, parts: value.parts.map(part => restoreCitations(part, call.offered)) };
 }

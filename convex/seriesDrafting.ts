@@ -1,9 +1,10 @@
 import { v } from "convex/values";
 import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
 import {
-  buildSeriesRequests, callSeriesGateway, DraftingAuthError, inputBudget, parseDraft, parseOutline, requestVersion,
+  buildSeriesRequests, callSeriesGateway, inputBudget, parseDraft, parseOutline, requestVersion,
   type DraftKind, type PartDraft,
 } from "../lib/seriesDrafting";
+import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
 import { containsPlaceholderTokens } from "../lib/campaignDrafts";
 import { extractSourceMarkers, findUnpublishable } from "../lib/publishableText";
 import { checkSequence } from "../lib/sequenceChecks";
@@ -133,6 +134,7 @@ export async function buildSeriesDraftInput(
       "None of this series' sources has a passage that can be used. Add a source, or write the outline yourself.");
     const requests = buildSeriesRequests({
       title: series?.title ?? campaign.title, channel: parts[0].channel, model: config.model,
+      structured: config.baseUrl === "https://api.openai.com" && config.model === "gpt-4o",
       voice: voice.markdown, parts, passages,
     }, kind);
     if (kind === "drafts") {
@@ -154,7 +156,8 @@ export async function buildSeriesDraftInput(
       seriesId: campaign.seriesId, seriesTitle: series?.title, seriesBrand: series?.brandId,
       shapeId: shape._id, revision: shape.revision, state: shape.status, hasDrafts: false,
       parts: parts.map(p => [p._id, p.partId, p.seq, p.channel, p.mediaType, p.role, p.ideaId, p.title, p.angle, p.excerptCitations]),
-      sources, voice: [voice.profileId, voice.version, voice.markdown], requests: requests.map(r => r.body),
+      sources, voice: [voice.profileId, voice.version, voice.markdown],
+      requests: requests.map(r => r.numbered ? [r.body, r.offered] : r.body),
     }));
     return {
       ok: true as const, snapshot: requestVersion + ":" + digest, requests, input,
@@ -178,7 +181,7 @@ function runSummary(run: Run | undefined, serverNow: number) {
   else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? callsMade).message;
   else if (reason === "invalid-outline") message = invalid.message;
   else if (reason === authFailed.code) message = authFailed.message;
-  return { runId: _id, kind, status, callsMade, reason, leaseUntil, message };
+  return { runId: _id, kind, status, callsMade, reason, leaseUntil, message, failureCategory: run.failureCategory };
 }
 
 export async function runState(ctx: QueryCtx, campaignId: Campaign["_id"]) {
@@ -267,8 +270,9 @@ export const reopenUndraftedOutline = mutation({
   },
 });
 
-async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal, failedPart?: number) {
-  await ctx.db.patch(run._id, { status, reason: refusal.code, failedPart, finishedAt: Date.now() });
+async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal, failedPart?: number,
+  failureCategory?: DraftFailureCategory) {
+  await ctx.db.patch(run._id, { status, reason: refusal.code, failedPart, failureCategory, finishedAt: Date.now() });
   return refusal;
 }
 
@@ -329,14 +333,16 @@ export const authorizeDraftCall = internalMutation({
 });
 
 export const failDraftRun = internalMutation({
-  args: { runId: runIdArg, reason: v.union(v.literal("invalid-outline"), v.literal("invalid-draft"), v.literal("drafting-auth-failed")) },
-  handler: async (ctx, { runId, reason }) => {
+  args: { runId: runIdArg, reason: v.union(v.literal("invalid-outline"), v.literal("invalid-draft"), v.literal("drafting-auth-failed")),
+    failureCategory: v.optional(draftFailureCategory) },
+  handler: async (ctx, { runId, reason, failureCategory }) => {
     const run = await ctx.db.get(runId);
     if (!run || run.userId !== await requireUserId(ctx)) return missing;
     if (run.status !== "running") return run.reason === "expired" ? interrupted(run.kind) : stale(run.kind);
     const failure = reason === authFailed.code ? authFailed
       : run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.callsMade));
-    return endRun(ctx, run, "failed", run.leaseUntil <= Date.now() ? interrupted(run.kind) : failure);
+    if (run.leaseUntil <= Date.now()) return endRun(ctx, run, "failed", interrupted(run.kind));
+    return endRun(ctx, run, "failed", failure, undefined, failureCategory);
   },
 });
 
@@ -367,17 +373,17 @@ export const proposeOutline = action({
     const claim = await ctx.runMutation(api.claimDraftRun, { campaignId, kind: "outline" });
     if (!claim.ok) return claim;
     const { runId } = claim;
+    let failureCategory: DraftFailureCategory = "validation";
     try {
       const call = await ctx.runMutation(api.authorizeDraftCall, { runId, callIndex: 0 });
       if (!call.ok) return call;
-      const parts = parseOutline(await callSeriesGateway(call.body), claim.partCount, call.offered);
+      const parts = parseOutline(await callSeriesGateway(call, "outline"), claim.partCount, call.offered);
       if (parts) return await ctx.runMutation(api.storeOutline, { runId, parts });
     } catch (error) {
-      if (error instanceof DraftingAuthError) {
-        return ctx.runMutation(api.failDraftRun, { runId, reason: "drafting-auth-failed" });
-      }
+      failureCategory = error instanceof SeriesDraftFailure ? error.category : "internal";
     }
-    return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-outline" });
+    return ctx.runMutation(api.failDraftRun, { runId, failureCategory,
+      reason: failureCategory === "auth" ? "drafting-auth-failed" : "invalid-outline" });
   },
 });
 
@@ -429,20 +435,20 @@ export const draftParts = action({
     if (!claim.ok) return claim;
     const { runId, callCount } = claim;
     const drafts: PartDraft[] = [];
+    let failureCategory: DraftFailureCategory = "validation";
     try {
       for (let callIndex = 0; callIndex < callCount; callIndex++) {
         const call = await ctx.runMutation(api.authorizeDraftCall, { runId, callIndex });
         if (!call.ok) return call;
-        const draft = parseDraft(await callSeriesGateway(call.body), call.offered);
+        const draft = parseDraft(await callSeriesGateway(call, "drafts"), call.offered);
         if (!draft) break;
         drafts.push(draft);
       }
       if (drafts.length === callCount) return await ctx.runMutation(api.storeDrafts, { runId, drafts });
     } catch (error) {
-      if (error instanceof DraftingAuthError) {
-        return ctx.runMutation(api.failDraftRun, { runId, reason: "drafting-auth-failed" });
-      }
+      failureCategory = error instanceof SeriesDraftFailure ? error.category : "internal";
     }
-    return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-draft" });
+    return ctx.runMutation(api.failDraftRun, { runId, failureCategory,
+      reason: failureCategory === "auth" ? "drafting-auth-failed" : "invalid-draft" });
   },
 });
