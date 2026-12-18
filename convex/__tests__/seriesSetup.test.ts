@@ -118,7 +118,27 @@ describe("series setup", () => {
     expect(await other.query(list, {})).toEqual([]);
     await owner.mutation(step, { seriesId: first, step: "basics" });
     await attachPassage(t, (await owner.query(get, { seriesId: first })).campaignId);
-    for (const s of ["sources", "outline", "drafts", "schedule", "done"]) await owner.mutation(step, { seriesId: first, step: s });
+    for (const s of ["sources", "outline"]) await owner.mutation(step, { seriesId: first, step: s });
+    await expect(owner.mutation(step, {seriesId:first, step:"drafts"})).rejects.toThrow(/accept/i);
+    const campaignId = (await owner.query(get, {seriesId:first})).campaignId;
+    await t.run(async ({db}) => {
+      const shape = (await db.query("campaignShapes").filter(q=>q.eq(q.field("campaignId"),campaignId)).unique())!;
+      await db.patch(shape._id,{status:"accepted"});
+    });
+    await owner.mutation(step,{seriesId:first,step:"drafts"});
+    await expect(owner.mutation(step,{seriesId:first,step:"schedule"})).rejects.toThrow(/draft/i);
+    await owner.mutation(makeFunctionReference<"mutation">("seriesPlacement:createEmptyParts"),{campaignId});
+    await owner.mutation(step,{seriesId:first,step:"schedule"});
+    await expect(owner.mutation(step,{seriesId:first,step:"done"})).rejects.toThrow(/calendar/i);
+    expect((await owner.query(get,{seriesId:first})).step).toBe("schedule");
+    await t.run(async ({db}) => {
+      for (const post of await db.query("v2Posts").collect()) {
+        const intent = (await db.query("v2PublishingIntents").withIndex("by_post",q=>q.eq("postId",post._id)).unique())!;
+        await db.patch(post._id,{scheduledDate:"2030-04-01"});
+        await db.patch(intent._id,{scheduledDate:"2030-04-01",placement:undefined});
+      }
+    });
+    await owner.mutation(step,{seriesId:first,step:"done"});
     expect((await owner.query(list, {})).map((row: { _id: string }) => row._id)).toEqual([second]);
   });
   it("returns only chosen voice metadata and a routable LinkedIn account", async () => {

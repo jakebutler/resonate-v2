@@ -14,6 +14,7 @@ registerSyncFixture<SeriesSetupFixture>("series-setup", () => {
       if (path === "series:list") return [];
       if (path === "seriesSetup:listInSetup") return fixture.rows;
       if (path === "voice:listForBrand") return fixture.voice ? [{ name: "Clear notes", version: 2, chosen: true }] : [];
+      if (path === "publishing:getNewPostDefaults") return { editableBrandIds: ["corvo", "personal"], lastCreatedBrandId: "corvo" };
       if (path === "publishing:listChannels") return fixture.account ? [{ channelId: "linkedin", routable: true, label: "LinkedIn", socialAccountLabel: "Lantern page" }] : [];
       if (path === "seriesSources:listSources") return [];
       if (path === "seriesSetup:get") {

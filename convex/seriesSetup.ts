@@ -1,3 +1,4 @@
+import { listPartsForCampaign } from "./seriesPlacement";
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -77,11 +78,19 @@ export const setStep = mutation({
   args: { seriesId: v.id("postSeries"), step: stepValidator },
   handler: async (ctx, { seriesId, step }) => {
     const userId = await requireUserId(ctx);
-    const { series, campaign, parts } = await ownedSetup(ctx, userId, seriesId, true);
+    const { series, campaign, shape, parts } = await ownedSetup(ctx, userId, seriesId, true);
     const current = steps.indexOf(series.setupStep!);
     if (steps.indexOf(step) > current + 1) throw new Error("Complete the current step before moving on.");
     if (current === 0 && step === "sources") validBasics(series.title, parts.length);
     if (series.setupStep === "sources" && step === "outline" && !(await eligiblePassagesForCampaign(ctx, userId, campaign._id)).length) throw new Error("Add a source with at least one passage that can be used before continuing.");
+    if (steps.indexOf(step) > current && steps.indexOf(step) >= steps.indexOf("drafts")) {
+      if (shape.status !== "accepted") throw new Error("Accept the outline before drafting.");
+      if (step !== "drafts") {
+        const rows = await listPartsForCampaign(ctx, campaign);
+        if (!parts.length || rows.length !== parts.length) throw new Error("Create a draft for every part before choosing dates.");
+        if (step === "done" && !rows.every(row => row.placed)) throw new Error("Add every part to the calendar before finishing.");
+      }
+    }
     if (step !== series.setupStep) await ctx.db.patch(seriesId, { setupStep: step, updatedAt: Date.now() });
     return null;
   },
