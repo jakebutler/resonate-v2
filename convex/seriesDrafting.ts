@@ -1,19 +1,27 @@
 import { v } from "convex/values";
 import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
 import {
-  buildSeriesRequests, callSeriesGateway, inputBudget, parseOutline, requestVersion, type DraftKind,
+  buildSeriesRequests, callSeriesGateway, inputBudget, parseDraft, parseOutline, requestVersion,
+  type DraftKind, type PartDraft,
 } from "../lib/seriesDrafting";
+import { containsPlaceholderTokens } from "../lib/campaignDrafts";
+import { extractSourceMarkers, findUnpublishable } from "../lib/publishableText";
+import { checkSequence } from "../lib/sequenceChecks";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { requireBrandAccess, requireUserId } from "./campaignAccess";
+import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { audit, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { sha256 } from "./queueDispatch";
-import { eligiblePassagesForCampaign, sourceInputDigest } from "./seriesSources";
+import { createUnplacedPart, listPartsForCampaign, sequenceCheckInput } from "./seriesPlacement";
+import { hasGrant } from "./accessGrants";
+import { eligiblePassagesForCampaign, SourceReadLimitError } from "./seriesSources";
 import { loadSequencePlan } from "./shapes";
-import { sourceDenied } from "./sourceAccess";
+import { sourceDenied, visibleSources } from "./sourceAccess";
 import { voiceForBrand } from "./voice";
 
 const campaignArgs = { campaignId: v.id("campaigns") };
+// A new key refreshes the subscription at lease expiry. Only server time determines the lease.
+const readArgs = { ...campaignArgs, refreshKey: v.optional(v.number()) };
 const runIdArg = v.id("seriesDraftRuns");
 type Run = Doc<"seriesDraftRuns">;
 type Campaign = Doc<"campaigns">;
@@ -28,7 +36,18 @@ const missing = refuse("campaign-not-found", "Campaign not found");
 const denied = refuse("brand-access-denied", "You don't have access to edit this brand.");
 const invalid = refuse("invalid-outline", "The outline came back in a form that could not be used. Ask again.");
 const large = refuse("input-too-large", "These sources and this outline are too large to draft together. Remove a source, shorten the voice or outline, or use fewer parts, then try again.");
-const interrupted = refuse("expired", "The outline was interrupted. Try again.");
+const notAccepted = refuse("outline-not-accepted", "Accept the outline before drafting.");
+const drafted = refuse("already-drafted", "This series is already drafted.");
+
+function interrupted(kind: DraftKind) {
+  return refuse("expired", kind === "outline" ? "The outline was interrupted. Try again."
+    : "Drafting was interrupted. Nothing was saved.");
+}
+
+function invalidDraft(part: number) {
+  return refuse("invalid-draft", "Part " + part + " could not be drafted. Nothing was saved. Try again.");
+}
+
 const busy = refuse("already-running", "An outline is already being written.");
 
 function stale(kind: DraftKind) {
@@ -74,6 +93,7 @@ function planHeader(ctx: QueryCtx, campaignId: Campaign["_id"]) {
 // can leave it for the action. Cost previews receive byte counts only.
 export async function buildSeriesDraftInput(
   ctx: QueryCtx, userId: string, campaignId: Campaign["_id"], kind: DraftKind,
+  previewBeforeAcceptance = false,
 ) {
   const access = await editableCampaign(ctx, userId, campaignId);
   if (!access.ok) return access;
@@ -83,10 +103,10 @@ export async function buildSeriesDraftInput(
   if (kind === "outline" && header.status === "accepted") {
     return refuse("outline-accepted", "This outline is already accepted.");
   }
-  if (kind === "drafts" && header.status !== "accepted") {
-    return refuse("outline-not-accepted", "Accept the outline before drafting.");
+  if (kind === "drafts" && header.status !== "accepted" && !previewBeforeAcceptance) {
+    return notAccepted;
   }
-  if (await hasDrafts(ctx, campaign, header._id)) return refuse("already-drafted", "This series is already drafted.");
+  if (await hasDrafts(ctx, campaign, header._id)) return drafted;
   const voice = await voiceForBrand(ctx, campaign.brandId);
   if (voice.state !== "chosen") {
     const brand = await ctx.db.query("v2Brands").withIndex("by_brand_id", q => q.eq("brandId", campaign.brandId)).first();
@@ -102,7 +122,12 @@ export async function buildSeriesDraftInput(
       return refuse("no-outline", "This series has no outline to fill yet.");
     }
     const { parts, shape } = plan;
-    const passages = await eligiblePassagesForCampaign(ctx, userId, campaignId);
+    const { passages, digest: sources } = await eligiblePassagesForCampaign(ctx, userId, campaignId, { includeDigest: true });
+    // MVP membership is self-service. Never send private voice text to a
+    // paid model on that authority alone, even for pasted sources.
+    if (!await hasGrant(ctx, userId, "voice:edit", campaign.brandId)) {
+      return refuse("voice-permission-required", "Ask the workspace owner for permission to draft with this brand’s voice.");
+    }
     if (!passages.length) return refuse("no-usable-passages",
       "None of this series' sources has a passage that can be used. Add a source, or write the outline yourself.");
     const requests = buildSeriesRequests({
@@ -110,6 +135,12 @@ export async function buildSeriesDraftInput(
       voice: voice.markdown, parts, passages,
     }, kind);
     if (kind === "drafts") {
+      for (const [i, part] of parts.entries()) {
+        const { cleanText } = extractSourceMarkers(part.title ?? "");
+        if ((!!part.title && !cleanText.trim()) || containsPlaceholderTokens(cleanText) || findUnpublishable(cleanText).length) {
+          return refuse("invalid-title", "Part " + (i + 1) + " needs a finished title. Edit it in the outline before drafting.");
+        }
+      }
       const offered = new Set(passages.map(p => p.citation));
       const index = parts.findIndex(part =>
         part.excerptCitations?.length && !part.excerptCitations.some(ref => offered.has(ref)));
@@ -117,12 +148,11 @@ export async function buildSeriesDraftInput(
     }
     const input = inputBudget(requests);
     if (input.tooLarge) return { ...large, input };
-    const sources = await sourceInputDigest(ctx, userId, campaignId);
     const digest = await sha256(JSON.stringify({
       format: requestVersion, kind, campaignId, userId, title: campaign.title, brand: campaign.brandId,
       seriesId: campaign.seriesId, seriesTitle: series?.title, seriesBrand: series?.brandId,
       shapeId: shape._id, revision: shape.revision, state: shape.status, hasDrafts: false,
-      parts: parts.map(p => [p._id, p.partId, p.seq, p.channel, p.title, p.angle, p.excerptCitations]),
+      parts: parts.map(p => [p._id, p.partId, p.seq, p.channel, p.mediaType, p.role, p.ideaId, p.title, p.angle, p.excerptCitations]),
       sources, voice: [voice.profileId, voice.version, voice.markdown], requests: requests.map(r => r.body),
     }));
     return {
@@ -130,6 +160,7 @@ export async function buildSeriesDraftInput(
       campaign, shape, revision: plan.shape.revision, parts, voice,
     };
   } catch (error) {
+    if (error instanceof SourceReadLimitError) return large;
     if (error instanceof Error && [sourceDenied, "Brand access denied", "Ambiguous brand membership"].includes(error.message)) {
       return refuse("source-access-denied", sourceDenied);
     }
@@ -137,10 +168,15 @@ export async function buildSeriesDraftInput(
   }
 }
 
-function runSummary(run: Run | undefined) {
+function runSummary(run: Run | undefined, serverNow: number) {
   if (!run) return null;
   const { _id, kind, status, callsMade, reason, leaseUntil } = run;
-  return { runId: _id, kind, status, callsMade, reason, leaseUntil };
+  let message: string | null = null;
+  if (reason === "expired" || (status === "running" && leaseUntil <= serverNow)) message = interrupted(kind).message;
+  else if (reason === "stale") message = stale(kind).message;
+  else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? callsMade).message;
+  else if (reason === "invalid-outline") message = invalid.message;
+  return { runId: _id, kind, status, callsMade, reason, leaseUntil, message };
 }
 
 export async function runState(ctx: QueryCtx, campaignId: Campaign["_id"]) {
@@ -150,54 +186,98 @@ export async function runState(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   const active = all.find(r => r.status === "running" && r.leaseUntil > serverNow);
   return {
     expired: all.filter(r => r.status === "running" && r.leaseUntil <= serverNow),
-    latestRun: runSummary(all[0]), activeRun: runSummary(active), effectiveRunning: !!active, serverNow,
+    latestRun: runSummary(all[0], serverNow), activeRun: runSummary(active, serverNow), effectiveRunning: !!active, serverNow,
     leaseUntil: (active ?? all[0])?.leaseUntil ?? null,
     spentCents: all.reduce((total, r) => total + r.spentCents, 0),
   };
 }
 
+async function draftingPreview(ctx: QueryCtx, campaignId: Campaign["_id"], forDrafts = false) {
+  const userId = await requireUserId(ctx);
+  const access = await editableCampaign(ctx, userId, campaignId);
+  if (!access.ok) throw new Error(access.message);
+  const header = await planHeader(ctx, campaignId);
+  const kind = forDrafts || header?.status === "accepted" ? "drafts" : "outline";
+  const preview = await buildSeriesDraftInput(ctx, userId, campaignId, kind, forDrafts);
+  const voice = await voiceForBrand(ctx, access.campaign.brandId);
+  const count = header?.preset === "sequence" ? (await ctx.db.query("campaignSlots")
+    .withIndex("by_shape", q => q.eq("shapeId", header._id)).collect()).length : 0;
+  const { latestRun, activeRun, serverNow, effectiveRunning, spentCents, leaseUntil } = await runState(ctx, campaignId);
+  const { costPerDraftCents, runCeilingCents: limitCents } = campaignDraftingRunLimits(process.env);
+  const draftingEstimateCents = count * costPerDraftCents;
+  const budget = budgetRefusal(kind === "outline" ? costPerDraftCents : draftingEstimateCents, spentCents, limitCents);
+  const refusal = preview.ok
+    ? budget ?? (effectiveRunning ? busy : null)
+    : { code: preview.code, message: preview.message };
+  const cost = {
+    latestRun, activeRun, serverNow, effectiveRunning, leaseUntil,
+    spentCents, limitCents, outlineEstimateCents: costPerDraftCents, draftingEstimateCents,
+    draftingSetUp: !!campaignDraftingCredential(process.env),
+    voice: voice.state === "chosen" ? { name: voice.name, version: voice.version } : null,
+    input: "input" in preview ? preview.input : inputBudget([]), refusal,
+  };
+  return { cost, campaign: access.campaign, header, partCount: count, budget };
+}
+
 export const getDraftingCost = query({
-  args: campaignArgs,
+  args: readArgs,
+  handler: async (ctx, { campaignId }) => (await draftingPreview(ctx, campaignId)).cost,
+});
+
+async function reopenBlock(
+  ctx: QueryCtx, campaign: Campaign, header: Doc<"campaignShapes"> | null, effectiveRunning: boolean,
+) {
+  if (!await visibleSources(ctx, campaign.userId, campaign.corpusIds)) return refuse("source-access-denied", sourceDenied);
+  if (header?.preset !== "sequence" || header.status !== "accepted" || header.revision === undefined) return notAccepted;
+  if (await hasDrafts(ctx, campaign, header._id)) return drafted;
+  return effectiveRunning ? busy : null;
+}
+
+export const getDrafting = query({
+  args: readArgs,
   handler: async (ctx, { campaignId }) => {
-    const userId = await requireUserId(ctx);
-    const access = await editableCampaign(ctx, userId, campaignId);
-    if (!access.ok) throw new Error(access.message);
-    const header = await planHeader(ctx, campaignId);
-    const kind = header?.status === "accepted" ? "drafts" : "outline";
-    const preview = await buildSeriesDraftInput(ctx, userId, campaignId, kind);
-    const voice = await voiceForBrand(ctx, access.campaign.brandId);
-    const count = header?.preset === "sequence" ? (await ctx.db.query("campaignSlots")
-      .withIndex("by_shape", q => q.eq("shapeId", header._id)).collect()).length : 0;
-    const { latestRun, activeRun, serverNow, effectiveRunning, spentCents, leaseUntil } = await runState(ctx, campaignId);
-    const { costPerDraftCents, runCeilingCents: limitCents } = campaignDraftingRunLimits(process.env);
-    const draftingEstimateCents = count * costPerDraftCents;
-    const refusal = preview.ok
-      ? budgetRefusal(kind === "outline" ? costPerDraftCents : draftingEstimateCents, spentCents, limitCents) ??
-        (effectiveRunning ? busy : null)
-      : { code: preview.code, message: preview.message };
+    const { cost, campaign, header, partCount, budget } = await draftingPreview(ctx, campaignId, true);
+    const reopenRefusal = await reopenBlock(ctx, campaign, header, cost.effectiveRunning);
+    const hidden = reopenRefusal?.code === "source-access-denied";
+    const parts = hidden ? [] : await listPartsForCampaign(ctx, campaign);
     return {
-      latestRun, activeRun, serverNow, effectiveRunning, leaseUntil,
-      spentCents, limitCents, outlineEstimateCents: costPerDraftCents, draftingEstimateCents,
-      draftingSetUp: !!campaignDraftingCredential(process.env),
-      voice: voice.state === "chosen" ? { name: voice.name, version: voice.version } : null,
-      input: "input" in preview ? preview.input : inputBudget([]), refusal,
+      ...cost, partCount, budgetRefusal: budget, refusal: hidden ? reopenRefusal : cost.refusal,
+      planStatus: header?.preset === "sequence" ? header.status : null,
+      canReopenUndraftedOutline: !reopenRefusal, reopenRefusal, parts,
+      ...checkSequence(parts.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0 }),
     };
   },
 });
 
-async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal) {
-  await ctx.db.patch(run._id, { status, reason: refusal.code, finishedAt: Date.now() });
+export const reopenUndraftedOutline = mutation({
+  args: campaignArgs,
+  handler: async (ctx, { campaignId }) => {
+    const access = await editableCampaign(ctx, await requireUserId(ctx), campaignId);
+    if (!access.ok) return access;
+    const header = await planHeader(ctx, campaignId);
+    const state = await runState(ctx, campaignId);
+    const refusal = await reopenBlock(ctx, access.campaign, header, state.effectiveRunning);
+    if (refusal) return refusal;
+    if (header?.revision === undefined) return notAccepted;
+    for (const run of state.expired) await endRun(ctx, run, "failed", interrupted(run.kind));
+    await ctx.db.patch(header._id, { status: "proposed", revision: header.revision + 1, updatedAt: Date.now() });
+    return { ok: true, nextStep: "outline" } as const;
+  },
+});
+
+async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal, failedPart?: number) {
+  await ctx.db.patch(run._id, { status, reason: refusal.code, failedPart, finishedAt: Date.now() });
   return refusal;
 }
 
 export const claimDraftRun = internalMutation({
-  args: { ...campaignArgs, kind: v.literal("outline") },
+  args: { ...campaignArgs, kind: v.union(v.literal("outline"), v.literal("drafts")) },
   handler: async (ctx, { campaignId, kind }) => {
     const userId = await requireUserId(ctx);
     const built = await buildSeriesDraftInput(ctx, userId, campaignId, kind);
     if (!built.ok) return refuse(built.code, built.message);
     const state = await runState(ctx, campaignId);
-    for (const run of state.expired) await endRun(ctx, run, "failed", interrupted);
+    for (const run of state.expired) await endRun(ctx, run, "failed", interrupted(run.kind));
     const { costPerDraftCents, runCeilingCents } = campaignDraftingRunLimits(process.env);
     const estimateCents = built.requests.length * costPerDraftCents;
     const refusal = budgetRefusal(estimateCents, state.spentCents, runCeilingCents);
@@ -220,8 +300,8 @@ export async function currentInput(ctx: MutationCtx, runId: Run["_id"], kind: Dr
   const userId = await requireUserId(ctx);
   const run = await ctx.db.get(runId);
   if (!run || run.userId !== userId || run.kind !== kind) return missing;
-  if (run.status !== "running") return run.reason === "expired" ? interrupted : stale(kind);
-  if (run.leaseUntil <= Date.now()) return endRun(ctx, run, "failed", interrupted);
+  if (run.status !== "running") return run.reason === "expired" ? interrupted(kind) : stale(kind);
+  if (run.leaseUntil <= Date.now()) return endRun(ctx, run, "failed", interrupted(run.kind));
   const built = await buildSeriesDraftInput(ctx, userId, run.campaignId, kind);
   if (!built.ok || built.snapshot !== run.snapshot) return endRun(ctx, run, "discarded", stale(kind));
   return { ...built, run };
@@ -247,12 +327,13 @@ export const authorizeDraftCall = internalMutation({
 });
 
 export const failDraftRun = internalMutation({
-  args: { runId: runIdArg, reason: v.literal("invalid-outline") },
+  args: { runId: runIdArg, reason: v.union(v.literal("invalid-outline"), v.literal("invalid-draft")) },
   handler: async (ctx, { runId }) => {
     const run = await ctx.db.get(runId);
     if (!run || run.userId !== await requireUserId(ctx)) return missing;
-    if (run.status !== "running") return stale(run.kind);
-    return endRun(ctx, run, "failed", run.leaseUntil <= Date.now() ? interrupted : invalid);
+    if (run.status !== "running") return run.reason === "expired" ? interrupted(run.kind) : stale(run.kind);
+    const failure = run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.callsMade));
+    return endRun(ctx, run, "failed", run.leaseUntil <= Date.now() ? interrupted(run.kind) : failure);
   },
 });
 
@@ -292,5 +373,69 @@ export const proposeOutline = action({
       // Fail closed without exposing the gateway's error or response.
     }
     return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-outline" });
+  },
+});
+
+export const storeDrafts = internalMutation({
+  args: { runId: runIdArg, drafts: v.array(v.object({ content: v.string(), citations: v.array(v.string()) })) },
+  handler: async (ctx, { runId, drafts }) => {
+    const current = await currentInput(ctx, runId, "drafts");
+    if (!current.ok) return current;
+    const { campaign, parts, requests, run, shape } = current;
+    if (run.callsMade !== parts.length || drafts.length !== parts.length) {
+      return endRun(ctx, run, "failed", invalidDraft(Math.min(parts.length, run.callsMade + 1)));
+    }
+    // Validate the entire set before the first write. Any exception from the
+    // placement helper rolls back this mutation, including all previous parts.
+    const checked = [];
+    for (const [i, draft] of drafts.entries()) {
+      const result = parseDraft(draft, requests[i].offered);
+      // The post inherits the accepted title. Its outline markers are not
+      // citations returned by this draft and must not enter sourceExcerptIds.
+      const { cleanText: title } = extractSourceMarkers(requests[i].includeTitle ? parts[i].title ?? "" : "Part " + (i + 1));
+      if (!result || containsPlaceholderTokens(title) || findUnpublishable(title).length) {
+        return endRun(ctx, run, "failed", invalidDraft(i + 1), i + 1);
+      }
+      checked.push({ part: { ...parts[i], title }, ...result });
+    }
+    const postIds = [];
+    for (const { part, content, citations } of checked) {
+      postIds.push(await createUnplacedPart(ctx, campaign, part, content, citations));
+    }
+    const materializationId = await ctx.db.insert("materializations", {
+      campaignId: campaign._id, shapeId: shape._id, mode: "live", createdAt: Date.now(),
+    });
+    await ctx.db.patch(runId, { status: "stored", finishedAt: Date.now() });
+    await audit(ctx, {
+      userId: run.userId, brandId: campaign.brandId, action: "series.draft_parts",
+      summary: "Drafted the series.", metadata: {
+        campaignId: campaign._id, shapeId: shape._id, runId, materializationId, postIds, partCount: postIds.length,
+      },
+    });
+    return { ok: true as const, runId };
+  },
+});
+
+export const draftParts = action({
+  args: campaignArgs,
+  handler: async (ctx, { campaignId }): Promise<RunResult> => {
+    const api = internal.seriesDrafting;
+    const claim = await ctx.runMutation(api.claimDraftRun, { campaignId, kind: "drafts" });
+    if (!claim.ok) return claim;
+    const { runId, callCount } = claim;
+    const drafts: PartDraft[] = [];
+    try {
+      for (let callIndex = 0; callIndex < callCount; callIndex++) {
+        const call = await ctx.runMutation(api.authorizeDraftCall, { runId, callIndex });
+        if (!call.ok) return call;
+        const draft = parseDraft(await callSeriesGateway(call.body), call.offered);
+        if (!draft) break;
+        drafts.push(draft);
+      }
+      if (drafts.length === callCount) return await ctx.runMutation(api.storeDrafts, { runId, drafts });
+    } catch {
+      // Record a stable reason only. Gateway errors may contain private data.
+    }
+    return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-draft" });
   },
 });

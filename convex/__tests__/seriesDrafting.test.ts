@@ -1,3 +1,4 @@
+import { findUnpublishable } from "../../lib/publishableText";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
@@ -18,7 +19,7 @@ const runs = internal.seriesDrafting;
 
 beforeEach(() => {
   vi.stubGlobal("fetch", network.mockReset());
-  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }]));
+  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }, {subject: userId, capability: "voice:edit", scope: brandId}]));
   vi.stubEnv("CORTEX_API_KEY", "fixture-credential");
   vi.stubEnv("CORTEX_BASE_URL", gateway);
   vi.stubEnv("OPENAI_API_KEY", "");
@@ -122,10 +123,10 @@ it("stores in place, replaces on retry, counts before dispatch and reports live 
     status: "stored", kind: "outline", callsMade: 1, voiceVersion: 3, voiceProfileId: f.voiceId,
     snapshot: expect.stringMatching(/^series-v1:[a-f0-9]{64}$/), spentCents: 4, estimateCents: 4,
   }]);
-  network.mockImplementationOnce(async () => response(f.answer.map(() => ({ title: "New", angle: "Changed", citations: [] }))));
+  network.mockImplementationOnce(async () => response(f.answer.map(() => ({ title: "New", angle: "Changed", citations: [f.citation] }))));
   expect(await f.propose()).toMatchObject({ ok: true });
   expect((await f.plan()).parts).toEqual(before.parts.map(part => ({
-    ...part, title: "New", angle: "Changed", excerptCitations: [],
+    ...part, title: "New", angle: "Changed", excerptCitations: [f.citation],
   })));
   expect((await f.plan()).shape?.revision).toBe(3);
   expect(await f.cost()).toMatchObject({ spentCents: 8, effectiveRunning: false });
@@ -214,10 +215,12 @@ it.each(["part", "voice", "classification", "grant", "passage", "excluded", "tit
   },
 );
 
-it.each(["count", "empty", "unoffered", "placeholder", "exception"])("fails unusable %s without saving or leaking details", async issue => {
+it.each(["count", "empty", "uncited", "bare-title", "unoffered", "placeholder", "exception"])("fails unusable %s without saving or leaking details", async issue => {
   const f = await fixture();
   const before = await f.plan();
   const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  if (issue === "uncited") f.answer[1].citations = [];
+  if (issue === "bare-title") f.answer[1].title = "Wind " + f.citation;
   if (issue === "count") f.answer.pop();
   if (issue === "empty") f.answer[1].title = "";
   if (issue === "unoffered") f.answer[3].angle = "corpus://corvo/other#excerpt-7";
@@ -337,7 +340,363 @@ it("counts repeated safe context for every part when previewing accepted plans",
   expect(cost.input.requestBytes).toHaveLength(6);
   expect(Math.max(...cost.input.requestBytes)).toBeLessThan(200_000);
   expect(cost.input.totalBytes).toBeGreaterThan(1_000_000);
+  expect(await f.user.action(series.draftParts, { campaignId: f.campaignId })).toMatchObject({ code: "input-too-large" });
   expect(cost.refusal).toMatchObject({ code: "input-too-large" });
   expect(await f.history()).toEqual([]);
   expect(network).not.toHaveBeenCalled();
+});
+
+function draftResponse(content = "Fly over the hill.", extra: object = {}) {
+  const answer = { content, citations: [], ...extra };
+  return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+}
+
+async function accepted() {
+  const f = await fixture();
+  const args = { campaignId: f.campaignId };
+  const { parts } = await f.plan();
+  const excluded = f.citation.replace("excerpt-1", "excerpt-2");
+  const third = f.citation.replace("excerpt-1", "excerpt-3");
+  await f.t.run(async ({ db }) => {
+    const source = await db.get(f.excerpt);
+    await db.insert("corpusExcerpts", {
+      corpusId: f.corpusId, documentId: source!.documentId, seq: 3, text: "The red tail", provenance: "Drawing",
+      sensitivity: "public-safe", reviewState: "accepted",
+    });
+    for (const part of parts) {
+      const mixed = part.seq === 2;
+      await db.patch(part._id, {
+        title: mixed ? "Excluded title" : "Wind " + part.seq,
+        angle: mixed ? "Excluded angle" : "Reading " + part.seq,
+        excerptCitations: mixed ? [excluded, f.citation] : part.seq === 1 ? [third, f.citation]
+          : part.seq === 5 ? [] : [third],
+      });
+    }
+  });
+  await f.user.mutation(api.shapes.acceptShape, { shapeId: f.shapeId });
+  network.mockImplementation(async (_, init) => {
+    const { partNumber } = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    return draftResponse("Flying " + partNumber + (partNumber === 1 ? " [" + third + "]" : "") + ".", {
+      citations: partNumber === 2 ? [f.citation] : [],
+    });
+  });
+  const output = () => f.t.run(async ({ db }) => ({
+    posts: await db.query("v2Posts").collect(),
+    intents: await db.query("v2PublishingIntents").collect(),
+    states: await db.query("v2ProviderStates").collect(),
+    materializations: await db.query("materializations").collect(),
+    cohesion: await db.query("cohesionRuns").collect(),
+    entries: await db.query("seriesEntries").collect(),
+    reservations: await db.query("queueReservations").collect(),
+    audit: await db.query("v2AuditEvents").collect(),
+  }));
+  return {
+    ...f, args, parts, excludedRef: excluded, third, output,
+    draft: () => f.user.action(series.draftParts, args),
+    read: () => f.user.query(series.getDrafting, args),
+    reopen: () => f.user.mutation(series.reopenUndraftedOutline, args),
+    claimDraft: () => f.user.mutation(runs.claimDraftRun, { ...args, kind: "drafts" }),
+  };
+}
+
+it("claims one five-part run, dispatches safe requests in order and stores one editable unplaced set", async () => {
+  const f = await accepted();
+  const before = await f.output();
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  const results = await Promise.all([f.draft(), f.draft()]);
+  expect(results).toContainEqual(expect.objectContaining({ ok: true }));
+  expect(results).toContainEqual(expect.objectContaining({ code: "already-running" }));
+  expect(network).toHaveBeenCalledTimes(5);
+  for (const [i, [, init]] of network.mock.calls.entries()) {
+    const body = String(init?.body);
+    expect(body).not.toMatch(/Excluded|excerpt-2|Never borrow/);
+    const prompt = JSON.parse(JSON.parse(body).messages[1].content);
+    expect(prompt).toMatchObject({ title: "Storms", channel: "x", voice, partNumber: i + 1, partCount: 5 });
+    expect(prompt.outline[1]).toEqual({ partId: f.parts[1].partId, seq: 2, citations: [f.citation] });
+    expect(prompt.outline[4]).toMatchObject({ title: "Wind 5", angle: "Reading 5", citations: [] });
+    expect(prompt.passages.map((p: { text: string }) => p.text)).toEqual([
+      ["A silver kite", "The red tail"], ["A silver kite"], ["The red tail"], ["The red tail"], [],
+    ][i]);
+  }
+  const [run] = await f.history();
+  expect(run).toMatchObject({ kind: "drafts", status: "stored", callsMade: 5, spentCents: 20, voiceVersion: 3 });
+  expect(run.leaseUntil - run.claimedAt).toBe(900_000);
+  const state = await f.read();
+  expect(state).toMatchObject({ planStatus: "accepted", effectiveRunning: false, canReopenUndraftedOutline: false,
+    reopenRefusal: { code: "already-drafted" }, blocked: false, partCount: 5 });
+  expect(state.parts).toEqual(await f.user.query(api.seriesPlacement.listParts, f.args));
+  expect(state.parts.map(row => row.partId)).toEqual(f.parts.map(p => p.partId));
+  const output = await f.output();
+  expect(output.materializations).toMatchObject([{ mode: "live", shapeId: f.shapeId, campaignId: f.campaignId }]);
+  expect([output.cohesion, output.entries, output.reservations]).toEqual([[], [], []]);
+  expect(output.audit).toHaveLength(before.audit.length + 1);
+  expect(JSON.stringify([logs.map(log => log.mock.calls), run, output.audit.at(-1)]))
+    .not.toMatch(/Flying|Storms|silver kite|Fixture voice|fixture-credential|Wind 1|excerpt-/);
+  expect(output.states).toHaveLength(5);
+  for (const [i, { post, intent, placed }] of state.parts.entries()) {
+    if (i === 1) expect(post.title).not.toContain("Excluded title");
+    expect(placed).toBe(false);
+    expect(post).toMatchObject({ content: "Flying " + (i + 1) + ".", status: "draft", approvalState: "unapproved",
+      sourceExcerptIds: i === 0 ? [f.third] : i === 1 ? [f.citation] : [] });
+    expect(findUnpublishable(post.content)).toEqual([]);
+    expect(intent).toMatchObject({ placement: "unplaced", postId: post._id, approvalState: "unapproved" });
+    expect([post.scheduledDate, post.scheduledTime, intent?.scheduledDate, intent?.scheduledTime]).toEqual(Array(4).fill(undefined));
+    expect(await f.user.query(api.publishing.getCalendarItem, { postId: post._id })).toBeNull();
+  }
+  expect(await f.user.query(api.publishing.listCalendarItems, {})).toEqual([]);
+  expect(await f.draft()).toMatchObject({ code: "already-drafted" });
+  expect(network).toHaveBeenCalledTimes(5);
+  expect(state.notes.filter(note => note.code === "no-passage-cited")).toHaveLength(3);
+  const row = state.parts[0];
+  await f.user.mutation(api.publishing.updateContent, {
+    postId: row.post._id, content: "Change [TODO: here]", expectedSaveVersion: row.saveVersion,
+  });
+  expect(await f.read()).toMatchObject({ blocked: true, notes: expect.arrayContaining([
+    expect.objectContaining({ partId: row.partId, code: "placeholder-text" }),
+  ]) });
+  expect(await f.history()).toEqual([run]);
+});
+
+it.each([
+  "campaign-not-found", "brand-access-denied", "no-outline", "outline-not-accepted", "already-drafted",
+  "voice-not-chosen", "drafting-not-set-up", "source-access-denied", "no-usable-passages", "part-without-passages",
+  "input-too-large", "over-limit", "already-running",
+])("drafts refuse %s without a request, charge or writes", async code => {
+  const f = await accepted();
+  if (code === "brand-access-denied") await f.t.run(ctx => ctx.db.patch(f.membership, { role: "viewer" }));
+  if (code === "no-outline") await f.t.run(ctx => ctx.db.delete(f.shapeId));
+  if (code === "outline-not-accepted") await f.t.run(ctx => ctx.db.patch(f.shapeId, { status: "proposed" }));
+  if (code === "already-drafted") await f.user.mutation(api.seriesPlacement.createEmptyParts, f.args);
+  if (code === "voice-not-chosen") await f.t.run(ctx => ctx.db.patch(f.voiceId, { chosen: false }));
+  if (code === "drafting-not-set-up") vi.stubEnv("CORTEX_API_KEY", "");
+  if (code === "source-access-denied") vi.stubEnv(grantSetting, "[]");
+  if (code === "no-usable-passages") await f.t.run(ctx => ctx.db.patch(f.campaignId, { corpusIds: [] }));
+  if (code === "part-without-passages") await f.t.run(ctx => ctx.db.patch(f.excerpt, { sensitivity: "internal-only" }));
+  if (code === "input-too-large") await f.t.run(ctx => ctx.db.patch(f.excerpt, { text: "a".repeat(200_000) }));
+  if (code === "over-limit") vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "19");
+  if (code === "already-running") expect(await f.claimDraft()).toMatchObject({ ok: true });
+  const before = [await f.output(), await f.history(), await f.plan()];
+  const actor = code === "campaign-not-found" ? f.other : f.user;
+  const result = await actor.action(series.draftParts, f.args);
+  expect(result).toMatchObject({ ok: false, code });
+  if (code === "part-without-passages") expect(result).toMatchObject({ message: "Part 2 has no usable passage left." });
+  if (["campaign-not-found", "brand-access-denied"].includes(code)) {
+    await expect(actor.query(series.getDrafting, f.args)).rejects.toThrow();
+    expect(await actor.mutation(series.reopenUndraftedOutline, f.args)).toMatchObject({ code });
+  }
+  if (code === "source-access-denied") {
+    expect(await f.read()).toMatchObject({ parts: [], refusal: { code }, canReopenUndraftedOutline: false });
+    expect(await f.reopen()).toMatchObject({ code });
+  }
+  expect([await f.output(), await f.history(), await f.plan()]).toEqual(before);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it.each(["other-part", "empty", "placeholder", "finder", "exception"])("fails part two atomically on %s", async issue => {
+  const f = await accepted();
+  const before = await f.output();
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  network.mockResolvedValueOnce(draftResponse()).mockImplementationOnce(async () => {
+    if (issue === "exception") throw new Error("Confidential fixture-credential");
+    if (issue === "other-part") return draftResponse("Fly.", { firstComment: "[" + f.third + "]" });
+    return draftResponse(issue === "empty" ? " " : issue === "placeholder" ? "[TODO: fill]" : "See {{brief}}");
+  });
+  const message = "Part 2 could not be drafted. Nothing was saved. Try again.";
+  expect(await f.draft()).toMatchObject({ ok: false, code: "invalid-draft", message });
+  expect(await f.read()).toMatchObject({ latestRun: { status: "failed", callsMade: 2, message }, spentCents: 8 });
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(await f.output()).toEqual(before);
+  expect(JSON.stringify([await f.history(), logs.map(log => log.mock.calls)])).not.toMatch(/Confidential|fixture-credential|silver kite/);
+});
+
+it.each(["voice", "classification", "passage", "grant", "editor", "title", "brand", "part", "manual", "storage"])(
+  "discards paid drafts after a change to %s without sending another request or storing partial results", async change => {
+    const f = await accepted();
+    let expected = await f.output();
+    const calls = change === "storage" ? 5 : 1;
+    for (let i = 1; i < calls; i++) network.mockResolvedValueOnce(draftResponse());
+    network.mockImplementationOnce(async () => {
+      if (change === "manual") {
+        await f.user.mutation(api.seriesPlacement.createEmptyParts, f.args);
+        expected = await f.output();
+      }
+      await f.t.run(async ({ db }) => {
+        if (change === "voice") await db.patch(f.voiceId, { version: 4 });
+        if (change === "classification") await db.patch(f.excerpt, { sensitivity: "internal-only" });
+        if (change === "passage" || change === "storage") await db.patch(f.excerpt, { text: "Edited" });
+        if (change === "grant") vi.stubEnv(grantSetting, "[]");
+        if (change === "editor") await db.patch(f.membership, { role: "viewer" });
+        if (change === "title") await db.patch(f.seriesId, { title: "Clouds" });
+        if (change === "brand") await db.patch(f.seriesId, { brandId: "personal" });
+        if (change === "part") await db.patch(f.parts[4]._id, { angle: "Different" });
+      });
+      return draftResponse();
+    });
+    expect(await f.draft()).toMatchObject({ code: "stale", message: "The series changed while the drafts were being written, so they were not used." });
+    expect(await f.history()).toMatchObject([{ status: "discarded", spentCents: calls * 4, callsMade: calls }]);
+    expect(network).toHaveBeenCalledTimes(calls);
+    expect(await f.output()).toEqual(expected);
+  },
+);
+
+it.each(["replace", "reopen", "expire"])("settles an interruption after two calls and rejects late replies on %s", async step => {
+  const f = await accepted();
+  const before = await f.plan();
+  const output = await f.output();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  network.mockResolvedValueOnce(draftResponse()).mockImplementationOnce(async () => {
+    started.resolve();
+    await finish.promise;
+    return draftResponse();
+  });
+  const pending = f.draft();
+  await Promise.race([started.promise, pending.then(() => { throw new Error("Run ended before part 2"); })]);
+  try {
+    const [run] = await f.history();
+    expect(await f.read()).toMatchObject({ effectiveRunning: true, canReopenUndraftedOutline: false,
+      activeRun: { runId: run._id, callsMade: 2 }, reopenRefusal: { code: "already-running" } });
+    expect(await f.user.mutation(runs.authorizeDraftCall, { runId: run._id, callIndex: 1 })).toMatchObject({ code: "invalid-call" });
+    expect(await f.reopen()).toMatchObject({ code: "already-running" });
+    expect(await f.propose()).toMatchObject({ ok: false });
+    expect(await f.history()).toEqual([run]);
+    await f.t.run(ctx => ctx.db.patch(run._id, { leaseUntil: 1 }));
+    expect(await f.read()).toMatchObject({ effectiveRunning: false, activeRun: null, canReopenUndraftedOutline: true,
+      latestRun: { status: "running", leaseUntil: 1, message: "Drafting was interrupted. Nothing was saved." },
+      serverNow: expect.any(Number), budgetRefusal: null, spentCents: 8 });
+    if (step === "replace") expect(await f.claimDraft()).toMatchObject({ ok: true });
+    if (step === "reopen") {
+      expect(await f.reopen()).toEqual({ ok: true, nextStep: "outline" });
+      expect(await f.draft()).toMatchObject({ code: "outline-not-accepted" });
+      expect(await f.plan()).toMatchObject({ shape: { status: "proposed", revision: before.shape!.revision! + 1 }, parts: before.parts });
+    }
+    if (step !== "expire") expect((await f.history())[0]).toMatchObject({ status: "failed", reason: "expired" });
+  } finally {
+    finish.resolve();
+  }
+  expect(await pending).toMatchObject({ ok: false, code: "expired" });
+  expect((await f.history())[0]).toMatchObject({ status: "failed", callsMade: 2, spentCents: 8 });
+  expect(await f.output()).toEqual(output);
+  expect(network).toHaveBeenCalledTimes(2);
+});
+
+it("preserves discarded and failed spend when reopening after refusal and never offers a paid retry over budget", async () => {
+  const f = await accepted();
+  network.mockResolvedValueOnce(draftResponse("")).mockImplementationOnce(async () => {
+    await f.t.run(ctx => ctx.db.patch(f.voiceId, { version: 4 }));
+    return draftResponse();
+  });
+  expect(await f.draft()).toMatchObject({ code: "invalid-draft" });
+  expect(await f.draft()).toMatchObject({ code: "stale" });
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "8");
+  expect(await f.draft()).toMatchObject({ code: "over-limit" });
+  expect(await f.read()).toMatchObject({ canReopenUndraftedOutline: true, spentCents: 8, limitCents: 8,
+    budgetRefusal: { code: "over-limit" }, refusal: { code: "over-limit" } });
+  const history = await f.history();
+  const before = await f.plan();
+  expect(await f.reopen()).toEqual({ ok: true, nextStep: "outline" });
+  expect(await f.plan()).toMatchObject({ shape: { status: "proposed", revision: before.shape!.revision! + 1 }, parts: before.parts });
+  expect(await f.reopen()).toMatchObject({ code: "outline-not-accepted" });
+  expect(await f.propose()).toMatchObject({ code: "over-limit" });
+  expect(await f.history()).toEqual(history);
+  expect(network).toHaveBeenCalledTimes(2);
+});
+
+it.each(["materialization", "posts", "outline"])("refuses recovery without writes while blocked by %s", async obstacle => {
+  const f = await accepted();
+  if (obstacle === "posts") await f.user.mutation(api.seriesPlacement.createEmptyParts, f.args);
+  if (obstacle === "materialization") await f.t.run(ctx => ctx.db.insert("materializations", {
+    campaignId: f.campaignId, shapeId: f.shapeId, mode: "live", createdAt: 1,
+  }));
+  if (obstacle === "outline") {
+    await f.reopen();
+    expect(await f.claim()).toMatchObject({ ok: true });
+    await f.user.mutation(api.shapes.acceptShape, { shapeId: f.shapeId });
+  }
+  const code = obstacle === "outline" ? "already-running" : "already-drafted";
+  const before = [await f.output(), await f.plan(), await f.history()];
+  expect(await f.read()).toMatchObject({ canReopenUndraftedOutline: false, reopenRefusal: { code } });
+  expect(await f.reopen()).toMatchObject({ code });
+  expect(await f.draft()).toMatchObject({ code });
+  expect([await f.output(), await f.plan(), await f.history()]).toEqual(before);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("ignores the refresh key in lease and budget calculations and reports an older active run", async () => {
+  const f = await accepted();
+  expect(await f.claimDraft()).toMatchObject({ ok: true });
+  const [active] = await f.history();
+  const latest = await f.t.run(({ db }) => db.insert("seriesDraftRuns", {
+    campaignId: f.campaignId, userId, kind: "outline", status: "failed", reason: "invalid-outline",
+    snapshot: "fixture", voiceProfileId: f.voiceId, voiceVersion: 3, estimateCents: 4, spentCents: 4,
+    callsMade: 1, claimedAt: active.claimedAt, leaseUntil: 1, finishedAt: 2,
+  }));
+  for (const refreshKey of [0, active.leaseUntil + 10]) {
+    const args = { ...f.args, refreshKey };
+    for (const state of [await f.user.query(series.getDrafting, args), await f.user.query(series.getDraftingCost, args)]) {
+      expect(state).toMatchObject({
+        effectiveRunning: true, latestRun: { runId: latest }, activeRun: { runId: active._id },
+        leaseUntil: active.leaseUntil, spentCents: 4, draftingEstimateCents: 20,
+      });
+    }
+  }
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("allows only one of a concurrent retry and recovery to win after expiry", async () => {
+  const f = await accepted();
+  const first = await f.claimDraft();
+  if (!first.ok) throw new Error("Expected draft claim");
+  await f.t.run(ctx => ctx.db.patch(first.runId, { leaseUntil: 1 }));
+  const [reopened, retried] = await Promise.all([f.reopen(), f.draft()]);
+  expect([reopened.ok, retried.ok].filter(Boolean)).toHaveLength(1);
+  expect((await f.history())[0]).toMatchObject({ reason: "expired", status: "failed" });
+  expect(await f.read()).toMatchObject({ planStatus: reopened.ok ? "proposed" : "accepted" });
+  expect((await f.output()).posts).toHaveLength(reopened.ok ? 0 : 5);
+  expect(await f.user.mutation(runs.storeDrafts, { runId: first.runId, drafts: [] })).toMatchObject({ code: "expired" });
+  if (reopened.ok) {
+    expect(await f.user.mutation(api.shapes.updateSlot, {
+      shapeId: f.shapeId, slotId: f.parts[0]._id, title: "A different wind",
+    })).toMatchObject({ updated: true });
+  }
+});
+
+it("cleans the outline title for publication without counting it as a returned draft citation and hides drafts on revocation", async () => {
+  const f = await accepted();
+  const title = "Wind [" + f.citation + "]";
+  await f.t.run(ctx => ctx.db.patch(f.parts[0]._id, { title }));
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect((await f.read()).parts[0]).toMatchObject({
+    part: { title }, post: { title: "Wind", sourceExcerptIds: [f.third] },
+  });
+  vi.stubEnv(grantSetting, "[]");
+  const state = await f.read();
+  expect(state).toMatchObject({ parts: [], notes: [], refusal: { code: "source-access-denied" } });
+  expect(JSON.stringify(state)).not.toMatch(/Flying|silver kite|excerpt-/);
+});
+
+it("checks the full drafting budget before acceptance, separately from the outline price", async () => {
+  const f = await fixture();
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "10");
+  expect((await f.cost()).refusal).toBeNull();
+  const preview = await f.user.query(series.getDrafting, { campaignId: f.campaignId });
+  expect(preview.budgetRefusal?.code).toBe("over-limit");
+  expect(preview.refusal?.code).toBe("over-limit");
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("identifies an unusable inherited title before claiming or paying for any draft", async () => {
+  const f = await accepted();
+  await f.t.run(ctx => ctx.db.patch(f.parts[1]._id, {title:"A {{missing}} link"}));
+  expect(await f.draft()).toMatchObject({ ok:false, code:"invalid-title", message:expect.stringMatching(/Part 2/) });
+  expect(network).not.toHaveBeenCalled();
+  expect((await f.cost()).spentCents).toBe(0);
+});
+
+it("refuses paid use of private voice text without a deployment grant even with editor and source access", async () => {
+  const f = await fixture();
+  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }]));
+  expect(await f.propose()).toMatchObject({ok:false, code:"voice-permission-required"});
+  expect(network).not.toHaveBeenCalled();
+  expect(await f.history()).toEqual([]);
 });
