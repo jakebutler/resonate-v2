@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { typedId, typedIds } from "@/lib/typedIds";
 import { articleArtifactVersion } from "@/lib/articleContracts";
 import { blogEditorialFingerprint } from "@/lib/blogContract";
+import { SETUP_LABELS, SETUP_STEPS } from "./series/setup/types";
 import { BRANDS, STATUS_LABELS, type PostStatus } from "@/lib/domain";
 
 type Entry = Omit<Doc<"seriesEntries">, "kind"> & {
@@ -91,6 +92,7 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
   const rows = useQuery(api.series.list, isAuthenticated ? {} : "skip") as
     | Doc<"postSeries">[]
     | undefined;
+  const inSetup = useQuery(api.seriesSetup.listInSetup, isAuthenticated ? {} : "skip") as Doc<"postSeries">[] | undefined;
   const create = useMutation(api.series.create);
   async function onCreate() {
     try {
@@ -102,13 +104,21 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
   }
   return (
     <main className={cn("mx-auto max-w-6xl space-y-6 p-6", tokens.canvasBg)}>
-      <div>
-        <h1 className="text-2xl font-semibold">Publication series</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h1 className="text-2xl font-semibold">Publication series</h1>
         <p className={cn("mt-1 text-sm", tokens.textMuted)}>
           Organize existing articles and companions. Edit each post in its
           canonical composer.
-        </p>
+        </p></div>
+        <Button asChild><Link href="/series/new">New series</Link></Button>
       </div>
+      {!!inSetup?.length && <section aria-label="In setup" className="space-y-3">
+        <h2 className="text-rs-lg font-semibold">In setup</h2>
+        <ul className="space-y-2">{inSetup.map(row => <li key={row._id} className={cn(tokens.panel, "flex flex-wrap items-center justify-between gap-3 p-4")}>
+          <div><p className="font-medium">{row.title}</p><p className="text-rs-sm text-rs-ink-muted">{BRANDS.find(b => b.id === row.brandId)?.name} · <span>Step {SETUP_STEPS.indexOf(row.setupStep as typeof SETUP_STEPS[number]) + 1} of 5 · {SETUP_LABELS[row.setupStep ?? "basics"]}</span></p></div>
+          <Link href={`/series/new?id=${row._id}`} className="text-rs-action underline">Continue</Link>
+        </li>)}</ul>
+      </section>}
       <div className={cn(tokens.panel, "flex flex-wrap items-end gap-4 p-4")}>
         <div className="flex min-w-56 flex-col gap-1.5">
           <label className="text-xs font-semibold uppercase tracking-wide" htmlFor="series-picker">

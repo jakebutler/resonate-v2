@@ -12,6 +12,7 @@ vi.mock("convex/react", () => ({
 
 vi.mock("@/convex/_generated/api", () => ({
   api: {
+    seriesSetup: { listInSetup: "seriesSetup:listInSetup" },
     series: {
       list: "series:list",
       get: "series:get",
@@ -234,4 +235,22 @@ describe("SeriesWorkspace", () => {
     expect(screen.getAllByTestId("detach-entry")).toHaveLength(1);
     expect(screen.getAllByTestId("detach-companion")).toHaveLength(1);
   });
+});
+
+it("links to new setup and shows only unfinished setup rows when present", () => {
+  vi.mocked(useConvexAuth).mockReturnValue({ isAuthenticated: true } as never);
+  vi.mocked(useQuery).mockImplementation(((ref: unknown) => ref === "seriesSetup:listInSetup" ? [{ _id: "setup_1", title: "A new series", brandId: "corvo", setupStep: "sources" }] : []) as never);
+  vi.mocked(useMutation).mockReturnValue(vi.fn());
+  render(<SeriesWorkspace />);
+  expect(screen.getByRole("link", { name: "New series" })).toHaveAttribute("href", "/series/new");
+  expect(screen.getByRole("heading", { name: "In setup" })).toBeInTheDocument();
+  expect(screen.getByText("Step 2 of 5 · Sources")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/series/new?id=setup_1");
+});
+it("omits the setup list when empty", () => {
+  vi.mocked(useConvexAuth).mockReturnValue({ isAuthenticated: true } as never);
+  vi.mocked(useQuery).mockReturnValue([]);
+  vi.mocked(useMutation).mockReturnValue(vi.fn());
+  render(<SeriesWorkspace />);
+  expect(screen.queryByRole("heading", { name: "In setup" })).not.toBeInTheDocument();
 });

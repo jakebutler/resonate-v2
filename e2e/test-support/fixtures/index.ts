@@ -33,3 +33,6 @@ export type { SeriesUrlFiltersFixture } from "./seriesUrlFilters.fixture";
 
 import "./voice.fixture";
 export type { VoiceFixture } from "./voice.fixture";
+
+import "./seriesSetup.fixture";
+export type { SeriesSetupFixture } from "./seriesSetup.fixture";
