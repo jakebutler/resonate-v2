@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAction, useMutation, useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -49,11 +49,15 @@ function SourcesWorkspace({ setup, onNext, onBack }: SetupStepProps) {
     return () => { active.current = false; };
   }, []);
 
-  const pageQueries = Object.fromEntries(Object.entries(cursors).flatMap(([sourceId, pages]) => pages.map(cursor => [
-    pageKey(sourceId, cursor), { query: api.seriesSources.listSourcePassages,
-      args: { campaignId, sourceId: sourceId as Id<"corpora">, ...(cursor === null ? {} : { cursor }) } },
-  ])));
-  const results = useQueries({ sources: { query: api.seriesSources.listSources, args: { campaignId } }, ...pageQueries });
+  // Convex uses the query object identity to manage the subscription.
+  const queries = useMemo(() => {
+    const pageQueries = Object.fromEntries(Object.entries(cursors).flatMap(([sourceId, pages]) => pages.map(cursor => [
+      pageKey(sourceId, cursor), { query: api.seriesSources.listSourcePassages,
+        args: { campaignId, sourceId: sourceId as Id<"corpora">, ...(cursor === null ? {} : { cursor }) } },
+    ])));
+    return { sources: { query: api.seriesSources.listSources, args: { campaignId } }, ...pageQueries };
+  }, [campaignId, cursors]);
+  const results = useQueries(queries);
   const sources = results.sources as Source[] | Error | undefined;
   const pages = results as Record<string, Page | Error | undefined>;
   // No passage snapshots are stored in state: each loaded page stays subscribed
