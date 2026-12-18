@@ -34,6 +34,105 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/postDispatchEvidence.test.ts"
+    },
+    {
+      "id": "ux-34a-membership",
+      "name": "Sequence membership and parent article holds",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/sequence.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks all memberships, malformed rows, legacy defaults, write refusals, calendar filtering, deletion protection and both detach forms."
+    },
+    {
+      "id": "ux-34a-delivery",
+      "name": "Five dated LinkedIn parts reach reviewed release",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queueRelease.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks details, queue planning, series review, reservation and release with one mocked Buffer create."
+    },
+    {
+      "id": "ux-34a-imports",
+      "name": "Prepared imports reject sequences before storing files",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/preparedImports.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks that a refused package leaves storage, receipts and posts unchanged."
+    },
+    {
+      "id": "ux-34a-campaign",
+      "name": "Campaigns preserve article grouping",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSeriesBridge.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks that the bridge refuses a sequence without changing membership or revision."
+    },
+    {
+      "id": "ux-34a-workspace",
+      "name": "Sequence parts have one detach control",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesWorkspace.test.tsx",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks part counts, hidden article actions and confirmed detach."
+    },
+    {
+      "id": "ux-34a-articles",
+      "name": "Existing article series retain their posts",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/series.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks article adoption, movement and detach while retaining publication records."
+    },
+    {
+      "id": "ux-34a-dependencies",
+      "name": "Article dependencies retain their existing checks",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/articleDependencies.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks publication evidence, scheduling and reviewed parent links."
+    },
+    {
+      "id": "ux-34a-review",
+      "name": "Existing article reviews remain valid",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesReview.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks selection, review packets and approval safeguards."
+    },
+    {
+      "id": "ux-34a-planning",
+      "name": "Article planning retains queue constraints",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queuePlanning.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks existing queue planning and reservations."
     }
   ]
 }

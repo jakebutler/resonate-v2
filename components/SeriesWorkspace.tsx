@@ -23,7 +23,9 @@ import { articleArtifactVersion } from "@/lib/articleContracts";
 import { blogEditorialFingerprint } from "@/lib/blogContract";
 import { BRANDS, STATUS_LABELS, type PostStatus } from "@/lib/domain";
 
-type Entry = Doc<"seriesEntries"> & {
+type Entry = Omit<Doc<"seriesEntries">, "kind"> & {
+  kind?: "article" | "sequence" | "malformed";
+  reason?: string;
   posts: {
     post: Doc<"v2Posts">;
     providerState: Doc<"v2ProviderStates"> | null;
@@ -179,8 +181,9 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
 
 export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
   const series = useQuery(api.series.get, { seriesId }) as Doc<"postSeries"> | undefined;
+  const sequence = series?.kind === "sequence";
   const entries = usePaginatedQuery(api.series.entries, { seriesId }, { initialNumItems: 25 });
-  const picker = usePaginatedQuery(api.series.picker, { seriesId }, { initialNumItems: 100 });
+  const picker = usePaginatedQuery(api.series.picker, !series || sequence ? "skip" : { seriesId }, { initialNumItems: 100 });
   const attach = useMutation(api.series.attach);
   const addCompanions = useMutation(api.series.addCompanions);
   const detach = useMutation(api.series.detach);
@@ -190,7 +193,8 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
   const [message, setMessage] = useState("");
   const posts = picker.results as Doc<"v2Posts">[];
   const loaded = entries.results as Entry[];
-  const linked = loaded.flatMap((e) => e.posts);
+  const valid = loaded.filter((e) => e.kind !== "malformed");
+  const linked = valid.flatMap((e) => e.posts);
   function verifiedArticle(x: Entry["posts"][number]) {
     const e = x.articlePublication?.evidence;
     return (
@@ -217,8 +221,8 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
     );
   }
   const progress = {
-    articles: loaded.length,
-    companions: loaded.reduce((n, e) => n + e.companionPostIds.length, 0),
+    articles: valid.length,
+    companions: valid.reduce((n, e) => n + e.companionPostIds.length, 0),
     approved: linked.filter((x) => x.post.approvalState === "approved").length,
     queued: linked.filter(
       (x) =>
@@ -254,7 +258,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
           className="underline"
           href={`/queue?seriesId=${seriesId}&brandId=${series?.brandId ?? "corvo"}`}
         >
-          Plan companion queue
+          {sequence ? "Plan queue" : "Plan companion queue"}
         </Link>
       </div>
       {entries.isLoading ? (
@@ -270,8 +274,9 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
           >
             {(
               [
-                ["Articles", progress.articles],
-                ["Companions", progress.companions],
+                ...(sequence
+                  ? [["Parts", valid.length]] as const
+                  : [["Articles", progress.articles], ["Companions", progress.companions]] as const),
                 ["Approved", progress.approved],
                 ["Queued", progress.queued],
                 ["Published", progress.published],
@@ -304,13 +309,12 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
           data-testid="series-empty"
         >
           <p className={cn("text-sm", tokens.textMuted)}>
-            No entries in this series yet. Attach an existing article with its
-            companions above to build the first entry.
+            {sequence ? "No parts in this sequence yet." : "No entries in this series yet. Attach an existing article with its companions above to build the first entry."}
           </p>
         </div>
       ) : null}
       <SeriesReviewPanel seriesId={seriesId} posts={linked.map((x) => x.post)} />
-      <fieldset className={cn(tokens.panel, "space-y-3 p-4")}>
+      {series && !sequence ? <fieldset className={cn(tokens.panel, "space-y-3 p-4")}>
         <legend className="px-1 text-sm font-semibold">Attach existing posts</legend>
         <div className="flex min-w-72 flex-col gap-1.5">
           <label className="text-xs font-semibold uppercase tracking-wide" htmlFor="article-picker">
@@ -321,7 +325,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
               <SelectValue placeholder="Choose an existing article" />
             </SelectTrigger>
             <SelectContent>
-              {loaded.map((entry) => (
+              {valid.map((entry) => (
                 <SelectItem key={entry._id} value={`entry:${entry._id}`}>
                   Add companions to {entry.posts[0].post.title}
                 </SelectItem>
@@ -390,19 +394,24 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
         >
           Attach selected posts
         </Button>
-      </fieldset>
+      </fieldset> : null}
       {message ? (
         <p role="alert" tabIndex={-1} className={cn("text-sm", tokens.textMuted)}>
           {message}
         </p>
       ) : null}
       <ol className="space-y-4">
-        {loaded.map((entry) => (
+        {loaded.map((entry) => entry.kind === "malformed" ? (
+          <li className={cn(tokens.panel, "p-4")} key={entry._id}>
+            {sequence ? "Part" : "Entry"} {entry.sequence} · {entry.reason}
+          </li>
+        ) : (
           <li className={cn(tokens.panel, "p-4")} key={entry._id}>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className={cn("text-sm font-medium", tokens.textMuted)}>
-                Entry {entry.sequence}
+                {sequence ? "Part" : "Entry"} {entry.sequence}
               </span>
+              {!sequence && <>
               <Button
                 variant="secondary"
                 size="xs"
@@ -417,9 +426,10 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
               >
                 Move down
               </Button>
+              </>}
               <ConfirmDetachButton
-                label="Detach entry"
-                confirmingLabel="Confirm detach entry?"
+                label={sequence ? "Detach part" : "Detach entry"}
+                confirmingLabel={sequence ? "Confirm detach part?" : "Confirm detach entry?"}
                 testId="detach-entry"
                 onConfirm={() => void run(() => detach({ seriesId, entryId: entry._id }))}
               />
@@ -438,7 +448,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
                     {post.scheduledDate ?? "Unscheduled"} {post.scheduledTime}{" "}
                     {post.timezone}
                   </span>
-                  {post._id !== entry.articlePostId ? (
+                  {!sequence && post._id !== entry.articlePostId ? (
                     <ConfirmDetachButton
                       label="Detach companion"
                       confirmingLabel="Confirm detach companion?"
