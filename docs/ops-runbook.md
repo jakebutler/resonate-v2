@@ -134,10 +134,43 @@ When upgrading the Postiz fork dependency:
 | `ZERNIO_API_KEY` | Read-only Zernio Reddit connection validation; future Reddit submission | Vercel env vars |
 | `YOUTUBE_API_KEY` | YouTube description validation | Vercel env vars (optional for MVP) |
 
+### Reading private GitHub issues
+
+Resonate checks the signed-in user's `source:github-import` grant for the exact
+`owner/repository` before selecting a token. Configure grants and source tokens
+on the **Convex deployment**. A token never grants a user access by itself.
+
+1. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
+   per resource owner. Select only the repositories you need and grant read-only
+   Issues permission. Keep the blog publishing token separate.
+2. Store each credential in its own Convex setting named `GITHUB_SOURCE_TOKEN_<SLOT>`.
+   For example, use `GITHUB_SOURCE_TOKEN_TOYS` and `GITHUB_SOURCE_TOKEN_KITES`.
+   Slot names begin with an uppercase letter and contain up to 40 uppercase
+   letters, digits or underscores.
+3. Set `GITHUB_SOURCE_REPOSITORIES` to a JSON array of repository names and slots.
+   This setting contains no credentials. For example
+
+   ```json
+   [
+     { "repo": "cloud-puff/paper-toys", "slot": "TOYS" },
+     { "repo": "kite-club/paper-toys", "slot": "KITES" }
+   ]
+   ```
+
+Repository matches are exact and case-insensitive. Additional repositories can
+share a slot if the token is authorized to read them. An invalid list or duplicate
+repository disables imports. An unmapped repository or empty token stops that
+import before any request. GitHub errors never trigger a retry with another token.
+
+Existing single-token deployments use `GITHUB_SOURCE_TOKEN` only when
+`GITHUB_SOURCE_REPOSITORIES` is absent. To migrate, set the individual tokens
+first, add the complete mapping, verify access, then retire the old token.
+Rotate one credential by replacing just its setting. The next import reads it.
+
 ### Security rules
 - Never log or echo API keys in route handlers. All current routes use `process.env.PIONEER_API_KEY` directly without logging.
 - Never commit `.env.local` or any file containing credentials. `.gitignore` already covers `.env*`.
-- GitHub tokens should have minimal scope: `repo` for the Corvo Labs blog repository only.
+- Limit the blog publishing credential to its destination. Keep issue-import credentials read-only.
 - Rotate keys via the respective provider dashboard if a key is exposed. Redeploy immediately after rotation.
 
 ### Checking for accidental secret exposure

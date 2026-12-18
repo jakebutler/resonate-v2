@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
+import { repositoryScope } from "../lib/accessGrants";
 import {
   commentsPerPage, issueRequests, issueTextBudget, parseIssueUrl, renderIssue,
   type Cut, type Issue, type IssueComment,
@@ -124,6 +125,34 @@ async function readJson(url: string, token: string, controller: AbortController)
   }
 }
 
+const sourceRoutes = z.array(z.object({
+  repo: repositoryScope,
+  slot: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/),
+}).strict());
+
+// Read only after authorization. Once routing is configured, never fall back
+// to a shared token, even on malformed configuration or a missing credential.
+function sourceToken(repo: string): string | undefined {
+  const raw = process.env.GITHUB_SOURCE_REPOSITORIES;
+  if (raw === undefined) return process.env.GITHUB_SOURCE_TOKEN?.trim();
+  let routes: unknown;
+  try {
+    routes = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const parsed = sourceRoutes.safeParse(routes);
+  if (!parsed.success) return undefined;
+  const slots = new Map<string, string>();
+  for (const route of parsed.data) {
+    const key = route.repo.toLowerCase();
+    if (slots.has(key)) return undefined;
+    slots.set(key, route.slot);
+  }
+  const slot = slots.get(repo);
+  return slot ? process.env[`GITHUB_SOURCE_TOKEN_${slot}`]?.trim() : undefined;
+}
+
 export const importIssue = action({
   args: { brandId: brandIdValidator, url: v.string() },
   handler: async (ctx, { brandId, url }): Promise<ImportResult> => {
@@ -139,7 +168,7 @@ export const importIssue = action({
       if (grantRequired(error)) return refuse("no-access", repo);
       throw error;
     }
-    const token = process.env.GITHUB_SOURCE_TOKEN?.trim();
+    const token = sourceToken(repo);
     if (!token) return refuse("not-set-up");
     const [issueUrl, ...pages] = issueRequests(link);
     const controller = new AbortController();

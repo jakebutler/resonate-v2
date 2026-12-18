@@ -31,6 +31,7 @@ beforeEach(() => {
   logs.mockReset();
   for (const method of ["debug", "info", "log", "warn", "error"] as const) vi.spyOn(console, method).mockImplementation(logs);
   vi.stubEnv(setting, JSON.stringify([grant]));
+  vi.stubEnv("GITHUB_SOURCE_REPOSITORIES", undefined);
   vi.stubEnv("GITHUB_SOURCE_TOKEN", token);
   vi.stubEnv("GITHUB_TOKEN", "unrelated-fixture");
   network.mockReset().mockImplementation(async input => Response.json(String(input).includes("/comments?") ? [comment] : issue));
