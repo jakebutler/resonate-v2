@@ -19,7 +19,10 @@ import { tokens } from "@/components/shell/tokens";
 import { cn } from "@/lib/utils";
 import { channelLabel } from "@/lib/campaignLabels";
 import {
+  ARTICLE_PRESETS,
   CAMPAIGN_PRESETS,
+  partLengthError,
+  type ArticlePresetKey,
   ROLE_LEGEND,
   ROLE_TINTS,
   countIncompleteSlots,
@@ -80,7 +83,7 @@ export function CampaignShapeBuilder({ campaignId }: { campaignId: string }) {
   const [editing, setEditing] = useState<"title" | "angle" | null>(null);
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [presetPending, setPresetPending] = useState<CampaignPresetKey | null>(null);
+  const [presetPending, setPresetPending] = useState<ArticlePresetKey | null>(null);
   const [accepting, setAccepting] = useState(false);
   const { toast, showToast } = useToast(3600);
 
@@ -103,11 +106,37 @@ export function CampaignShapeBuilder({ campaignId }: { campaignId: string }) {
   }
 
   const slots = view.slots;
+  if (view.shape?.preset === "sequence") {
+    return (
+      <main className={cn(tokens.maxWidth, "break-words")}>
+        <h1 className="text-xl font-semibold">{view.campaign.title}</h1>
+        <p className={cn("mt-1 text-sm", tokens.textMuted)}>
+          Outline · {slots.length} parts · Read only
+        </p>
+        <ol className="mt-5 divide-y">
+          {slots.map((slot) => {
+            const error = partLengthError(slot);
+            return (
+              <li key={slot._id} className="py-4">
+                <p className={cn("text-sm", tokens.textMuted)}>
+                  Part {slot.seq} · {channelLabel(slot.channel)}
+                </p>
+                <h2 className="mt-1 font-semibold">{slot.title?.trim() || "Untitled part"}</h2>
+                {slot.angle && <p className="mt-1 whitespace-pre-wrap text-sm">{slot.angle}</p>}
+                {error && <p className="text-sm text-red-700">{error}</p>}
+              </li>
+            );
+          })}
+        </ol>
+      </main>
+    );
+  }
   const incomplete = countIncompleteSlots(slots);
+  const articleRoles = Object.entries(ROLE_LEGEND).filter(([role]) => role !== "part");
   const isAccepted = view.shape?.status === "accepted";
   const activePreset = view.shape?.preset ?? "standard";
 
-  async function handleSwitchPreset(preset: CampaignPresetKey) {
+  async function handleSwitchPreset(preset: ArticlePresetKey) {
     if (isAccepted || presetPending) return;
     setPresetPending(preset);
     try {
@@ -206,7 +235,7 @@ export function CampaignShapeBuilder({ campaignId }: { campaignId: string }) {
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-3" data-testid="preset-cards">
-        {Object.values(CAMPAIGN_PRESETS).map((preset) => (
+        {ARTICLE_PRESETS.map(key => CAMPAIGN_PRESETS[key]).map((preset) => (
           <button
             key={preset.key}
             type="button"
@@ -257,13 +286,13 @@ export function CampaignShapeBuilder({ campaignId }: { campaignId: string }) {
           )}
         </div>
         <div className={cn("border-t px-4 py-2.5 text-xs leading-relaxed", tokens.border, tokens.textMuted)}>
-          {Object.entries(ROLE_LEGEND).map(([role, help], index) => (
+          {articleRoles.map(([role, help], index) => (
             <span key={role} className="whitespace-nowrap">
               <span
                 className={cn("mx-1 inline-block h-2 w-2 rounded-sm align-middle", ROLE_TINTS[role as SlotRole].split(" ")[0])}
               />
               <b className="capitalize">{role}</b> {help}
-              {index < Object.entries(ROLE_LEGEND).length - 1 ? " ·" : ""}
+              {index < articleRoles.length - 1 ? " ·" : ""}
             </span>
           ))}
           . Numbers on the left are the publishing sequence (1 → n); dates live

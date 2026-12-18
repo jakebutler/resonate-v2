@@ -9,6 +9,7 @@
 // schedules, or publishes.
 
 import { v } from "convex/values";
+import { refuseSequence } from "./shapes";
 import { action, internalMutation, internalQuery } from "./_generated/server";
 import { internal, api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -71,6 +72,7 @@ export const loadLiveDraftContext = internalQuery({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db
       .query("campaignShapes")
@@ -192,6 +194,7 @@ export const recordLiveDraftSet = internalMutation({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db
       .query("campaignShapes")
@@ -294,6 +297,11 @@ export const generateLiveDraftSet = action({
   handler: async (ctx, args): Promise<LiveDraftSetOutcome> => {
     const userId = await requireUserId(ctx);
 
+    const { slots } = await ctx.runQuery(
+      internal.draftGeneration.loadLiveDraftContext,
+      { campaignId: args.campaignId, userId }
+    );
+
     // Grounding gate (D-21), live branch: fail closed without a verified
     // provider, exactly as the mock branch fails closed without an
     // acknowledgment token.
@@ -303,11 +311,6 @@ export const generateLiveDraftSet = action({
       mockAcknowledged: false,
       liveConfigured,
     });
-
-    const { slots } = await ctx.runQuery(
-      internal.draftGeneration.loadLiveDraftContext,
-      { campaignId: args.campaignId, userId }
-    );
 
     // Budget admission before any dispatch: refuse with a clear message when
     // the estimate exceeds the ceiling — nothing has been written or spent.

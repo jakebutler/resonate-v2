@@ -70,6 +70,7 @@ describe("CampaignShapeBuilder", () => {
   it("renders preset cards, the legend, and numbered slots", () => {
     render(<CampaignShapeBuilder campaignId="campaign_1" />);
     expect(screen.getByTestId("preset-standard")).toBeDefined();
+    expect(screen.queryByTestId("preset-sequence")).toBeNull();
     expect(screen.getByText("Standard")).toBeDefined();
     expect(screen.getByText("Deep")).toBeDefined();
     expect(screen.getByText(/publishing sequence \(1 → n\)/)).toBeDefined();
@@ -167,4 +168,39 @@ describe("CampaignShapeBuilder", () => {
       });
     });
   });
+});
+
+it("shows a sequence outline read-only, including empty parts and Unicode titles", () => {
+  const title = "😀".repeat(200);
+  useQueryMock.mockReturnValue({
+    ...proposedView,
+    shape: { ...proposedView.shape, preset: "sequence" },
+    slots: [title, ""].map((text, i) => ({
+      _id: String(i), partId: String(i), seq: i + 1, role: "part", channel: "linkedin",
+      title: text, angle: i ? "" : "Why it matters",
+    })),
+  });
+  render(<CampaignShapeBuilder campaignId="campaign_1" />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText(title)).toBeDefined();
+  expect(screen.getByText("Why it matters")).toBeDefined();
+  expect(screen.getByText("Untitled part")).toBeDefined();
+  expect(screen.queryByTestId("preset-cards")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByText(/at most/)).toBeNull();
+});
+
+it("reports the same Unicode field limits as acceptance for malformed parts", () => {
+  useQueryMock.mockReturnValue({
+    ...proposedView,
+    shape: { ...proposedView.shape, preset: "sequence" },
+    slots: [
+      { _id: "1", seq: 1, role: "part", channel: "x", title: "😀".repeat(201) },
+      { _id: "2", seq: 2, role: "part", channel: "x", title: "Next", angle: "😀".repeat(601) },
+    ],
+  });
+  render(<CampaignShapeBuilder campaignId="campaign_1" />);
+  expect(screen.getByText("Part 1 title must be at most 200 characters.")).toBeDefined();
+  expect(screen.getByText("Part 2 angle must be at most 600 characters.")).toBeDefined();
 });

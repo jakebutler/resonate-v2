@@ -158,7 +158,8 @@ const excerptReviewState = v.union(
 const campaignPreset = v.union(
   v.literal("seed"),
   v.literal("standard"),
-  v.literal("deep")
+  v.literal("deep"),
+  v.literal("sequence")
 );
 
 const slotRole = v.union(
@@ -166,7 +167,8 @@ const slotRole = v.union(
   v.literal("hook"),
   v.literal("satellite"),
   v.literal("cta"),
-  v.literal("recap")
+  v.literal("recap"),
+  v.literal("part")
 );
 
 const slotMediaType = v.union(
@@ -867,6 +869,7 @@ export default defineSchema({
   campaignShapes: defineTable({
     campaignId: v.id("campaigns"),
     preset: campaignPreset,
+    revision: v.optional(v.number()),
     status: v.union(v.literal("proposed"), v.literal("accepted")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -880,6 +883,8 @@ export default defineSchema({
     channel: v2ChannelId,
     mediaType: slotMediaType,
     role: slotRole,
+    partId: v.optional(v.string()),
+    excerptCitations: v.optional(v.array(v.string())),
     title: v.optional(v.string()),
     angle: v.optional(v.string()),
     ideaId: v.optional(v.id("ideas")),

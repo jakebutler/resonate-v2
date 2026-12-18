@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { refuseSequence } from "./shapes";
 import { mutation, query } from "./_generated/server";
 import {
   audit,
@@ -25,6 +26,7 @@ export const runCohesionGate = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const materialization = (
       await ctx.db
