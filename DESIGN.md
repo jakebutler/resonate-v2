@@ -108,3 +108,37 @@ The body size for migrated screens is 14px. No other sizes. Existing Tailwind ty
 | UX-29b | AccountPicker in editor, series Basics and scheduling |
 
 The old brand variables (`--ink-black`, `--stormy-teal`, `--papaya-whip`, `--vivid-tangerine`, `--brandy`) remain only for screens not yet moved. Migrated screens use the semantic tokens.
+
+## Button
+
+Use `primary` (the default) for the filled action, `secondary` for a surface button with a strong line, `ghost` for a quiet action, and `danger` for destructive actions on danger-soft. Primary uses action/on-action and action-hover; secondary uses ink on surface and sunken on hover; ghost uses ink with a 5% ink hover wash; danger uses danger text and border. All use the control radius and the same 2px action focus outline with a 2px offset. Disabled controls have 50% opacity and no hover change. Heights and public props are retained; body type is rs-md, small is rs-sm and extra-small is rs-xs.
+
+Five compatibility names remain: `accent` (deprecated) and `default` map exactly to `primary`; `outline` maps to `secondary`; `destructive` maps to `danger`; `link` uses action text with an underline on hover. Choose one filled action when migrating screens; existing callers retain their names until their owning issue updates them.
+
+## Existing primitives
+
+| Primitive | Token behavior |
+| --- | --- |
+| Button | Four recommended variants and five compatibility names above; disabled and loading semantics retained |
+| Input | Surface, strong line, control radius and action focus outline |
+| Textarea | Surface, strong line, control radius and action focus outline |
+| Select | Surface trigger, strong line and action focus outline; surface menu with overlay shadow |
+| Badge | Semantic shadcn colors and rs-xs type |
+| Card | Surface, line border and panel radius |
+| Modal | Surface panel with overlay shadow; sans rs-lg semibold title |
+| SlideOver | Surface sheet with overlay shadow; sans rs-lg semibold title and action-soft icon well |
+| Toggle | Action checked state, strong-line unchecked state; delegates switch behavior |
+| Dialog | Surface content with overlay shadow and token type |
+| Drawer | Surface content with overlay shadow and token type |
+| Sheet | Surface content with overlay shadow and token type |
+| Popover | Surface content with overlay shadow and token type |
+| DropdownMenu | Surface menus and submenus with overlay shadow; semantic destructive state |
+| Command | Surface palette, surface input with strong line, token type; Dialog supplies overlay shadow |
+| Tabs | Action text and action-soft active tab; line variant uses action indicator |
+| Switch | Action checked track, surface thumb and action focus outline |
+| RadioGroup | Action checked control, on-action indicator and action focus outline |
+| Label | Token type with existing labeling and disabled behavior |
+| Field | Token type, semantic error color and existing orientation/label/error behavior |
+| InputGroup | Surface, strong line and group action focus outline; inner controls share the group focus mark |
+| Separator | Semantic line color through the shadcn border mapping |
+| ScrollArea | Semantic line scrollbar and action focus outline |

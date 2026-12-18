@@ -261,6 +261,74 @@
       "runner": "vitest",
       "tier": "offline-fixture",
       "target": "components/__tests__/CampaignShapeBuilder.test.tsx"
+    },
+    {
+      "id": "ux-07a-tokens",
+      "name": "Existing primitives use semantic tokens, preserved button aliases, common focus marks and accessible button contrast",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Tokens.test.tsx",
+      "description": "Checks all production UI TSX sources, rendered default and sized buttons, alias equality, disabled hover gating, input surface and focus, Modal title and surface, overlay surface/shadow and 18 contrast pairs. Browser computed colors and route captures are separate parent evidence."
+    },
+    {
+      "id": "ux-07a-button",
+      "name": "Button preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Button.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-primitives",
+      "name": "Primitives preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Primitives.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-fieldandinputgroup",
+      "name": "FieldAndInputGroup preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/FieldAndInputGroup.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-modal",
+      "name": "Modal preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Modal.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-slideover",
+      "name": "SlideOver preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/SlideOver.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-toggle",
+      "name": "Toggle preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Toggle.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
     }
   ]
 }

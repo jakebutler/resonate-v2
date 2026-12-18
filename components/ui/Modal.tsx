@@ -44,13 +44,13 @@ export function Modal({
         aria-label={title}
         aria-describedby={undefined}
         className={cn(
-          "grid max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden rounded-[28px] border border-border/80 bg-background p-0 shadow-2xl",
+          "grid max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden rounded-panel border border-border/80 bg-rs-surface p-0 shadow-overlay",
           sizeClasses[size],
           panelClassName
         )}
       >
         <DialogHeader className="border-b border-border/80 px-6 py-4">
-          <DialogTitle className="font-forum text-lg text-[var(--ink-black)]">
+          <DialogTitle className="font-sans text-rs-lg font-semibold text-rs-ink">
             {title}
           </DialogTitle>
         </DialogHeader>
@@ -58,7 +58,7 @@ export function Modal({
           {children}
         </div>
         {footer ? (
-          <DialogFooter className="rounded-none border-t border-border/80 bg-background px-6 py-4 sm:justify-between">
+          <DialogFooter className="rounded-none border-t border-border/80 bg-rs-surface px-6 py-4 sm:justify-between">
             {footer}
           </DialogFooter>
         ) : null}

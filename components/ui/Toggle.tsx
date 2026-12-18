@@ -11,7 +11,7 @@ export function Toggle({ checked, onChange }: ToggleProps) {
   return (
     <Switch
       checked={checked}
-      className="data-checked:bg-[var(--ink-black)] data-unchecked:bg-gray-300"
+      className="data-checked:bg-rs-action data-unchecked:bg-rs-line-strong"
       onCheckedChange={onChange}
     />
   );
