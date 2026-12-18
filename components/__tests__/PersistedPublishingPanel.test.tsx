@@ -1154,6 +1154,18 @@ describe("PersistedPublishingPanel", () => {
 
   });
 
+  it("highlights stock phrasing as the author types in the composer", () => {
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Approved Reddit validation item" }));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    const field = detail.getByLabelText("Content");
+    fireEvent.change(field, { target: { value: "Our world-class paper boat sank." } });
+    expect(detail.getByText("world-class", { selector: "mark" })).toBeVisible();
+    expect(field).toHaveValue("Our world-class paper boat sank.");
+    expect(updateContentMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("stops at a stale first call, keeps the text and explicitly reloads all fields", async () => {
     updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_REFUSED_STALE"}));
     render(<PersistedPublishingPanel />);

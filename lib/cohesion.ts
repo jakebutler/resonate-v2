@@ -1,3 +1,5 @@
+import { detect, type Finding } from "./humanizer/patterns";
+import { summarize } from "./humanizer/score";
 import { SEQUENCE_SETUP_MESSAGE, type SlotRole } from "@/lib/campaignShapes";
 
 export type CohesionDraftInput = {
@@ -8,6 +10,7 @@ export type CohesionDraftInput = {
   title: string;
   content: string;
   excerptCitations?: string[];
+  firstComment?: string;
 };
 
 export type CohesionCheckId =
@@ -224,17 +227,8 @@ export type BotLikelihoodEntry = {
   postId: string;
   title: string;
   score: number;
-  band: "low" | "elevated";
+  findings: (Finding & { field: string })[];
 };
-
-const CLICHES = [
-  "in today's fast-paced",
-  "game-changer",
-  "unlock the power",
-  "delve",
-  "seamless",
-  "revolutionize",
-];
 
 /**
  * Placeholder SEO/AEO surface (D-14): answerable questions + extractable
@@ -271,40 +265,13 @@ export function computeSeoAeo(
   });
 }
 
-/**
- * Placeholder bot-likelihood meter (D-14): a cosmetic heuristic — sentence
- * length uniformity + cliché density. The real humanizer loop is a bounded
- * editor pass that arrives with the agent layer.
- */
+// Keep the existing query name. Scores rank editing work only.
 export function computeBotLikelihood(
-  drafts: CohesionDraftInput[]
+  drafts: CohesionDraftInput[], brand?: string,
 ): BotLikelihoodEntry[] {
-  return drafts.map((draft) => {
-    const sentences = draft.content
-      .split(/(?<=[.!?])\s+/)
-      .map((sentence) => sentence.trim())
-      .filter(Boolean);
-    const lengths = sentences.map((sentence) => sentence.split(/\s+/).length);
-    const mean =
-      lengths.reduce((total, length) => total + length, 0) /
-      Math.max(lengths.length, 1);
-    const variance =
-      lengths.reduce(
-        (total, length) => total + (length - mean) ** 2,
-        0
-      ) / Math.max(lengths.length, 1);
-    const uniformity = Math.max(0, 1 - variance / (mean * mean || 1));
-    const lower = draft.content.toLowerCase();
-    const clicheCount = CLICHES.filter((cliche) =>
-      lower.includes(cliche)
-    ).length;
-    const raw = uniformity * 55 + clicheCount * 12 + (mean > 24 ? 10 : 0);
-    const score = Math.min(95, Math.max(4, Math.round(raw)));
-    return {
-      postId: draft.postId,
-      title: draft.title,
-      score,
-      band: score > 60 ? ("elevated" as const) : ("low" as const),
-    };
+  return drafts.map(({ postId, title, content, firstComment }) => {
+    const findings = Object.entries({ Title: title, Body: content, "First comment": firstComment ?? "" })
+      .flatMap(([field, text]) => detect(text, { brand }).map(f => ({ ...f, field })));
+    return { postId, title, score: summarize(findings).score, findings };
   });
 }

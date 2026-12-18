@@ -52,7 +52,10 @@ const passingData = {
     },
   ],
   botLikelihood: [
-    { postId: "post_1", title: "Acting without observation", score: 28, band: "low" },
+    { postId: "post_1", title: "Acting without observation", score: 10, findings: [{
+      ruleId: "promotion", severity: "revise", excerpt: "world-class", start: 4,
+      suggestion: "Replace praise with an observable result.",
+    }] },
   ],
 };
 
@@ -77,12 +80,14 @@ describe("ReviewPassesPanel", () => {
     expect(screen.getByTestId("gate-status").textContent).toBe("passing");
   });
 
-  it("renders the SEO/AEO and humanizer placeholder surfaces", () => {
+  it("renders editorial findings alongside the SEO/AEO surface", () => {
     render(<ReviewPassesPanel campaignId="campaign_1" />);
     expect(screen.getByTestId("seo-aeo-panel")).toBeDefined();
     expect(screen.getByTestId("humanizer-panel")).toBeDefined();
     expect(screen.getByText(/Placeholder surface/)).toBeDefined();
-    expect(screen.getByText(/28% bot-likelihood/)).toBeDefined();
+    expect(screen.getByText("world-class", { selector: "mark" })).toBeVisible();
+    expect(screen.getByText(/Replace praise with an observable result/)).toBeVisible();
+    expect(screen.getByTestId("humanizer-panel")).not.toHaveTextContent(/%|bot-likelihood|placeholder/i);
     expect(screen.getByText("what is acting without observation?")).toBeDefined();
   });
 

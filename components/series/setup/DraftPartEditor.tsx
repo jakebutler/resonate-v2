@@ -11,6 +11,7 @@ import { Notice } from "@/components/ui/notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { WritingFindings } from "@/components/WritingFindings";
 import { saveRefusal } from "./draftingCopy";
 
 type Part = NonNullable<FunctionReturnType<typeof api.seriesPlacement.getPart>>;
@@ -37,6 +38,8 @@ function PartFields({ part, onClose, onDirtyChange }: { part: Part; onClose: () 
   const [confirmClose, setConfirmClose] = useState(false);
   const inFlight = useRef(false);
   const active = useRef(true);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusClose = useRef(false);
@@ -63,10 +66,13 @@ function PartFields({ part, onClose, onDirtyChange }: { part: Part; onClose: () 
   return <Panel title={`Part ${part.part.seq}: ${part.post.title}`}>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void persist(); }}>
       <FormField label="Title" error={!title.trim() ? "Enter a title to save this draft." : undefined}>
-        <Input value={title} maxLength={200} disabled={saving} onChange={event => setTitle(event.target.value)} />
+        <Input ref={titleRef} value={title} maxLength={200} disabled={saving} onChange={event => setTitle(event.target.value)} />
       </FormField>
+      <WritingFindings field={titleRef} brand={part.post.brandId} text={title} />
       <FormField label={part.post.channelId === "linkedin-article" || part.post.channelId === "corvo-blog" ? "Article text" : "Post text"}><Textarea ref={input} rows={12} disabled={saving} value={content} onChange={event => setContent(event.target.value)} /></FormField>
-      {part.post.linkedinFirstComment !== undefined && <FormField label="First comment"><Textarea disabled={saving} rows={3} value={comment} onChange={event => setComment(event.target.value)} /></FormField>}
+      <WritingFindings field={input} brand={part.post.brandId} text={content} />
+      {part.post.linkedinFirstComment !== undefined && <FormField label="First comment"><Textarea ref={commentRef} disabled={saving} rows={3} value={comment} onChange={event => setComment(event.target.value)} /></FormField>}
+      {part.post.linkedinFirstComment !== undefined && <WritingFindings field={commentRef} brand={part.post.brandId} text={comment} />}
       {refusal && <Notice tone="danger" action={refusal.stale && <Button type="button" variant="secondary" className={control} onClick={reload}>Reload</Button>}>{refusal.message}</Notice>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" className={control} disabled={!title.trim() || !dirty || saving || refusal?.stale}>{saving ? "Saving…" : "Save"}</Button>

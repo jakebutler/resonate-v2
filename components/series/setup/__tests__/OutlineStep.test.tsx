@@ -165,7 +165,7 @@ describe("Outline setup", () => {
     const p = props(); if (kind === "frame") p.modelActionsDisabled = true; render(<OutlineStep {...p} />);
     expect(screen.getByRole("button", { name: "Draft all 3 parts" })).toBeDisabled();
     if (kind !== "budget") expect(screen.getByRole("button", { name: "Propose again" })).toBeDisabled();
-    expect(screen.getByText("Drafting 3 parts will cost about $0.60. This series has used $0.20 of its $5.00 limit.")).toBeInTheDocument();
+    expect(screen.getByText("Drafting 3 parts costs up to $0.60, including one possible edit per part. This series has used $0.20 of its $5.00 limit.")).toBeInTheDocument();
     if (kind === "voice") expect(screen.getByRole("link", { name: "Set up a voice" })).toHaveAttribute("href", expect.stringContaining("return=%2Fseries%2Fnew%3Fid%3Dseries-one"));
     expect(state.propose).not.toHaveBeenCalled();
   });

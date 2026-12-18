@@ -8,6 +8,7 @@ import { List } from "@/components/ui/list";
 import { Notice } from "@/components/ui/notice";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { humanizerStatus } from "@/lib/humanizer/revision";
 import { DraftProgress } from "./DraftProgress";
 import { DraftPartEditor } from "./DraftPartEditor";
 import { draftingRefusal, isAccessRefusal, money, recoveryFor, type DraftingData, type DraftingRefusal } from "./draftingCopy";
@@ -131,12 +132,13 @@ function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchEr
     } catch { if (active.current) setNavigationError("This step could not be saved. Try again."); }
     finally { navigationInFlight.current = false; if (active.current) setNavigating(false); }
   }
-  const costLine = data && `About ${money(data.draftingEstimateCents)} to draft all ${data.partCount} parts. ${money(data.spentCents)} spent of a ${money(data.limitCents)} limit.`;
+  const currentPart = data?.activeRun?.partsStarted ?? data?.activeRun?.callsMade ?? 0;
+  const costLine = data && `Up to ${money(data.draftingEstimateCents)} to draft all ${data.partCount} parts, including one possible edit per part. ${money(data.spentCents)} spent of a ${money(data.limitCents)} limit.`;
   return <div className="space-y-5">
     {accessRefused ? <Notice tone="danger" action={onSources && <Button className={control} variant="secondary" disabled={navigating} onClick={() => void navigate("sources")}>Sources</Button>}>
       {refusal?.message ?? "You don't have access to one of the sources of this series."}
     </Notice> : !data ? <p role="status">Loading drafts…</p> : <>
-      {running || starting ? <Notice><p>{running && data.activeRun?.kind === "drafts" ? `Drafting part ${Math.max(1, Math.min(data.activeRun.callsMade, data.partCount))} of ${data.partCount}…` : running ? "Writing the outline…" : "Starting drafts…"}</p><p>You can leave this step and return to see the progress.</p></Notice> : refusal && recovery ? <Notice tone="danger" action={<>
+      {running || starting ? <Notice><p>{running && data.activeRun?.kind === "drafts" ? `Drafting part ${Math.max(1, Math.min(currentPart, data.partCount))} of ${data.partCount}…` : running ? "Writing the outline…" : "Starting drafts…"}</p><p>You can leave this step and return to see the progress.</p></Notice> : refusal && recovery ? <Notice tone="danger" action={<>
         {recovery.retry && <Button className={control} disabled={modelActionsDisabled || navigating} onClick={() => void draft()}>Try again</Button>}
         {recovery.voice && <a className="inline-flex min-h-11 items-center text-rs-action underline" href={voiceHref(setup.basics.brandId, setup.series._id)}>Voice</a>}
         {recovery.outline && <Button className={control} variant="secondary" disabled={!data.canReopenUndraftedOutline || navigating} onClick={() => void navigate("recover")}>Edit outline</Button>}
@@ -147,13 +149,15 @@ function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchEr
         {refusal.code === "over-limit" && <><p>This series has reached its drafting limit.</p><p>{money(data.spentCents)} spent of a {money(data.limitCents)} limit. Reopening the outline or removing a source does not restore spent budget.</p></>}
       </Notice> : !parts.length && <EmptyState title="Nothing drafted yet" body={costLine} action={<Button className={control} disabled={modelActionsDisabled || navigating || data.planStatus !== "accepted"} onClick={() => void draft()}>Draft all {data.partCount} parts</Button>} />}
       {(running || starting) && data.activeRun?.kind !== "outline" && !parts.length && <DraftProgress
-        total={data.partCount} current={running ? data.activeRun?.callsMade ?? 0 : 0} previews={running ? data.previews ?? [] : []} />}
+        total={data.partCount} current={running ? currentPart : 0} statuses={data.previewStatuses} previews={running ? data.previews ?? [] : []} />}
       {refusal && recovery?.outline && !data.canReopenUndraftedOutline && data.reopenRefusal && <p className="text-rs-ink-muted">{data.reopenRefusal.message}</p>}
       {parts.length > 0 && <Panel title={`${parts.length} of ${data.partCount} drafted`}>
         <List aria-label="Drafts">{parts.map(row => <li key={row.partId} aria-current={selected === row.partId ? "true" : undefined}
           className={`space-y-2 px-4 py-3 ${selected === row.partId ? "border-l-4 border-rs-action bg-rs-action-soft" : ""}`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1"><p className="text-rs-sm text-rs-ink-muted">Part {row.part.seq} of {data.partCount}
+              {row.post.humanizer && !row.post.editedAt && !(selected === row.partId && editorDirty) &&
+                <span className="ml-2">{humanizerStatus(row.post.humanizer)}</span>}
               {selected === row.partId && editorDirty ? <span className="ml-2 font-medium text-rs-attention">Unsaved changes</span> :
                 row.post.editedAt && <span className="ml-2 font-medium text-rs-action">Edited</span>}</p><h3 className="font-medium">{row.post.title}</h3><p className="line-clamp-3 whitespace-pre-wrap text-rs-ink-muted">{row.post.content}</p></div>
             <Button className={control} variant="secondary" ref={button => { if (button) opens.current.set(row.partId, button); else opens.current.delete(row.partId); }} aria-expanded={selected === row.partId} disabled={editorDirty || selected === row.partId}
