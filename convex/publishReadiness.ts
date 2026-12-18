@@ -397,6 +397,6 @@ export async function readPublishReadiness(
 }
 
 export const getPublishReadiness = query({
-  args: { postId: v.id("v2Posts") },
+  args: { postId: v.id("v2Posts"), refreshKey: v.optional(v.number()) },
   handler: (ctx, { postId }) => readPublishReadiness(ctx, postId),
 });
