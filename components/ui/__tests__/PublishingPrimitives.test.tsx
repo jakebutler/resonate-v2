@@ -63,6 +63,7 @@ describe('UX-07b publishing primitives', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(4)
     expect(screen.getByText('Title · Date').closest('li')).toHaveClass('bg-rs-sunken')
     const link = screen.getByRole('link', { name: /^Read the outline$/ })
+    expect(link).toHaveAccessibleDescription('Five parts Tomorrow')
     expect(link).toHaveAttribute('href', '/series/outline')
     expect(link).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-rs-action')
     expect(within(link).getByText('Five parts')).toBeVisible()
