@@ -1,6 +1,7 @@
 // Side-effect imports: each module registers its named sync fixture.
 // Fixture names are the stable references verification manifests cite.
 import "./articleDependencies.fixture";
+import "./newPost.fixture";
 import "./blogExport.fixture";
 import "./bufferFoundations.fixture";
 import "./destinationRefreshHold.fixture";

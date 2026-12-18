@@ -39,6 +39,7 @@ vi.mock("@/convex/_generated/api", () => ({
     publishing: {
       getApprovalReview: "publishing:getApprovalReview",
       listBrands: "publishing:listBrands",
+      getNewPostDefaults: "publishing:getNewPostDefaults",
       getCalendarItem: "publishing:getCalendarItem",
       listCalendarItems: "publishing:listCalendarItems",
       getPostAuditTrail: "publishing:getPostAuditTrail",
@@ -620,28 +621,78 @@ describe("PersistedPublishingPanel", () => {
     expect(latestFilters()).toEqual(defaults);
   });
 
-  it("creates blank posts from the zero-state actions", async () => {
-    vi.mocked(useQuery).mockImplementation((reference) => {
-      if (reference === "publishing:listBrands") {
-        return [{ brandId: "corvo", name: "Corvo Labs" }];
+  function mockNewPost(options: { editable?: string[]; empty?: boolean; loading?: boolean } = {}) {
+    const created = { ...unapprovedItem, post: { ...unapprovedItem.post, _id: "post_new", content: "", title: "New draft" } };
+    vi.mocked(useQuery).mockImplementation((ref, args) => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getNewPostDefaults" && !options.loading) {
+        return {editableBrandIds: options.editable ?? ["corvo", "freshproof"], lastCreatedBrandId:"corvo"};
       }
-      if (reference === "publishing:listCalendarItems") return [];
-      return undefined;
+      if (ref === "publishing:listCalendarItems") return options.empty ? [] : [unapprovedItem];
+      if (ref === "publishing:getCalendarItem" && (args as {postId?:string}).postId === "post_new") return created;
     });
+  }
 
+  it("opens an undated LinkedIn draft in Content even outside filters and guards double clicks", async () => {
+    mockNewPost();
     render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("checkbox", { name:"Corvo Labs" }));
+    const button = screen.getByRole("button", {name:"New post"});
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(createPostWithIntentMock.mock.calls).toEqual([[{
+      brandId:"corvo", channelId:"linkedin", content:"", title:"Untitled LinkedIn post",
+    }]]);
+    expect(await screen.findByLabelText("Content")).toHaveFocus();
+    expect(screen.getByText("This post is hidden by your filters.")).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /create a linkedin post/i }));
-    await waitFor(() =>
-      expect(createPostWithIntentMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          brandId: "corvo",
-          channelId: "linkedin",
-          content: "",
-          title: "Untitled LinkedIn post",
-        })
-      )
-    );
+  it("offers dated creation from today in both views including while editing", async () => {
+    mockNewPost();
+    render(<PersistedPublishingPanel />);
+    expect(screen.queryByRole("button", {name:"New post on Tuesday, June 9"})).toBeNull();
+    expect(screen.getByRole("button", {name:"New post on Wednesday, June 10"})).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", {name:"week"}));
+    fireEvent.click(screen.getByRole("button", {name:"Details Scheduled LinkedIn validation item"}));
+    expect(screen.getByLabelText("Content")).not.toHaveFocus();
+    fireEvent.click(screen.getByRole("button", {name:"New post on Friday, June 12"}));
+    expect(createPostWithIntentMock.mock.calls).toEqual([[{
+      brandId:"corvo", channelId:"linkedin", content:"", title:"Untitled LinkedIn post", scheduledDate:"2026-06-12",
+    }]]);
+    await waitFor(() => expect(screen.getByLabelText("Content")).toHaveFocus());
+  });
+
+  it.each([true, false])("disables creation while loading or without edit permission (loading %s)", loading => {
+    mockNewPost({editable:[], loading});
+    render(<PersistedPublishingPanel />);
+    expect(screen.getByRole("button", {name:"New post"})).toBeDisabled();
+    expect(screen.getByRole("button", {name:"New post on Wednesday, June 10"})).toBeDisabled();
+    expect(Boolean(screen.queryByText("You need edit access to a brand to create a post."))).toBe(!loading);
+  });
+
+  it("reports a failed creation and allows another attempt", async () => {
+    mockNewPost();
+    createPostWithIntentMock.mockRejectedValueOnce(new Error("Write failed"));
+    render(<PersistedPublishingPanel />);
+    const button = screen.getByRole("button", {name:"New post"});
+    fireEvent.click(button);
+    expect(await screen.findByText(/Write failed/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Publishing item detail")).toBeNull();
+    expect(button).toBeEnabled();
+  });
+
+  it.each([
+    ["Reddit", "freshproof", "reddit"], ["blog", "corvo", "corvo-blog"],
+  ])("opens an undated %s draft from an empty calendar", async (label, brandId, channelId) => {
+    mockNewPost({empty:true});
+    render(<PersistedPublishingPanel />);
+    expect(screen.queryByText(/Create a LinkedIn post/)).toBeNull();
+    fireEvent.click(screen.getByText("+ Create a " + label + " post"));
+    expect(createPostWithIntentMock.mock.calls).toEqual([[{
+      brandId, channelId, title:"Untitled " + label + " post", content:"",
+    }]]);
+    expect(await screen.findByLabelText("Content")).toHaveFocus();
   });
 
   it("shows repair workspace only in dev mode", async () => {
