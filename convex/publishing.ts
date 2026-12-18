@@ -615,6 +615,21 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
   };
 }
 
+export const getNewPostDefaults = query({
+  args: {},
+  handler: async ctx => {
+    const userId = await requireUserId(ctx);
+    const [memberships, latest] = await Promise.all([
+      ctx.db.query("v2BrandMemberships").withIndex("by_user", q => q.eq("userId", userId)).collect(),
+      ctx.db.query("v2Posts").withIndex("by_user", q => q.eq("userId", userId)).order("desc").first(),
+    ]);
+    return {
+      editableBrandIds: memberships.filter(m => m.role === "owner" || m.role === "editor").map(m => m.brandId),
+      lastCreatedBrandId: latest?.brandId ?? null,
+    };
+  },
+});
+
 export const getCalendarItem = query({
   args: { postId: v.string() },
   handler: async (ctx, { postId }) => {

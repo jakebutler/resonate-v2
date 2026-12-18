@@ -147,6 +147,34 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/calendarItem.test.ts"
+    },
+    {
+      "id": "ux-02-brand",
+      "name": "New post selects the first eligible brand by filter, creation history and brand order",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/newPostDefaults.test.ts"
+    },
+    {
+      "id": "ux-02-defaults",
+      "name": "New post defaults respect edit roles and ownership",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/newPostDefaults.test.ts"
+    },
+    {
+      "id": "ux-02-creation",
+      "name": "Calendar opens undated and dated drafts once with focus in Content",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx"
+    },
+    {
+      "id": "ux-02-typing",
+      "name": "New post accepts typing immediately",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/new-post.spec.ts"
     }
   ]
 }

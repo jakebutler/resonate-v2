@@ -1,4 +1,5 @@
 "use client";
+import { pickNewPostBrand } from "@/lib/newPostDefaults";
 import { isClientE2eAuthBypassRequested } from "@/lib/e2eAuthBypass";
 import {deliverySummary} from "@/lib/deliverySummary";
 import {ArticleDependencyPanel} from "./ArticleDependencyPanel";
@@ -268,14 +269,6 @@ function prStatusLabel(status?: string) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function nextFridayDate() {
-  const date = new Date();
-  const day = date.getDay();
-  const distance = ((5 - day + 7) % 7) || 7;
-  date.setDate(date.getDate() + distance);
-  return date.toISOString().slice(0, 10);
-}
-
 function fallbackDisplayTimezone() {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles";
@@ -483,10 +476,14 @@ export function PersistedPublishingPanel({
   const bufferLiveGateResolved = bufferLiveGate !== undefined;
   const bufferLiveEnabled = bufferLiveGate?.enabled === true;
 
-  const isSeeded = (brands?.length ?? 0) > 0;
   const visibleItems = useMemo(() => noMatches ? [] : items ?? [], [items, noMatches]);
   const loading = brands === undefined || !seriesResolved || (!noMatches && items === undefined);
-  const workspaceReady = isSeeded && !loading;
+  const defaults = useQuery(api.publishing.getNewPostDefaults, isConvexAuthenticated ? {} : "skip");
+  const newPostBrand = defaults && pickNewPostBrand({ ...defaults, selectedBrandIds: effectiveBrandFilters });
+  const [creating, setCreating] = useState<string | null>(null);
+  const createInFlight = useRef(false);
+  const [focusPostId, setFocusPostId] = useState<Id<"v2Posts"> | null>(null);
+  const createDisabled = loading || !newPostBrand || creating !== null;
 
   useEffect(() => {
     if (brands === undefined || brands.length > 0) return;
@@ -567,28 +564,27 @@ export function PersistedPublishingPanel({
     setMessage("Repaired workspace brands and channels.");
   }
 
-  async function handleCreateBlankPost(channelId: ChannelId) {
-    const title =
-      channelId === "corvo-blog"
-        ? "Untitled blog post"
-        : `Untitled ${CHANNEL_LABELS[channelId]} post`;
+  async function handleCreateBlankPost(channelId: "linkedin" | "reddit" | "corvo-blog", scheduledDate?: string) {
+    const brandId = channelId === "linkedin" ? newPostBrand : channelId === "reddit" ? "freshproof" : "corvo";
+    if (createInFlight.current || createDisabled || !brandId || !defaults?.editableBrandIds.includes(brandId)) return;
+    createInFlight.current = true;
+    setCreating(scheduledDate ?? channelId);
+    setMessage(null);
     try {
-      if (!workspaceReady) {
-        await seedWorkspace({});
-      }
-      await createPostWithIntent({
-        brandId: channelId === "reddit" ? "freshproof" : "corvo",
+      const { postId } = await createPostWithIntent({
+        brandId,
         channelId,
-        title,
+        title: channelId === "corvo-blog" ? "Untitled blog post" : `Untitled ${CHANNEL_LABELS[channelId]} post`,
         content: "",
-        scheduledDate: nextFridayDate(),
-        scheduledTime: "09:00",
-        timezone: "America/Los_Angeles",
+        ...(scheduledDate ? { scheduledDate } : {}),
       });
-      setMessage(`Created a blank ${CHANNEL_LABELS[channelId]} draft on the calendar.`);
+      setFocusPostId(postId);
+      setManualSelectedPostId(postId);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Failed to create draft.";
-      setMessage(`Could not create ${CHANNEL_LABELS[channelId]} draft: ${detail}.`);
+      setMessage(error instanceof Error ? error.message : "Could not create the draft. Try again.");
+    } finally {
+      createInFlight.current = false;
+      setCreating(null);
     }
   }
 
@@ -1006,6 +1002,15 @@ export function PersistedPublishingPanel({
       banner={unavailableSeries ? <Notice>This series is unavailable. Choose an accessible series or All series to view the calendar.</Notice> : message ? <Notice>{message}</Notice> : null}
       header={
         <PageHeader
+          actions={
+            <div className="flex flex-col items-start gap-1">
+              <Button variant="accent" type="button" disabled={createDisabled} loading={creating === "linkedin"}
+                onClick={() => void handleCreateBlankPost("linkedin")}>
+                New post
+              </Button>
+              {defaults && !newPostBrand && <p className="text-sm">You need edit access to a brand to create a post.</p>}
+            </div>
+          }
           description="See scheduled posts across your brands, edit drafts, approve content, and open blog pull requests when ready."
           footer={
             devMode ? (
@@ -1161,27 +1166,16 @@ export function PersistedPublishingPanel({
                   >
                     Explore research &amp; ideas
                   </Link>
-                  <button
-                    className="rounded-md border border-black/15 bg-white px-3 py-2 text-sm font-medium hover:bg-black/5"
-                    onClick={() => void handleCreateBlankPost("linkedin")}
-                    type="button"
-                  >
-                    + Create a LinkedIn post
-                  </button>
-                  <button
-                    className="rounded-md border border-black/15 bg-white px-3 py-2 text-sm font-medium hover:bg-black/5"
-                    onClick={() => void handleCreateBlankPost("reddit")}
-                    type="button"
-                  >
+                  <Button variant="outline" type="button" loading={creating === "reddit"}
+                    disabled={createDisabled || !defaults?.editableBrandIds.includes("freshproof")}
+                    onClick={() => void handleCreateBlankPost("reddit")}>
                     + Create a Reddit post
-                  </button>
-                  <button
-                    className="rounded-md border border-black/15 bg-white px-3 py-2 text-sm font-medium hover:bg-black/5"
-                    onClick={() => void handleCreateBlankPost("corvo-blog")}
-                    type="button"
-                  >
+                  </Button>
+                  <Button variant="outline" type="button" loading={creating === "corvo-blog"}
+                    disabled={createDisabled || !defaults?.editableBrandIds.includes("corvo")}
+                    onClick={() => void handleCreateBlankPost("corvo-blog")}>
                     + Create a blog post
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -1209,7 +1203,7 @@ export function PersistedPublishingPanel({
                       calendarView === "month" && date.getMonth() !== anchorDate.getMonth();
                     return (
                       <div
-                        className={`border-b border-r border-black/10 p-2 last:border-r-0 ${
+                        className={`min-w-0 border-b border-r border-black/10 p-1 sm:p-2 last:border-r-0 ${
                           selectedItem ? "min-h-[88px]" : "min-h-[132px]"
                         } ${
                           outsideMonth ? "bg-black/[0.025] text-gray-400" : "bg-white"
@@ -1217,10 +1211,19 @@ export function PersistedPublishingPanel({
                         aria-current={dateKey === today ? "date" : undefined}
                         key={dateKey}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
                           <span className="text-xs font-semibold">{date.getDate()}{dateKey === today && (
                             <span className="block text-[10px] font-bold text-[#15616d]">Today</span>
                           )}</span>
+                          {dateKey >= today && (
+                            <Button variant="ghost" size="xs" type="button"
+                              className="size-7 p-0 text-base text-[#15616d]"
+                              aria-label={`New post on ${date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}`}
+                              disabled={createDisabled} loading={creating === dateKey}
+                              onClick={() => void handleCreateBlankPost("linkedin", dateKey)}>
+                              +
+                            </Button>
+                          )}
                           {dayItems.length > 0 && (
                             <span className="rounded-full bg-[#15616d]/10 px-2 py-0.5 text-[11px] font-semibold text-[#15616d]">
                               {dayItems.length}
@@ -1310,6 +1313,8 @@ export function PersistedPublishingPanel({
           <div className="order-1 min-w-0 lg:order-2">
             {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
+              focusContent={focusPostId === selectedItem.post._id}
+              onContentFocused={() => setFocusPostId(null)}
               key={selectedItem.post._id}
               bufferLiveBusy={bufferLiveBusyPostId === selectedItem.post._id}
               bufferLiveEnabled={bufferLiveEnabled}
@@ -1705,6 +1710,8 @@ function AgendaItem(props: {
 type DetailPanelTab = "compose" | "preview";
 
 function PublishingDetailDrawer(props: {
+  focusContent: boolean;
+  onContentFocused: () => void;
   bufferLiveBusy: boolean;
   bufferLiveEnabled: boolean;
   bufferLiveGateResolved: boolean;
@@ -1883,6 +1890,8 @@ function PublishingDetailDrawer(props: {
             {isLinkedIn && <><BufferDestinationPanel brandId={post.brandId} post={post}/><DeliveryReceiptPanel postId={post._id}/></>}
             <PersistedPostComposer
               embedded
+              focusContent={props.focusContent}
+              onContentFocused={props.onContentFocused}
               item={item}
               key={post._id}
               onPublishSnapshotChange={setPublishSnapshot}
@@ -2154,6 +2163,8 @@ function PublishingDetailDrawer(props: {
 }
 
 function PersistedPostComposer(props: {
+  focusContent: boolean;
+  onContentFocused: () => void;
   embedded?: boolean;
   item: PersistedCalendarItem;
   onPublishSnapshotChange?: (snapshot: BlogPublishSnapshot) => void;
@@ -2373,6 +2384,8 @@ function PersistedPostComposer(props: {
           <label className="block text-xs font-semibold text-gray-600">
             Content
             <textarea
+              autoFocus={props.focusContent}
+              onFocus={props.focusContent ? props.onContentFocused : undefined}
               className="mt-1 min-h-40 w-full rounded-md border border-black/15 px-3 py-2 text-sm outline-none focus:border-[#15616d] focus:ring-2 focus:ring-[#15616d]/15"
               onChange={(event) => setContent(event.target.value)}
               value={content}
