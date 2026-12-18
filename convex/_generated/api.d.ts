@@ -54,6 +54,7 @@ import type * as queueValidators from "../queueValidators.js";
 import type * as research from "../research.js";
 import type * as series from "../series.js";
 import type * as seriesReview from "../seriesReview.js";
+import type * as seriesSources from "../seriesSources.js";
 import type * as settings from "../settings.js";
 import type * as shapes from "../shapes.js";
 import type * as sourceAccess from "../sourceAccess.js";
@@ -135,6 +136,7 @@ declare const fullApi: ApiFromModules<{
   research: typeof research;
   series: typeof series;
   seriesReview: typeof seriesReview;
+  seriesSources: typeof seriesSources;
   settings: typeof settings;
   shapes: typeof shapes;
   sourceAccess: typeof sourceAccess;
