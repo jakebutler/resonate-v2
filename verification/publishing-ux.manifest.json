@@ -17,7 +17,23 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/accessGrants.test.ts",
-      "dependsOn": ["ux-67-scopes"]
+      "dependsOn": [
+        "ux-67-scopes"
+      ]
+    },
+    {
+      "id": "ux-61-classes",
+      "name": "Dispatch evidence, precedence and permitted transitions",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/postDispatchState.test.ts"
+    },
+    {
+      "id": "ux-61-evidence",
+      "name": "Protect older claims across all intents",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/postDispatchEvidence.test.ts"
     }
   ]
 }
