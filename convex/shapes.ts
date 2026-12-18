@@ -1,4 +1,6 @@
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import {
@@ -10,7 +12,8 @@ import {
   applyPreset,
   countIncompleteSlots,
   isShapeComplete,
-  type CampaignPresetKey,
+  partLengthError,
+  SEQUENCE_SETUP_MESSAGE,
   type EditableSlot,
 } from "@/lib/campaignShapes";
 
@@ -77,6 +80,79 @@ async function loadSlots(
   return slots.sort((a, b) => a.seq - b.seq);
 }
 
+function campaignPlan(ctx: ShapeCtx, campaignId: Id<"campaigns">) {
+  return ctx.db.query("campaignShapes")
+    .withIndex("by_campaign", q => q.eq("campaignId", campaignId))
+    .unique();
+}
+
+export async function loadSequencePlan(ctx: ShapeCtx, campaignId: string) {
+  const campaign = await getOwnedCampaign(ctx, await requireUserId(ctx), campaignId);
+  const shape = await campaignPlan(ctx, campaign._id);
+  if (shape?.preset !== "sequence") return null;
+  return { shape, parts: await loadSlots(ctx, shape._id) };
+}
+
+// Internal drafting functions already verified the owner using their explicit userId.
+export async function refuseSequence(ctx: ShapeCtx, campaignId: Id<"campaigns">) {
+  if ((await campaignPlan(ctx, campaignId))?.preset === "sequence") {
+    throw new Error(SEQUENCE_SETUP_MESSAGE);
+  }
+}
+
+function checkPartCount(count: number) {
+  if (!Number.isInteger(count) || count < 2 || count > 12) {
+    throw new Error("A series needs 2 to 12 parts.");
+  }
+}
+
+async function insertPart(
+  ctx: MutationCtx,
+  shapeId: Id<"campaignShapes">,
+  channel: Doc<"campaignSlots">["channel"],
+  seq: number
+) {
+  if (channel === "corvo-blog") throw new Error("Choose a social channel for the series.");
+  const slotId = await ctx.db.insert("campaignSlots", {
+    shapeId, channel, seq, role: "part", mediaType: "post", title: "", angle: "",
+  });
+  // The database assigns a unique id even when a deleted position is reused.
+  const partId = String(slotId);
+  await ctx.db.patch(slotId, { partId });
+  return { slotId, partId };
+}
+
+export const createSequencePlan = mutation({
+  args: {
+    campaignId: v.id("campaigns"),
+    channel: v.union(
+      v.literal("linkedin"), v.literal("x"), v.literal("youtube"),
+      v.literal("instagram"), v.literal("tiktok"), v.literal("reddit")
+    ),
+    partCount: v.number(),
+  },
+  handler: async (ctx, { campaignId, channel, partCount }) => {
+    const userId = await requireUserId(ctx);
+    const campaign = await getOwnedCampaign(ctx, userId, campaignId);
+    checkPartCount(partCount);
+    if (await campaignPlan(ctx, campaignId)) throw new Error("This series already has an outline.");
+    const now = Date.now();
+    const shapeId = await ctx.db.insert("campaignShapes", {
+      campaignId, preset: "sequence", status: "proposed", revision: 1,
+      createdAt: now, updatedAt: now,
+    });
+    for (let seq = 1; seq <= partCount; seq++) {
+      await insertPart(ctx, shapeId, channel, seq);
+    }
+    await audit(ctx, {
+      userId, brandId: campaign.brandId, action: "campaign.create_sequence_plan",
+      summary: `Created an outline with ${partCount} parts.`,
+      metadata: { campaignId, shapeId, channel, partCount },
+    });
+    return { shapeId, slotCount: partCount };
+  },
+});
+
 export const proposeShape = mutation({
   args: {
     campaignId: v.id("campaigns"),
@@ -100,6 +176,9 @@ export const proposeShape = mutation({
 
     // Inherit operator edits from any existing proposed shape (D-10).
     const existingShape = await loadProposedShape(ctx, campaign._id);
+    if (existingShape?.preset === "sequence") {
+      throw new Error("A series outline cannot be replaced by an article layout.");
+    }
     const currentSlots: EditableSlot[] = existingShape
       ? (await loadSlots(ctx, existingShape._id)).map((slot) => ({
           role: slot.role,
@@ -111,7 +190,7 @@ export const proposeShape = mutation({
         }))
       : [];
 
-    const nextSlots = applyPreset(currentSlots, args.preset as CampaignPresetKey);
+    const nextSlots = applyPreset(currentSlots, args.preset);
 
     // Preset default linking: working-set ideas fill unlinked slots in
     // working-set order (prototype: "every slot links a working-set idea").
@@ -223,8 +302,65 @@ async function requireOwnedIdea(
   if (!idea || idea.userId !== userId) {
     throw new Error("Idea not found");
   }
+  await requireCitations(ctx, userId, idea.excerptCitations);
   return idea;
 }
+
+function nextRevision(shape: Doc<"campaignShapes">) {
+  if (shape.revision === undefined) throw new Error("The outline revision is missing.");
+  return shape.revision + 1;
+}
+
+async function recordPartChange(
+  ctx: MutationCtx,
+  campaign: Doc<"campaigns">,
+  shape: Doc<"campaignShapes">,
+  action: "add_part" | "remove_part" | "update_part" | "move_part",
+  slotId: Id<"campaignSlots">
+) {
+  const revision = nextRevision(shape);
+  await ctx.db.patch(shape._id, { revision, updatedAt: Date.now() });
+  await audit(ctx, {
+    userId: campaign.userId, brandId: campaign.brandId, action: `campaign.${action}`,
+    summary: `Updated the series outline to revision ${revision}.`,
+    metadata: { campaignId: campaign._id, shapeId: shape._id, slotId, revision },
+  });
+}
+
+async function editableSequence(ctx: MutationCtx, shapeId: Id<"campaignShapes">) {
+  const { shape, campaign } = await getOwnedShapeContext(ctx, await requireUserId(ctx), shapeId);
+  assertShapeMutable(shape);
+  if (shape.preset !== "sequence") throw new Error("Only a series outline has parts.");
+  const parts = await loadSlots(ctx, shapeId);
+  return { shape, campaign, parts };
+}
+
+export const addPart = mutation({
+  args: { shapeId: v.id("campaignShapes") },
+  handler: async (ctx, { shapeId }) => {
+    const { shape, campaign, parts } = await editableSequence(ctx, shapeId);
+    checkPartCount(parts.length + 1);
+    const part = await insertPart(ctx, shapeId, parts[0].channel, parts.length + 1);
+    await recordPartChange(ctx, campaign, shape, "add_part", part.slotId);
+    return part;
+  },
+});
+
+export const removePart = mutation({
+  args: { shapeId: v.id("campaignShapes"), slotId: v.id("campaignSlots") },
+  handler: async (ctx, { shapeId, slotId }) => {
+    const { shape, campaign, parts } = await editableSequence(ctx, shapeId);
+    const index = parts.findIndex(part => part._id === slotId);
+    if (index < 0) throw new Error("Part not found.");
+    checkPartCount(parts.length - 1);
+    await ctx.db.delete(slotId);
+    for (let i = index + 1; i < parts.length; i++) {
+      await ctx.db.patch(parts[i]._id, { seq: i });
+    }
+    await recordPartChange(ctx, campaign, shape, "remove_part", slotId);
+    return { removed: true };
+  },
+});
 
 export const updateSlot = mutation({
   args: {
@@ -232,15 +368,31 @@ export const updateSlot = mutation({
     slotId: v.id("campaignSlots"),
     title: v.optional(v.string()),
     angle: v.optional(v.string()),
+    excerptCitations: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const { shape } = await getOwnedShapeContext(ctx, userId, args.shapeId);
+    const { shape, campaign } = await getOwnedShapeContext(ctx, userId, args.shapeId);
     assertShapeMutable(shape);
     const slot = await ctx.db.get(args.slotId);
     if (!slot || String(slot.shapeId) !== String(shape._id)) {
       throw new Error("Slot not found");
     }
+    if (shape.preset === "sequence") {
+      const title = args.title ?? slot.title;
+      const angle = args.angle ?? slot.angle;
+      const excerptCitations = args.excerptCitations ?? slot.excerptCitations;
+      const error = partLengthError({ seq: slot.seq, title, angle });
+      if (error) throw new Error(error);
+      if (title === slot.title && angle === slot.angle &&
+          JSON.stringify(excerptCitations ?? []) === JSON.stringify(slot.excerptCitations ?? [])) {
+        return { updated: false };
+      }
+      await ctx.db.patch(slot._id, { title, angle, excerptCitations });
+      await recordPartChange(ctx, campaign, shape, "update_part", slot._id);
+      return { updated: true };
+    }
+    if (args.excerptCitations !== undefined) throw new Error("Only series parts can list passages.");
     await ctx.db.patch(args.slotId, {
       ...(args.title !== undefined ? { title: args.title } : {}),
       ...(args.angle !== undefined ? { angle: args.angle } : {}),
@@ -259,6 +411,7 @@ export const linkSlotIdea = mutation({
     const userId = await requireUserId(ctx);
     const { shape } = await getOwnedShapeContext(ctx, userId, args.shapeId);
     assertShapeMutable(shape);
+    if (shape.preset === "sequence") throw new Error("Series parts cannot link to ideas.");
     const slot = await ctx.db.get(args.slotId);
     if (!slot || String(slot.shapeId) !== String(shape._id)) {
       throw new Error("Slot not found");
@@ -279,7 +432,7 @@ export const moveSlot = mutation({
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const { shape } = await getOwnedShapeContext(ctx, userId, args.shapeId);
+    const { shape, campaign } = await getOwnedShapeContext(ctx, userId, args.shapeId);
     assertShapeMutable(shape);
     const slots = await loadSlots(ctx, shape._id);
     const index = slots.findIndex((slot) => String(slot._id) === String(args.slotId));
@@ -291,9 +444,32 @@ export const moveSlot = mutation({
     const seqValues = [slots[index].seq, slots[neighborIndex].seq];
     await ctx.db.patch(slots[index]._id, { seq: seqValues[1] });
     await ctx.db.patch(slots[neighborIndex]._id, { seq: seqValues[0] });
+    if (shape.preset === "sequence") {
+      await recordPartChange(ctx, campaign, shape, "move_part", args.slotId);
+    }
     return { moved: true };
   },
 });
+
+function validateSequence(parts: Doc<"campaignSlots">[]) {
+  checkPartCount(parts.length);
+  const ids = new Set<string>();
+  for (const [index, part] of parts.entries()) {
+    if (part.channel === "corvo-blog" || part.channel !== parts[0].channel) {
+      throw new Error("All parts must use one channel other than the blog.");
+    }
+    if (!part.partId?.trim() || ids.has(part.partId)) {
+      throw new Error("Each part needs a distinct ID.");
+    }
+    ids.add(part.partId);
+    if (part.seq !== index + 1 || part.role !== "part" || part.ideaId) {
+      throw new Error(`Part ${index + 1} is invalid.`);
+    }
+    const error = partLengthError(part);
+    if (error) throw new Error(error);
+    if (!part.title?.trim()) throw new Error(`Part ${part.seq} needs a title.`);
+  }
+}
 
 export const acceptShape = mutation({
   args: { shapeId: v.id("campaignShapes") },
@@ -308,14 +484,21 @@ export const acceptShape = mutation({
       return { accepted: true, alreadyAccepted: true };
     }
     const slots = await loadSlots(ctx, shape._id);
-    const incomplete = countIncompleteSlots(slots);
-    if (incomplete > 0 || !isShapeComplete(slots)) {
-      throw new Error(
-        `${incomplete} slot(s) incomplete — every slot needs a linked idea before the shape can be accepted.`
-      );
+    if (shape.preset === "sequence") {
+      validateSequence(slots);
+    } else {
+      const incomplete = countIncompleteSlots(slots);
+      if (incomplete > 0 || !isShapeComplete(slots)) {
+        throw new Error(
+          `${incomplete} slot(s) incomplete — every slot needs a linked idea before the shape can be accepted.`
+        );
+      }
     }
 
-    await ctx.db.patch(shape._id, { status: "accepted", updatedAt: Date.now() });
+    await ctx.db.patch(shape._id, {
+      status: "accepted", updatedAt: Date.now(),
+      ...(shape.preset === "sequence" ? { revision: nextRevision(shape) } : {}),
+    });
     await audit(ctx, {
       userId,
       brandId: campaign.brandId,
@@ -366,6 +549,7 @@ export const getCampaignShape = query({
       )
     ).filter((entry) => entry.idea !== null);
 
+    await requireCitations(ctx, userId, workingSet.flatMap(entry => entry.idea?.excerptCitations ?? []));
     if (!shape) {
       const briefOnly = await ctx.db
         .query("campaignBriefs")

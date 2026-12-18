@@ -24,7 +24,7 @@ for (const scenario of [
   {
     url: "/?seriesId=invalid-id",
     path: "publishing:listCalendarItems",
-    args: { brandIds: ["corvo"] },
+    args: { brandIds: ["personal", "corvo", "lower-db", "freshproof"] },
     shot: "calendar-unavailable-series.png",
     invalidSeries: true,
     blockedCalendar: true,

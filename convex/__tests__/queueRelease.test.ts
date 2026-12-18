@@ -260,10 +260,13 @@ describe("explicit reviewed queue execution", () => {
     ).toBe(true);
     await f.user.action(api.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
-    await f.user.mutation(api.publishing.updateContent, {
+    await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.posts[2],
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.posts[2] }))!.saveVersion, acknowledgeApprovalReset: true,
       content: "Edited after receipt",
-    });
+    })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await f.t.run(ctx => ctx.db.patch(f.posts[2], { content: "Edited after receipt" }));
     await f.user.mutation(api.publishing.setApproval, {
       postId: f.posts[2],
       approvalState: "approved",
@@ -347,11 +350,13 @@ describe("explicit reviewed queue execution", () => {
     if (kind === "content")
       await f.user.mutation(api.publishing.updateContent, {
         postId,
+        expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true,
         content: "Changed material body",
       });
     if (kind === "schedule")
       await f.user.mutation(api.publishing.reschedule, {
         postId,
+        expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion,
         scheduledDate: "2030-10-08",
         scheduledTime: "09:00",
       });
@@ -383,6 +388,7 @@ describe("explicit reviewed queue execution", () => {
     if (kind === "expiry")
       await f.user.mutation(api.publishing.reschedule, {
         postId,
+        expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion,
         scheduledDate: "2000-01-01",
         scheduledTime: "09:00",
       });
@@ -405,10 +411,13 @@ describe("explicit reviewed queue execution", () => {
       beforeChannels: async () => {
         if (!changed) {
           changed = true;
-          await f.user.mutation(api.publishing.updateContent, {
+          await expect(f.user.mutation(api.publishing.updateContent, {
             postId: f.posts[2],
+            expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.posts[2] }))!.saveVersion, acknowledgeApprovalReset: true,
             content: "Drift while account query was in flight",
-          });
+          })).rejects.toThrow("SAVE_REFUSED_SENT");
+          // Reproduce out-of-band drift to exercise the independent downstream check.
+          await f.t.run(ctx => ctx.db.patch(f.posts[2], { content: "Drift while account query was in flight" }));
         }
       },
     });
@@ -462,10 +471,13 @@ describe("explicit reviewed queue execution", () => {
       ctx.db.query("queueDispatchClaims").collect(),
     );
     expect(claims[0].status).toBe("uncertain");
-    await f.user.mutation(api.publishing.updateContent, {
+    await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.posts[2],
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.posts[2] }))!.saveVersion, acknowledgeApprovalReset: true,
       content: "Changed after uncertainty",
-    });
+    })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await f.t.run(ctx => ctx.db.patch(f.posts[2], { content: "Changed after uncertainty" }));
     await f.user.mutation(api.publishing.setApproval, {
       postId: f.posts[2],
       approvalState: "approved",
@@ -830,6 +842,7 @@ it("rejects rescheduling after a pending dispatch without changing dates or appr
   await expect(
     f.user.mutation(api.publishing.reschedule, {
       postId: f.posts[0],
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.posts[0] }))!.saveVersion,
       scheduledDate: "2031-01-01",
       scheduledTime: "10:00",
     }),
@@ -973,4 +986,77 @@ it("keeps an in-flight editorial hold during subsequent read-only receipt refres
     providerPostId: row.providerPostId,
   });
   expect(p.creates()).toBe(1);
+});
+
+it("reviews five independent LinkedIn parts and sends only the first to mocked Buffer", async () => {
+  const { t, user, destination } = await fixture(0);
+  const { attachSequencePart } = await import("../series");
+  const seriesId = await user.mutation(api.series.create, {
+    brandId: "corvo",
+    title: "Parts",
+    kind: "sequence",
+  });
+  const postIds = [];
+  for (let n = 1; n <= 5; n++) {
+    const { postId } = await user.mutation(
+      api.publishing.createPostWithIntent,
+      {
+        brandId: "corvo",
+        channelId: "linkedin",
+        title: "Part " + n,
+        content: "Independent post " + n,
+        scheduledDate: "2030-10-0" + n,
+        scheduledTime: "09:00",
+        timezone: "UTC",
+      },
+    );
+    postIds.push(postId);
+    await t.run((ctx) =>
+      attachSequencePart(ctx, "editor", seriesId, "part-" + n, postId),
+    );
+    await user.mutation(api.publishing.setApproval, {
+      postId,
+      approvalState: "approved",
+    });
+    await user.mutation(api.bufferDestinations.pin, {
+      postId,
+      expectedVersion: socialReleaseVersion(
+        (await t.run((ctx) => ctx.db.get(postId)))!,
+      ),
+      identity: destinationIdentity(destination),
+    });
+    expect(
+      (await user.query(api.articleDependencies.details, { postId })).hold,
+    ).toBeNull();
+  }
+  const plan = await user.query(api.queuePlanning.plan, {
+    brandId: "corvo",
+    seriesId,
+  });
+  expect(plan.candidates.map((row) => row.hold)).toEqual(Array(5).fill(null));
+  await user.mutation(api.seriesReview.select, {
+    seriesId,
+    postIds,
+    expectedRevision: 0,
+  });
+  await user.mutation(api.seriesReview.prepare, {
+    seriesId,
+    expectedRevision: 1,
+  });
+  const packet = await user.query(api.seriesReview.packet, { seriesId });
+  expect(packet.rows).toHaveLength(5);
+  for (const row of packet.rows) expect(row.snapshot.holds).toEqual([]);
+  await user.mutation(api.queuePlanning.reserve, {
+    seriesId,
+    postId: postIds[4],
+  });
+  gates();
+  const mock = provider();
+  const reviewId = await user.mutation(api.queueRelease.prepare, {
+    brandId: "corvo",
+    seriesId,
+    postIds: [postIds[0]],
+  });
+  await user.action(api.bufferLive.queueSelected, { reviewId });
+  expect(mock.payloads).toMatchObject([{ text: "Independent post 1" }]);
 });

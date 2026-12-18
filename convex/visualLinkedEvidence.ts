@@ -1,3 +1,4 @@
+import { requireSourceAccess } from "./sourceAccess";
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -112,6 +113,7 @@ export async function resolveLinkedEvidenceSnapshot(ctx: QueryCtx | MutationCtx,
     if (!parsed || !corpusId || parsed.brandId !== post.brandId || !campaign?.corpusIds.includes(corpusId)) throw new Error("Saved excerpt is not attached to the owned same-brand campaign");
     const corpus = await ctx.db.get(corpusId);
     if (!corpus || corpus.brandId !== post.brandId) throw new Error("Linked corpus is unavailable or unauthorized");
+    await requireSourceAccess(ctx, userId, corpus);
     const rows = await ctx.db.query("corpusExcerpts").withIndex("by_corpus_and_seq", q => q.eq("corpusId", corpusId).eq("seq", parsed.seq)).take(2);
     if (rows.length !== 1) throw new Error("Linked excerpt is unavailable or ambiguous");
     const excerpt = rows[0];

@@ -1,3 +1,4 @@
+import { requireCitations, visibleIdeas } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -151,6 +152,7 @@ async function getIdeaForUser(
   if (!idea || idea.userId !== userId) {
     throw new Error("Idea not found");
   }
+  await requireCitations(ctx, userId, idea.excerptCitations);
   return idea;
 }
 
@@ -200,7 +202,7 @@ export const getBoard = query({
   args: {},
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
-    const [ideas, drafts] = await Promise.all([
+    const [allIdeas, drafts] = await Promise.all([
       ctx.db
         .query("ideas")
         .withIndex("by_user_id", (q) => q.eq("userId", userId))
@@ -211,6 +213,8 @@ export const getBoard = query({
         .collect(),
     ]);
 
+    const ideas = await visibleIdeas(ctx, userId, allIdeas);
+    const byId = new Map(ideas.map(idea => [idea._id, idea]));
     const draftCounts = new Map<Id<"ideas">, number>();
     for (const draft of drafts) {
       draftCounts.set(draft.ideaId, (draftCounts.get(draft.ideaId) ?? 0) + 1);
@@ -257,7 +261,7 @@ export const getBoard = query({
       await Promise.all(
         drafts.map(async (draft) => {
           const [idea, post] = await Promise.all([
-            ctx.db.get(draft.ideaId),
+            byId.get(draft.ideaId),
             ctx.db.get(draft.postId),
           ]);
 
@@ -332,6 +336,7 @@ export const getIdea = query({
       return null;
     }
 
+    await requireCitations(ctx, userId, idea.excerptCitations);
     return {
       ...idea,
       references: idea.references ?? [],
@@ -381,6 +386,7 @@ export const getDraftForEditor = query({
       return null;
     }
 
+    await requireCitations(ctx, userId, idea.excerptCitations);
     return {
       draft: {
         ...draft,

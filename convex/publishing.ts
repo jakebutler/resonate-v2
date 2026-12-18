@@ -1,12 +1,22 @@
+import { stopGuidance } from "../lib/publishRecovery";
+import { claimBinding, originalClaim } from "./sendRecovery";
+import { buildReviewed, changedReviewFields } from "./publishReview";
+import { bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
+import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator, reviewedResult } from "./reviewedDispatch";
+import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
+import { postSaveVersion } from "../lib/postVersion";
+import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
+import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
-import {priorDispatchHold, priorBufferAttempts, dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
-import {providerScheduleHold} from "./bufferAttempts";
+import {dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
+import { bufferAccess, bufferChannelHold, bufferSubmissionFacts, bufferTextReason, savedScheduleHold } from "./bufferSubmissionChecks";
+import {activeClaimHold, earlierSend, priorBufferAttempts, providerScheduleHold} from "./bufferAttempts";
 import {companionSubmissionHold,latestPublication} from "./articleDependencies";
 import {consumeReservation} from "./queuePlanning";
 import { linkedInPayload } from "../lib/socialPayload";
-import { destinationSubmissionHold, readDestination } from "./bufferDestinations";
-import { applyRefresh } from "./bufferDelivery";
+import { accountReview, saveAccountReview, channelRoutable, destinationSubmissionHold, readPublishRoute } from "./bufferDestinations";
+import { applyRefresh, readBufferControl } from "./bufferDelivery";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { ownedSeries } from "./series";
 import { blogArtifactValidator, preparedHeroValidator } from "./blogValidators";
@@ -24,7 +34,8 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { requireBrandAccess, requireUserId } from "./campaignAccess";
-import { brandHasBufferLinkedInMapping, fingerprintPostContent } from "@/lib/domain";
+import { routeRefusal } from "../lib/publishRoute";
+import { fingerprintPostContent } from "@/lib/domain";
 import {
   providerForChannel as providerForChannelOrNull,
 } from "@/lib/providerAdapters";
@@ -269,14 +280,7 @@ async function getOwnedPost(
   return post;
 }
 
-export async function latestIntent(
-  ctx: QueryCtx | MutationCtx,
-  postId: Id<"v2Posts">
-) {
-  return await ctx.db.query("v2PublishingIntents")
-    .withIndex("by_post_and_updated_at", q => q.eq("postId", postId))
-    .order("desc").first();
-}
+export { latestIntent };
 
 async function accessibleBrandIds(ctx: QueryCtx | MutationCtx, userId: string) {
   const memberships = await ctx.db
@@ -572,7 +576,7 @@ export const listPosts = query({
       .query("v2Posts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
-    return posts
+    const visible = posts
       .filter((post) => accessibleBrands.has(post.brandId))
       .filter((post) => !args.brandIds?.length || args.brandIds.includes(post.brandId))
       .filter(
@@ -580,6 +584,78 @@ export const listPosts = query({
       )
       .filter((post) => !args.statuses?.length || args.statuses.includes(post.status))
       .sort((a, b) => b.updatedAt - a.updatedAt);
+    const rows = await Promise.all(visible.map(async post => {
+      const intent = await latestIntent(ctx, post._id);
+      if (intent?.placement === "unplaced") return null;
+      return { ...post, saveVersion: postSaveVersion({ post, intent }) };
+    }));
+    return rows.filter(row => row !== null);
+  },
+});
+
+function isCalendarPost(post: Doc<"v2Posts">) {
+  return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
+}
+
+async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2]) {
+  const intent = await latestIntent(ctx, post._id);
+  if (intent?.placement === "unplaced") return null;
+  const providerState = intent
+    ? await ctx.db
+        .query("v2ProviderStates")
+        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
+        .first()
+    : null;
+  // The full attempt rows and per-post audit trail used to ship for
+  // every post on every reactive tick (an O(posts × events) N+1). The
+  // list only needs a bounded count + the latest attempt; the drawer
+  // loads the full trail for one post at a time via getPostAuditTrail.
+  const attempts = intent
+    ? await ctx.db
+        .query("v2PublishAttempts")
+        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
+        .take(11)
+    : [];
+  const { route } = await readPublishRoute(ctx, post, cache);
+  return {
+    route: {
+      kind: route.kind,
+      ...(route.kind === "brand-route" && route.destinationIdentity
+        ? { destinationIdentity: route.destinationIdentity } : {}),
+    },
+    post,
+    intent,
+    saveVersion: postSaveVersion({ post, intent }),
+    providerState,
+    articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
+    attemptCount: attempts.length,
+    lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
+  };
+}
+
+export const getNewPostDefaults = query({
+  args: {},
+  handler: async ctx => {
+    const userId = await requireUserId(ctx);
+    const [memberships, latest] = await Promise.all([
+      ctx.db.query("v2BrandMemberships").withIndex("by_user", q => q.eq("userId", userId)).collect(),
+      ctx.db.query("v2Posts").withIndex("by_user", q => q.eq("userId", userId)).order("desc").first(),
+    ]);
+    return {
+      editableBrandIds: memberships.filter(m => m.role === "owner" || m.role === "editor").map(m => m.brandId),
+      lastCreatedBrandId: latest?.brandId ?? null,
+    };
+  },
+});
+
+export const getCalendarItem = query({
+  args: { postId: v.string() },
+  handler: async (ctx, { postId }) => {
+    const userId = await requireUserId(ctx);
+    const id = ctx.db.normalizeId("v2Posts", postId);
+    if (!id) return null;
+    const post = await getOwnedPost(ctx, userId, id).catch(() => null);
+    return post && isCalendarPost(post) ? calendarRow(ctx, post) : null;
   },
 });
 
@@ -637,47 +713,15 @@ export const listCalendarItems = query({
     const filteredPosts = posts
       .filter(post => !seriesPostIds || seriesPostIds.has(post._id))
       .filter((post) => accessibleBrands.has(post.brandId))
-      .filter(
-        (post) =>
-          post.variantReviewStatus !== "pending" &&
-          post.variantReviewStatus !== "rejected"
-      )
+      .filter(isCalendarPost)
       .filter((post) => !args.brandIds?.length || args.brandIds.includes(post.brandId))
       .filter(
         (post) => !args.platformIds?.length || args.platformIds.includes(post.platformId)
       );
 
-    const hydrated = await Promise.all(
-      filteredPosts.map(async (post) => {
-        const intent = await latestIntent(ctx, post._id);
-        const providerState = intent
-          ? await ctx.db
-              .query("v2ProviderStates")
-              .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-              .first()
-          : null;
-        // The full attempt rows and per-post audit trail used to ship for
-        // every post on every reactive tick (an O(posts × events) N+1). The
-        // list only needs a bounded count + the latest attempt; the drawer
-        // loads the full trail for one post at a time via getPostAuditTrail.
-        const attempts = intent
-          ? await ctx.db
-              .query("v2PublishAttempts")
-              .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-              .take(11)
-          : [];
-        return {
-          post,
-          intent,
-          providerState,
-          articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
-          attemptCount: attempts.length,
-          lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
-        };
-      })
-    );
-
-    return hydrated.sort((a, b) => b.post.updatedAt - a.post.updatedAt);
+    const cache: Parameters<typeof readPublishRoute>[2] = new Map();
+    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post, cache)));
+    return hydrated.filter(row => row !== null).sort((a, b) => b.post.updatedAt - a.post.updatedAt);
   },
 });
 
@@ -729,7 +773,8 @@ export const getPostById = query({
     const userId = await requireUserId(ctx);
     const normalizedId = ctx.db.normalizeId("v2Posts", args.postId);
     if (!normalizedId) return null;
-    try { return await getOwnedPost(ctx, userId, normalizedId); } catch { return null; }
+    const post = await getOwnedPost(ctx, userId, normalizedId).catch(() => null);
+    return post && { ...post, saveVersion: await latestSaveVersion(ctx, post) };
   },
 });
 
@@ -841,8 +886,16 @@ export async function createCanonicalPost(
     timezone?: string;
     sourceIdeaId?: string;
     sourceResearchBriefId?: string;
+  },
+  // The series operation owns its single audit event and supplies no date.
+  unplaced?: {
+    sourceCampaignId: Id<"campaigns">;
+    sourceSlotId: Id<"campaignSlots">;
+    sourceExcerptIds: string[];
   }
 ) {
+    if (unplaced && (args.scheduledDate !== undefined || args.scheduledTime !== undefined))
+      throw new Error("A new series part cannot have a date.");
     const channel = await ensureWorkspaceChannel(
       ctx,
       userId,
@@ -853,6 +906,7 @@ export async function createCanonicalPost(
     const now = Date.now();
     const fingerprint = contentFingerprint(args.title, args.content);
     const postId = await ctx.db.insert("v2Posts", {
+      ...unplaced,
       userId,
       brandId: args.brandId,
       channelId: args.channelId,
@@ -873,6 +927,7 @@ export async function createCanonicalPost(
     });
 
     const intentId = await ctx.db.insert("v2PublishingIntents", {
+      ...(unplaced ? { placement: "unplaced" as const } : {}),
       postId,
       userId,
       brandId: args.brandId,
@@ -898,7 +953,7 @@ export async function createCanonicalPost(
       updatedAt: now,
     });
 
-    await audit(ctx, {
+    if (!unplaced) await audit(ctx, {
       userId,
       brandId: args.brandId,
       postId,
@@ -933,6 +988,14 @@ export const deletePost = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
+    refuseUnplaced(await latestIntent(ctx, post._id));
+    if (post.sourceCampaignId && post.sourceSlotId) {
+      const slot = await ctx.db.get(post.sourceSlotId);
+      const shape = slot && await ctx.db.get(slot.shapeId);
+      if (shape?.preset === "sequence" && shape.campaignId === post.sourceCampaignId) {
+        throw new Error("This series part must keep its draft, even when detached.");
+      }
+    }
     if (await ctx.db.query("seriesPostLinks").withIndex("by_post", q => q.eq("postId", post._id)).first()) throw new Error("Detach the post from its series before deleting it.");
     if(post.prUrl||post.blogArtifact||post.blogExportClaimKey)throw new Error("Publication receipts and pending exports must be retained; this post cannot be deleted.");
     const receipt=await ctx.db.query("v2PublishAttempts").withIndex("by_post",q=>q.eq("postId",post._id)).take(101);
@@ -994,12 +1057,40 @@ export const deletePost = mutation({
   },
 });
 
+/** Validate the reviewed copy, including the actual cover text used for article export. */
+export async function assertPostPublishable(ctx: MutationCtx, post: Doc<"v2Posts">) {
+  const fields: Record<string, string | undefined> = {
+    title: post.title,
+    content: post.content,
+    linkedinFirstComment: post.linkedinFirstComment,
+  };
+  if (post.channelId === "corvo-blog") {
+    const visuals = await buildPublicationVisuals(ctx, post);
+    Object.assign(fields, {
+      blogExcerpt: post.blogExcerpt,
+      blogAuthor: post.blogAuthor,
+      blogCategory: post.blogCategory,
+      blogSlug: post.blogSlug,
+      coverImageAlt: visuals?.hero.alt ?? post.coverImageAlt,
+      scheduledDate: post.scheduledDate,
+      scheduledTime: post.scheduledTime,
+      timezone: post.timezone,
+    });
+    post.blogTags?.forEach((tag, index) => { fields["blogTags[" + index + "]"] = tag; });
+  }
+  assertPublishable(fields);
+}
+
 export async function applyEditorialApproval(ctx: MutationCtx, userId: string, post: Doc<"v2Posts">, approvalState: Doc<"v2Posts">["approvalState"], review?: { expectedArticleSignature?: string; expectedVisualSignature?: string }) {
     const role = await requireBrandAccess(ctx,userId,post.brandId);
     if(post.userId!==userId || role.role === "viewer") throw new Error("Editor access required");
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
-    if (approvalState === "approved") await assertReviewedApproval(ctx, post, review?.expectedArticleSignature, review?.expectedVisualSignature);
     const intent = await latestIntent(ctx, post._id);
+    if (approvalState === "approved") refuseUnplaced(intent);
+    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
+    if (approvalState === "approved") {
+      await assertReviewedApproval(ctx, post, review?.expectedArticleSignature, review?.expectedVisualSignature);
+      await assertPostPublishable(ctx, post);
+    }
     if (!intent) throw new Error("Publishing intent not found");
     if (approvalState === "approved" && post.channelId === "corvo-blog") {
       const missing = await missingPublicationEditorialFields(ctx, post);
@@ -1056,6 +1147,7 @@ export const setApproval = mutation({
       throw new Error(
         "This post has entered publishing; approval can no longer be reverted here.",
       );
+    if (args.approvalState !== "approved") await assertPostTransition(ctx, post, "unapprove");
     await applyEditorialApproval(ctx, userId, post, args.approvalState, args);
   }
 });
@@ -1064,21 +1156,28 @@ export const reschedule = mutation({
   args: {
     postId: v.id("v2Posts"),
     scheduledDate: v.string(),
+    expectedSaveVersion: v.string(),
     scheduledTime: v.optional(v.string()),
     timezone: v.optional(v.string()),
   },
-  returns: v.any(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
+    const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
+    if (!intent) throw new Error("Publishing intent not found");
+    const schedule = { scheduledDate: args.scheduledDate, scheduledTime: args.scheduledTime };
+    if (postScheduleVersion({ ...schedule, timezone: args.timezone ?? post.timezone }) === postScheduleVersion(post) &&
+        postScheduleVersion({ ...schedule, timezone: args.timezone ?? intent.timezone }) === postScheduleVersion(intent))
+      return unchanged(post, intent);
     if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     if (post.channelId === "linkedin") {
       const hold = await providerScheduleHold(ctx, post._id);
       if (hold) throw new Error(`Cannot change a provider schedule: ${hold}`);
     }
-    const intent = await latestIntent(ctx, args.postId);
-    if (!intent) throw new Error("Publishing intent not found");
     if (post.blogSyncPending) throw new Error("Article schedule sync is in progress; refresh before changing it again.");
+    const syncArticle = await assertCurrentSave(ctx, post, intent, args, "change-date");
     const syncKey = JSON.stringify([args.scheduledDate, args.scheduledTime ?? null, args.timezone ?? post.timezone]);
     const now = Date.now();
     const timezone = args.timezone ?? post.timezone;
@@ -1105,12 +1204,7 @@ export const reschedule = mutation({
       summary: "Date-only schedule change preserved approval state.",
     });
 
-    if (post.prUrl && post.branchName) {
-      const providerState = await ctx.db
-        .query("v2ProviderStates")
-        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-        .first();
-      if (providerState?.providerId === "github-pr") {
+    if (syncArticle && post.prUrl && post.branchName) {
         await ctx.db.patch(post._id, {blogSyncPending: syncKey});
         await ctx.scheduler.runAfter(0, internal.githubPrSync.syncFrontmatterAfterReschedule, {
           syncKey,
@@ -1127,8 +1221,8 @@ export const reschedule = mutation({
           scheduledTime: args.scheduledTime,
           timezone,
         });
-      }
     }
+    return saved(ctx, post);
   },
 });
 
@@ -1249,19 +1343,16 @@ export const markGithubPrRescheduleNeedsReview = internalMutation({
 export const updateContent = mutation({
   args: {
     postId: v.id("v2Posts"),
+    ...editorialSaveArgs,
     title: v.optional(v.string()),
     content: v.optional(v.string()),
     linkedinFirstComment: v.optional(v.string()),
     expectedArticleSignature: v.optional(v.string()),
   },
-  returns: v.null(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
-    if (args.expectedArticleSignature !== undefined && args.expectedArticleSignature !== JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" })) {
-      throw new Error("Article changed since this composer was loaded. Reload the saved article before saving.");
-    }
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     const intent = await latestIntent(ctx, args.postId);
     if (!intent) throw new Error("Publishing intent not found");
     const title = args.title ?? post.title;
@@ -1270,6 +1361,12 @@ export const updateContent = mutation({
       throw new Error("First comments are only available for LinkedIn posts.");
     }
     const linkedinFirstComment = args.linkedinFirstComment?.trim() ?? post.linkedinFirstComment;
+    if (title === post.title && content === post.content && (linkedinFirstComment ?? "") === (post.linkedinFirstComment ?? ""))
+      return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
+    if (args.expectedArticleSignature !== undefined && args.expectedArticleSignature !== JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" })) {
+      throw new Error("Article changed since this composer was loaded. Reload the saved article before saving.");
+    }
     const now = Date.now();
     if (post.channelId === "corvo-blog") {
       await onArticleChange(ctx, post, { title, content });
@@ -1298,22 +1395,27 @@ export const updateContent = mutation({
       action: "post.content_change",
       summary: "Content change cleared approval.",
     });
-    return null;
+    return saved(ctx, post);
   },
 });
 
 export const updatePlatformSettings = mutation({
-  args: { postId: v.id("v2Posts"), platformSettings: platformSettingsValidator },
+  args: { postId: v.id("v2Posts"), platformSettings: platformSettingsValidator, ...editorialSaveArgs },
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     const intent = await latestIntent(ctx, args.postId);
     if (!intent) throw new Error("Publishing intent not found");
+    // Settings contain scalar values and ordered string arrays. Key order is immaterial.
+    const entries = (value: object) => JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+    if (entries(args.platformSettings) === entries(post.platformSettings ?? {})) return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
     const now = Date.now();
     await ctx.db.patch(args.postId, { platformSettings: args.platformSettings, approvalState: "unapproved", status: "draft", updatedAt: now });
     await ctx.db.patch(intent._id, { approvalState: "unapproved", updatedAt: now });
     await audit(ctx, { userId, brandId: post.brandId, postId: args.postId, intentId: intent._id, action: "post.platform_settings_change", summary: "Platform settings change cleared approval.", metadata: { channelId: post.channelId } });
+    return saved(ctx, post);
   },
 });
 
@@ -1327,17 +1429,17 @@ export const submitMockProvider = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
-    const channel = await ctx.db
-      .query("v2Channels")
-      .withIndex("by_brand_and_channel", (q) =>
-        q.eq("brandId", post.brandId).eq("channelId", post.channelId)
-      )
-      .first();
+    const { route } = await readPublishRoute(ctx, post);
+    if (route.kind === "account" || (route.kind === "unassigned" && post.channelId === "linkedin"))
+      return { submitted: false, reason: routeRefusal(route) };
+    // Non-LinkedIn simulations use their own channel, never a Buffer destination.
+    const routable = route.kind === "brand-route" ? route.routable : await channelRoutable(ctx, post);
     const now = Date.now();
 
     const ineligibleReason = providerSubmissionIneligibilityReason({
-      routable: Boolean(channel?.routable),
+      routable,
       approvalState: post.approvalState==="approved"?intent.approvalState:post.approvalState,
       scheduledDate: intent.scheduledDate,
       contentFingerprint: intent.contentFingerprint,
@@ -1486,6 +1588,7 @@ export const recordProviderIntent = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
     const now = Date.now();
     const summary =
@@ -1792,8 +1895,10 @@ export const acceptVariantPost = mutation({
     if (post.variantReviewStatus !== "pending") {
       throw new Error("Only pending variants can be accepted.");
     }
+    await assertPostTransition(ctx, post, "change-date");
     await assertReviewedApproval(ctx, post, args.expectedArticleSignature, args.expectedVisualSignature);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
 
     const now = Date.now();
@@ -1802,6 +1907,7 @@ export const acceptVariantPost = mutation({
     const timezone = args.timezone ?? post.timezone ?? "America/Los_Angeles";
     const nextStatus = "scheduled";
 
+    await assertPostPublishable(ctx, { ...post, scheduledDate, scheduledTime, timezone });
     await ctx.db.patch(args.postId, {
       variantReviewStatus: "accepted",
       approvalState: "approved",
@@ -1843,6 +1949,7 @@ export const rejectVariantPost = mutation({
       throw new Error("Only pending variants can be rejected.");
     }
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     const now = Date.now();
 
     await ctx.db.patch(args.postId, {
@@ -1870,24 +1977,26 @@ export const updateBlogMetadata = mutation({
   args: {
     postId: v.id("v2Posts"),
     metadata: blogMetadataValidator,
+    ...editorialSaveArgs,
   },
-  returns: v.any(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     if (args.metadata.heroImageStorageId && args.metadata.heroImageStorageId !== post.heroImageStorageId) await assertEditorialStorageAccess(ctx, userId, args.metadata.heroImageStorageId);
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     if (post.channelId !== "corvo-blog") {
+      await assertPostTransition(ctx, post);
       throw new Error("Blog metadata is only available for Corvo Blog posts.");
     }
-    if (args.metadata.blogSlug !== undefined && await hasVisualPublication(ctx, post._id)) await assertVisualAssetSlug(ctx, post, args.metadata.blogSlug);
     const intent = await latestIntent(ctx, args.postId);
     const metadata = {...args.metadata, ...(args.metadata.heroImageUrl && !args.metadata.heroImageStorageId ? {heroImageStorageId: undefined, preparedHero: undefined} : {})};
     if (args.metadata.heroImageStorageId !== undefined && args.metadata.heroImageStorageId !== post.heroImageStorageId) Object.assign(metadata, {preparedHero: undefined});
     const merged = { ...post, ...metadata };
     if (merged.blogSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(merged.blogSlug)) throw new Error("Invalid blog slug");
     const fingerprint = blogEditorialFingerprint(merged);
-    if (fingerprint === blogEditorialFingerprint(post)) return { updated: false };
+    if (fingerprint === blogEditorialFingerprint(post)) return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
+    if (args.metadata.blogSlug !== undefined && await hasVisualPublication(ctx, post._id)) await assertVisualAssetSlug(ctx, post, args.metadata.blogSlug);
     const now = Date.now();
 
     await ctx.db.patch(args.postId, {
@@ -1915,7 +2024,7 @@ export const updateBlogMetadata = mutation({
       summary: "Updated blog metadata and cleared approval for re-review.",
     });
 
-    return { updated: true };
+    return saved(ctx, post);
   },
 });
 
@@ -2004,7 +2113,7 @@ export const listProviderStatesByStatus = internalQuery({
 });
 
 export const recordBufferStatusRefresh = internalMutation({
-  args: {providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
+  args: {poll:v.optional(v.boolean()),bufferReceipt:v.optional(bufferReceiptValidator),providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
   returns:v.any(),handler:async(ctx,args)=>applyRefresh(ctx,args),
 });
 
@@ -2021,37 +2130,36 @@ export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
   args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
+  confirming = false,
 ) {
-  const post = await ctx.db.get(args.postId);
-  if (!post || post.userId !== args.userId) {
-    return { eligible: false as const, reason: "Post not found" };
-  }
-  try {
-    const access = await requireBrandAccess(ctx, args.userId, post.brandId);
-    if (access.role === "viewer")
-      return {
-        eligible: false as const,
-        reason: "Editor access required for Buffer dispatch.",
-      };
-  } catch {
-    return { eligible: false as const, reason: "Brand access denied" };
-  }
-  if (post.channelId !== "linkedin") {
+  const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
+  if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
+  const { route, row } = await readPublishRoute(ctx, post);
+  if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
+  const storedIntent = await latestIntent(ctx, args.postId);
+  // Project both writes in memory. All ordinary eligibility checks, including
+  // the duplicate key, then use the exact state approval would establish.
+  const intent = confirming && storedIntent
+    ? { ...storedIntent, approvalState: "approved" as const, contentFingerprint: fingerprintPostContent(post) }
+    : storedIntent;
+  if (intent?.placement === "unplaced")
+    return { eligible: false as const, brandId: post.brandId, intentId: intent._id, reason: UNPLACED_MESSAGE };
+  const channelReason = bufferChannelHold(post);
+  if (channelReason) {
     return {
       eligible: false as const,
       brandId: post.brandId,
-      reason: "Buffer live submission is only available for LinkedIn posts.",
+      reason: channelReason,
     };
   }
-  if (!brandHasBufferLinkedInMapping(post.brandId)) {
+  if (route.kind === "unassigned") {
     return {
       eligible: false as const,
       brandId: post.brandId,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${post.brandId}.`,
+      reason: routeRefusal(route),
     };
   }
 
-  const intent = await latestIntent(ctx, args.postId);
   if (!intent) {
     return {
       eligible: false as const,
@@ -2060,24 +2168,9 @@ export async function bufferSubmissionContext(
     };
   }
 
-  const channel = await ctx.db
-    .query("v2Channels")
-    .withIndex("by_brand_and_channel", (q) =>
-      q.eq("brandId", post.brandId).eq("channelId", post.channelId),
-    )
-    .first();
-
-  const ineligibleReason = providerSubmissionIneligibilityReason({
-    routable: Boolean(channel?.routable),
-    approvalState: intent.approvalState,
-    scheduledDate: intent.scheduledDate,
-    contentFingerprint: intent.contentFingerprint,
-    currentFingerprint: contentFingerprint(
-      post.title,
-      post.content,
-      post.linkedinFirstComment,
-    ),
-  });
+  const ineligibleReason = providerSubmissionIneligibilityReason(
+    bufferSubmissionFacts(post, intent, route.routable),
+  );
 
   if (ineligibleReason) {
     return {
@@ -2088,13 +2181,13 @@ export async function bufferSubmissionContext(
     };
   }
 
-  if (postScheduleVersion(post) !== postScheduleVersion(intent))
+  const scheduleReason = savedScheduleHold(post, intent);
+  if (scheduleReason)
     return {
       eligible: false as const,
       brandId: post.brandId,
       intentId: intent._id,
-      reason:
-        "Saved post and publishing intent schedules differ; review the exact date again.",
+      reason: scheduleReason,
     };
   const articleReason = await companionSubmissionHold(ctx, post);
   if (articleReason)
@@ -2104,7 +2197,9 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: articleReason,
     };
-  const destinationReason = await destinationSubmissionHold(ctx, post);
+  const review = confirming && route.destinationIdentity
+    ? accountReview(post, route.destinationIdentity, args.userId) : undefined;
+  const destinationReason = destinationSubmissionHold(review ? {...post, destinationReview: review} : post, row);
   if (destinationReason)
     return {
       eligible: false as const,
@@ -2112,19 +2207,26 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: destinationReason,
     };
-  const reviewedDestination = (await readDestination(
-    ctx,
-    post.userId,
-    post.brandId,
-  ))!.destination!;
+  const reviewedDestination = row!.destination!;
 
-  const priorReason = await priorDispatchHold(ctx, post._id);
+  const earlier = await earlierSend(ctx, post._id, intent, args.retry, {reviewed:confirming});
+  const priorReason = earlier.prior;
   if (priorReason)
     return {
       eligible: false as const,
       brandId: post.brandId,
       intentId: intent._id,
       reason: priorReason,
+    };
+  const content = assembleLinkedInSubmissionContent(post.content, post.platformSettings);
+  const firstComment = post.linkedinFirstComment?.trim() || undefined;
+  const textReason = bufferTextReason(content, firstComment);
+  if (textReason)
+    return {
+      eligible: false as const,
+      brandId: post.brandId,
+      intentId: intent._id,
+      reason: textReason,
     };
   const allocation = await dispatchCapacity(ctx, post, sharedCapacity);
   if (allocation.reason)
@@ -2134,61 +2236,30 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: allocation.reason,
     };
-  const previousAttempts = (await priorBufferAttempts(ctx, post._id)).rows;
-  const latestAttempt = [...previousAttempts].sort(
-    (a, b) => b.createdAt - a.createdAt,
-  )[0];
-  const baseIdempotencyKey = `${intent._id}:${intent.contentFingerprint}`;
-  const existingAttempt = await ctx.db
-    .query("v2PublishAttempts")
-    .withIndex("by_idempotency_key", (q) =>
-      q.eq("idempotencyKey", baseIdempotencyKey),
-    )
-    .first();
-
-  if (existingAttempt) {
-    const retryable =
-      args.retry && latestAttempt?.status === "retryable-failure";
-    if (!retryable) {
-      return {
-        eligible: false as const,
-        brandId: post.brandId,
-        intentId: intent._id,
-        reason: args.retry
-          ? "Previous attempt is not retryable."
-          : "Duplicate submission prevented.",
-      };
-    }
-  }
-  if (args.retry && !existingAttempt) {
+  if (earlier.duplicate)
     return {
       eligible: false as const,
       brandId: post.brandId,
       intentId: intent._id,
-      reason: "No previous attempt exists to retry.",
+      reason: earlier.duplicate,
     };
-  }
-
-  const idempotencyKey = args.retry
-    ? `${baseIdempotencyKey}:retry:${previousAttempts.length}`
-    : baseIdempotencyKey;
+  const { idempotencyKey, retryCount } = earlier;
 
   return {
     eligible: true as const,
+    ...(review ? { review } : {}),
+    route,
     brandId: post.brandId,
     intentId: intent._id,
-    retryCount: previousAttempts.length,
+    retryCount,
     idempotencyKey,
     submission: {
       postId: String(post._id),
       brandId: post.brandId,
       channelId: post.channelId,
       title: post.title,
-      content: assembleLinkedInSubmissionContent(
-        post.content,
-        post.platformSettings,
-      ),
-      firstComment: post.linkedinFirstComment?.trim() || undefined,
+      content,
+      firstComment,
       scheduledDate: intent.scheduledDate,
       scheduledTime: intent.scheduledTime,
       timezone: intent.timezone,
@@ -2291,12 +2362,15 @@ export const claimBufferSubmission = internalMutation({
     postId: v.id("v2Posts"),
     userId: v.string(),
     retry: v.optional(v.boolean()),
+    reviewed: v.optional(v.string()),
     reviewRowId: v.optional(v.id("queueReleaseRows")),
     runId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
       eligible: v.literal(false),
+      outcome: v.optional(v.union(v.literal("stale-review"), v.literal("refused"))),
+      changed: v.optional(v.array(v.string())),
       reason: v.string(),
       brandId: v.optional(brandIdValidator),
       intentId: v.optional(v.id("v2PublishingIntents")),
@@ -2309,6 +2383,13 @@ export const claimBufferSubmission = internalMutation({
       retryCount: v.number(),
       idempotencyKey: v.string(),
       contentFingerprint: v.string(),
+      route: v.object({
+        kind: v.literal("brand-route"),
+        brandId: brandIdValidator,
+        channelName: v.string(),
+        routable: v.boolean(),
+        destinationIdentity: v.optional(v.string()),
+      }),
       submission: v.object({
         postId: v.string(),
         brandId: brandIdValidator,
@@ -2325,11 +2406,29 @@ export const claimBufferSubmission = internalMutation({
     }),
   ),
   handler: async (ctx, args) => {
-    const context = await bufferSubmissionContext(ctx, args);
-    if (!context.eligible) return context;
+    const confirming = args.reviewed !== undefined;
+    const refused = (reason: string) => ({eligible:false as const, outcome:"refused" as const, reason});
+    if (args.reviewed !== undefined) {
+      const {post: stored, reason: access} = await bufferAccess(ctx, args.userId, args.postId);
+      if (!stored) return refused("Post not found");
+      const changed = changedReviewFields(args.reviewed, await buildReviewed(ctx, stored));
+      if (changed.length) {
+        const labels = changed.map(field => field === "firstComment" ? "first comment" : field);
+        return {
+          eligible: false as const, outcome: "stale-review" as const, changed,
+          reason: `Review the post again because the ${new Intl.ListFormat("en").format(labels)} changed.`,
+        };
+      }
+      if (access) return refused(access);
+      if (args.retry || args.reviewRowId || args.runId) return refused("Review this post on its own.");
+      const gate = bufferLiveRefusal();
+      if (gate) return refused(gate);
+      if (bufferWaitUntil(await readBufferControl(ctx))) return refused("Buffer asked us to wait.");
+    }
+    const context = await bufferSubmissionContext(ctx, args, undefined, confirming);
+    if (!context.eligible) return confirming ? refused(context.reason) : context;
     const post = (await ctx.db.get(args.postId))!;
     const intent = (await ctx.db.get(context.intentId))!;
-    const previousAttempts = (await priorBufferAttempts(ctx, post._id)).rows;
     const idempotencyKey = context.idempotencyKey;
     const reviewedDestination = context.submission.expectedDestination;
     const allocation = await dispatchCapacity(ctx, post);
@@ -2373,26 +2472,15 @@ export const claimBufferSubmission = internalMutation({
         };
     }
     // Serialize concurrent claims by patching the intent document.
-    if (
-      intent.activeBufferClaimKey &&
-      intent.activeBufferClaimKey !== idempotencyKey &&
-      !args.retry
-    ) {
+    const active = activeClaimHold(intent, idempotencyKey, args.retry);
+    if (active && confirming) return refused(active);
+    if (active)
       return {
         eligible: false as const,
         brandId: post.brandId,
         intentId: intent._id,
-        reason: "Duplicate submission prevented.",
+        reason: active,
       };
-    }
-    if (intent.activeBufferClaimKey === idempotencyKey) {
-      return {
-        eligible: false as const,
-        brandId: post.brandId,
-        intentId: intent._id,
-        reason: "Duplicate submission prevented.",
-      };
-    }
 
     const now = Date.now();
     const submissionSnapshot = {
@@ -2400,15 +2488,24 @@ export const claimBufferSubmission = internalMutation({
       brandId: post.brandId,
       channelId: post.channelId,
       title: post.title,
-      content: assembleLinkedInSubmissionContent(
-        post.content,
-        post.platformSettings,
-      ),
-      firstComment: post.linkedinFirstComment?.trim() || undefined,
+      content: context.submission.content,
+      firstComment: context.submission.firstComment,
       scheduledDate: intent.scheduledDate,
       scheduledTime: intent.scheduledTime,
       timezone: intent.timezone,
     };
+
+    if (confirming) {
+      if (!context.review || post.blogExportClaimKey) return refused("Review the post and account again.");
+      try {
+        await assertPostPublishable(ctx, post);
+      } catch (error) {
+        if (error instanceof ConvexError) return refused("Check the post text before scheduling.");
+        throw error;
+      }
+      await applyEditorialApproval(ctx, args.userId, post, "approved");
+      await saveAccountReview(ctx, post, context.review);
+    }
 
     await ctx.db.patch(intent._id, {
       activeBufferClaimKey: idempotencyKey,
@@ -2421,8 +2518,9 @@ export const claimBufferSubmission = internalMutation({
       userId: args.userId,
       providerId: "buffer",
       status: "pending",
+      ...(confirming ? {reviewed: args.reviewed} : {}),
       idempotencyKey,
-      retryCount: previousAttempts.length,
+      retryCount: context.retryCount,
       submissionSnapshot,
       sanitizedResponse: { providerId: "buffer", phase: "claimed" },
       createdAt: now,
@@ -2437,6 +2535,10 @@ export const claimBufferSubmission = internalMutation({
       pin,
       allocation.capacity,
     );
+    if (confirming) {
+      const binding = await claimBinding((await ctx.db.get(attemptId))!, (await ctx.db.get(claimId))!);
+      await ctx.db.patch(attemptId,{claimBinding:binding});
+    }
     if (reviewRow) {
       await ctx.db.patch(claimId, { reviewRowId: reviewRow._id });
       await ctx.db.patch(reviewRow._id, {
@@ -2451,15 +2553,45 @@ export const claimBufferSubmission = internalMutation({
       brandId: post.brandId,
       intentId: intent._id,
       attemptId,
-      retryCount: previousAttempts.length,
+      retryCount: context.retryCount,
       idempotencyKey,
-      contentFingerprint: intent.contentFingerprint,
+      contentFingerprint: confirming ? fingerprintPostContent(post) : intent.contentFingerprint,
+      route: context.route,
       submission: {
         ...submissionSnapshot,
         idempotencyKey,
         expectedDestination: reviewedDestination,
       },
     };
+  },
+});
+
+export const settleUnknownSend = mutation({
+  args: { postId: v.id("v2Posts"), attemptId: v.id("v2PublishAttempts") },
+  returns: v.null(),
+  handler: async (ctx,{postId,attemptId}) => {
+    const userId = await requireUserId(ctx);
+    const {post,reason} = await bufferAccess(ctx,userId,postId);
+    if (!post || reason) throw new Error("Editor access required.");
+    const intent = await latestIntent(ctx,postId);
+    const {recovery,claim} = await earlierSend(ctx,postId,intent);
+    if (!intent || !claim || recovery?.attemptId !== attemptId || recovery.nextAction !== "settle")
+      throw new Error("This send can no longer be checked this way. Check its current status.");
+    const checkedAt = Date.now();
+    // Close the local attempt so it no longer consumes a slot. Absence does
+    // not prove non-dispatch and never grants permission to replay.
+    await ctx.db.patch(attemptId, {
+      status:"permanent-failure", outcome:"unknown", manualCheck:{userId,checkedAt}, updatedAt:checkedAt,
+    });
+    await ctx.db.patch(claim._id,{status:"released",updatedAt:checkedAt});
+    await ctx.db.patch(intent._id,{activeBufferClaimKey:undefined,updatedAt:checkedAt});
+    await ctx.db.patch(postId,{status:"needs-review",updatedAt:checkedAt});
+    await audit(ctx,{
+      userId,postId,brandId:post.brandId,intentId:intent._id,action:"provider.buffer_absence_checked",
+      summary:"The editor checked drafts, scheduled and published posts on the original account. The send remains unverified.",
+      metadata:{attemptId,checkedAt,allocationId:claim._id,identity:claim.identity},
+    });
+    return null;
   },
 });
 
@@ -2483,6 +2615,8 @@ export const recordBufferSubmitResult = internalMutation({
       scheduledTime: v.optional(v.string()),
       timezone: v.string(),
     }),
+    bufferReceipt: v.optional(bufferReceiptValidator),
+    dispatchProof: v.optional(dispatchProofValidator),
     ok: v.boolean(),
     status: bufferAttemptStatusValidator,
     providerStateStatus: bufferProviderStateStatusValidator,
@@ -2492,40 +2626,41 @@ export const recordBufferSubmitResult = internalMutation({
   },
   returns: v.object({
     recorded: v.literal(true),
+    outcome: v.optional(reviewedOutcomeValidator),
     attemptId: v.id("v2PublishAttempts"),
     submitted: v.boolean(),
     stale: v.boolean(),
   }),
-  handler: async (ctx, args) => {
-    const post = await ctx.db.get(args.postId);
-    if (!post || post.userId !== args.userId) {
+  handler: async (ctx, input) => {
+    const post = await ctx.db.get(input.postId);
+    if (!post || post.userId !== input.userId) {
       throw new Error("Post not found");
     }
-    await requireBrandAccess(ctx, args.userId, post.brandId);
+    await requireBrandAccess(ctx, input.userId, post.brandId);
 
-    const intent = await ctx.db.get(args.intentId);
+    const intent = await ctx.db.get(input.intentId);
     if (!intent) throw new Error("Publishing intent not found");
 
-    const attempt = await ctx.db.get(args.attemptId);
+    const attempt = await ctx.db.get(input.attemptId);
     if (
       !attempt ||
       attempt.postId !== post._id ||
       attempt.intentId !== intent._id ||
-      attempt.idempotencyKey !== args.idempotencyKey
+      attempt.idempotencyKey !== input.idempotencyKey
     )
       throw new Error("Submission receipt identity mismatch");
-    if (attempt.status !== "pending")
-      return {
-        recorded: true as const,
-        attemptId: attempt._id,
-        submitted: attempt.status === "success",
-        stale: false,
-      };
+    const late = attempt.status !== "pending";
+    const unchanged = {
+      recorded:true as const, attemptId:attempt._id,
+      submitted:attempt.reviewed ? attempt.outcome==="scheduled" : attempt.status==="success",
+      ...(attempt.reviewed ? {outcome:attempt.outcome} : {}), stale:false,
+    };
+    if (late && !attempt.reviewed) return unchanged;
     const now = Date.now();
     if (
-      args.brandId !== post.brandId ||
+      input.brandId !== post.brandId ||
       intent.postId !== post._id ||
-      intent.userId !== args.userId
+      intent.userId !== input.userId
     )
       throw new Error("Receipt ownership or brand mismatch");
     for (const key of [
@@ -2539,14 +2674,28 @@ export const recordBufferSubmitResult = internalMutation({
       "scheduledTime",
       "timezone",
     ] as const)
-      if (attempt.submissionSnapshot[key] !== args.submissionSnapshot[key])
+      if (attempt.submissionSnapshot[key] !== input.submissionSnapshot[key])
         throw new Error(
           "Submission snapshot does not match the immutable claim",
         );
-    const originalAllocation = await ctx.db
+    const originalAllocation = attempt.reviewed ? await originalClaim(ctx,attempt,post) : await ctx.db
       .query("queueDispatchClaims")
       .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
       .first();
+    if (attempt.reviewed && (!originalAllocation || input.retryCount!==attempt.retryCount || intent.brandId!==post.brandId))
+      throw new Error("The original send could not be verified.");
+    const result = attempt.reviewed ? reviewedResult(input, originalAllocation) : undefined;
+    if (late && result) {
+      // A replay cannot erase an accepted id, reverse a terminal refresh, or
+      // turn an inconclusive response into proof that nothing was sent.
+      if (attempt.status==="success" || (attempt.providerPostId && (attempt.providerPostId!==result.providerPostId || !result.ok)) ||
+          (!result.providerPostId && (!result.dispatchProof || attempt.dispatchProof))) return unchanged;
+    }
+    const latest = !attempt.reviewed || (
+      (!intent.activeBufferClaimKey || intent.activeBufferClaimKey===attempt.idempotencyKey) &&
+      (await priorBufferAttempts(ctx,post._id)).rows[0]?._id===attempt._id
+    );
+    const args = result ? {...input, ...result} : input;
     const currentCapacity = (await dispatchCapacity(ctx, post)).capacity;
     const currentRelease = await releasePin(ctx, post, currentCapacity);
     const releaseStillValid =
@@ -2555,7 +2704,9 @@ export const recordBufferSubmitResult = internalMutation({
     const allocation = await reconcileAllocation(
       ctx,
       args.attemptId,
-      args.ok && args.providerPostId
+      result?.outcome === "held-as-draft" ? "uncertain"
+      : result?.outcome === "scheduled" && result.providerStateStatus === "published" ? "released"
+      : args.ok && args.providerPostId
         ? "confirmed"
         : args.status === "ambiguous" ||
             args.status === "pending" ||
@@ -2586,7 +2737,7 @@ export const recordBufferSubmitResult = internalMutation({
         },
       });
     }
-    if (args.ok && args.providerPostId)
+    if (latest && args.ok && args.providerPostId)
       await consumeReservation(
         ctx,
         post._id,
@@ -2615,7 +2766,7 @@ export const recordBufferSubmitResult = internalMutation({
         updatedAt: now,
       });
     if (args.sanitizedResponse?.firstCommentUnsupported === true) {
-      const destination = await readDestination(ctx, post.userId, post.brandId);
+      const { row: destination } = await readPublishRoute(ctx, post);
       if (destination?.destination && attempt.submissionSnapshot.firstComment)
         await ctx.db.patch(destination._id, {
           destination: {
@@ -2659,9 +2810,14 @@ export const recordBufferSubmitResult = internalMutation({
       : args.status === "pending"
         ? ("ambiguous" as const)
         : args.status;
-    const effectiveProviderStatus = !intentStillValid
+    // The older submit path also records preflight holds. Only a definitive
+    // refusal without any receipt is safe to edit and schedule again.
+    const neverSent = !args.ok && !args.providerPostId && !args.bufferReceipt &&
+      (args.status === "permanent-failure" || args.status === "retryable-failure") &&
+      (args.sanitizedResponse?.phase === "preflight" || args.sanitizedResponse?.dispatched === false);
+    const effectiveProviderStatus = !intentStillValid && !neverSent && !result?.dispatchProof
       ? ("needs-review" as const)
-      : args.providerStateStatus;
+      : neverSent ? ("failed" as const) : args.providerStateStatus;
     if (!intentStillValid && allocation?.reviewRowId)
       await ctx.db.patch(allocation.reviewRowId, {
         status: "needs-review",
@@ -2678,6 +2834,12 @@ export const recordBufferSubmitResult = internalMutation({
         : (args.reason ?? "Buffer submission failed.");
 
     await ctx.db.patch(args.attemptId, {
+      ...(result ? {
+        outcome: result.outcome,
+        dispatchProof: result.dispatchProof,
+        stopGuidance: result.dispatchProof ? stopGuidance(args.reason) : undefined,
+        bufferReceipt: result.bufferReceipt,
+      } : {}),
       status: effectiveStatus,
       providerPostId: args.providerPostId,
       observedDeliveryStatus: args.providerStateStatus,
@@ -2691,14 +2853,16 @@ export const recordBufferSubmitResult = internalMutation({
       updatedAt: now,
     });
 
-    await ctx.db.patch(args.intentId, {
-      activeBufferClaimKey:
-        effectiveStatus === "ambiguous" ? args.idempotencyKey : undefined,
-      updatedAt: now,
-    });
+    if (!attempt.reviewed || intent.activeBufferClaimKey === args.idempotencyKey ||
+        (latest && !intent.activeBufferClaimKey && effectiveStatus==="ambiguous"))
+      await ctx.db.patch(args.intentId, {
+        activeBufferClaimKey:
+          effectiveStatus === "ambiguous" ? args.idempotencyKey : undefined,
+        updatedAt: now,
+      });
 
     // Only advance provider/post state when the claimed intent is still approved & unchanged.
-    if (intentStillValid || args.providerPostId) {
+    if (latest && (intentStillValid || args.providerPostId || (result && intent.activeBufferClaimKey === args.idempotencyKey))) {
       const providerState = await ctx.db
         .query("v2ProviderStates")
         .withIndex("by_intent", (q) => q.eq("intentId", args.intentId))
@@ -2712,13 +2876,13 @@ export const recordBufferSubmitResult = internalMutation({
         lastResponseSummary: summary,
         lastCheckedAt: now,
         lastReceipt: sanitizeProviderResponse(args.sanitizedResponse),
-        dueAt:
+        dueAt: result ? result.bufferReceipt?.dueAt :
           typeof args.sanitizedResponse?.dueAt === "string"
             ? args.sanitizedResponse.dueAt
             : undefined,
         destination:
           allocation?.destination ??
-          (await readDestination(ctx, post.userId, post.brandId))?.destination,
+          (await readPublishRoute(ctx, post)).row?.destination,
 
         updatedAt: now,
       };
@@ -2753,13 +2917,16 @@ export const recordBufferSubmitResult = internalMutation({
       metadata: {
         attemptId: args.attemptId,
         providerPostId: args.providerPostId,
+        ...(late ? {previousOutcome:attempt.outcome,previousProof:attempt.dispatchProof,
+          previousReceipt:attempt.bufferReceipt,previousResponse:attempt.sanitizedResponse} : {}),
       },
     });
 
     return {
       recorded: true as const,
       attemptId: args.attemptId,
-      submitted: effectiveOk,
+      ...(result ? {outcome:result.outcome} : {}),
+      submitted: effectiveOk && (!result || result.outcome === "scheduled"),
       stale: !intentStillValid,
     };
   },
@@ -2893,6 +3060,7 @@ export const recordPreparedHero = internalMutation({
       await ctx.storage.delete(args.hero.storageId);
       return null;
     }
+    await assertPostTransition(ctx, post);
     const intent = await latestIntent(ctx, post._id);
     const fingerprint = blogEditorialFingerprint({...post, preparedHero: args.hero});
     await ctx.db.patch(post._id, {preparedHero: args.hero, approvalState: "unapproved", status: "draft", contentFingerprint: fingerprint, updatedAt: Date.now()});
@@ -2938,7 +3106,7 @@ export const isCurrentBlogSync = internalQuery({
 
 /** Last server check after provider account discovery, immediately before createPost. */
 export const revalidateBufferClaim = internalMutation({
-  args: { attemptId: v.id("v2PublishAttempts"), userId: v.string() },
+  args: { attemptId: v.id("v2PublishAttempts"), userId: v.string(), channelName: v.optional(v.string()) },
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     const attempt = await ctx.db.get(args.attemptId);
@@ -2952,7 +3120,17 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
+    const { route, row } = await readPublishRoute(ctx, post);
+    if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);
+    if (attempt.reviewed) {
+      const earlier = await earlierSend(ctx,post._id,intent,false,{current:attempt._id});
+      if (earlier.prior) return earlier.prior;
+    }
+    if (attempt.reviewed && (intent?.activeBufferClaimKey !== attempt.idempotencyKey ||
+        bufferLiveRefusal() || bufferWaitUntil(await readBufferControl(ctx))))
+      return "The send is no longer authorised. Review again.";
+    if (intent?.placement === "unplaced") return UNPLACED_MESSAGE;
     if (
       !intent ||
       intent._id !== attempt.intentId ||
@@ -2962,18 +3140,13 @@ export const revalidateBufferClaim = internalMutation({
         contentFingerprint(post.title, post.content, post.linkedinFirstComment)
     )
       return "Editorial approval or intent changed after the claim.";
-    const channel = await ctx.db
-      .query("v2Channels")
-      .withIndex("by_brand_and_channel", (q) =>
-        q.eq("brandId", post.brandId).eq("channelId", post.channelId),
-      )
-      .first();
-    if (!channel?.routable) return "Destination routing changed.";
+    if (!route.routable || (args.channelName !== undefined && route.channelName !== args.channelName))
+      return "Destination routing changed.";
     if (postScheduleVersion(post) !== postScheduleVersion(intent))
       return "Post and intent schedule changed.";
     const article = await companionSubmissionHold(ctx, post);
     if (article) return article;
-    const destination = await destinationSubmissionHold(ctx, post);
+    const destination = destinationSubmissionHold(post, row);
     if (destination) return destination;
     const claim = await ctx.db
       .query("queueDispatchClaims")
@@ -3016,30 +3189,47 @@ export const markDispatchUncertain = internalMutation({
     userId: v.string(),
     providerPostId: v.optional(v.string()),
     receipt: v.optional(v.any()),
+    bufferReceipt: v.optional(bufferReceiptValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const attempt = await ctx.db.get(args.attemptId);
-    if (
-      !attempt ||
-      attempt.userId !== args.userId ||
-      attempt.status !== "pending"
-    )
-      return null;
+    if (!attempt || attempt.userId !== args.userId) return null;
+    const late = attempt.status !== "pending";
+    if (late && (!attempt.reviewed || !args.providerPostId || attempt.providerPostId ||
+        attempt.status==="success")) return null;
+    const post = attempt.reviewed ? await ctx.db.get(attempt.postId) : null;
+    const original = post && await originalClaim(ctx,attempt,post);
     await ctx.db.patch(attempt._id, {
       status: "ambiguous",
+      ...(attempt.reviewed ? {outcome:"unknown" as const, dispatchProof:undefined, bufferReceipt:args.bufferReceipt} : {}),
       providerPostId: args.providerPostId,
       sanitizedResponse: sanitizeProviderResponse(
         args.receipt ?? { outcome: "uncertain" },
       ),
       updatedAt: Date.now(),
     });
+    // Preserve even a late id on its attempt when the allocation is unsafe to touch.
+    if (attempt.reviewed && !original) return null;
     const claim = await reconcileAllocation(
       ctx,
       attempt._id,
       "uncertain",
       args.providerPostId,
     );
+    if (post && attempt.reviewed) {
+      const intent = await latestIntent(ctx,post._id);
+      if(late) await audit(ctx,{
+        userId:attempt.userId,postId:post._id,brandId:post.brandId,intentId:attempt.intentId,
+        action:"provider.buffer_late_id",summary:"A late Buffer answer supplied an id. Check the original account.",
+        metadata:{attemptId:attempt._id,providerPostId:args.providerPostId,previousOutcome:attempt.outcome,
+          previousProof:attempt.dispatchProof,previousResponse:attempt.sanitizedResponse},
+      });
+      if(intent?._id!==attempt.intentId || (intent.activeBufferClaimKey && intent.activeBufferClaimKey!==attempt.idempotencyKey) ||
+         (await priorBufferAttempts(ctx,post._id)).rows[0]?._id!==attempt._id) return null;
+      if (!intent.activeBufferClaimKey) await ctx.db.patch(intent._id,{activeBufferClaimKey:attempt.idempotencyKey});
+      await ctx.db.patch(post._id, {status:"needs-review", updatedAt:Date.now()});
+    }
     if (args.providerPostId) {
       const state = await ctx.db
         .query("v2ProviderStates")

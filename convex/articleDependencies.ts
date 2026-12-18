@@ -1,3 +1,4 @@
+import { assertPostTransition, latestSaveVersion } from "./postSave";
 import { providerScheduleHold } from "./bufferAttempts";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../lib/articleContracts";
 import { v } from "convex/values";
@@ -10,7 +11,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { audit, requireUserId, requireBrandAccess } from "./campaignAccess";
-import { seriesPost } from "./series";
+import { readEntry, seriesPost } from "./series";
 import { blogEditorialFingerprint } from "../lib/blogContract";
 import {
   companionReviewVersion,
@@ -37,17 +38,32 @@ export async function companionSubmissionHold(
   ctx: QueryCtx | MutationCtx,
   post: Doc<"v2Posts">,
 ) {
-  const schedule = exactScheduleHold(post);
-  if (schedule) return schedule;
+  return exactScheduleHold(post) ?? companionArticleHold(ctx, post);
+}
+
+// Readiness must still inspect the article when a separate time check fails.
+export async function companionArticleHold(
+  ctx: QueryCtx | MutationCtx,
+  post: Doc<"v2Posts">,
+) {
   if (!post.companionLink) {
-    if (
-      await ctx.db
-        .query("seriesPostLinks")
-        .withIndex("by_post", (q) => q.eq("postId", post._id))
-        .first()
-    )
-      return "Link the series companion's parent article and review its canonical URL.";
-    return null;
+    const repair = "This post's place in its series could not be confirmed. Open the series to repair it.";
+    // The extra row only detects overflow. Batch reviews call this repeatedly,
+    // so a paginated query (one per Convex transaction) is unsuitable here.
+    const links = await ctx.db.query("seriesPostLinks")
+      .withIndex("by_post", q => q.eq("postId", post._id)).take(21);
+    if (links.length > 20) return repair;
+    let needsParent = false;
+    for (const membership of links) {
+      const series = await ctx.db.get(membership.seriesId);
+      const entry = await ctx.db.get(membership.entryId);
+      if (!series || !entry || series.userId !== post.userId || series.brandId !== post.brandId) return repair;
+      const parsed = readEntry(series, entry);
+      if (parsed.kind === "malformed" || !parsed.postIds.includes(post._id)) return repair;
+      if (parsed.kind === "article") needsParent = true;
+      else if (post.channelId === "corvo-blog") return repair;
+    }
+    return needsParent ? "Link the series companion's parent article and review its canonical URL." : null;
   }
   const link = post.companionLink;
   if (link.placement === "first-comment" && post.channelId !== "linkedin") return "First-comment placement requires LinkedIn; review a body link.";
@@ -237,6 +253,7 @@ export const details = query({
             )
           : null,
       version: companionReviewVersion(post),
+      saveVersion: await latestSaveVersion(ctx, post),
     };
   },
 });
@@ -272,6 +289,7 @@ export const link = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await own(ctx, userId, args.postId, true);
+    await assertPostTransition(ctx, post);
     const article = await seriesPost(
       ctx,
       userId,
@@ -326,6 +344,7 @@ export const applyLink = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await own(ctx, userId, args.postId, true);
+    await assertPostTransition(ctx, post);
     if (
       !post.companionLink ||
       companionReviewVersion(post) !== args.expectedVersion

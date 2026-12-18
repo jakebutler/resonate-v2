@@ -1,4 +1,4 @@
-import type { SlotRole } from "@/lib/campaignShapes";
+import { SEQUENCE_SETUP_MESSAGE, type SlotRole } from "@/lib/campaignShapes";
 
 export type DraftSlotInput = {
   seq: number;
@@ -39,6 +39,8 @@ export function composePlaceholderDraft(
   const angle = slot.angle ?? "[ANGLE: sharpen the angle for this slot]";
 
   switch (slot.role) {
+    case "part":
+      throw new Error(SEQUENCE_SETUP_MESSAGE);
     case "pillar": {
       const sections = [
         `## ${title}`,

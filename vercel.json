@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "codex/epic-97-*": false
+      "codex/epic-97-*": false,
+      "codex/ux-247-layer-*": false
     }
   }
 }

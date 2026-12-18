@@ -1,0 +1,1118 @@
+{
+  "featureId": "publishing-ux",
+  "name": "Publishing UX",
+  "description": "Offline checks for the publishing flow. Live account and delivery evidence is collected separately in UX-65.",
+  "fixtures": [
+    {
+      "name": "blog-export",
+      "module": "e2e/test-support/fixtures/blogExport.fixture.ts",
+      "description": "Offline editor saves, stale versions and approval resets."
+    },
+    {
+      "name": "voice",
+      "module": "e2e/test-support/fixtures/voice.fixture.ts",
+      "description": "Invented offline voices with empty, none-chosen, chosen, no-grant, refused-save and error modes."
+    },
+    {
+      "name": "series-setup",
+      "module": "e2e/test-support/fixtures/seriesSetup.fixture.ts",
+      "description": "Invented series setup, save failures, linked accounts and voice choices."
+    },
+    {
+      "name": "t2-first-series",
+      "module": "e2e/test-support/fixtures/t2FirstSeries.fixture.ts",
+      "description": "Invented offline issue-to-calendar journey; chosen Corvo Labs voice, five-part outline, controllable persisted drafting run, editable unplaced drafts and cadence placement. Registered directly through registry.ts; no live service calls."
+    },
+    {
+      "name": "schedule-review",
+      "module": "e2e/test-support/fixtures/scheduleReview.fixture.ts",
+      "description": "Offline account checks, exact text, recovery, all outcomes and deferred action states at desktop and phone widths."
+    },
+    {
+      "name": "buffer-foundations",
+      "module": "e2e/test-support/fixtures/bufferFoundations.fixture.ts",
+      "description": "Existing first-comment checks and reviewed link alternative through Schedule."
+    },
+    {
+      "name": "destination-refresh-hold",
+      "module": "e2e/test-support/fixtures/destinationRefreshHold.fixture.ts",
+      "description": "Failed account refresh remains uncertain in the shared review and leads back to the existing refresh control."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "ux-67-scopes",
+      "name": "Grant configuration rejects malformed entries and matches exact scopes",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/accessGrants.test.ts"
+    },
+    {
+      "id": "ux-67-access",
+      "name": "Grants require current membership, isolate users and honor revocation",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/accessGrants.test.ts",
+      "dependsOn": [
+        "ux-67-scopes"
+      ]
+    },
+    {
+      "id": "ux-61-classes",
+      "name": "Dispatch evidence, precedence and permitted transitions",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/postDispatchState.test.ts"
+    },
+    {
+      "id": "ux-61-evidence",
+      "name": "Protect older claims across all intents",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/postDispatchEvidence.test.ts"
+    },
+    {
+      "id": "ux-34a-membership",
+      "name": "Sequence membership and parent article holds",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/sequence.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks all memberships, malformed rows, legacy defaults, write refusals, calendar filtering, deletion protection and both detach forms."
+    },
+    {
+      "id": "ux-34a-delivery",
+      "name": "Five dated LinkedIn parts reach reviewed release",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queueRelease.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks details, queue planning, series review, reservation and release with one mocked Buffer create."
+    },
+    {
+      "id": "ux-34a-imports",
+      "name": "Prepared imports reject sequences before storing files",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/preparedImports.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks that a refused package leaves storage, receipts and posts unchanged."
+    },
+    {
+      "id": "ux-34a-campaign",
+      "name": "Campaigns preserve article grouping",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSeriesBridge.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks that the bridge refuses a sequence without changing membership or revision."
+    },
+    {
+      "id": "ux-34a-workspace",
+      "name": "Sequence parts have one detach control",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesWorkspace.test.tsx",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks part counts, hidden article actions and confirmed detach."
+    },
+    {
+      "id": "ux-34a-articles",
+      "name": "Existing article series retain their posts",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/series.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks article adoption, movement and detach while retaining publication records."
+    },
+    {
+      "id": "ux-34a-dependencies",
+      "name": "Article dependencies retain their existing checks",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/articleDependencies.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks publication evidence, scheduling and reviewed parent links."
+    },
+    {
+      "id": "ux-34a-review",
+      "name": "Existing article reviews remain valid",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesReview.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks selection, review packets and approval safeguards."
+    },
+    {
+      "id": "ux-34a-planning",
+      "name": "Article planning retains queue constraints",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queuePlanning.test.ts",
+      "fixtures": [],
+      "prerequisites": [],
+      "dependsOn": [],
+      "description": "Checks existing queue planning and reservations."
+    },
+    {
+      "id": "ux-01-today",
+      "name": "Calendar follows local today and keeps filtered editors open",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx"
+    },
+    {
+      "id": "ux-01-row",
+      "name": "Calendar detail shares list hydration and excludes inaccessible or unreviewed variants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/calendarItem.test.ts"
+    },
+    {
+      "id": "ux-02-brand",
+      "name": "New post selects the first eligible brand by filter, creation history and brand order",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/newPostDefaults.test.ts"
+    },
+    {
+      "id": "ux-02-defaults",
+      "name": "New post defaults respect edit roles and ownership",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/newPostDefaults.test.ts"
+    },
+    {
+      "id": "ux-02-creation",
+      "name": "Calendar opens undated and dated drafts once with focus in Content",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx"
+    },
+    {
+      "id": "ux-02-typing",
+      "name": "New post accepts typing immediately",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/new-post.spec.ts"
+    },
+    {
+      "id": "ux-06-foundations",
+      "name": "Design tokens, utilities, shadcn mappings, contrast and role-only product records",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/__tests__/designFoundations.test.ts",
+      "description": "Checks every token and utility, all 15 contrast pairs, shell API preservation, local font setup, token documentation parity and role-only product tasks."
+    },
+    {
+      "id": "ux-06-layout",
+      "name": "Root layout preserves auth behavior after replacing unused Inter with Forum",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/layout.test.tsx",
+      "dependsOn": [
+        "ux-06-foundations"
+      ]
+    },
+    {
+      "id": "ux-06-fonts-browser",
+      "name": "Geist canvas and preserved Forum heading load without Google font requests",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/design-foundations.spec.ts",
+      "dependsOn": [
+        "ux-06-foundations",
+        "ux-06-layout"
+      ],
+      "description": "Uses the existing new-post sync fixture on /, then checks /ideas; requires the parent production build and auth-bypass E2E environment."
+    },
+    {
+      "id": "ux-37a-voice",
+      "name": "Voice setup, brand isolation, retained versions and private text require explicit grants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/voice.test.ts",
+      "dependsOn": [
+        "ux-67-scopes",
+        "ux-67-access",
+        "ux-34a-membership"
+      ],
+      "description": "Checks empty read-only resolution, explicit starting choice and selection, table-only resolution, cross-brand refusals, six retained versions, stale saves, trimmed unique names and text limits, and the shared grant contract on every write including revoked, malformed and wrong-brand grants. Reads with no grant return metadata without text. Test voices are invented."
+    },
+    {
+      "id": "ux-37a-research",
+      "name": "Research keeps its existing voice behavior until UX-37c",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/ResearchApp.test.tsx"
+    },
+    {
+      "id": "cb-02-transitions",
+      "name": "Calendar decisions honor placement, dispatch, schedule and approval precedence",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/calendarTransition.test.ts",
+      "dependsOn": [
+        "ux-61-classes"
+      ]
+    },
+    {
+      "id": "cb-02-materialization",
+      "name": "Add to calendar preserves protected posts, refuses conflicts before writes and repairs missing series links",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/calendarMaterialization.test.ts",
+      "dependsOn": [
+        "cb-02-transitions",
+        "ux-61-evidence",
+        "ux-34a-membership"
+      ]
+    },
+    {
+      "id": "ux-35a-sequence-plans",
+      "name": "Sequence ownership, stable parts, revisions, Unicode limits, acceptance and legacy drafting refusals",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignShape.test.ts"
+    },
+    {
+      "id": "ux-35a-outline",
+      "name": "Show sequence parts read-only and keep layout switching exclusive to articles",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/CampaignShapeBuilder.test.tsx"
+    },
+    {
+      "id": "ux-07a-tokens",
+      "name": "Existing primitives use semantic tokens, preserved button aliases, common focus marks and accessible button contrast",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Tokens.test.tsx",
+      "description": "Checks all production UI TSX sources, rendered default and sized buttons, alias equality, disabled hover gating, input surface and focus, Modal title and surface, overlay surface/shadow and 18 contrast pairs. Browser computed colors and route captures are separate parent evidence."
+    },
+    {
+      "id": "ux-07a-button",
+      "name": "Button preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Button.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-primitives",
+      "name": "Primitives preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Primitives.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-fieldandinputgroup",
+      "name": "FieldAndInputGroup preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/FieldAndInputGroup.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-modal",
+      "name": "Modal preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Modal.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-slideover",
+      "name": "SlideOver preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/SlideOver.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-07a-toggle",
+      "name": "Toggle preserves its existing public behavior",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Toggle.test.tsx",
+      "dependsOn": [
+        "ux-07a-tokens"
+      ]
+    },
+    {
+      "id": "ux-36b-rules",
+      "name": "Recognize local paths, redact secrets and check passage eligibility and returned citations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/sourceSafety.test.ts"
+    },
+    {
+      "id": "ux-36b-extract",
+      "name": "Refuse secrets before showing extracted passages for review",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/api/campaigns/ingest-document/__tests__/route.test.ts"
+    },
+    {
+      "id": "ux-36b-lab-scan",
+      "name": "Preserve the lab scanner’s credential detection and redacted findings",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/labImport.test.ts"
+    },
+    {
+      "id": "ux-36b-lab-storage",
+      "name": "Refuse entire lab uploads with secrets in source text or provenance",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/labImport.test.ts"
+    },
+    {
+      "id": "ux-36b-passages",
+      "name": "Check direct writes, edited and reclassified passages, old data and suggestions",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaigns.test.ts"
+    },
+    {
+      "id": "ux-36b-citations",
+      "name": "Validate raw model citations in titles, content, comments and separate lists",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/campaignDrafting.test.ts"
+    },
+    {
+      "id": "ux-36b-drafting",
+      "name": "Withhold derived text, check each call and store only citations the model returned",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts"
+    },
+    {
+      "id": "ux-14-structure",
+      "name": "Calendar markup and query invocations match the six pre-extraction states and retain one delivery clock",
+      "target": "components/__tests__/PersistedPublishingPanel.structure.test.tsx",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-behavior",
+      "name": "Publishing behavior and composer state pass the unchanged existing assertions",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-dates",
+      "name": "Pure calendar helpers preserve month and year boundaries, leap days and cross-month labels",
+      "target": "components/__tests__/calendarView.test.ts",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-boundaries",
+      "name": "Publishing panel and extracted modules retain size, import and client boundaries",
+      "target": "components/__tests__/publishingExtraction.test.ts",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-36a-reader",
+      "name": "Parse strict issue links and prepare bounded, attributed passages",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/githubIssueSource.test.ts"
+    },
+    {
+      "id": "ux-36a-access",
+      "name": "Protect source lists, previews, reviews, attachments, aggregates and drafting with current repository grants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/sourceAccess.test.ts"
+    },
+    {
+      "id": "ux-36a-import",
+      "name": "Bound issue requests, refuse unsafe responses and recheck access and secrets before storage",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/githubSources.test.ts",
+      "dependsOn": [
+        "ux-36a-reader",
+        "ux-36a-access"
+      ]
+    },
+    {
+      "id": "cb-01-text",
+      "name": "Remove only standalone source groups and redact all five kinds of findings",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/publishableText.test.ts",
+      "dependsOn": [
+        "ux-36b-rules"
+      ]
+    },
+    {
+      "id": "cb-01-live-drafts",
+      "name": "Validate raw titles, bodies and comments before storing clean text and the citations actually used",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts",
+      "dependsOn": [
+        "cb-01-text",
+        "ux-36b-citations"
+      ]
+    },
+    {
+      "id": "cb-01-calendar",
+      "name": "Clean eligible drafts before checks, protect approved and claimed posts and refuse markers before any calendar or series write",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishableDrafts.test.ts",
+      "dependsOn": [
+        "cb-01-text",
+        "cb-02-materialization"
+      ]
+    },
+    {
+      "id": "cb-01-approval",
+      "name": "Refuse findings in individual, series and variant approvals without writes and allow approval removal before dispatch",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishableApproval.test.ts",
+      "dependsOn": [
+        "cb-01-text"
+      ]
+    },
+    {
+      "id": "cb-01-confirmation",
+      "name": "Keep per-row confirmation for evidence prompts without references",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesReview.test.ts",
+      "dependsOn": [
+        "cb-01-approval"
+      ]
+    },
+    {
+      "id": "cb-01-campaign",
+      "name": "Approve clean invented campaign drafts in order after checking and scheduling",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignVerification.test.ts",
+      "dependsOn": [
+        "cb-01-calendar",
+        "cb-01-approval"
+      ]
+    },
+    {
+      "id": "cb-01-series",
+      "name": "Approve a clean campaign through series review without dispatching it",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSeriesBridge.test.ts",
+      "dependsOn": [
+        "cb-01-calendar",
+        "cb-01-approval"
+      ]
+    },
+    {
+      "id": "ux-35d-sequence-checks",
+      "name": "Pure sequence checks cover blocking text, source notes, repeated openings and deterministic immutable results",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/sequenceChecks.test.ts",
+      "description": "Checks every note code and message, comment-only findings, marker and placeholder precedence, stored citation rules, clean and empty sets, blocking-code restriction, stable ordering, deeply frozen input, import purity and plan vocabulary."
+    },
+    {
+      "id": "ux-36c-series-sources",
+      "name": "Enforce grants, attachment limits, draft holds, live eligibility, complete passage pages and source digests",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesSources.test.ts"
+    },
+    {
+      "id": "ux-36c-campaigns",
+      "name": "Preserve existing campaign source and drafting behavior",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaigns.test.ts"
+    },
+    {
+      "id": "ux-36c-campaign-session",
+      "name": "Preserve existing campaign session behavior",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSession.test.ts"
+    },
+    {
+      "id": "ux-07b-primitives",
+      "name": "Shared publishing primitives preserve semantics, field associations and tone contrast",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/PublishingPrimitives.test.tsx"
+    },
+    {
+      "id": "ux-07b-gallery",
+      "name": "Design gallery covers every new UI file, documents its registry and checks required-action types",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/design/__tests__/DesignGallery.test.tsx"
+    },
+    {
+      "id": "ux-07b-tokens",
+      "name": "New primitives pass the unchanged UX-07a semantic token guard",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Tokens.test.tsx"
+    },
+    {
+      "id": "ux-07b-field-compatibility",
+      "name": "Existing Field and InputGroup contracts remain unchanged",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/FieldAndInputGroup.test.tsx"
+    },
+    {
+      "id": "ux-07b-access",
+      "name": "Design gallery remains a protected route for signed-out people",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/design/design-route.test.ts"
+    },
+    {
+      "id": "ux-07b-gallery-browser",
+      "name": "Design gallery fits desktop and phone widths with visible keyboard focus",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/design-gallery.spec.ts",
+      "dependsOn": [
+        "ux-07b-primitives",
+        "ux-07b-gallery",
+        "ux-07b-access"
+      ]
+    },
+    {
+      "id": "ux-37b-workspace",
+      "name": "Voice setup, grants, saved snapshots, stale saves, versions and safe navigation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/settings/voice/__tests__/VoiceWorkspace.test.tsx",
+      "dependsOn": [
+        "ux-37a-voice"
+      ],
+      "description": "Invented voice text; tests empty and metadata-only access, explicit setup, writing, edit/cancel, stale text retention and reload, field errors, replacement choice, restore, inline navigation, safe returns, loading and retry."
+    },
+    {
+      "id": "ux-37b-browser",
+      "name": "Offline voice setup, write, save, choose, restore and restricted access",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/voice.spec.ts",
+      "fixtures": [
+        "voice"
+      ],
+      "dependsOn": [
+        "ux-37b-workspace"
+      ],
+      "description": "Named sync fixture uses invented text only. Covers initial setup without choice, creation, version 2 and 3 saves, moving the chosen pill, restore to version 4, restricted view, refused saves, navigation and keyboard layouts at 1360px and 390px. Parent runs browser checks and captures."
+    },
+    {
+      "id": "ux-38-requests",
+      "name": "Count complete UTF-8 requests, suppress unsafe derived text and validate outline fields and citations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-38-outline",
+      "name": "Propose a series outline in the chosen voice and enforce live access, leases, spend, stale results and atomic storage",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-17a-version",
+      "name": "Save versions cover copy, settings, article fields, schedules, approvals, status and active claims",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/postVersion.test.ts"
+    },
+    {
+      "id": "ux-17a-writes",
+      "name": "Quiet saves, stale refusals, consent, dispatch protection and guarded article date sync",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/postSave.test.ts",
+      "dependsOn": [
+        "ux-17a-version",
+        "ux-61-evidence"
+      ]
+    },
+    {
+      "id": "ux-17a-editor",
+      "name": "Keep local changes across updates, stop stale saves, reload and confirm approval reset once",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx",
+      "dependsOn": [
+        "ux-17a-writes"
+      ]
+    },
+    {
+      "id": "ux-17a-browser",
+      "name": "Show stale, sent and approval messages at desktop and phone widths",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/blog-export.spec.ts",
+      "fixtures": [
+        "blog-export"
+      ],
+      "dependsOn": [
+        "ux-17a-editor"
+      ]
+    },
+    {
+      "id": "ux-62a-buffer-text",
+      "name": "Single sends, retries and reviewed rows check assembled LinkedIn text before claiming, preserve prior evidence and audit only counts by kind",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/bufferText.test.ts"
+    },
+    {
+      "id": "ux-62a-buffer-panel",
+      "name": "The editor displays the refusal without claiming Buffer queued the post",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/bufferTextPanel.test.tsx"
+    },
+    {
+      "id": "ux-62a-buffer-boundary",
+      "name": "Application sends use the eligible claim and the standalone validation tool remains synthetic",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/bufferSubmitBoundary.test.ts"
+    },
+    {
+      "id": "ux-35b-placement",
+      "name": "Edit unplaced parts privately and place the complete series once",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesPlacement.test.ts",
+      "description": "Checks ownership, editor access, guarded saves, calendar and picker visibility, the latest schedule record, approval and dispatch refusals, mixed memberships, sequence checks, local dates, partial placement, retries and concurrent calls."
+    },
+    {
+      "id": "ux-42a-setup",
+      "name": "Series setup creates linked rows atomically, retains part IDs, enforces brand editors and resumes safely",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesSetup.test.ts",
+      "dependsOn": [
+        "ux-34a-membership",
+        "ux-35a-sequence-plans",
+        "ux-37a-voice"
+      ],
+      "description": "Covers title and part limits, no-grant setup, both-brand editor checks before writes, source and outline locks, old-screen refusal, ownership and kind refusal, saved progress, live eligible-source guard, metadata-only voice, account and read-only interrupted recovery."
+    },
+    {
+      "id": "ux-42a-basics",
+      "name": "Basics saves once, validates accessible fields, shows voice and account notices and restores setup progress",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesSetup.test.tsx",
+      "dependsOn": [
+        "ux-42a-setup"
+      ]
+    },
+    {
+      "id": "ux-42a-entry",
+      "name": "Series retains its existing controls and adds New series plus unfinished setup links",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/SeriesWorkspace.test.tsx",
+      "dependsOn": [
+        "ux-42a-setup"
+      ]
+    },
+    {
+      "id": "ux-42a-resume",
+      "name": "Start, leave and resume a series without a voice; empty visits create nothing",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/series-setup.spec.ts",
+      "fixtures": [
+        "series-setup"
+      ],
+      "dependsOn": [
+        "ux-42a-basics",
+        "ux-42a-entry"
+      ],
+      "description": "Named sync fixture registers through registry.ts. Requires the parent build and auth-bypass E2E environment. Browser execution and responsive screenshots belong to the parent verification pass."
+    },
+    {
+      "id": "ux-42b-sources",
+      "name": "Series Sources validates issue links, contains refusals, retries attachment, pages live passages and gates Continue on live counts",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/SourcesStep.test.tsx",
+      "dependsOn": [
+        "ux-36a-reader",
+        "ux-36b-rules",
+        "ux-36c-series-sources"
+      ],
+      "description": "Invented example/field-notes fixtures cover reading, every import refusal, ten-source and access refusals, retry without reimporting, ordered counts, all cut reasons, local-path explanations, live eligibility independent of stored exclusion and voice, 1051 passages via 50-row cursor pages, next-page revocation clearing private rows, cancellation on Back/unmount/access loss, and keyboard paste/add/review/page/continue. Parent-owned server setStep guard and route E2E are separate checks."
+    },
+    {
+      "id": "ux-39a-responses",
+      "name": "Clean source markers, validate returned draft citations across all fields and reject unsafe text",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-39a-drafts",
+      "name": "Draft unplaced parts atomically with live access, sequential charges, lease recovery and current sequence notes",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-39a-article",
+      "name": "Preserve existing article plan drafting with the stubbed gateway",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts"
+    },
+    {
+      "id": "ux-69-route",
+      "name": "Authoritative mapping, account precedence, channel routability and claimed identity checks",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/publishRoute.test.ts"
+    },
+    {
+      "id": "ux-69-server",
+      "name": "Calendar and draft routing, send and re-check, post and brand refreshes, queue holds and write protection",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishRoute.test.ts"
+    },
+    {
+      "id": "ux-69-calendar",
+      "name": "The agenda and filtered drawer use the server route and omit unavailable sends and retries",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishRoute.test.tsx"
+    },
+    {
+      "id": "ux-40-dates",
+      "name": "Calculate local rhythm dates independently of the system clock",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/cadence.test.ts",
+      "description": "Covers one or multiple weekdays, week intervals, daily repeats, year changes, local start dates, elapsed and taken times, and missing or ambiguous times at clock changes."
+    },
+    {
+      "id": "ux-40-placement",
+      "name": "Preview and place unapproved series drafts once per physical channel and local day",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/cadence.test.ts",
+      "dependsOn": [
+        "ux-40-dates",
+        "ux-35b-placement"
+      ],
+      "description": "Checks validation, preview accuracy, preserved manual dates, order notes, retries, atomic refusals, concurrent placement, server overrides, shared identities, disconnected drafts, explicit account refusal and which dated parts count."
+    },
+    {
+      "id": "ux-40-article-plans",
+      "name": "Keep the existing article plan calendar flow unchanged",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queue.test.ts"
+    },
+    {
+      "id": "ux-43-outline-workspace",
+      "name": "Outline proposal, manual writing, stable part editing, passage review and scoped mutations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Invented outlines and passages only. Covers proposal state, manual titles, blur saves, stable part ids after server reorder, focus and announcements, add/remove confirmation and count boundaries, passage paging and live access loss, replacement choice, keyboard actions and vocabulary."
+    },
+    {
+      "id": "ux-43-save-ordering",
+      "name": "Finish title and angle saves before acceptance, navigation, reordering and replacement",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Dirty fields are keyed by stable part id; delayed saves precede acceptShape and onAccepted/onNext. Refused 201-character titles and 601-character angles retain typed text and prevent conflicting actions. Covers multiple dirty parts, failed blur saves, pending-save access loss, unmount, navigation guard cleanup and nested frame flush."
+    },
+    {
+      "id": "ux-43-refusals-recovery",
+      "name": "Show server refusals, costs, draft preflight and lease recovery without displaying discarded answers",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
+      "description": "Covers each UX-43 proposal refusal, no chosen voice and return link, server configuration, frame restrictions, server budget and draft-input refusal, acceptance refusal, accepted read-only navigation and guarded reopening. Both server-clock subscriptions refresh on lease expiry; retry preserves spend and ignores late responses."
+    },
+    {
+      "id": "ux-18a-readiness",
+      "name": "Review every scheduling check together and compare the exact post and evidence before sending",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishReadiness.test.ts",
+      "description": "Checks simultaneous faults, pre-send refusal parity, access, unknown inputs, manual fixes, article and queue evidence, approval and account review, exact preview, attempt changes and a read-only query with no network access."
+    },
+    {
+      "id": "ux-18b-refresh",
+      "name": "Refresh the account before capacity and block sends on incomplete evidence",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/prepareForPublish.test.ts",
+      "dependsOn": [
+        "ux-69-server"
+      ],
+      "description": "Checks call order, access and route refusals, service waits, identity changes, interrupted and overlapping checks, failed and partial reads, refusal and recovery, the fix for each expiring input, both manual confirmations and credential redaction."
+    },
+    {
+      "id": "ux-18b-send",
+      "name": "Show all three live sending refusals and keep test sends on explicit test controls",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "description": "Covers send and retry, including a switch turned off between rendering and clicking."
+    },
+    {
+      "id": "ux-18b-account",
+      "name": "Explain a changed account and keep review blocked until the check succeeds",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/BufferDestinationPanel.test.tsx"
+    },
+    {
+      "id": "ux-18b-limits",
+      "name": "Require a live organisation limit while retaining manual account plan confirmation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/QueuePlanningPanel.test.tsx"
+    },
+    {
+      "id": "ux-44-drafts",
+      "name": "Drafts starts explicitly, resumes leased runs, offers guarded recovery and renders ordered parts with notes",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/DraftsStep.test.tsx",
+      "description": "Invented harbor text. Covers no automatic drafting, cost and duplicate-start controls, progress and lease-expiry refresh, unresolved browser actions, failed and refused starts, exhausted budgets, guarded outline recovery, read-only notes, private-access changes, stable part addresses, guarded saves, stale text retention, inline discard and keyboard focus. Parent owns frame launch ordering and browser verification."
+    },
+    {
+      "id": "ux-45-schedule",
+      "name": "Schedule uses preview dates, validates rhythm, contains every refusal, preserves existing dates and hands off to part one",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/ScheduleStep.test.tsx",
+      "description": "Tests written before the step. Covers defaults and stored rhythm, one/two days and two-week copy, unusual server dates/times, delayed preview and stale suppression, accessible field errors, clashes, out-of-order note, one placement with the displayed rhythm, four refusals, partial and completed placement, missing account, done focus/links, progress retry without replacement, keyboard day selection and placement, and diagnostic containment. Parent owns frame setStep integration, saved-route redirect, removal from In setup and responsive screenshots."
+    },
+    {
+      "id": "ux-45-words",
+      "name": "The shared publishing vocabulary helper checks whole words and phrases while excluding explicit user and source text",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/publishingWords.test.ts"
+    },
+    {
+      "id": "ux-45-t2",
+      "name": "T2 reaches five dated drafts from an issue link and opens part one on the calendar with an actionable next step throughout",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/t2-first-series.spec.ts",
+      "fixtures": [
+        "t2-first-series"
+      ],
+      "dependsOn": [
+        "ux-45-schedule",
+        "ux-45-words"
+      ],
+      "description": "Invented offline issue, voice, outline, passages and drafts through the mocked Convex sync channel. Checks disabled-action explanations, enabled primary actions after prerequisites, acceptance/navigation/start order, running-state reload, pre-calendar editing without dates or approvals, default preview, one placement, saved done state, and part one open. New setup/review text and accessible labels use the shared whole-word guard; explicit user/source text and unchanged shell/calendar copy are excluded. This proves the offline path and its words; it does not prove that anything was sent. Parent runs browser verification."
+    },
+    {
+      "id": "ux-19a-receipt",
+      "name": "Verify Buffer's actual post, account, time and status",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/bufferReceipt.test.ts",
+      "description": "Checks real ids, equivalent UTC offsets, draft and approval states, incomplete and conflicting evidence, one bounded lookup and no repeat create."
+    },
+    {
+      "id": "ux-19a-confirm",
+      "name": "Approve and schedule only the post that was reviewed",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/confirmAndSchedule.test.ts",
+      "dependsOn": [
+        "ux-19a-receipt"
+      ],
+      "description": "Checks unchanged records after stale or refused confirmations, racing confirmations, the final check before sending, all seven outcomes, persisted evidence, capacity, claim keys, recording failures and status refresh."
+    },
+    {
+      "id": "ux-19c-recovery",
+      "name": "Recover interrupted single-post scheduling and prevent duplicate sends",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishRecovery.test.ts",
+      "description": "Checks reload before and after the deadline, fresh review after proven non-dispatch, original account and time verification on status reads, settlement refusals without writes, racing checks, late results, replay protection and allocation ownership."
+    },
+    {
+      "id": "ux-19b-unsaved",
+      "name": "Unsaved changes call no scheduling function and Save proceeds through the safe editor flow",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-blockers",
+      "name": "Every blocker is visible; unknown checks state uncertainty; viewer has no confirmation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-preview",
+      "name": "Exact server text, hashtags, line breaks, emoji and first comment are preserved",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-entry-points",
+      "name": "Row and drawer pass the same exact reviewed identity; articles and test controls remain",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-outcomes",
+      "name": "All seven outcomes are distinct and only a confirmed schedule says Scheduled",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-recovery",
+      "name": "Pending deadline, original account, known-id refresh, missing-id settlement, refusal and lost response never resend",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-words",
+      "name": "Static and runtime review copy use the publishing vocabulary and hide setting names in How to fix",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-keyboard",
+      "name": "Keyboard open, confirm, close, focus containment and focus return",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/schedule-review.spec.ts",
+      "fixtures": [
+        "schedule-review"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-states",
+      "name": "Every review state and outcome has offline captures at 1360 and 390 pixels",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/schedule-review.spec.ts",
+      "fixtures": [
+        "schedule-review"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-buffer-foundations",
+      "name": "First-comment blocker reaches the existing reviewed link alternative offline",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/buffer-foundations.spec.ts",
+      "fixtures": [
+        "buffer-foundations"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-destination-refresh",
+      "name": "Failed account refresh stays uncertain and leads to Refresh destination",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/destination-refresh-hold.spec.ts",
+      "fixtures": [
+        "destination-refresh-hold"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-t2",
+      "name": "T2 completes part one through Schedule, exact review, confirm and Scheduled",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/t2-first-series.spec.ts",
+      "fixtures": [
+        "t2-first-series"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-gallery",
+      "name": "Schedule review is shown on the design page without data queries",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/design/__tests__/DesignGallery.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    }
+  ]
+}

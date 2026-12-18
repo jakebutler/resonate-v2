@@ -1,3 +1,4 @@
+import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator } from "./reviewedDispatch";
 import {companionLinkValidator,publicationEvidenceValidator} from "./articleValidators";
 import {queueObservationValidator} from "./queueValidators";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
@@ -9,8 +10,10 @@ import { visualProfileTables } from "./visualProfileTables";
 import { visualFigureTables } from "./visualFigureTables";
 import { visualStorageTables } from "./visualStorageTables";
 import { visualTextTables } from "./visualTextTables";
+import { cadenceValidator } from "./cadenceValidator";
 import { aeoTables } from "./aeoTables";
 
+const seriesKind = v.optional(v.union(v.literal("article"), v.literal("sequence")));
 const v2BrandId = v.union(
   v.literal("personal"),
   v.literal("corvo"),
@@ -129,6 +132,7 @@ const v2PlatformSettings = v.union(
 );
 
 const corpusOrigin = v.union(
+  v.literal("github-issue"),
   v.literal("upload"),
   v.literal("cli"),
   v.literal("paste")
@@ -157,7 +161,8 @@ const excerptReviewState = v.union(
 const campaignPreset = v.union(
   v.literal("seed"),
   v.literal("standard"),
-  v.literal("deep")
+  v.literal("deep"),
+  v.literal("sequence")
 );
 
 const slotRole = v.union(
@@ -165,7 +170,8 @@ const slotRole = v.union(
   v.literal("hook"),
   v.literal("satellite"),
   v.literal("cta"),
-  v.literal("recap")
+  v.literal("recap"),
+  v.literal("part")
 );
 
 const slotMediaType = v.union(
@@ -182,6 +188,28 @@ const ideaFlavor = v.union(
 );
 
 export default defineSchema({
+  voiceProfiles: defineTable({
+    brandId: v2BrandId,
+    name: v.string(),
+    version: v.number(),
+    markdown: v.string(),
+    chosen: v.boolean(),
+    startingKey: v.optional(v.string()),
+    savedAt: v.number(),
+    savedBy: v.string(),
+    versions: v.array(v.object({
+      version: v.number(),
+      name: v.string(),
+      markdown: v.string(),
+      savedAt: v.number(),
+      savedBy: v.string(),
+    })),
+  })
+    .index("by_brand", ["brandId"])
+    .index("by_brand_chosen", ["brandId", "chosen"])
+    .index("by_brand_name", ["brandId", "name"])
+    .index("by_brand_starting_key", ["brandId", "startingKey"]),
+
   ...visualWorkflowTables,
   ...visualProfileTables,
   ...visualFigureTables,
@@ -201,13 +229,13 @@ export default defineSchema({
   queueReservations:defineTable({userId:v.string(),brandId:v2BrandId,seriesId:v.id("postSeries"),postId:v.id("v2Posts"),identity:v.string(),channelId:v.string(),organizationId:v.string(),status:v.union(v.literal("reserved"),v.literal("consumed"),v.literal("released")),providerPostId:v.optional(v.string()),actor:v.string(),updatedAt:v.number()}).index("by_identity",["identity"]).index("by_organization",["organizationId"]).index("by_org_and_status",["organizationId","status"]).index("by_post_and_identity",["postId","identity"]),
   queueDispatchGuards:defineTable({identity:v.string(),revision:v.number()}).index("by_identity",["identity"]),
   queueDispatchClaims:defineTable({userId:v.string(),postId:v.id("v2Posts"),intentId:v.id("v2PublishingIntents"),attemptId:v.id("v2PublishAttempts"),identity:v.string(),channelId:v.string(),organizationId:v.string(),destination:v.optional(destinationValidator),reviewVersion:v.optional(v.string()),snapshotId:v.optional(v.id("queueObservations")),reviewRowId:v.optional(v.id("queueReleaseRows")),dueAt:v.optional(v.string()),status:v.union(v.literal("active"),v.literal("uncertain"),v.literal("confirmed"),v.literal("released")),providerPostId:v.optional(v.string()),updatedAt:v.number()}).index("by_identity",["identity"]).index("by_organization",["organizationId"]).index("by_org_and_status",["organizationId","status"]).index("by_attempt",["attemptId"]).index("by_post",["postId"]),
-  bufferDestinations:defineTable({userId:v.string(),brandId:v2BrandId,destination:v.optional(destinationValidator),error:v.optional(v.string()),updatedAt:v.number()}).index("by_user_and_brand",["userId","brandId"]),
+  bufferDestinations:defineTable({userId:v.string(),brandId:v2BrandId,destination:v.optional(destinationValidator),refreshId:v.optional(v.string()),error:v.optional(v.string()),updatedAt:v.number()}).index("by_user_and_brand",["userId","brandId"]),
   bufferPollControl:defineTable({key:v.string(),backoffUntil:v.optional(v.number()),claimedUntil:v.optional(v.number())}).index("by_key",["key"]),
   seriesReviewSelections:defineTable({userId:v.string(),seriesId:v.id("postSeries"),postIds:v.array(v.id("v2Posts")),revision:v.number(),updatedAt:v.number()}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewPackets:defineTable({userId:v.string(),seriesId:v.id("postSeries"),selectionId:v.id("seriesReviewSelections"),selectionRevision:v.number(),seriesRevision:v.number(),status:v.union(v.literal("reviewed"),v.literal("approved")),createdAt:v.number(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewRows:defineTable({packetId:v.id("seriesReviewPackets"),postId:v.id("v2Posts"),editorialVersion:v.string(),reviewVersion:v.string(),articleSignature:v.optional(v.string()),visualSignature:v.optional(v.string()),snapshot:v.any(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_packet",["packetId"]),
-  postSeries: defineTable({userId:v.string(),brandId:v2BrandId,title:v.string(),revision:v.number(),createdAt:v.number(),updatedAt:v.number()}).index("by_user",["userId"]).index("by_user_and_brand",["userId","brandId"]),
-  seriesEntries: defineTable({seriesId:v.id("postSeries"),key:v.string(),sequence:v.number(),articlePostId:v.id("v2Posts"),companionPostIds:v.array(v.id("v2Posts"))}).index("by_series_and_sequence",["seriesId","sequence"]).index("by_series_and_key",["seriesId","key"]),
+  postSeries: defineTable({cadence:v.optional(cadenceValidator),setupStep:v.optional(v.union(v.literal("basics"),v.literal("sources"),v.literal("outline"),v.literal("drafts"),v.literal("schedule"),v.literal("done"))),campaignId:v.optional(v.id("campaigns")),kind:seriesKind,userId:v.string(),brandId:v2BrandId,title:v.string(),revision:v.number(),createdAt:v.number(),updatedAt:v.number()}).index("by_user",["userId"]).index("by_user_and_brand",["userId","brandId"]),
+  seriesEntries: defineTable({kind:seriesKind,partId:v.optional(v.string()),seriesId:v.id("postSeries"),key:v.string(),sequence:v.number(),articlePostId:v.optional(v.id("v2Posts")),companionPostIds:v.array(v.id("v2Posts"))}).index("by_series_and_sequence",["seriesId","sequence"]).index("by_series_and_key",["seriesId","key"]),
   seriesPostLinks: defineTable({seriesId:v.id("postSeries"),entryId:v.id("seriesEntries"),postId:v.id("v2Posts")}).index("by_series",["seriesId"]).index("by_series_and_post",["seriesId","postId"]).index("by_post",["postId"]),
   v2Brands: defineTable({
     brandId: v2BrandId,
@@ -306,10 +334,12 @@ export default defineSchema({
     .index("by_brand_and_blogSlug", ["brandId", "blogSlug"])
     .index("by_channel", ["channelId"])
     .index("by_scheduled_date", ["scheduledDate"])
+    .index("by_user_and_scheduled_date", ["userId", "scheduledDate"])
     .index("by_user_and_campaign", ["userId", "sourceCampaignId"])
     .index("by_user_and_status", ["userId", "status"]),
 
   v2PublishingIntents: defineTable({
+    placement: v.optional(v.literal("unplaced")),
     postId: v.id("v2Posts"),
     userId: v.string(),
     brandId: v2BrandId,
@@ -356,6 +386,13 @@ export default defineSchema({
     .index("by_provider_status_and_last_checked",["providerId","status","lastCheckedAt"]),
 
   v2PublishAttempts: defineTable({
+    reviewed: v.optional(v.string()),
+    claimBinding: v.optional(v.string()),
+    stopGuidance: v.optional(v.string()),
+    manualCheck: v.optional(v.object({userId:v.string(),checkedAt:v.number()})),
+    outcome: v.optional(reviewedOutcomeValidator),
+    dispatchProof: v.optional(dispatchProofValidator),
+    bufferReceipt: v.optional(bufferReceiptValidator),
     postId: v.id("v2Posts"),
     intentId: v.id("v2PublishingIntents"),
     userId: v.string(),
@@ -774,6 +811,9 @@ export default defineSchema({
   corpora: defineTable({
     brandId: v2BrandId,
     origin: corpusOrigin,
+    sourceRepo: v.optional(v.string()),
+    sourceIssueNumber: v.optional(v.number()),
+    importedBy: v.optional(v.string()),
     version: v.number(),
     status: v.union(v.literal("active")),
     createdAt: v.number(),
@@ -797,6 +837,7 @@ export default defineSchema({
     sensitivity: excerptSensitivity,
     labels: v.optional(v.array(v.string())),
     reviewState: excerptReviewState,
+    exclusion: v.optional(v.literal("local-path")),
   })
     .index("by_corpus", ["corpusId"])
     .index("by_corpus_and_document", ["corpusId", "documentId"])
@@ -844,6 +885,7 @@ export default defineSchema({
   campaignShapes: defineTable({
     campaignId: v.id("campaigns"),
     preset: campaignPreset,
+    revision: v.optional(v.number()),
     status: v.union(v.literal("proposed"), v.literal("accepted")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -857,12 +899,32 @@ export default defineSchema({
     channel: v2ChannelId,
     mediaType: slotMediaType,
     role: slotRole,
+    partId: v.optional(v.string()),
+    excerptCitations: v.optional(v.array(v.string())),
     title: v.optional(v.string()),
     angle: v.optional(v.string()),
     ideaId: v.optional(v.id("ideas")),
   })
     .index("by_shape", ["shapeId"])
     .index("by_shape_and_seq", ["shapeId", "seq"]),
+
+  seriesDraftRuns: defineTable({
+    campaignId: v.id("campaigns"),
+    userId: v.string(),
+    kind: v.union(v.literal("outline"), v.literal("drafts")),
+    status: v.union(v.literal("running"), v.literal("stored"), v.literal("discarded"), v.literal("failed")),
+    snapshot: v.string(),
+    voiceProfileId: v.id("voiceProfiles"),
+    voiceVersion: v.number(),
+    estimateCents: v.number(),
+    spentCents: v.number(),
+    callsMade: v.number(),
+    failedPart: v.optional(v.number()),
+    claimedAt: v.number(),
+    leaseUntil: v.number(),
+    finishedAt: v.optional(v.number()),
+    reason: v.optional(v.string()),
+  }).index("by_campaign", ["campaignId"]),
 
   materializations: defineTable({
     campaignId: v.id("campaigns"),

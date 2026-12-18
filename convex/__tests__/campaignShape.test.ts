@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { api } from "../_generated/api";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadSequencePlan } from "../shapes";
+import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
 const modules = import.meta.glob("../**/*.ts");
@@ -295,5 +296,161 @@ describe("campaign shape", () => {
     await expect(
       otherUser.query(api.shapes.getCampaignShape, { campaignId })
     ).rejects.toThrow(/Campaign not found/);
+  });
+});
+
+describe("sequence plans", () => {
+  async function setup(partCount = 2) {
+    const t = createTestHarness();
+    await seed(t);
+    const { asUser, campaignId, ideaIds } = await setupCampaignWithWorkingSet(t, 1);
+    const create = { campaignId, channel: "linkedin" as const, partCount };
+    const { shapeId } = await asUser.mutation(api.shapes.createSequencePlan, create);
+    const read = () => asUser.query(api.shapes.getCampaignShape, { campaignId });
+    const { slots } = await read();
+    const first = { shapeId, slotId: slots[0]._id };
+    return { t, asUser, create, campaignId, shapeId, first, slots, read, ideaId: ideaIds[0] };
+  }
+
+  it.each([2, 5, 12])("creates %i distinct parts and protects the outline", async (count) => {
+    const { asUser, create, read, first, slots, campaignId, ideaId, shapeId } = await setup(count);
+    const before = await read();
+    expect(before.shape).toMatchObject({ preset: "sequence", revision: 1, status: "proposed" });
+    expect(new Set(slots.map(s => s.partId)).size).toBe(count);
+    expect(slots.every((s, i) => s.partId && s.seq === i + 1 && s.role === "part" &&
+      s.channel === "linkedin" && !s.title && !s.ideaId)).toBe(true);
+    await expect(asUser.mutation(api.shapes.createSequencePlan, create)).rejects.toThrow(/already/);
+    await expect(asUser.mutation(api.shapes.proposeShape, { campaignId, preset: "seed" })).rejects.toThrow();
+    await expect(asUser.mutation(api.shapes.linkSlotIdea, { ...first, ideaId })).rejects.toThrow();
+    if (count === 2) await expect(asUser.mutation(api.shapes.removePart, first)).rejects.toThrow(/2/);
+    if (count === 12) await expect(asUser.mutation(api.shapes.addPart, { shapeId })).rejects.toThrow(/12/);
+    expect(await read()).toEqual(before);
+    await asUser.mutation(api.campaigns.removeIdeaFromCampaign, { campaignId, ideaId });
+    expect(await read()).toMatchObject({ shape: before.shape, slots });
+  });
+
+  it("rejects invalid sizes, blog posts and replacing an article plan", async () => {
+    const t = createTestHarness();
+    await seed(t);
+    const { asUser, campaignId } = await setupCampaignWithWorkingSet(t, 0);
+    const create = { campaignId, channel: "x" as const, partCount: 3 };
+    for (const partCount of [1, 2.5, 13]) {
+      await expect(asUser.mutation(api.shapes.createSequencePlan, { ...create, partCount })).rejects.toThrow(/2.*12/);
+    }
+    await expect(asUser.mutation(api.shapes.createSequencePlan, { ...create, channel: "corvo-blog" })).rejects.toThrow();
+    await asUser.mutation(api.shapes.proposeShape, { campaignId, preset: "deep" });
+    expect(await asUser.run(ctx => loadSequencePlan(ctx, campaignId))).toBeNull();
+    await expect(asUser.mutation(api.shapes.createSequencePlan, create)).rejects.toThrow(/already/);
+  });
+
+  it("keeps identities across edits, moves and replacement and only revises changes", async () => {
+    const { t, campaignId, asUser, shapeId, first, slots, read } = await setup(3);
+    const other = t.withIdentity(OTHER);
+    await expect(other.run(ctx => loadSequencePlan(ctx, campaignId))).rejects.toThrow(/Campaign not found/);
+    await expect(other.mutation(api.shapes.addPart, { shapeId })).rejects.toThrow(/Campaign not found/);
+    const edit = { ...first, title: "First", angle: "Why", excerptCitations: ["corpus://source/v1#1"] };
+    await asUser.mutation(api.shapes.updateSlot, edit);
+    expect((await read()).shape?.revision).toBe(2);
+    await asUser.mutation(api.shapes.updateSlot, edit);
+    await asUser.mutation(api.shapes.moveSlot, { ...first, direction: -1 });
+    expect((await read()).shape?.revision).toBe(2);
+    await asUser.mutation(api.shapes.moveSlot, { ...first, direction: 1 });
+    const moved = await read();
+    expect(moved.shape?.revision).toBe(3);
+    expect(moved.slots.map(s => s.partId)).toEqual([slots[1].partId, slots[0].partId, slots[2].partId]);
+    await asUser.mutation(api.shapes.removePart, { shapeId, slotId: slots[1]._id });
+    expect((await read()).shape?.revision).toBe(4);
+    await asUser.mutation(api.shapes.addPart, { shapeId });
+    const after = await read();
+    expect(after.shape?.revision).toBe(5);
+    expect(after.slots.map(s => s.seq)).toEqual([1, 2, 3]);
+    expect(after.slots[0]).toMatchObject({ partId: slots[0].partId, excerptCitations: ["corpus://source/v1#1"] });
+    expect(after.slots[1].partId).toBe(slots[2].partId);
+    expect(slots.map(s => s.partId)).not.toContain(after.slots[2].partId);
+    expect(await asUser.run(ctx => loadSequencePlan(ctx, campaignId))).toEqual({ shape: after.shape, parts: after.slots });
+    const events = await t.run(ctx => ctx.db.query("v2AuditEvents").collect());
+    expect(events.map(event => event.action).slice(-5)).toEqual([
+      "campaign.create_sequence_plan", "campaign.update_part", "campaign.move_part",
+      "campaign.remove_part", "campaign.add_part",
+    ]);
+    await asUser.mutation(api.shapes.updateSlot, { ...first, excerptCitations: [] });
+    expect(await read()).toMatchObject({ shape: { revision: 6 } });
+    expect((await read()).slots[0].excerptCitations).toEqual([]);
+  });
+
+  it.each([["title", 200], ["angle", 600]] as const)("counts Unicode points for %s on edit and acceptance", async (field, limit) => {
+    const { t, asUser, first, read, shapeId, slots } = await setup();
+    const valid = "😀".repeat(limit);
+    const invalid = valid + "a";
+    const error = `Part 1 ${field} must be at most ${limit} characters.`;
+    await asUser.mutation(api.shapes.updateSlot, { ...first, title: "Intro", [field]: valid });
+    await asUser.mutation(api.shapes.updateSlot, { shapeId, slotId: slots[1]._id, title: "End" });
+    const before = await read();
+    await expect(asUser.mutation(api.shapes.updateSlot, { ...first, [field]: invalid })).rejects.toThrow(error);
+    expect(await read()).toEqual(before);
+    await t.run(ctx => ctx.db.patch(first.slotId, { [field]: invalid }));
+    const malformed = await read();
+    await expect(asUser.mutation(api.shapes.acceptShape, { shapeId })).rejects.toThrow(error);
+    expect(await read()).toEqual(malformed);
+    await asUser.mutation(api.shapes.updateSlot, { ...first, [field]: valid });
+    await asUser.mutation(api.shapes.acceptShape, { shapeId });
+    const accepted = await read();
+    expect(accepted.shape).toMatchObject({ status: "accepted", revision: 5 });
+    await asUser.mutation(api.shapes.acceptShape, { shapeId });
+    await expect(asUser.mutation(api.shapes.updateSlot, { ...first, title: "Changed" })).rejects.toThrow(/accepted/);
+    await expect(asUser.mutation(api.shapes.moveSlot, { ...first, direction: 1 })).rejects.toThrow(/accepted/);
+    await expect(asUser.mutation(api.shapes.addPart, { shapeId })).rejects.toThrow(/accepted/);
+    await expect(asUser.mutation(api.shapes.removePart, first)).rejects.toThrow(/accepted/);
+    expect(await read()).toEqual(accepted);
+  });
+
+  it("rechecks titles, channels, identity and count on acceptance", async () => {
+    const { t, asUser, first, shapeId, slots } = await setup();
+    const accept = () => asUser.mutation(api.shapes.acceptShape, { shapeId });
+    await asUser.mutation(api.shapes.updateSlot, { ...first, title: "  " });
+    await expect(accept()).rejects.toThrow("Part 1 needs a title.");
+    await t.run(async ctx => {
+      await ctx.db.patch(first.slotId, { title: "Start" });
+      await ctx.db.patch(slots[1]._id, { title: "End", channel: "x" });
+    });
+    await expect(accept()).rejects.toThrow(/one channel/);
+    await t.run(ctx => ctx.db.patch(slots[1]._id, { channel: "linkedin", partId: slots[0].partId }));
+    await expect(accept()).rejects.toThrow(/distinct/);
+    await t.run(ctx => ctx.db.delete(slots[1]._id));
+    await expect(accept()).rejects.toThrow(/2.*12/);
+  });
+
+  it.each(["proposed", "accepted"])("blocks all legacy draft and check paths while %s", async status => {
+    const { t, asUser, campaignId, shapeId, slots } = await setup();
+    if (status === "accepted") {
+      for (const slot of slots) {
+        await asUser.mutation(api.shapes.updateSlot, { shapeId, slotId: slot._id, title: String(slot.seq) });
+      }
+      await asUser.mutation(api.shapes.acceptShape, { shapeId });
+    }
+    const snapshot = () => t.run(async ctx => Promise.all(
+      (["campaignShapes", "campaignSlots", "v2Posts", "materializations", "cohesionRuns", "v2AuditEvents"] as const)
+        .map(table => ctx.db.query(table).collect())
+    ));
+    const before = await snapshot();
+    const error = "This series is drafted and checked from its setup steps, not here.";
+    const args = { campaignId, userId: JAKE.subject };
+    const fetch = vi.fn().mockRejectedValue(new Error("unexpected dispatch"));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubEnv("OPENAI_API_KEY", "offline-test");
+    try {
+      await expect(asUser.mutation(api.draftSet.generateDraftSet, { campaignId, mockAckToken: "" })).rejects.toThrow(error);
+      await expect(asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId })).rejects.toThrow(error);
+      await expect(t.query(internal.draftGeneration.loadLiveDraftContext, args)).rejects.toThrow(error);
+      await expect(t.mutation(internal.draftGeneration.recordLiveDraftSet, {
+        ...args, model: "test", estimatedCostCents: 1, drafts: [],
+      })).rejects.toThrow(error);
+      await expect(asUser.mutation(api.cohesion.runCohesionGate, { campaignId })).rejects.toThrow(error);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });

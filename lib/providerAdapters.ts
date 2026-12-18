@@ -1,3 +1,5 @@
+import { bufferReceipt, needsReceiptLookup, reviewedDeliveryStatus, verifyBufferReceipt, type BufferReceipt, type DispatchProof } from "./bufferReceipt";
+import { emptyBufferTextReason } from "./socialPayload";
 import { type LookupFn, BlockedUrlError, validateRemoteUrl } from "./urlGuard";
 import {scheduleToUtcIso} from "./schedules";
 export {scheduleToUtcIso} from "./schedules";
@@ -9,7 +11,7 @@ import type {
   ProviderId,
   ProviderStateStatus,
 } from "./domain";
-import { brandHasBufferLinkedInMapping, bufferLinkedInChannelForBrand } from "./domain";
+import { routeRefusal, type PublishRoute } from "./publishRoute";
 
 export type ProviderSubmission = {
   postId: string;
@@ -30,6 +32,8 @@ export type ProviderSubmission = {
 export type ProviderIntentType = "cancel" | "unpublish";
 
 export type ProviderAdapterContext = {
+  route?: PublishRoute;
+  reviewed?: boolean;
   env: Record<string, string | undefined>;
   liveProviderValidationApproved?: boolean;
   fetchImpl?: typeof fetch;
@@ -45,6 +49,8 @@ export type ProviderAdapterContext = {
 };
 
 export type ProviderResult = {
+  bufferReceipt?: BufferReceipt;
+  dispatchProof?: DispatchProof;
   ok: boolean;
   status: ProviderAttemptStatus;
   providerStateStatus: ProviderStateStatus;
@@ -244,7 +250,6 @@ function sanitizeBufferChannel(channel: Record<string, unknown>) {
   };
 }
 
-export { brandHasBufferLinkedInMapping };
 
 
 function isBufferLiveSubmissionApproved(context: ProviderAdapterContext): boolean {
@@ -403,27 +408,20 @@ export async function listBufferLinkedInChannels(context: ProviderAdapterContext
 }
 
 export async function resolveBufferLinkedInChannelId(
-  brandId: BrandId,
+  route: PublishRoute,
   context: ProviderAdapterContext
 ): Promise<
   | { ok: true; channelId: string; channelName: string; destination: BufferDestination }
   | { ok: false; reason: string; sanitizedResponse: Record<string, unknown> }
 > {
-  if (!brandHasBufferLinkedInMapping(brandId)) {
+  if (route.kind !== "brand-route") {
     return {
       ok: false,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${brandId}.`,
-      sanitizedResponse: { brandId, mapped: false },
+      reason: routeRefusal(route),
+      sanitizedResponse: { brandId: route.brandId, mapped: false },
     };
   }
-  const expectedName = bufferLinkedInChannelForBrand(brandId);
-  if (!expectedName) {
-    return {
-      ok: false,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${brandId}.`,
-      sanitizedResponse: { brandId, mapped: false },
-    };
-  }
+  const { brandId, channelName: expectedName } = route;
 
   const channelsResult = await listBufferLinkedInChannels(context);
   if (!channelsResult.ok) {
@@ -1033,11 +1031,9 @@ export const mockProviderAdapter: ProviderAdapter = {
   },
 };
 
-export const bufferProviderAdapter: ProviderAdapter = {
-  providerId: "buffer",
-  requiredEnvVar: "BUFFER_API_KEY",
-  validateConnection: validateBufferConnection,
-  async submit(submission, context) {
+async function prepareBufferCreate(submission: ProviderSubmission, context: ProviderAdapterContext): Promise<
+  ProviderResult | { channel: Extract<Awaited<ReturnType<typeof resolveBufferLinkedInChannelId>>, {ok:true}>; dueAt: string }
+> {
     const providerId = "buffer" as const;
     const missingCredential = validateCredential(providerId, "BUFFER_API_KEY", context);
     if (missingCredential) {
@@ -1057,17 +1053,26 @@ export const bufferProviderAdapter: ProviderAdapter = {
         sanitizedResponse: { providerId, idempotencyKey: submission.idempotencyKey },
       };
     }
-    if (!submission.content.trim()) {
+    const textReason = emptyBufferTextReason(submission.content);
+    if (textReason) {
       return {
         ok: false,
         status: "permanent-failure",
         providerStateStatus: "failed",
-        reason: "Post content is required for Buffer submission.",
+        reason: textReason,
         sanitizedResponse: { providerId, idempotencyKey: submission.idempotencyKey },
       };
     }
 
-    const channel = await resolveBufferLinkedInChannelId(submission.brandId, context);
+    const { route } = context;
+    const { expectedDestination } = submission;
+    if (!route || route.brandId !== submission.brandId)
+      return unavailable(providerId, "A matching publish route is required.");
+    if (route.kind !== "brand-route") return unavailable(providerId, routeRefusal(route));
+    if (!route.routable) return unavailable(providerId, "Channel is not routable.");
+    if (expectedDestination && route.destinationIdentity !== destinationIdentity(expectedDestination))
+      return unavailable(providerId, "Reviewed destination changed; review again.");
+    const channel = await resolveBufferLinkedInChannelId(route, context);
     if (!channel.ok) {
       return {
         ok: false,
@@ -1097,12 +1102,70 @@ export const bufferProviderAdapter: ProviderAdapter = {
     const preflight = await context.beforeCreate?.();
     if(preflight)return {ok:false,status:"permanent-failure",providerStateStatus:"needs-review",reason:preflight,sanitizedResponse:{providerId,phase:"preflight"}};
     if(submission.expectedDestination && Date.parse(dueAt)<=Date.now())return {ok:false,status:"permanent-failure",providerStateStatus:"needs-review",reason:"Exact scheduled time has passed.",sanitizedResponse:{providerId,phase:"preflight"}};
+    return { channel, dueAt };
+}
+
+function stoppedBeforeCreate(reason: string): ProviderResult {
+  return {
+    ok: false, status: "permanent-failure", providerStateStatus: "failed", reason,
+    dispatchProof: "preflight",
+    sanitizedResponse: { providerId: "buffer", phase: "preflight", dispatched: false },
+  };
+}
+
+async function readCreatedPost(
+  created: BufferReceipt,
+  expected: BufferDestination & {dueAt:string},
+  context: ProviderAdapterContext,
+): Promise<ProviderResult> {
+  const id = created.id;
+  let actual = created;
+  if (id && needsReceiptLookup(created, expected)) {
+    // Never let a lookup failure escape as a pre-create budget stop.
+    const lookup = await bufferProviderAdapter.refreshStatus(id, context).catch(() => null);
+    const found = lookup?.bufferReceipt;
+    if (lookup?.ok && found?.id === id &&
+        (!created.status || created.status.toLowerCase() === found.status?.toLowerCase())) {
+      actual = found;
+    }
+  }
+  const verified = verifyBufferReceipt(actual, {...expected,id}) !== "unknown";
+  return {
+    ok: verified,
+    status: verified ? "success" : "ambiguous",
+    providerStateStatus: verified ? reviewedDeliveryStatus(actual.status) : "needs-review",
+    providerPostId: id || undefined,
+    bufferReceipt: actual,
+    reason: verified ? undefined : "Buffer did not confirm the post, account, time and status.",
+    sanitizedResponse: sanitizeProviderPayload({
+      providerId:"buffer", providerPostId: redactProviderId(id),
+      channelId: actual.channelId, dueAt: actual.dueAt, status: actual.status,
+    }),
+  };
+}
+
+export const bufferProviderAdapter: ProviderAdapter = {
+  providerId: "buffer",
+  requiredEnvVar: "BUFFER_API_KEY",
+  validateConnection: validateBufferConnection,
+  async submit(submission, context) {
+    const providerId = "buffer" as const;
+    let prepared;
+    try {
+      prepared = await prepareBufferCreate(submission, context);
+    } catch (error) {
+      if (!context.reviewed) throw error;
+      return stoppedBeforeCreate("The checks before sending could not be completed.");
+    }
+    if (!("channel" in prepared))
+      return context.reviewed ? stoppedBeforeCreate(prepared.reason ?? "Check the account again.") : prepared;
+    const {channel, dueAt} = prepared;
     const client = createBufferGraphqlClient(context);
     const createResult = await client.graphql(
       `mutation BufferCreatePost($input: CreatePostInput!) {
         createPost(input: $input) {
           ... on PostActionSuccess {
-            post { id status dueAt shareMode }
+            post { id channelId status dueAt shareMode }
           }
           ... on MutationError {
             message
@@ -1132,6 +1195,28 @@ export const bufferProviderAdapter: ProviderAdapter = {
         ? (payload.post as Record<string, unknown>)
         : null;
     const providerPostId = post?.id ? String(post.id) : undefined;
+
+    if (context.reviewed) {
+      const actual = bufferReceipt(post);
+      if (createResult.response.ok && !errors.length && mutationError === undefined)
+        return readCreatedPost(actual, {...channel.destination, dueAt}, context);
+
+      // Only a clean MutationError without any post evidence proves rejection.
+      const rejected = createResult.response.ok && !errors.length && !post && Boolean(mutationError?.trim());
+      const reason = mutationError ?? "Buffer could not confirm the result.";
+      return {
+        ok: false, status: rejected ? "permanent-failure" : "ambiguous",
+        providerStateStatus: rejected ? "failed" : "needs-review",
+        providerPostId, bufferReceipt: post ? actual : undefined,
+        dispatchProof: rejected ? "definitive-rejection" : undefined,
+        reason,
+        sanitizedResponse: sanitizeProviderPayload({
+          providerId, phase: "create", status: createResult.response.status, mutationError,
+          capacityHold: rejected && /queue|scheduled.{0,20}posts|post.{0,20}limit/i.test(reason) && /full|capacity|limit|maximum|exceed/i.test(reason),
+          firstCommentUnsupported: Boolean(rejected && submission.firstComment && /first.?comment/i.test(reason) && /plan|paid|upgrade|not supported|not available/i.test(reason)),
+        }),
+      };
+    }
 
     if (!createResult.response.ok || errors.length || mutationError || !providerPostId || !post) {
       const reason = mutationError ?? errors[0]?.message ?? "Buffer createPost failed.";
@@ -1312,6 +1397,7 @@ export const bufferProviderAdapter: ProviderAdapter = {
       ok: true,
       status: "success",
       providerStateStatus: mapBufferPostStatus(post.status),
+      bufferReceipt: bufferReceipt(post),
       providerPostId: String(post.id),
       sanitizedResponse: sanitizeProviderPayload({
         providerId,

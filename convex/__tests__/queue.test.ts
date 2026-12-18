@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { api } from "../_generated/api";
 import schema from "../schema";
+import { writeFixtureCopy } from "./helpers/campaignFixture";
 
 const modules = import.meta.glob("../**/*.ts");
 
@@ -111,6 +112,7 @@ async function setupGatedDraftSet(t: ReturnType<typeof convexTest>) {
     campaignId,
     mockAckToken: await acknowledgeMock(asUser, campaignId),
   });
+  await writeFixtureCopy(t, campaignId);
   await asUser.mutation(api.cohesion.runCohesionGate, { campaignId });
 
   return { asUser, campaignId };
@@ -121,7 +123,7 @@ async function reviewBlogExport(t: ReturnType<typeof convexTest>, asUser: Return
   if (!post || !("channelId" in post) || post.channelId !== "corvo-blog") return;
   const bytes = await sharp({ create: { width: 1536, height: 1024, channels: 3, background: "#345678" } }).png().toBuffer();
   const { storageId: source } = await asUser.action(api.v2Storage.uploadImage, { brandId: "corvo", bytes: Uint8Array.from(bytes).buffer, contentType: "image/png", fileName: "SPECULATIVE-campaign-source.png" });
-  await asUser.mutation(api.publishing.updateBlogMetadata, {postId: postId as never, metadata: {blogPublicationIntent:"draft", coverImageAlt:"Reviewed campaign hero", blogExcerpt:"Reviewed excerpt",blogAuthor:"Editor",blogCategory:"strategy",blogTags:["test"],heroImageStorageId:source}});
+  await asUser.mutation(api.publishing.updateBlogMetadata, {postId: postId as never,expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId: postId as never }))!.saveVersion, acknowledgeApprovalReset: true, metadata: {blogPublicationIntent:"draft", coverImageAlt:"Reviewed campaign hero", blogExcerpt:"Reviewed excerpt",blogAuthor:"Editor",blogCategory:"strategy",blogTags:["test"],heroImageStorageId:source}});
   await asUser.action(api.blogHero.prepare, { postId: postId as never, crop: "centre" });
 }
 
@@ -319,6 +321,7 @@ describe("materialize + approval queue", () => {
       campaignId,
       mockAckToken: await acknowledgeMock(asUser, campaignId),
     });
+    await writeFixtureCopy(t, campaignId);
     await asUser.mutation(api.cohesion.runCohesionGate, { campaignId });
 
     const result = await asUser.mutation(api.queue.materializeDraftSet, {

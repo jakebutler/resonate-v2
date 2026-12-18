@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo } from "react"
+import { Children, cloneElement, useId, useMemo, type ReactElement, type ReactNode } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -30,7 +30,7 @@ function FieldLegend({
       data-slot="field-legend"
       data-variant={variant}
       className={cn(
-        "mb-1.5 font-medium data-[variant=label]:text-sm data-[variant=legend]:text-base",
+        "mb-1.5 font-medium data-[variant=label]:text-rs-md data-[variant=legend]:text-rs-lg",
         className
       )}
       {...props}
@@ -120,7 +120,7 @@ function FieldTitle({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="field-label"
       className={cn(
-        "flex w-fit items-center gap-2 text-sm leading-snug font-medium group-data-[disabled=true]/field:opacity-50",
+        "flex w-fit items-center gap-2 text-rs-md leading-snug font-medium group-data-[disabled=true]/field:opacity-50",
         className
       )}
       {...props}
@@ -133,7 +133,7 @@ function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
     <p
       data-slot="field-description"
       className={cn(
-        "text-left text-sm leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
+        "text-left text-rs-md leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
         "last:mt-0 nth-last-2:-mt-1",
         "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         className
@@ -155,7 +155,7 @@ function FieldSeparator({
       data-slot="field-separator"
       data-content={!!children}
       className={cn(
-        "relative -my-2 h-5 text-sm group-data-[variant=outline]/field-group:-mb-2",
+        "relative -my-2 h-5 text-rs-md group-data-[variant=outline]/field-group:-mb-2",
         className
       )}
       {...props}
@@ -216,7 +216,7 @@ function FieldError({
     <div
       role="alert"
       data-slot="field-error"
-      className={cn("text-sm font-normal text-destructive", className)}
+      className={cn("text-rs-md font-normal text-destructive", className)}
       {...props}
     >
       {content}
@@ -224,7 +224,26 @@ function FieldError({
   )
 }
 
+type FormControlProps = { id?: string; "aria-describedby"?: string; "aria-invalid"?: React.AriaAttributes["aria-invalid"] }
+export type FormFieldProps = { label: string; hint?: ReactNode; error?: ReactNode; children: ReactElement<FormControlProps>; className?: string }
+
+function FormField({ label, hint, error, children, className }: FormFieldProps) {
+  const generatedId = useId()
+  const control = Children.only(children)
+  const id = control.props.id ?? generatedId
+  const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== ''
+  const hasError = error !== undefined && error !== null && error !== false && error !== ''
+  const describedBy = [control.props['aria-describedby'], hasHint && `${id}-hint`, hasError && `${id}-error`].filter(Boolean).join(' ') || undefined
+  return <Field className={cn('text-rs-md text-rs-ink', className)} data-invalid={hasError || undefined}>
+    <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    {cloneElement(control, { id, 'aria-describedby': describedBy, 'aria-invalid': hasError ? true : control.props['aria-invalid'] })}
+    {hasHint && <FieldDescription id={`${id}-hint`} className="text-rs-ink-muted">{hint}</FieldDescription>}
+    {hasError && <FieldError id={`${id}-error`} className="text-rs-danger">{error}</FieldError>}
+  </Field>
+}
+
 export {
+  FormField,
   Field,
   FieldLabel,
   FieldDescription,

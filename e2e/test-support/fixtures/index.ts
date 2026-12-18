@@ -1,6 +1,7 @@
 // Side-effect imports: each module registers its named sync fixture.
 // Fixture names are the stable references verification manifests cite.
 import "./articleDependencies.fixture";
+import "./newPost.fixture";
 import "./blogExport.fixture";
 import "./bufferFoundations.fixture";
 import "./destinationRefreshHold.fixture";
@@ -29,3 +30,15 @@ export type { QueueReleaseFixture } from "./queueRelease.fixture";
 export type { SeriesPostsFixture } from "./seriesPosts.fixture";
 export type { SeriesReviewFixture } from "./seriesReview.fixture";
 export type { SeriesUrlFiltersFixture } from "./seriesUrlFilters.fixture";
+
+import "./voice.fixture";
+export type { VoiceFixture } from "./voice.fixture";
+
+import "./seriesSetup.fixture";
+export type { SeriesSetupFixture } from "./seriesSetup.fixture";
+
+import "./t2FirstSeries.fixture";
+export type { T2FirstSeriesFixture } from "./t2FirstSeries.fixture";
+
+import "./scheduleReview.fixture";
+export type { ScheduleReviewFixture } from "./scheduleReview.fixture";

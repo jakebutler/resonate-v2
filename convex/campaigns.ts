@@ -1,3 +1,4 @@
+import { requireCitations, requireSourceAccess, requireSources, visibleIdeas, visibleSources } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -15,10 +16,10 @@ import {
 } from "./campaignAccess";
 import {
   assertGroundingAllowed,
-  buildCorpusCitation,
   parseCorpusCitation,
 } from "@/lib/campaignGrounding";
 import { verifyMockAcknowledgment } from "./mockAck";
+import { eligiblePassages } from "./sourceEligibility";
 import {
   suggestCampaignIdeas,
   type IdeaFlavor,
@@ -41,6 +42,7 @@ async function requireOwnedIdea(
   if (!idea || idea.userId !== userId) {
     throw new Error("Idea not found");
   }
+  await requireCitations(ctx, userId, idea.excerptCitations);
   return idea;
 }
 
@@ -97,9 +99,13 @@ export const listCampaigns = query({
       .query("campaigns")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
-    return campaigns
-      .filter((campaign) => accessibleBrands.has(campaign.brandId))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const visible = [];
+    for (const campaign of campaigns) {
+      if (accessibleBrands.has(campaign.brandId) && await visibleSources(ctx, userId, campaign.corpusIds)) {
+        visible.push(campaign);
+      }
+    }
+    return visible.sort((a, b) => b.updatedAt - a.updatedAt);
   },
 });
 
@@ -116,6 +122,7 @@ export const getCampaign = query({
     } catch {
       return null;
     }
+    await requireSources(ctx, userId, campaign.corpusIds);
     return campaign;
   },
 });
@@ -133,6 +140,7 @@ export const attachCorpus = mutation({
     if (!corpus || corpus.brandId !== campaign.brandId) {
       throw new Error("Corpus not found for this brand");
     }
+    await requireSourceAccess(ctx, userId, corpus);
     if (campaign.corpusIds.some((existing) => existing === corpusId)) {
       return { attached: false, reason: "already attached" };
     }
@@ -183,6 +191,7 @@ export const suggestIdeas = mutation({
     const existingIdeas = await Promise.all(
       [...existingIdeaIds].map((ideaId) => ctx.db.get(ideaId))
     );
+    await requireCitations(ctx, userId, existingIdeas.flatMap(idea => idea?.excerptCitations ?? []));
     const existingTexts = new Set(
       existingIdeas.filter(Boolean).map((idea) => (idea as { text: string }).text)
     );
@@ -192,35 +201,19 @@ export const suggestIdeas = mutation({
     // versions (each in seq order), same result on every reload. The sampled
     // window is recorded in the audit event so suggestions stay explainable.
     const SUGGESTION_EXCERPT_CAP = 60;
-    const corpusGroups: SuggestionExcerptInput[][] = [];
-    for (const corpusId of campaign.corpusIds) {
-      const excerpts = await ctx.db
-        .query("corpusExcerpts")
-        .withIndex("by_corpus", (q) => q.eq("corpusId", corpusId))
-        .collect();
-      const group: SuggestionExcerptInput[] = [];
-      for (const excerpt of excerpts.sort((a, b) => a.seq - b.seq)) {
-        // D-17: internal-only excerpts are never quoted; only excerpts whose
-        // review state is accepted are quotable at all.
-        if (excerpt.sensitivity === "internal-only") continue;
-        if (excerpt.reviewState !== "accepted") continue;
-        group.push({
-          seq: excerpt.seq,
-          text: excerpt.text,
-          provenance: excerpt.provenance,
-          citation: buildCorpusCitation({
-            brandId: campaign.brandId,
-            corpusId: String(corpusId),
-            seq: excerpt.seq,
-          }),
-        });
-      }
-      corpusGroups.push(group);
+    const passages = await eligiblePassages(ctx, campaign.corpusIds);
+    const groups = new Map<string, SuggestionExcerptInput[]>();
+    for (const { corpusId, brandId, seq, text, provenance, citation } of passages) {
+      if (brandId !== campaign.brandId) continue;
+      const group = groups.get(corpusId) ?? [];
+      group.push({ seq, text, provenance, citation });
+      groups.set(corpusId, group);
     }
+    const corpusGroups = [...groups.values()];
     const excerptInputs = corpusGroups.flat();
     if (excerptInputs.length === 0) {
       throw new Error(
-        "Attach a corpus version before requesting suggested ideas."
+        "Attach a source with at least one usable passage before asking for ideas."
       );
     }
     let excerptWindow = excerptInputs;
@@ -469,7 +462,7 @@ export const searchSessionIdeas = query({
       .query("ideas")
       .withIndex("by_user_id", (q) => q.eq("userId", userId))
       .collect();
-    const matches = ideaRows
+    const matches = (await visibleIdeas(ctx, userId, ideaRows))
       .filter((idea) => idea.status !== "archived")
       .filter(
         (idea) =>
@@ -560,6 +553,9 @@ export const getCampaignSession = query({
       const seq = Number(key.slice(separator + 1));
       const normalizedCorpusId = ctx.db.normalizeId("corpora", corpusId);
       if (!normalizedCorpusId || !Number.isInteger(seq)) continue;
+      const source = await ctx.db.get(normalizedCorpusId);
+      if (!source) continue;
+      await requireSourceAccess(ctx, userId, source);
       const excerpt = await ctx.db
         .query("corpusExcerpts")
         .withIndex("by_corpus_and_seq", (q) =>

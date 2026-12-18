@@ -39,8 +39,10 @@ registerSyncFixture<DestinationRefreshHoldFixture>(
         evidence: "Unknown fixture plan",
       },
     };
+    const readiness = () => ({ ready: false, route: { kind: "brand-route" }, checks: [{ id: "account", result: "unknown", sentence: "The last account check did not finish successfully.", fix: { kind: "action", target: "bufferLive.refreshPostDestination" } }] });
     return {
       handlers: {
+        action: (path) => { if (path === "prepareForPublish:prepareForPublish") return readiness(); throw new Error(`Unexpected refresh action: ${path}`); },
         value: (path) => {
           if (path === "publishing:listBrands")
             return [{ brandId: "corvo", name: "Corvo Labs" }];
@@ -48,6 +50,7 @@ registerSyncFixture<DestinationRefreshHoldFixture>(
           if (path === "publishing:listCalendarItems")
             return [
               {
+                route: { kind: "brand-route" },
                 post,
                 intent: {
                   _id: "fixture-intent",
@@ -60,10 +63,11 @@ registerSyncFixture<DestinationRefreshHoldFixture>(
               },
             ];
           if (path === "publishing:getPostById") return post;
+          if (path === "publishReadiness:getPublishReadiness") return readiness();
           if (path === "publishing:getPostAuditTrail")
             return { attempts: [], auditEvents: [] };
           if (path === "publishing:bufferLiveSubmissionEnabled")
-            return { enabled: false };
+            return { enabled: true };
           if (path === "bufferDestinations:get")
             return {
               destination,

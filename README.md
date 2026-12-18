@@ -55,6 +55,26 @@ npm run test:ci
 npm run build
 ```
 
+### Private source and brand permissions
+
+In Clerk, open the user record in the instance associated with the deployment.
+Copy its user ID (the sign-in subject). In the matching Convex deployment's
+environment settings, set `RESONATE_ACCESS_GRANTS` to a JSON array like this one.
+
+```json
+[
+  {"subject":"user_example","capability":"source:github-import","scope":"example-org/notes"},
+  {"subject":"user_example","capability":"voice:edit","scope":"corvo"},
+  {"subject":"user_example","capability":"accounts:manage","scope":"corvo"}
+]
+```
+
+Grant only the required capabilities. Repository scopes match an exact owner and
+repository, ignoring case. Brand scopes require membership and an exact brand ID.
+An invalid entry disables the entire list. To revoke access, remove the relevant
+entry and save. The next request checks the updated list. Use `[]` to revoke all
+grants. Keep real subjects and private repository names out of the repository.
+
 ## Runtime Services
 
 Current MVP validation shell:

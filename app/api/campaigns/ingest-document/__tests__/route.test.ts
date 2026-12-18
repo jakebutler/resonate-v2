@@ -84,6 +84,21 @@ describe("POST /api/campaigns/ingest-document", () => {
     });
   });
 
+  it("refuses before review even when segmentation drops the secret", async () => {
+    const key = "ghp_inventedFixture000000";
+    for (const request of [
+      jsonRequest({ name: "notes.txt", text: "A note about " + key }),
+      fileRequest(new TextEncoder().encode("a,b\n1," + key), "rows.csv", "text/csv"),
+    ]) {
+      const res = await POST(request);
+      const body = await res.json();
+      expect(res.status).toBe(422);
+      expect(body.error).toMatch(/(notes.txt|rows.csv).*github token/i);
+      expect(body.documents).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain(key);
+    }
+  });
+
   it("rejects unsupported file formats", async () => {
     const res = await POST(
       fileRequest(new TextEncoder().encode("{}"), "scratch.ipynb", "application/json")

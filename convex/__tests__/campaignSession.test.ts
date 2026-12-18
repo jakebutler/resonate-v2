@@ -220,7 +220,7 @@ describe("campaign session", () => {
         campaignId,
         mockAckToken: await acknowledgeMock(asUser, campaignId),
       })
-    ).rejects.toThrow(/Attach a corpus/);
+    ).rejects.toThrow("Attach a source with at least one usable passage before asking for ideas.");
   });
 
   it("accepts suggested ideas into the working set (equals — no primary ranking)", async () => {

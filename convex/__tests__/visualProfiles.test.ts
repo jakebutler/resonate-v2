@@ -91,7 +91,7 @@ describe("persistent visual profiles", () => {
     const t = await harness();
     const user = t.withIdentity(OWNER);
     const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Viewed title", content: "Fixture" });
-    await user.mutation(api.publishing.updateContent, { postId, title: "Changed title" });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, title: "Changed title" });
     await expect(user.mutation(anyApi.visualProfiles.setPostException, { postId, expectedExceptionId: null, guidance: "Explicit local instruction", expectedPostContext: { title: "Viewed title", channelId: "corvo-blog" } })).rejects.toThrow("Saved post context changed");
     expect(await t.run(ctx => ctx.db.query("v2VisualPostExceptions").take(1))).toEqual([]);
   });

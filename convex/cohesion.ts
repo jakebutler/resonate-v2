@@ -1,5 +1,9 @@
+import { assertPostTransition } from "./postSave";
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { refuseSequence } from "./shapes";
+import { mutation, query, type MutationCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import {
   audit,
   getOwnedCampaign,
@@ -14,10 +18,35 @@ import {
   type CohesionDraftInput,
 } from "@/lib/cohesion";
 import { composePlaceholderDraft } from "@/lib/campaignDrafts";
+import { extractSourceMarkers } from "@/lib/publishableText";
+import { fingerprintPostContent } from "@/lib/domain";
+import { isUnsent } from "@/lib/postDispatchState";
+import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { draftSetFingerprint } from "@/lib/draftSetFingerprint";
 
-function contentFingerprint(title: string, content: string) {
-  return `${title.trim()}\n${content.trim()}`;
+/** The same dispatch and approval checks protect both cleanup and opener edits. */
+async function prepareDraftForChecks(ctx: MutationCtx, post: Doc<"v2Posts">, now: number) {
+  if (post.approvalState !== "unapproved" || post.status === "approved") return false;
+  const evidence = await loadDispatchEvidence(ctx, post);
+  if (!isUnsent(evidence) || evidence.latestIntent?.approvalState === "approved") return false;
+
+  const title = extractSourceMarkers(post.title);
+  const content = extractSourceMarkers(post.content);
+  if (title.cleanText !== post.title || content.cleanText !== post.content) {
+    const citations = [...title.citations, ...content.citations];
+    await requireCitations(ctx, post.userId, citations);
+    const copy = { title: title.cleanText, content: content.cleanText };
+    const patch = {
+      ...copy,
+      contentFingerprint: fingerprintPostContent({ ...copy, linkedinFirstComment: post.linkedinFirstComment }),
+      sourceExcerptIds: [...new Set([...(post.sourceExcerptIds ?? []), ...citations])],
+      updatedAt: now,
+    };
+    await ctx.db.patch(post._id, patch);
+    // Use the same clean copy for the checks, any fixes and the set fingerprint.
+    Object.assign(post, patch);
+  }
+  return true;
 }
 
 export const runCohesionGate = mutation({
@@ -25,6 +54,7 @@ export const runCohesionGate = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const materialization = (
       await ctx.db
@@ -39,6 +69,8 @@ export const runCohesionGate = mutation({
     const shape = await ctx.db.get(materialization.shapeId);
     if (!shape) throw new Error("Shape for this draft set is missing.");
 
+    const now = Date.now();
+    const editable = new Set<string>();
     const collectState = async () => {
       const slots = (
         await ctx.db
@@ -54,10 +86,12 @@ export const runCohesionGate = mutation({
         .collect();
       const draftInputs: CohesionDraftInput[] = [];
       for (const post of posts) {
+        await requireCitations(ctx, userId, post.sourceExcerptIds);
         const slot = slots.find(
           (candidate) => String(candidate._id) === String(post.sourceSlotId)
         );
         if (!slot) continue;
+        if (await prepareDraftForChecks(ctx, post, now)) editable.add(post._id);
         draftInputs.push({
           postId: String(post._id),
           slotId: String(slot._id),
@@ -75,7 +109,6 @@ export const runCohesionGate = mutation({
 
     const report = runCohesionChecks(draftInputs);
     const autoFixLog: { checkId: string; note: string; fixedAt: number }[] = [];
-    const now = Date.now();
 
     for (const fix of report.autoFixes) {
       if (fix.action.type === "add-cta-slot") {
@@ -91,6 +124,7 @@ export const runCohesionGate = mutation({
           .filter((join) => join.state === "member")
           .sort((a, b) => a.addedAt - b.addedAt)[0];
         const ctaIdea = memberJoin ? await ctx.db.get(memberJoin.ideaId) : null;
+        await requireCitations(ctx, userId, ctaIdea?.excerptCitations);
         const slotId = await ctx.db.insert("campaignSlots", {
           shapeId: shape._id,
           seq: nextSeq,
@@ -101,6 +135,7 @@ export const runCohesionGate = mutation({
           ideaId: ctaIdea ? ctaIdea._id : undefined,
         });
         const idea = draftInputs[0];
+        // Keep the writing prompt, with source links only in sourceExcerptIds.
         const draft = composePlaceholderDraft({
           seq: nextSeq,
           role: "cta",
@@ -109,7 +144,6 @@ export const runCohesionGate = mutation({
           title: "The ask — follow the build",
           angle: "name the single action this campaign drives",
           ideaText: ctaIdea?.text ?? idea?.content,
-          excerptCitations: ctaIdea?.excerptCitations ?? idea?.excerptCitations,
         });
         const postId = await ctx.db.insert("v2Posts", {
           userId,
@@ -124,7 +158,7 @@ export const runCohesionGate = mutation({
           sourceCampaignId: campaign._id,
           sourceSlotId: slotId,
           sourceExcerptIds: ctaIdea?.excerptCitations ?? idea?.excerptCitations,
-          contentFingerprint: contentFingerprint(draft.title, draft.content),
+          contentFingerprint: fingerprintPostContent(draft),
           createdAt: now,
           updatedAt: now,
         });
@@ -157,7 +191,7 @@ export const runCohesionGate = mutation({
         );
         if (
           post &&
-          (post.approvalState === "approved" || post.status !== "draft")
+          (!editable.has(post._id) || post.status !== "draft")
         ) {
           // The post already advanced past the working set (human-approved or
           // materialized/scheduled): an auto-fix must never silently rewrite
@@ -169,12 +203,13 @@ export const runCohesionGate = mutation({
             fixedAt: now,
           });
         } else if (post) {
+          await assertPostTransition(ctx, post);
           const updated = applyRegeneratedOpener(post.content, fix.action.opener);
           await ctx.db.patch(post._id, {
             content: updated,
             approvalState: "unapproved",
             status: "draft",
-            contentFingerprint: contentFingerprint(post.title, updated),
+            contentFingerprint: fingerprintPostContent({ ...post, content: updated }),
             updatedAt: now,
           });
           post.content = updated;
@@ -280,6 +315,7 @@ export const getReviewPasses = query({
 
     const draftInputs: CohesionDraftInput[] = [];
     for (const post of posts) {
+      await requireCitations(ctx, userId, post.sourceExcerptIds);
       const slot = slots.find(
         (candidate) => String(candidate._id) === String(post.sourceSlotId)
       );

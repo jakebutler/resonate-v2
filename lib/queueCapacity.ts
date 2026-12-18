@@ -22,6 +22,21 @@ export type DispatchAllocation = {
   organizationId: string;
   postId: string;
 };
+export function currentChannelLimit(
+  constraint: { checkedAt: number; channelLimit: number } | null,
+  now = Date.now(),
+) {
+  return constraint && now - constraint.checkedAt < 30 * 86400000
+    ? constraint.channelLimit
+    : undefined;
+}
+
+export function channelLimitHold(limit: number | undefined) {
+  return limit === undefined || !Number.isSafeInteger(limit) || limit < 0
+    ? "Confirm the destination's per-channel queue ceiling."
+    : null;
+}
+
 export function capacityProjection(
   observation: QueueObservation | null | undefined,
   channelLimit: number | undefined,
@@ -70,6 +85,8 @@ export function capacityProjection(
   ).length;
   let unknown: string | null = null;
   if (!observation) unknown = "Capacity has not been checked.";
+  else if (!observation.complete && observation.error === "missing-organization-limit")
+    unknown = "Verify the organization queue ceiling.";
   else if (!observation.complete)
     unknown = "Provider pagination is incomplete; capacity is unknown.";
   else if (
@@ -77,12 +94,7 @@ export function capacityProjection(
     observation.checkedAt > now + 60000
   )
     unknown = "Capacity observation is stale; refresh before review.";
-  else if (
-    channelLimit === undefined ||
-    !Number.isSafeInteger(channelLimit) ||
-    channelLimit < 0
-  )
-    unknown = "Confirm the destination's per-channel queue ceiling.";
+  else unknown = channelLimitHold(channelLimit);
   if (!unknown && observation?.organizationLimit === undefined)
     unknown = "Verify the organization queue ceiling.";
   const channelFree =

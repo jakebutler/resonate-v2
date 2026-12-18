@@ -1,4 +1,6 @@
-import { v } from "convex/values";
+import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
+import { requireCitations, requireSourceAccess } from "./sourceAccess";
+import { ConvexError, v } from "convex/values";
 import {
   query,
   mutation,
@@ -8,9 +10,10 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import { audit, requireUserId } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
-import { latestIntent, applyEditorialApproval, currentVisualApprovalSignature } from "./publishing";
+import { latestIntent, applyEditorialApproval, assertPostPublishable, currentVisualApprovalSignature } from "./publishing";
 import { approvalArticleSignature } from "../lib/publicationReview";
-import { readDestination } from "./bufferDestinations";
+import { routeRefusal } from "../lib/publishRoute";
+import { brandTarget, readPublishRoute } from "./bufferDestinations";
 import { destinationHold } from "../lib/bufferContracts";
 import {
   blogEditorialFingerprint,
@@ -69,8 +72,10 @@ async function membership(
   userId: string,
   series: Doc<"postSeries">,
   id: Id<"v2Posts">,
+  requirePlacement = false,
 ) {
   const post = await seriesPost(ctx, userId, series.brandId, id);
+  if (requirePlacement) refuseUnplaced(await latestIntent(ctx, id));
   if (
     !(await ctx.db
       .query("seriesPostLinks")
@@ -166,11 +171,8 @@ export async function reviewRow(
     if (missing.length)
       approvalError = `Review blog metadata: ${missing.join(", ")}`;
   }
-  const destination =
-    post.channelId === "linkedin"
-      ? ((await readDestination(ctx, post.userId, post.brandId))?.destination ??
-        null)
-      : null;
+  const { route, row } = await readPublishRoute(ctx, post);
+  const destination = row?.destination ?? null;
   let articleReceipt: Doc<"articlePublications"> | null = null;
   if (post.companionLink)
     articleReceipt = await latestPublication(
@@ -180,14 +182,14 @@ export async function reviewRow(
   if (post.channelId === "linkedin") {
     const dependency = await companionSubmissionHold(ctx, post);
     if (dependency) holds.push(dependency);
-    const d = destinationHold(
+    const d = route.kind !== "brand-route" ? routeRefusal(route) : destinationHold(
       destination,
       Boolean(post.linkedinFirstComment?.trim()),
     );
     if (d) holds.push(d);
-    const c = capacity ?? (await queueCapacity(ctx, post.userId, post.brandId));
-    if (c.projection.unknown) holds.push(c.projection.unknown);
-    else if ((c.projection.availableForBacklog ?? 0) <= 0)
+    const c = route.kind === "brand-route" ? capacity ?? await queueCapacity(ctx, post) : null;
+    if (c?.projection.unknown) holds.push(c.projection.unknown);
+    else if (c && (c.projection.availableForBacklog ?? 0) <= 0)
       holds.push(
         "Queue capacity is full or reserved; editorial approval does not dispatch this post.",
       );
@@ -266,6 +268,7 @@ export async function rowDisplay(
     ? ctx.db.normalizeId("ideas", post.sourceIdeaId)
     : null;
   const idea = ideaId ? await ctx.db.get(ideaId) : null;
+  await requireCitations(ctx, series.userId, idea?.excerptCitations);
   const ideaTitle =
     idea && idea.userId === post.userId
       ? (idea.title ?? idea.text.slice(0, 80))
@@ -288,6 +291,7 @@ export async function rowDisplay(
       : null;
     const corpus = corpusId ? await ctx.db.get(corpusId) : null;
     if (parsed && corpus && corpus.brandId === series.brandId) {
+      await requireSourceAccess(ctx, series.userId, corpus);
       const excerpt = await ctx.db
         .query("corpusExcerpts")
         .withIndex("by_corpus_and_seq", (q) =>
@@ -297,7 +301,7 @@ export async function rowDisplay(
       if (excerpt) {
         text = excerpt.text;
         const document = await ctx.db.get(excerpt.documentId);
-        documentName = document?.name ?? null;
+        documentName = document?.corpusId === corpus._id ? document.name : null;
       }
     }
     citations.push({ citation, documentName, text });
@@ -332,7 +336,9 @@ export const select = mutation({
       new Set(args.postIds).size !== args.postIds.length
     )
       throw new Error("Select at most 50 distinct series posts.");
-    for (const id of args.postIds) await membership(ctx, userId, series, id);
+    for (const id of args.postIds) {
+      await membership(ctx, userId, series, id, true);
+    }
     const data = {
       userId,
       seriesId: series._id,
@@ -357,11 +363,11 @@ export const prepare = mutation({
       selection.revision !== args.expectedRevision
     )
       throw new Error("Select and review the current posts first.");
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const rows = [];
     let bytes = 0;
     for (const id of selection.postIds) {
-      const post = await membership(ctx, userId, series, id);
+      const post = await membership(ctx, userId, series, id, true);
       const row = await reviewRow(ctx, post, capacity);
       const signatures = await reviewSignatures(ctx, post);
       const size = new TextEncoder().encode(JSON.stringify(row)).length;
@@ -428,7 +434,7 @@ export const packet = query({
     let stale =
       selection?.revision !== packet.selectionRevision ||
       series.revision !== packet.seriesRevision;
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const current = [];
     for (const row of rows) {
       let reason: string | null = null;
@@ -496,11 +502,15 @@ export const approve = mutation({
         ],
       };
     const errors: { postId: Id<"v2Posts">; reason: string }[] = [];
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const posts = [];
     for (const row of rows) {
       try {
         const post = await membership(ctx, userId, series, row.postId);
+        if ((await latestIntent(ctx, post._id))?.placement === "unplaced") {
+          errors.push({ postId: row.postId, reason: UNPLACED_MESSAGE });
+          continue;
+        }
         const fresh = await reviewRow(ctx, post, capacity);
         const reason =
           fresh.editorialVersion !== row.editorialVersion
@@ -518,11 +528,14 @@ export const approve = mutation({
             reason:
               "Evidence markers remain in the final copy; confirm this row explicitly to approve it.",
           });
+        else await assertPostPublishable(ctx, post);
         posts.push(post);
-      } catch {
+      } catch (error) {
         errors.push({
           postId: row.postId,
-          reason: "Post is inaccessible or no longer selected.",
+          reason: error instanceof ConvexError && error.data?.code === "UNPUBLISHABLE_TEXT"
+            ? error.data.message
+            : "Post is inaccessible or no longer selected.",
         });
       }
     }

@@ -102,6 +102,19 @@ function fixtureExcerpts() {
   }));
 }
 
+/** Replace mock writing prompts with invented copy before the first check. */
+export async function writeFixtureCopy(t: TestHarness, campaignId: string) {
+  await t.run(async ({ db }) => {
+    const posts = await db.query("v2Posts").collect();
+    for (const post of posts) {
+      if (post.sourceCampaignId !== campaignId || !post.sourceSlotId) continue;
+      const slot = await db.get(post.sourceSlotId);
+      const content = "Note " + slot!.seq + ". Grounded claims need receipts from the ink workshop.";
+      await db.patch(post._id, { content, contentFingerprint: post.title.trim() + "\n" + content });
+    }
+  });
+}
+
 /**
  * One call from empty harness to a gate-passed, materialized batch. Throws
  * with the gate's blocking failures if the placeholder drafts do not pass —
@@ -204,6 +217,7 @@ export async function campaignFixture(
     mockAckToken: generateAck.token,
   });
 
+  await writeFixtureCopy(t, campaignId);
   const gateRun = await asUser.mutation(api.cohesion.runCohesionGate, {
     campaignId,
   });
@@ -302,6 +316,7 @@ async function reviewBlogMetadata(
   });
   await asUser.mutation(api.publishing.updateBlogMetadata, {
     postId: postId as never,
+    expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId: postId as never }))!.saveVersion, acknowledgeApprovalReset: true,
     metadata: {
       blogPublicationIntent: "draft",
       coverImageAlt: "Fixture blog hero",

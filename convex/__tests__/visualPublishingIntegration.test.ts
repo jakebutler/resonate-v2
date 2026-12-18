@@ -19,7 +19,7 @@ async function prepareOwnedBlogFixture(t: ReturnType<typeof convexTest>, user: R
   if (post?.channelId !== "corvo-blog") return;
   const bytes = await sharp({ create: { width: 1536, height: 1024, channels: 3, background: "#345678" } }).png().toBuffer();
   const { storageId } = await user.action(api.v2Storage.uploadImage, { brandId: "corvo", bytes: Uint8Array.from(bytes).buffer, contentType: "image/png", fileName: "SPECULATIVE-integration-source.png" });
-  await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogExcerpt: "Fictional reviewed excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional category", blogTags: ["fictional"], blogPublicationIntent: "draft", coverImageAlt: "Fictional manually reviewed gear", blogSlug: "fictional-owned-integration", heroImageStorageId: storageId } });
+  await user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogExcerpt: "Fictional reviewed excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional category", blogTags: ["fictional"], blogPublicationIntent: "draft", coverImageAlt: "Fictional manually reviewed gear", blogSlug: "fictional-owned-integration", heroImageStorageId: storageId } });
   await user.action(api.blogHero.prepare, { postId, crop: "centre" });
   expect((await user.query(api.publishing.getPostById, { postId }))?.preparedHero).toMatchObject({ width: 1600, height: 900, mimeType: "image/webp" });
   expect(await t.run(ctx => ctx.db.query("v2StorageUploads").withIndex("by_storageId", q => q.eq("storageId", storageId)).unique())).toMatchObject({ userId: "fixture-author", brandId: "corvo" });
@@ -117,7 +117,7 @@ describe("final post approval with editorial visuals", () => {
     await prepareOwnedBlogFixture(t, user, postId);
     await user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
     const sent = await user.query(api.publishing.getPostForPublication, { postId });
-    await user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-10-02", scheduledTime: "09:30", timezone: "UTC" });
+    await user.mutation(api.publishing.reschedule, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate: "2026-10-02", scheduledTime: "09:30", timezone: "UTC" });
     const current = await user.query(api.publishing.getPostForPublication, { postId });
     expect(current.post.approvalState).toBe("approved");
     expect(current.reviewSignature).toBe(sent.reviewSignature);
@@ -147,7 +147,7 @@ describe("final post approval with editorial visuals", () => {
         await ctx.db.insert("v2PublishingIntents", fields);
       });
     } else {
-      await user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-10-01", scheduledTime: change === "time" ? "10:30" : "09:30", timezone: change === "timezone" ? "America/Los_Angeles" : "UTC" });
+      await user.mutation(api.publishing.reschedule, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate: "2026-10-01", scheduledTime: change === "time" ? "10:30" : "09:30", timezone: change === "timezone" ? "America/Los_Angeles" : "UTC" });
     }
     await expect(user.mutation(anyApi.publishing.recordVisualPublicationPr, {
       postId, expectedArticleSignature: approvalArticleSignature(sent.post), expectedVisualSignature: sent.reviewSignature,
@@ -236,9 +236,9 @@ describe("final post approval with editorial visuals", () => {
     await user.mutation(api.publishing.seedMvpWorkspace, {});
     const first = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "First fixture", content: "Fictional draft.", scheduledDate: "2026-09-30" });
     const second = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Second fixture", content: "Another fictional draft.", scheduledDate: "2026-10-01" });
-    await user.mutation(api.publishing.updateBlogMetadata, { postId: first.postId, metadata: { blogSlug: "shared-visual-slug" } });
+    await user.mutation(api.publishing.updateBlogMetadata, { postId: first.postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId: first.postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogSlug: "shared-visual-slug" } });
     await t.run(ctx => ctx.db.insert("v2VisualStates", { userId: "fixture-author", brandId: "corvo", postId: second.postId, updatedAt: 1 }));
-    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId: second.postId, metadata: { blogSlug: "shared-visual-slug" } })).rejects.toThrow("Visual article slug is already used");
+    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId: second.postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId: second.postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogSlug: "shared-visual-slug" } })).rejects.toThrow("Visual article slug is already used");
     expect((await user.query(api.publishing.getPostById, { postId: second.postId }))?.blogSlug).toBeUndefined();
   });
   it("keeps viewer reads while refusing publication and article mutations after role demotion", async () => {
@@ -255,8 +255,8 @@ describe("final post approval with editorial visuals", () => {
     expect((await user.query(api.publishing.getPostById, { postId }))?.title).toBe("Role fixture");
     await expect(user.query(api.publishing.getPostForPublication, { postId })).rejects.toThrow("Publishing requires an owner or editor");
     await expect(user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" })).rejects.toThrow("Editor access required");
-    await expect(user.mutation(api.publishing.updateContent, { postId, content: "Unauthorized edit." })).rejects.toThrow("Publishing requires an owner or editor");
-    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogAuthor: "Unauthorized author" } })).rejects.toThrow("Publishing requires an owner or editor");
+    await expect(user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Unauthorized edit." })).rejects.toThrow("Publishing requires an owner or editor");
+    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogAuthor: "Unauthorized author" } })).rejects.toThrow("Publishing requires an owner or editor");
     expect((await user.query(api.publishing.getPostById, { postId }))?.approvalState).toBe("approved");
   });
   it("rejects client-created PR and merged status for visual publications", async () => {
@@ -275,7 +275,7 @@ describe("final post approval with editorial visuals", () => {
     await user.mutation(api.publishing.seedMvpWorkspace, {});
     const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Fixture", content: "Reviewed fictional article." });
     const expectedArticleSignature = JSON.stringify({ title: "Fixture", content: "Reviewed fictional article.", linkedinFirstComment: "" });
-    await user.mutation(api.publishing.updateContent, { postId, content: "Changed fictional article." });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Changed fictional article." });
     await expect(user.mutation(anyApi.publishing.setApproval, { postId, approvalState: "approved", expectedArticleSignature })).rejects.toThrow("Reviewed article changed");
     expect((await user.query(api.publishing.getPostById, { postId }))?.approvalState).toBe("unapproved");
   });
@@ -305,8 +305,8 @@ describe("final post approval with editorial visuals", () => {
     await user.mutation(api.publishing.seedMvpWorkspace, {});
     const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Fixture", content: "Original fictional article." });
     const baseline = await user.query(api.publishing.getPostById, { postId });
-    await user.mutation(api.publishing.updateContent, { postId, content: "Original fictional article.\n\nReviewed figure placement." });
-    await expect(user.mutation(anyApi.publishing.updateContent, { postId, content: "Stale composer overwrite.", expectedArticleSignature: JSON.stringify({ title: baseline!.title, content: baseline!.content, linkedinFirstComment: baseline!.linkedinFirstComment ?? "" }) })).rejects.toThrow("Article changed since this composer was loaded");
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Original fictional article.\n\nReviewed figure placement." });
+    await expect(user.mutation(anyApi.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Stale composer overwrite.", expectedArticleSignature: JSON.stringify({ title: baseline!.title, content: baseline!.content, linkedinFirstComment: baseline!.linkedinFirstComment ?? "" }) })).rejects.toThrow("Article changed since this composer was loaded");
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toContain("Reviewed figure placement.");
   });
   it("refuses final approval for a saved visual workflow with no approved selected hero", async () => {
@@ -331,7 +331,7 @@ describe("final post approval with editorial visuals", () => {
     const snapshot = await user.query(api.publishing.getPostForPublication, { postId });
     expect(snapshot.post).toMatchObject({ _id: postId, title: "Legacy fixture", approvalState: "approved" });
     expect(snapshot.visuals).toBeNull();
-    await user.mutation(api.publishing.updateContent, { postId, content: "Revised fictional draft." });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Revised fictional draft." });
     await expect(user.query(api.publishing.getPostForPublication, { postId })).rejects.toThrow("Post is not approved for publishing");
   });
   it("denies a guessed visual-reference storage URL to a different brand member", async () => {
@@ -379,7 +379,7 @@ describe("final post approval with editorial visuals", () => {
     await expect(user.mutation(api.posts.create, { type: "blog", content: "Fixture", status: "draft", fileIds: [fileId] })).rejects.toThrow("Storage asset not found or access denied");
     await user.mutation(api.publishing.seedMvpWorkspace, {});
     const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Fixture", content: "Fixture" });
-    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { heroImageStorageId: fileId } })).rejects.toThrow("Storage asset not found or access denied");
+    await expect(user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { heroImageStorageId: fileId } })).rejects.toThrow("Storage asset not found or access denied");
   });
   it("preserves historical attachments only through an explicit verified post context", async () => {
     const t = convexTest(schema, modules);

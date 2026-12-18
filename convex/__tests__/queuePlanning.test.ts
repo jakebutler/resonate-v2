@@ -257,6 +257,7 @@ describe("durable queue planning", () => {
     const { t, user, posts, identity } = await fixture();
     await user.mutation(api.publishing.reschedule, {
       postId: posts[5].postId,
+      expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId: posts[5].postId }))!.saveVersion,
       scheduledDate: "2000-01-01",
       scheduledTime: "09:00",
     });

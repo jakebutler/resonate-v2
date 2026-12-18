@@ -1,3 +1,4 @@
+import { SyncMutationFailure } from "../mockConvexSync";
 import sharp from "sharp";
 import { registerSyncFixture, type SyncFixture } from "./registry";
 
@@ -21,6 +22,7 @@ export type BlogExportFixture = {
   mutations: WireMessage[];
   /** POST bodies received on the mocked blog-export REST route. */
   exports: unknown[];
+  setSaveScenario: (scenario: "approval" | "stale" | "sent") => void;
 };
 
 registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
@@ -70,6 +72,8 @@ registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
     updatedAt: 1,
   };
   let post = { ...fixturePost };
+  let scenario: "approval" | "stale" | "sent" | undefined;
+  const saveVersion = () => String(post.updatedAt);
   const mutations: WireMessage[] = [];
   const exports: Record<string, unknown>[] = [];
   await page.route("**/api/publish*", async (route) => {
@@ -91,7 +95,11 @@ registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
       });
   });
   return {
-    fixture: { mutations, exports },
+    fixture: { mutations, exports, setSaveScenario(next) {
+      scenario = next;
+      if (next === "approval") post.approvalState = "approved";
+      if (next === "sent") post.status = "published";
+    } },
     handlers: {
       value: (path) => {
         switch (path) {
@@ -125,11 +133,12 @@ registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
           case "publishing:listBrands":
             return [{ brandId: "corvo", name: "Corvo Labs" }];
           case "publishing:getPostById":
-            return post;
+            return { ...post, saveVersion: saveVersion() };
           case "publishing:listCalendarItems":
             return [
               {
                 post,
+                saveVersion: saveVersion(),
                 intent: {
                   _id: "fixture-intent",
                   scheduledDate: post.scheduledDate,
@@ -161,6 +170,14 @@ registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
           newVersion: -1,
           modifications: [],
         });
+        const editorial = path === "publishing:updateBlogMetadata" || path === "publishing:updateContent";
+        if (editorial) {
+          if (scenario === "sent") throw new SyncMutationFailure("Already sent", { code: "SAVE_REFUSED_SENT" });
+          if (scenario === "stale" || args.expectedSaveVersion !== saveVersion())
+            throw new SyncMutationFailure("Post changed", { code: "SAVE_REFUSED_STALE" });
+          if (post.approvalState === "approved" && !args.acknowledgeApprovalReset)
+            throw new SyncMutationFailure("Confirm edit", { code: "SAVE_NEEDS_ACKNOWLEDGEMENT" });
+        }
         if (path === "publishing:updateBlogMetadata")
           post = {
             ...post,
@@ -178,7 +195,7 @@ registerSyncFixture<BlogExportFixture>("blog-export", async (page) => {
           };
         if (path === "publishing:setApproval")
           post = { ...post, approvalState: "approved", updatedAt: post.updatedAt + 1 };
-        return null;
+        return editorial ? { changed: true, saveVersion: saveVersion() } : null;
       },
     },
   } satisfies SyncFixture<BlogExportFixture>;

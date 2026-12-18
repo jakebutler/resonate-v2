@@ -1,4 +1,7 @@
+import { canAccessSource, requireSourceAccess, sourceDenied } from "./sourceAccess";
 import { v } from "convex/values";
+import { sourceRefusal } from "@/lib/sourceSafety";
+import { hasLocalPath } from "@/lib/localPath";
 import {
   internalMutation,
   mutation,
@@ -50,9 +53,10 @@ const excerptInputValidator = v.object({
   labels: v.optional(v.array(v.string())),
 });
 
-const documentInputValidator = v.object({
+export const documentInputValidator = v.object({
   name: v.string(),
   kind: corpusDocumentKindValidator,
+  text: v.optional(v.string()),
   meta: v.optional(v.any()),
   excerpts: v.array(excerptInputValidator),
 });
@@ -67,33 +71,21 @@ export const createCorpusVersion = mutation({
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
 
-    if (args.documents.length === 0) {
-      throw new Error("A corpus version requires at least one document.");
-    }
-    const excerptCount = args.documents.reduce(
-      (total, document) => total + document.excerpts.length,
-      0
-    );
-    if (excerptCount === 0) {
-      throw new Error(
-        "A corpus version requires at least one accepted excerpt."
-      );
-    }
-
-    const result = await insertCorpusVersion(ctx, {
+    return await insertCorpusVersion(ctx, {
       userId,
       brandId: args.brandId,
       origin: args.origin,
       documents: args.documents,
       auditAction: "corpus.version_created",
     });
-    return result;
   },
 });
 
 type CorpusDocumentInput = {
   name: string;
   kind: "md" | "txt" | "json" | "csv" | "pdf";
+  /** Original source when available, scanned but never stored. */
+  text?: string;
   meta?: unknown;
   excerpts: {
     text: string;
@@ -103,27 +95,34 @@ type CorpusDocumentInput = {
   }[];
 };
 
-/** Shared immutable-version insert helper for both ingest journeys. */
-async function insertCorpusVersion(
+export class SourceRefusal extends Error {}
+export class NoPassages extends Error {}
+
+/** All origins pass through this check before the first write. */
+export async function insertCorpusVersion(
   ctx: MutationCtx,
   input: {
     userId: string;
     brandId: BrandId;
-    origin: "upload" | "cli" | "paste";
     documents: CorpusDocumentInput[];
     auditAction: string;
-  }
+  } & (
+    | { origin: "upload" | "cli" | "paste" }
+    | { origin: "github-issue"; sourceRepo: string; sourceIssueNumber: number }
+  )
 ) {
   const { userId, brandId, origin, documents } = input;
+  const refusal = sourceRefusal(documents);
+  if (refusal) throw new SourceRefusal(refusal);
   const excerptCount = documents.reduce(
     (total, document) => total + document.excerpts.length,
     0
   );
   if (documents.length === 0) {
-    throw new Error("A corpus version requires at least one document.");
+    throw new Error("Choose at least one source.");
   }
   if (excerptCount === 0) {
-    throw new Error("A corpus version requires at least one accepted excerpt.");
+    throw new NoPassages("Choose at least one accepted passage.");
   }
 
   const latest = await ctx.db
@@ -137,6 +136,11 @@ async function insertCorpusVersion(
   const corpusId = await ctx.db.insert("corpora", {
     brandId,
     origin,
+    ...(input.origin === "github-issue" ? {
+      sourceRepo: input.sourceRepo,
+      sourceIssueNumber: input.sourceIssueNumber,
+      importedBy: userId,
+    } : {}),
     version,
     status: "active",
     createdAt: now,
@@ -161,6 +165,8 @@ async function insertCorpusVersion(
         sensitivity: excerpt.sensitivity ?? "unreviewed",
         labels: excerpt.labels,
         reviewState: "accepted",
+        exclusion: hasLocalPath(excerpt.text) || hasLocalPath(excerpt.provenance)
+          ? "local-path" : undefined,
       });
     }
   }
@@ -208,6 +214,7 @@ export const importLabBundle = internalMutation({
       .map((document) => ({
         name: document.name,
         kind: document.kind,
+        text: document.text,
         meta: { source: "cli", bytes: document.text.length },
         excerpts: document.excerpts
           .filter((excerpt) => !excerpt.unusable)
@@ -240,6 +247,8 @@ export const importLabBundle = internalMutation({
 export const recordExcerptCorrection = mutation({
   args: {
     brandId: brandIdValidator,
+    // Unsaved upload previews have no source yet.
+    corpusId: v.optional(v.id("corpora")),
     documentName: v.string(),
     excerptPreview: v.string(),
     correction: v.string(),
@@ -248,11 +257,22 @@ export const recordExcerptCorrection = mutation({
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
 
+    const source = args.corpusId ? await ctx.db.get(args.corpusId) : null;
+    if (args.corpusId && (!source || source.brandId !== args.brandId)) throw new Error(sourceDenied);
+    if (source) await requireSourceAccess(ctx, userId, source);
     const correction = args.correction.trim();
     if (!correction) {
       throw new Error("A correction note is required.");
     }
 
+    if (source?.origin === "github-issue") {
+      await audit(ctx, {
+        userId, brandId: args.brandId, action: "corpus.excerpt_correction",
+        summary: "Captured a correction for a private source.",
+        metadata: { corpusId: source._id },
+      });
+      return { recorded: true };
+    }
     await audit(ctx, {
       userId,
       brandId: args.brandId,
@@ -281,7 +301,7 @@ export const updateExcerptReview = mutation({
     if (!excerpt) throw new Error("Excerpt not found");
     const corpus = await ctx.db.get(excerpt.corpusId);
     if (!corpus) throw new Error("Corpus not found");
-    await requireBrandAccess(ctx, userId, corpus.brandId);
+    await requireSourceAccess(ctx, userId, corpus);
 
     await ctx.db.patch(args.excerptId, {
       ...(args.sensitivity !== undefined ? { sensitivity: args.sensitivity } : {}),
@@ -325,13 +345,18 @@ export const listCorpora = query({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
-    return await ctx.db
+    const rows = await ctx.db
       .query("corpora")
       .withIndex("by_brand_and_version", (q) =>
         q.eq("brandId", args.brandId)
       )
       .order("desc")
       .collect();
+    const visible = [];
+    for (const source of rows) {
+      if (await canAccessSource(ctx, userId, source)) visible.push(source);
+    }
+    return visible;
   },
 });
 
@@ -344,8 +369,9 @@ export const getCorpus = query({
     const corpus = await ctx.db.get(corpusId);
     if (!corpus) return null;
     try {
-      await requireBrandAccess(ctx, userId, corpus.brandId as BrandId);
-    } catch {
+      await requireSourceAccess(ctx, userId, corpus);
+    } catch (error) {
+      if (corpus.origin === "github-issue") throw error;
       return null;
     }
 
@@ -387,8 +413,9 @@ export const listCorpusExcerptPreview = query({
     const corpus = await ctx.db.get(corpusId);
     if (!corpus) return null;
     try {
-      await requireBrandAccess(ctx, userId, corpus.brandId as BrandId);
-    } catch {
+      await requireSourceAccess(ctx, userId, corpus);
+    } catch (error) {
+      if (corpus.origin === "github-issue") throw error;
       return null;
     }
     const limit = Math.min(Math.max(args.limit ?? 12, 1), 100);

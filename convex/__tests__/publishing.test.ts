@@ -144,7 +144,7 @@ describe("v2 publishing platform settings", () => {
 
 async function reviewFixtureDestination(t:ReturnType<typeof convexTest>,user:ReturnType<ReturnType<typeof convexTest>["withIdentity"]>,userId:string,postId:Id<"v2Posts">){
  const d={channelId:"fixture-channel",organizationId:"fixture-org",displayName:"Fixture Page",handle:"corvo-labs-us",accountType:"page",disconnected:false,locked:false,queuePaused:false,flagsVerified:true,checkedAt:Date.now(),firstComment:{value:"supported" as const,source:"operator-confirmed" as const,checkedAt:Date.now(),evidence:"Sanitized fixture account"}};
- await t.mutation(internal.bufferDestinations.record,{userId,brandId:"corvo",destination:d});await seedCapacity(t,userId,"corvo",d);let post=(await t.run(ctx=>ctx.db.get(postId)))!;if(!post.scheduledTime){await user.mutation(api.publishing.reschedule,{postId,scheduledDate:post.scheduledDate!,scheduledTime:"09:00"});post=(await t.run(ctx=>ctx.db.get(postId)))!;}await user.mutation(api.bufferDestinations.pin,{postId,expectedVersion:socialReleaseVersion(post),identity:destinationIdentity(d)});
+ await t.mutation(internal.bufferDestinations.record,{userId,brandId:"corvo",destination:d});await seedCapacity(t,userId,"corvo",d);let post=(await t.run(ctx=>ctx.db.get(postId)))!;if(!post.scheduledTime){await user.mutation(api.publishing.reschedule,{postId,expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate:post.scheduledDate!,scheduledTime:"09:00"});post=(await t.run(ctx=>ctx.db.get(postId)))!;}await user.mutation(api.bufferDestinations.pin,{postId,expectedVersion:socialReleaseVersion(post),identity:destinationIdentity(d)});
 }
 
 describe("publishing cross-brand authorization", () => {
@@ -169,6 +169,7 @@ describe("publishing cross-brand authorization", () => {
     await expect(
       asUser.mutation(api.publishing.updateContent, {
         postId,
+        expectedSaveVersion: "inaccessible", acknowledgeApprovalReset: true,
         title: "Updated title",
       })
     ).rejects.toThrow("Brand access denied");
@@ -182,6 +183,7 @@ describe("publishing cross-brand authorization", () => {
     await expect(
       asUser.mutation(api.publishing.reschedule, {
         postId,
+        expectedSaveVersion: "inaccessible",
         scheduledDate: "2030-06-10",
       })
     ).rejects.toThrow("Brand access denied");
@@ -435,6 +437,7 @@ describe("publishing cross-brand authorization", () => {
     });
     await asUser.mutation(api.publishing.updateContent, {
       postId,
+      expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true,
       linkedinFirstComment: "https://corvolabs.com/blog/approved-article",
     });
     await asUser.mutation(api.publishing.setApproval, {
@@ -519,7 +522,7 @@ describe("publishing cross-brand authorization", () => {
     });
     await asUser.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
     const firstComment = "https://corvolabs.com/blog/approved-article";
-    await asUser.mutation(api.publishing.updateContent, { postId, linkedinFirstComment: firstComment });
+    await asUser.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, linkedinFirstComment: firstComment });
     const blocked = await asUser.mutation(internal.publishing.claimBufferSubmission, { postId, userId });
     expect(blocked).toMatchObject({ eligible: false, reason: "Post is not approved." });
 
@@ -531,15 +534,73 @@ describe("publishing cross-brand authorization", () => {
     const storedAttempt = await t.run((ctx) => ctx.db.get(claimed.attemptId));
     expect(storedAttempt?.submissionSnapshot.firstComment).toBe(firstComment);
 
-    await asUser.mutation(api.publishing.updateContent, { postId, linkedinFirstComment: firstComment + "-changed" });
+    await expect(asUser.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, linkedinFirstComment: firstComment + "-changed" })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await t.run(ctx => ctx.db.patch(postId, { linkedinFirstComment: firstComment + "-changed" }));
     await asUser.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
-    const { idempotencyKey, expectedDestination: _destination, ...submissionSnapshot } = claimed.submission;
+    const { idempotencyKey, expectedDestination, ...submissionSnapshot } = claimed.submission;
+    expect(expectedDestination.channelId).toBe("fixture-channel");
     const recorded = await asUser.mutation(internal.publishing.recordBufferSubmitResult, {
       postId, userId, intentId: claimed.intentId, brandId: claimed.brandId,
       attemptId: claimed.attemptId, idempotencyKey, retryCount: claimed.retryCount,
       submissionSnapshot, ok: true, status: "success", providerStateStatus: "submitted", providerPostId: "buffer-test", sanitizedResponse: {},
     });
     expect(recorded).toMatchObject({ submitted: false, stale: true });
+  });
+
+  it("allows correction and rescheduling after a proven pre-dispatch refusal", async () => {
+    const t = createTestHarness();
+    const { asUser, userId } = await setupCorvoOnlyMember(t);
+    const { postId } = await asUser.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo",
+      channelId: "linkedin",
+      title: "Cancel me",
+      content: "Queued then cancelled",
+      scheduledDate: "2030-06-21",
+    });
+    await asUser.mutation(api.publishing.setApproval, {
+      postId,
+      approvalState: "approved",
+    });
+
+    await reviewFixtureDestination(t,asUser,userId,postId);
+    const claimed = await asUser.mutation(internal.publishing.claimBufferSubmission, {
+      postId,
+      userId,
+    });
+    if (!claimed.eligible) throw new Error("expected eligible");
+
+    await asUser.mutation(internal.publishing.recordBufferSubmitResult, {
+      postId,
+      userId,
+      intentId: claimed.intentId,
+      brandId: claimed.brandId,
+      attemptId: claimed.attemptId,
+      idempotencyKey: claimed.idempotencyKey,
+      retryCount: 0,
+      submissionSnapshot: {
+        postId: claimed.submission.postId,
+        brandId: claimed.submission.brandId,
+        channelId: claimed.submission.channelId,
+        title: claimed.submission.title,
+        content: claimed.submission.content,
+        scheduledDate: claimed.submission.scheduledDate,
+        scheduledTime: claimed.submission.scheduledTime,
+        timezone: claimed.submission.timezone,
+      },
+      ok: false,
+      status: "permanent-failure",
+      providerStateStatus: "needs-review",
+      sanitizedResponse: {providerId:"buffer",phase:"preflight",dispatched:false},
+    });
+    const version = async () => (await asUser.query(api.publishing.getCalendarItem, {postId}))!.saveVersion;
+    await asUser.mutation(api.publishing.updateContent, {
+      postId, content:"Corrected", expectedSaveVersion:await version(), acknowledgeApprovalReset:true,
+    });
+    await asUser.mutation(api.publishing.reschedule, {
+      postId, scheduledDate:"2030-06-25", expectedSaveVersion:await version(),
+    });
+    expect((await t.run(ctx => ctx.db.get(postId)))).toMatchObject({content:"Corrected",scheduledDate:"2030-06-25"});
   });
 
   it("records Buffer cancel round-trip against provider state", async () => {

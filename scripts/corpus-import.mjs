@@ -33,7 +33,8 @@ const ACCEPTED_EXTENSIONS = new Set([
 const SECRET_PATTERNS = [
   { kind: "private key block", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { kind: "openai api key", pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/ },
-  { kind: "github token", pattern: /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{16,}/ },
+  { kind: "github token", pattern: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})/ },
+  { kind: "payment provider key", pattern: /(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9_]{16,}/ },
   { kind: "slack token", pattern: /(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/ },
   { kind: "google api key", pattern: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}/ },
   {

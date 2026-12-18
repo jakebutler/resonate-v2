@@ -14,6 +14,7 @@ type Detail = {
   scheduleHold?: string | null;
   proposal: { content: string; linkedinFirstComment?: string } | null;
   version: string;
+  saveVersion: string;
 };
 export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
   const { isAuthenticated } = useConvexAuth();
@@ -257,6 +258,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
             onClick={() =>
               void run(() =>
                 reschedule({
+                  expectedSaveVersion: detail.saveVersion,
                   postId,
                   scheduledDate: offsetPreview!.scheduledDate,
                   scheduledTime: offsetPreview!.scheduledTime,

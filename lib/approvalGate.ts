@@ -6,18 +6,25 @@
  *
  * Returns null when eligible, otherwise the human-readable reason.
  */
-export function providerSubmissionIneligibilityReason(input: {
+type SubmissionFacts = {
   routable: boolean;
   approvalState: string;
   scheduledDate?: string | null;
   contentFingerprint: string;
   currentFingerprint: string;
-}): string | null {
-  if (!input.routable) return "Channel is not routable.";
-  if (input.approvalState !== "approved") return "Post is not approved.";
-  if (!input.scheduledDate) return "Scheduled date is required.";
-  if (input.contentFingerprint !== input.currentFingerprint) {
-    return "Content changed after approval.";
-  }
-  return null;
+};
+
+export function submissionChecks(input: SubmissionFacts) {
+  return {
+    route: input.routable ? null : "Channel is not routable.",
+    approval: input.approvalState === "approved" ? null : "Post is not approved.",
+    date: input.scheduledDate ? null : "Scheduled date is required.",
+    version: input.contentFingerprint === input.currentFingerprint
+      ? null : "Content changed after approval.",
+  };
+}
+
+export function providerSubmissionIneligibilityReason(input: SubmissionFacts): string | null {
+  const checks = submissionChecks(input);
+  return checks.route ?? checks.approval ?? checks.date ?? checks.version;
 }

@@ -47,7 +47,7 @@ async function fixture() {
     brandId: "corvo",
     channelId: "linkedin",
     title: "Future drip",
-    content: "Exact 42% companion.\n{{articleUrl}}",
+    content: "Exact 42% companion.",
     scheduledDate: "2030-10-07",
     scheduledTime: "09:00",
     timezone: "America/Los_Angeles",
@@ -175,6 +175,26 @@ describe("server-owned article dependency", () => {
       ).toHaveLength(0);
     },
   );
+  it("refuses approval until a placeholder has been replaced with the reviewed canonical link", async () => {
+    const f = await fixture();
+    const { postId } = await f.user.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo", channelId: "linkedin", title: "Article preview",
+      content: "Exact 42% companion.\n{{articleUrl}}",
+    });
+    const approval = () => f.user.mutation(api.publishing.setApproval, {postId, approvalState:"approved"});
+    await expect(approval()).rejects.toThrow(/UNPUBLISHABLE_TEXT/);
+    const read = async () => (await f.t.run(ctx => ctx.db.get(postId)))!;
+    expect((await read()).approvalState).toBe("unapproved");
+    await f.user.mutation(api.articleDependencies.link, {
+      postId, articlePostId:f.articleId, placement:"body", expectedVersion:companionReviewVersion(await read()),
+    });
+    await f.user.mutation(api.articleDependencies.applyLink, {
+      postId, canonicalUrl:f.artifact.canonicalUrl, expectedVersion:companionReviewVersion(await read()),
+    });
+    expect((await read()).content).toBe(`Exact 42% companion.\n${f.artifact.canonicalUrl}`);
+    await approval();
+    expect((await read()).approvalState).toBe("approved");
+  });
   it("keeps future drip dates independent, requires full exact evidence, and deduplicates repeated checks", async () => {
     const f = await fixture();
     await resolve(f);
@@ -207,7 +227,7 @@ describe("server-owned article dependency", () => {
     expect(await f.t.run((ctx) => ctx.db.get(f.postId))).toMatchObject({
       scheduledDate: "2030-10-07",
       approvalState: "approved",
-      content: `Exact 42% companion.\n${f.artifact.canonicalUrl}`,
+      content: `Exact 42% companion.\n\n${f.artifact.canonicalUrl}`,
     });
   });
   it("rejects expired schedules and foreign parents", async () => {
@@ -216,6 +236,7 @@ describe("server-owned article dependency", () => {
     await record(f);
     await f.user.mutation(api.publishing.reschedule, {
       postId: f.postId,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.postId }))!.saveVersion,
       scheduledDate: "2000-01-01",
       scheduledTime: "09:00",
     });
@@ -242,10 +263,13 @@ describe("server-owned article dependency", () => {
   it("rejects an article edit while a publication check is in flight", async () => {
     const f = await fixture();
     const article = (await f.t.run((ctx) => ctx.db.get(f.articleId)))!;
-    await f.user.mutation(api.publishing.updateContent, {
+    await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.articleId,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.articleId }))!.saveVersion, acknowledgeApprovalReset: true,
       content: "Changed unpublished copy",
-    });
+    })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await f.t.run(ctx => ctx.db.patch(f.articleId, { content: "Changed unpublished copy" }));
     expect(
       await f.t.mutation(internal.articleDependencies.record, {
         postId: f.articleId,

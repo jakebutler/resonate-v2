@@ -98,11 +98,10 @@ async function batchApprove(
     seriesId: seriesId as never,
     expectedRevision: 1,
   });
-  // Mock drafts ground their copy in evidence markers; batch approval now
-  // holds marker rows closed until each is explicitly confirmed.
   return fixture.asUser.mutation(api.seriesReview.approve, {
     packetId,
     expectedSelectionRevision: 1,
+    // The automatically added CTA can still carry a reference-free prompt.
     markerConfirmations: postIds as never[],
   });
 }
@@ -195,6 +194,8 @@ describe("campaign → series bridge (C2)", () => {
     expect(blog).toBeDefined();
     await reviewBlogMetadataOffline(t, blog!.postId);
 
+    const reviewed = await t.run(({ db }) => db.query("v2Posts").collect());
+    expect(reviewed.every(post => !/corpus:\/\//i.test(post.title + post.content))).toBe(true);
     const result = await batchApprove(fixture, seriesId, postIds);
     expect(result.approved).toBe(true);
     expect(new Set(result.postIds.map(String))).toEqual(new Set(postIds));
@@ -275,6 +276,7 @@ describe("campaign → series bridge (C2)", () => {
       const entry = fixture.queue.queue.find((e) => e.postId === postId)!;
       await fixture.asUser.mutation(api.publishing.updateContent, {
         postId: postId as never,
+        expectedSaveVersion: (await fixture.asUser.query(api.publishing.getCalendarItem, { postId: postId as never }))!.saveVersion, acknowledgeApprovalReset: true,
         content: `${entry.content}\n${artifact.canonicalUrl}`,
       });
       const post = (await t.run((ctx) => ctx.db.get(postId as never)))!;
@@ -358,5 +360,34 @@ describe("campaign → series bridge (C2)", () => {
         companionPostIds: [blogId as never],
       })
     ).rejects.toThrow("Article must be a blog; companions must use social channels");
+  });
+});
+
+it("refuses to bridge into a sequence without changing membership", async () => {
+  const { t, fixture } = await bridgeFixture();
+  const { ensureCampaignSeries } = await import("../campaignSeries");
+  const campaign = (await t.run((ctx) => ctx.db.get(fixture.campaignId)))!;
+  const seriesId = await t
+    .withIdentity({ subject: campaign.userId })
+    .mutation(api.series.create, {
+      brandId: campaign.brandId,
+      title: "Parts",
+      kind: "sequence",
+    });
+  const post = (await t.run((ctx) =>
+    ctx.db.get(fixture.queue.queue[0].postId),
+  ))!;
+  await expect(
+    t.run((ctx) =>
+      ensureCampaignSeries(ctx, campaign.userId, { ...campaign, seriesId }, [
+        { post, seq: 1 },
+      ]),
+    ),
+  ).rejects.toThrow(
+    "This series is a sequence of posts. It has no lead article and no supporting posts.",
+  );
+  expect(await bridgeLinks(t, seriesId)).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.get(seriesId))).toMatchObject({
+    revision: 0,
   });
 });

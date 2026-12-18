@@ -1,3 +1,4 @@
+import { requireSources } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -53,6 +54,7 @@ export async function getOwnedCampaign(
     throw new Error("Campaign not found");
   }
   await requireBrandAccess(ctx, userId, campaign.brandId);
+  await requireSources(ctx, userId, campaign.corpusIds);
   return campaign;
 }
 

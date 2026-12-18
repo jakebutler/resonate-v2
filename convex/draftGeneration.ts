@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 // Live campaign draft generation (real LLM drafting over the citation
 // plumbing). The mock-gated placeholder path stays in convex/draftSet.ts,
 // still behind its server-issued acknowledgment token; this action activates
@@ -9,7 +10,8 @@
 // schedules, or publishes.
 
 import { v } from "convex/values";
-import { action, internalMutation, internalQuery } from "./_generated/server";
+import { refuseSequence } from "./shapes";
+import { action, internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
 import { internal, api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
@@ -17,25 +19,33 @@ import {
   getOwnedCampaign,
   requireUserId,
 } from "./campaignAccess";
-import {
-  assertGroundingAllowed,
-  parseCorpusCitation,
-} from "@/lib/campaignGrounding";
+import { extractSourceMarkers } from "@/lib/publishableText";
+import { assertGroundingAllowed } from "@/lib/campaignGrounding";
+import { eligiblePassages } from "./sourceEligibility";
 import {
   budgetRefusalMessage,
   campaignDraftingCredential,
   campaignDraftingRunLimits,
   composeSlotDraft,
   planDraftGenerationRun,
-  type DraftingExcerpt,
   type DraftingSlotInput,
 } from "@/lib/campaignDrafting";
+
+// A completed set can include an automatically added part without an idea.
+// Refuse a repeat before preparing model input, and again inside the write.
+async function requireUndraftedShape(ctx: QueryCtx, shapeId: Id<"campaignShapes">) {
+  const existing = await ctx.db.query("materializations")
+    .withIndex("by_shape", (q) => q.eq("shapeId", shapeId))
+    .first();
+  if (existing) throw new Error("Drafts for this outline are already generated.");
+}
 
 /** Slots + grounding excerpts for one live generation run. */
 export const loadLiveDraftContext = internalQuery({
   args: {
     campaignId: v.id("campaigns"),
     userId: v.string(),
+    slotId: v.optional(v.id("campaignSlots")),
   },
   returns: v.object({
     brandId: v.string(),
@@ -71,6 +81,7 @@ export const loadLiveDraftContext = internalQuery({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db
       .query("campaignShapes")
@@ -82,6 +93,7 @@ export const loadLiveDraftContext = internalQuery({
       throw new Error("Accept a complete shape before generating the draft set.");
     }
 
+    await requireUndraftedShape(ctx, shape._id);
     const slots = (
       await ctx.db
         .query("campaignSlots")
@@ -94,41 +106,22 @@ export const loadLiveDraftContext = internalQuery({
       channel: "linkedin" | "x" | "youtube" | "instagram" | "tiktok" | "reddit" | "corvo-blog";
     })[];
     for (const slot of slots) {
+      if (args.slotId && slot._id !== args.slotId) continue;
       const idea = slot.ideaId ? await ctx.db.get(slot.ideaId) : undefined;
-      const citations = [...new Set(idea?.excerptCitations ?? [])];
-
-      // Grounding set (D-6): resolve only the excerpts the idea itself cites,
-      // and only quotable ones — internal-only or unaccepted excerpts are
-      // never shipped to a model, matching the suggestion window's filter.
-      // Excerpts carry no brandId; the brand lineage runs through their
-      // versioned corpus row, so each corpus is checked once.
-      const excerpts: DraftingExcerpt[] = [];
-      const corpusBrandOk = new Map<string, boolean>();
-      for (const citation of citations) {
-        const parsed = parseCorpusCitation(citation);
-        if (!parsed) continue;
-        const corpusId = ctx.db.normalizeId("corpora", parsed.corpusId);
-        let brandOk = corpusBrandOk.get(parsed.corpusId);
-        if (brandOk === undefined) {
-          const corpus = corpusId ? await ctx.db.get(corpusId) : null;
-          brandOk = corpus !== null && corpus.brandId === campaign.brandId;
-          corpusBrandOk.set(parsed.corpusId, brandOk);
-        }
-        if (!brandOk || !corpusId) continue;
-        const excerpt = await ctx.db
-          .query("corpusExcerpts")
-          .withIndex("by_corpus_and_seq", (q) =>
-            q.eq("corpusId", corpusId).eq("seq", parsed.seq)
-          )
-          .first();
-        if (!excerpt) continue;
-        if (excerpt.sensitivity === "internal-only") continue;
-        if (excerpt.reviewState !== "accepted") continue;
-        excerpts.push({
-          citation,
-          text: excerpt.text,
-          provenance: excerpt.provenance,
-        });
+      const citations = [...new Set([
+        ...(idea?.excerptCitations ?? []), ...(slot.excerptCitations ?? []),
+      ])];
+      await requireCitations(ctx, args.userId, citations);
+      const passages = await eligiblePassages(ctx, campaign.corpusIds, citations);
+      const excerpts = passages
+        .filter((passage) => passage.brandId === campaign.brandId)
+        .map(({ citation, text, provenance }) => ({ citation, text, provenance }));
+      // Derived text belongs to the entire grounding set, even if a single
+      // cited passage is missing, reclassified, or no longer attached.
+      const keepDerived = excerpts.length === citations.length;
+      const ideaText = keepDerived ? idea?.text : undefined;
+      if (!ideaText?.trim() && !excerpts.length) {
+        throw new Error(`Part ${slot.seq} needs an idea or a usable passage before drafting.`);
       }
 
       slotInputs.push({
@@ -137,10 +130,10 @@ export const loadLiveDraftContext = internalQuery({
         role: slot.role,
         channel: slot.channel,
         mediaType: slot.mediaType,
-        title: slot.title,
-        angle: slot.angle,
-        ideaText: idea?.text,
-        excerptCitations: citations.length > 0 ? citations : undefined,
+        title: keepDerived ? slot.title : undefined,
+        angle: keepDerived ? slot.angle : undefined,
+        ideaText,
+        excerptCitations: excerpts.map(({ citation }) => citation),
         excerpts,
       });
     }
@@ -192,6 +185,7 @@ export const recordLiveDraftSet = internalMutation({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db
       .query("campaignShapes")
@@ -203,15 +197,7 @@ export const recordLiveDraftSet = internalMutation({
       throw new Error("Accept a complete shape before generating the draft set.");
     }
 
-    const existing = await ctx.db
-      .query("materializations")
-      .withIndex("by_shape", (q) => q.eq("shapeId", shape._id))
-      .first();
-    if (existing) {
-      throw new Error(
-        "The draft set for this shape is already generated — one set per shape."
-      );
-    }
+    await requireUndraftedShape(ctx, shape._id);
 
     const now = Date.now();
     // mode "live": no mockAcknowledged token exists or applies here — the
@@ -224,21 +210,25 @@ export const recordLiveDraftSet = internalMutation({
     });
 
     for (const draft of args.drafts) {
+      // Keep the validated citations from the entire raw answer, even if a
+      // reference appeared only in another output field.
+      const title = extractSourceMarkers(draft.title).cleanText;
+      const content = extractSourceMarkers(draft.content).cleanText;
       // L8: every draft lands unapproved; approval stays human-gated.
       await ctx.db.insert("v2Posts", {
         userId: args.userId,
         brandId: campaign.brandId,
         channelId: draft.slotChannel,
         platformId: draft.slotChannel,
-        title: draft.title,
-        content: draft.content,
+        title,
+        content,
         status: "draft",
         approvalState: "unapproved",
         timezone: "America/Los_Angeles",
         sourceCampaignId: campaign._id,
         sourceSlotId: draft.slotId,
         sourceExcerptIds: draft.excerptCitations,
-        contentFingerprint: `${draft.title.trim()}\n${draft.content.trim()}`,
+        contentFingerprint: `${title.trim()}\n${content.trim()}`,
         createdAt: now,
         updatedAt: now,
       });
@@ -294,6 +284,11 @@ export const generateLiveDraftSet = action({
   handler: async (ctx, args): Promise<LiveDraftSetOutcome> => {
     const userId = await requireUserId(ctx);
 
+    const { slots } = await ctx.runQuery(
+      internal.draftGeneration.loadLiveDraftContext,
+      { campaignId: args.campaignId, userId }
+    );
+
     // Grounding gate (D-21), live branch: fail closed without a verified
     // provider, exactly as the mock branch fails closed without an
     // acknowledgment token.
@@ -303,11 +298,6 @@ export const generateLiveDraftSet = action({
       mockAcknowledged: false,
       liveConfigured,
     });
-
-    const { slots } = await ctx.runQuery(
-      internal.draftGeneration.loadLiveDraftContext,
-      { campaignId: args.campaignId, userId }
-    );
 
     // Budget admission before any dispatch: refuse with a clear message when
     // the estimate exceeds the ceiling — nothing has been written or spent.
@@ -327,11 +317,17 @@ export const generateLiveDraftSet = action({
       content: string;
       excerptCitations?: string[];
     }[] = [];
-    for (const slot of slots) {
+    for (const [index, original] of slots.entries()) {
+      // Review state can change while the preceding request is in flight.
+      const slot = index === 0 ? original : (await ctx.runQuery(
+        internal.draftGeneration.loadLiveDraftContext,
+        { campaignId: args.campaignId, userId, slotId: original.slotId }
+      )).slots[0];
+      if (!slot) throw new Error("The outline changed. Please start drafting again.");
       const draft = await composeSlotDraft({ env: process.env }, slot);
       if (!draft.ok) {
         throw new Error(
-          `Live draft generation refused at slot #${slot.seq} (${slot.role}): ${draft.reason}. Nothing was written — no partial draft set exists.`
+          `Could not draft part #${slot.seq}. ${draft.reason} No drafts were saved.`
         );
       }
       composed.push({
@@ -340,7 +336,7 @@ export const generateLiveDraftSet = action({
         slotChannel: slot.channel,
         title: draft.title,
         content: draft.content,
-        excerptCitations: slot.excerptCitations,
+        excerptCitations: draft.citations,
       });
     }
 

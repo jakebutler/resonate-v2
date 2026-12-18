@@ -1,4 +1,4 @@
-import type { SlotRole } from "@/lib/campaignShapes";
+import { SEQUENCE_SETUP_MESSAGE, type SlotRole } from "@/lib/campaignShapes";
 
 export type CohesionDraftInput = {
   postId: string;
@@ -90,6 +90,7 @@ function pillarClaimKeywords(pillar: CohesionDraftInput | undefined): string[] {
 export function runCohesionChecks(
   drafts: CohesionDraftInput[]
 ): CohesionReport {
+  if (drafts.some(draft => draft.role === "part")) throw new Error(SEQUENCE_SETUP_MESSAGE);
   const pillars = drafts.filter((draft) => draft.role === "pillar");
   const ctas = drafts.filter((draft) => draft.role === "cta");
   const pillar = pillars[0];

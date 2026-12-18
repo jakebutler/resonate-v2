@@ -1,11 +1,15 @@
 "use node";
 
+import { stopGuidance } from "../lib/publishRecovery";
+import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
 import { type BufferRequestBudget, BufferRequestBudgetError } from "../lib/bufferContracts";
 import { brandIdValidator } from "./campaignAccess";
 import {readBufferQueue} from "../lib/readBufferQueue";
-import {destinationHold,destinationIdentity,type BufferDestination} from "../lib/bufferContracts";
+import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
+import { routeRefusal } from "../lib/publishRoute";
+import type { BrandId } from "../lib/domain";
 import { resolveBufferLinkedInChannelId } from "../lib/providerAdapters";
 import { internal } from "./_generated/api";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
@@ -15,10 +19,7 @@ import {
 } from "../lib/providerAdapters";
 import { requireUserId as requireActionUserId } from "./campaignAccess";
 
-function isFlagApproved(value: string | undefined): boolean {
-  const normalized = (value ?? "").trim().toLowerCase();
-  return normalized === "approved" || normalized === "true" || normalized === "1";
-}
+import { bufferLiveChecks, bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
 
 function bufferAdapterContext(requestBudget?:BufferRequestBudget) {
   return {
@@ -28,14 +29,12 @@ function bufferAdapterContext(requestBudget?:BufferRequestBudget) {
       BUFFER_LIVE_SUBMISSION: process.env.BUFFER_LIVE_SUBMISSION,
       LIVE_PROVIDER_VALIDATION_APPROVED: process.env.LIVE_PROVIDER_VALIDATION_APPROVED,
     },
-    liveProviderValidationApproved: isFlagApproved(
-      process.env.LIVE_PROVIDER_VALIDATION_APPROVED
-    ),
+    liveProviderValidationApproved: bufferLiveChecks().validation,
   };
 }
 
 function isBufferLiveGateOn() {
-  return process.env.BUFFER_LIVE_SUBMISSION === "approved";
+  return bufferLiveChecks().live;
 }
 
 function providerFailureFromError(_error: unknown): ProviderResult {
@@ -43,7 +42,10 @@ function providerFailureFromError(_error: unknown): ProviderResult {
   return {ok:false,status:"ambiguous",providerStateStatus:"needs-review",reason:"Provider call did not return a definitive receipt; reconcile before retrying.",sanitizedResponse:{providerId:"buffer",outcome:"uncertain"}};
 }
 
+type ConfirmationOutcome = ReviewedOutcome | "refused" | "stale-review";
 type SubmitResult = {
+  outcome?: ConfirmationOutcome;
+  changed?: string[];
   submitted: boolean;
   liveGateOff: boolean;
   reason?: string;
@@ -55,6 +57,7 @@ export async function executeBufferSubmit(
   ctx: ActionCtx,
   args: {
     postId: Id<"v2Posts">;
+    reviewed?: string;
     retry?: boolean;
     reviewRowId?: Id<"queueReleaseRows">;
     runId?: string;
@@ -62,27 +65,10 @@ export async function executeBufferSubmit(
   userId: string,
   budget: BufferRequestBudget = { remaining: 20 },
 ): Promise<SubmitResult> {
-  if (!isBufferLiveGateOn()) {
-    return {
-      submitted: false,
-      liveGateOff: true,
-      reason:
-        "Buffer live submission requires BUFFER_LIVE_SUBMISSION=approved.",
-    };
-  }
-
-  if (
-    !isFlagApproved(process.env.LIVE_PROVIDER_VALIDATION_APPROVED) ||
-    !process.env.BUFFER_API_KEY?.trim()
-  )
-    return {
-      submitted: false,
-      liveGateOff: true,
-      reason:
-        "Live provider validation approval and configured server credential are required.",
-    };
+  const reason = bufferLiveRefusal();
+  if (reason) return { submitted: false, liveGateOff: true, reason };
   const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if ((control?.backoffUntil ?? 0) > Date.now())
+  if (bufferWaitUntil(control))
     return {
       submitted: false,
       liveGateOff: false,
@@ -93,6 +79,7 @@ export async function executeBufferSubmit(
     {
       postId: args.postId,
       userId,
+      reviewed: args.reviewed,
       retry: args.retry,
       reviewRowId: args.reviewRowId,
       runId: args.runId,
@@ -100,7 +87,7 @@ export async function executeBufferSubmit(
   );
 
   if (!claimed.eligible) {
-    if ("brandId" in claimed && claimed.brandId) {
+    if (args.reviewed === undefined && "brandId" in claimed && claimed.brandId) {
       await ctx.runMutation(internal.publishing.auditBufferSkip, {
         postId: args.postId,
         userId,
@@ -113,17 +100,24 @@ export async function executeBufferSubmit(
       submitted: false,
       liveGateOff: false,
       reason: claimed.reason,
+      ...(args.reviewed !== undefined ? {
+        outcome: "outcome" in claimed ? claimed.outcome : "refused" as const,
+        changed: "changed" in claimed ? claimed.changed : undefined,
+      } : {}),
     };
   }
 
   let result: ProviderResult;
   try {
     result = await bufferProviderAdapter.submit(claimed.submission, {
+      route: claimed.route,
+      reviewed: args.reviewed !== undefined,
       ...bufferAdapterContext(budget),
       beforeCreate: () =>
         ctx.runMutation(internal.publishing.revalidateBufferClaim, {
           attemptId: claimed.attemptId,
           userId,
+          channelName: claimed.route.channelName,
         }),
     });
   } catch (error) {
@@ -139,12 +133,12 @@ export async function executeBufferSubmit(
       reason:
         "Provider identifier is simulated; no real queued delivery is verified.",
     };
-  if (budget.backoffUntil)
-    await ctx.runMutation(internal.bufferDelivery.recordBackoff, {
-      backoffUntil: budget.backoffUntil,
-    });
   let recorded;
   try {
+    if (budget.backoffUntil)
+      await ctx.runMutation(internal.bufferDelivery.recordBackoff, {
+        backoffUntil: budget.backoffUntil,
+      });
     recorded = await ctx.runMutation(
       internal.publishing.recordBufferSubmitResult,
       {
@@ -166,6 +160,8 @@ export async function executeBufferSubmit(
           scheduledTime: claimed.submission.scheduledTime,
           timezone: claimed.submission.timezone,
         },
+        bufferReceipt: result.bufferReceipt,
+        dispatchProof: result.dispatchProof,
         ok: result.ok,
         status: result.status,
         providerStateStatus: result.providerStateStatus,
@@ -181,6 +177,7 @@ export async function executeBufferSubmit(
         userId,
         providerPostId: result.providerPostId,
         receipt: result.sanitizedResponse,
+        bufferReceipt: result.bufferReceipt,
       });
     } catch {
       /* The initial pending claim remains durable; never replay the create. */
@@ -196,6 +193,7 @@ export async function executeBufferSubmit(
   }
 
   return {
+    ...(args.reviewed !== undefined ? {outcome:recorded.outcome ?? "unknown"} : {}),
     submitted: recorded.submitted,
     liveGateOff: false,
     attemptId: recorded.attemptId,
@@ -208,6 +206,42 @@ export async function executeBufferSubmit(
         : result.reason,
   };
 }
+
+type Confirmation = {
+  outcome: ConfirmationOutcome;
+  sentence: string;
+  changed?: string[];
+  attemptId?: string;
+  providerPostId?: string;
+};
+
+const sentences: Record<ConfirmationOutcome, string> = {
+  "stale-review": "The post changed. Review it again.",
+  refused: "Check the blockers and review this post again.",
+  "cancelled-before-send": "The checks stopped this post before sending. Review it again.",
+  rejected: "Buffer rejected the post. Check the account and review it again.",
+  "held-as-draft": "Buffer holds this as a draft. It is not scheduled.",
+  unknown: "We could not confirm this went out. Check the account before trying again.",
+  scheduled: "Buffer confirmed this post for the account and time you reviewed.",
+};
+
+export const confirmAndSchedule = action({
+  args: { postId: v.id("v2Posts"), reviewed: v.string() },
+  handler: async (ctx, args): Promise<Confirmation> => {
+    const result = await executeBufferSubmit(ctx, args, await requireActionUserId(ctx));
+    const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
+    return {
+      outcome,
+      sentence: outcome === "cancelled-before-send" || outcome === "rejected"
+        ? stopGuidance(result.reason)
+        : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome],
+      changed: result.changed,
+      attemptId: result.attemptId,
+      providerPostId: result.providerPostId,
+    };
+  },
+});
+
 export const submit = action({
   args: { postId: v.id("v2Posts"), retry: v.optional(v.boolean()) },
   returns: v.object({
@@ -311,41 +345,125 @@ export const refreshSubmittedStatuses = internalAction({
         if(state.status==="cancel-intent-recorded"){await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id});continue;}
         const checkedAt=Date.now();let result:ProviderResult;
         try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,context);}catch(error){if(error instanceof BufferRequestBudgetError)break;result=providerFailureFromError(error);}
-        await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(result.ok)refreshed++;
+        const applied = await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{poll:true,bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(applied.updated)refreshed++;
       }
     }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
     return {refreshed};
   },
 });
-export const refreshStatus = action({args:{postId:v.id("v2Posts")},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
+export const refreshStatus = action({args:{postId:v.id("v2Posts"),attemptId:v.optional(v.id("v2PublishAttempts"))},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
   const userId=await requireActionUserId(ctx);const state: import("./_generated/dataModel").Doc<"v2ProviderStates"> = await ctx.runQuery(internal.bufferDelivery.refreshContext,{...args,userId});
   if(!isBufferLiveGateOn())return {updated:false,reason:"Live provider gate is off."};
   if(!await ctx.runMutation(internal.bufferDelivery.claimPoll,{}))return {updated:false,reason:"Provider check is already running or rate limited; wait before checking again."};
   const budget:BufferRequestBudget={remaining:1};try{
     if(state.status==="cancel-intent-recorded")return {updated:await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id})};
     const checkedAt=Date.now();let result:ProviderResult;try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,bufferAdapterContext(budget));}catch(error){result=providerFailureFromError(error);}
-    return await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});
+    return await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});
   }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
 }});
-export const refreshDestination=action({args:{brandId:brandIdValidator},returns:v.any(),handler:async(ctx,args):Promise<{verified:boolean;reason?:string}>=>{
-  const userId=await requireActionUserId(ctx);await ctx.runQuery(internal.bufferDestinations.authorized,{...args,userId});
-  const context=bufferAdapterContext({remaining:22});if(!context.liveProviderValidationApproved||!context.env.BUFFER_API_KEY)return {verified:false,reason:"Read-only provider validation requires the configured approval gate and credential."};
-  const control=await ctx.runQuery(internal.bufferDelivery.control,{});if((control?.backoffUntil??0)>Date.now())return {verified:false,reason:"Provider rate limited; wait before checking."};
-  try{const result=await resolveBufferLinkedInChannelId(args.brandId,context);await ctx.runMutation(internal.bufferDestinations.record,{...args,userId,...(result.ok?{destination:result.destination}:{error:result.reason})});return {verified:result.ok,...(!result.ok?{reason:result.reason}:{})};}catch{await ctx.runMutation(internal.bufferDestinations.record,{...args,userId,error:"Destination lookup failed; review the connection."});return {verified:false,reason:"Destination lookup failed; review the connection."};}finally{if(context.requestBudget?.backoffUntil)await ctx.runMutation(internal.bufferDelivery.recordBackoff,{backoffUntil:context.requestBudget.backoffUntil});}
-}});
+type RefreshTarget = { brandId: BrandId } | { postId: Id<"v2Posts"> };
+type DestinationResult = { verified: boolean; reason?: string };
+type CapacityResult = { complete: boolean; reason?: string };
+
+async function refreshDestinationFor(ctx: ActionCtx, target: RefreshTarget): Promise<DestinationResult> {
+  const userId = await requireActionUserId(ctx);
+  const { route } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
+  if (route.kind !== "brand-route") return { verified: false, reason: routeRefusal(route) };
+  if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
+    return { verified: false, reason: "Buffer asked us to wait before checking again." };
+  const args = { ...target, brandId: route.brandId, userId, refreshId: crypto.randomUUID() };
+  await ctx.runMutation(internal.bufferDestinations.record, { ...args, starting: true });
+  const context = bufferAdapterContext({ remaining: 22 });
+  const failure = "The LinkedIn account could not be verified. Check the connection.";
+  try {
+    if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim()) {
+      await ctx.runMutation(internal.bufferDestinations.record, { ...args, error: failure });
+      return { verified: false, reason: failure };
+    }
+    const result = await resolveBufferLinkedInChannelId(route, context);
+    const recorded = await ctx.runMutation(internal.bufferDestinations.record, {
+      ...args, ...(result.ok ? { destination: result.destination } : { error: failure }),
+    });
+    if (!recorded || !result.ok) return { verified: false, reason: failure };
+    const reason = destinationHold(result.destination, false);
+    return reason ? { verified: false, reason } : { verified: true };
+  } catch {
+    await ctx.runMutation(internal.bufferDestinations.record, { ...args, error: failure });
+    return { verified: false, reason: failure };
+  } finally {
+    if (context.requestBudget?.backoffUntil)
+      await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: context.requestBudget.backoffUntil });
+  }
+}
 
 /** Read-only capacity observation. The same provider budget/backoff applies. */
-export const refreshCapacity=action({args:{brandId:brandIdValidator},returns:v.any(),handler:async(ctx,args):Promise<{complete:boolean;reason?:string}>=>{
- const userId=await requireActionUserId(ctx);const saved: {destination?:BufferDestination}|null=await ctx.runQuery(internal.queuePlanning.context,{...args,userId});
- const hold=destinationHold(saved?.destination,false);if(hold)return {complete:false,reason:hold};
- const context=bufferAdapterContext({remaining:22});if(!context.liveProviderValidationApproved||!context.env.BUFFER_API_KEY)return {complete:false,reason:"Read-only provider validation requires the configured approval gate and credential."};
- const control=await ctx.runQuery(internal.bufferDelivery.control,{});if((control?.backoffUntil??0)>Date.now())return {complete:false,reason:"Provider rate limited; wait before checking."};
- try {
-  const resolved=await resolveBufferLinkedInChannelId(args.brandId,context);if(!resolved.ok||destinationIdentity(resolved.destination)!==destinationIdentity(saved!.destination!))return {complete:false,reason:"Destination changed; refresh Connections before planning."};
-  const observation=await readBufferQueue(resolved.destination,context);await ctx.runMutation(internal.queuePlanning.record,{...args,userId,observation});return {complete:observation.complete,reason:observation.error};
- }catch{return {complete:false,reason:"Capacity check failed; capacity remains unknown."};}
- finally{if(context.requestBudget?.backoffUntil)await ctx.runMutation(internal.bufferDelivery.recordBackoff,{backoffUntil:context.requestBudget.backoffUntil});}
-}});
+async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promise<CapacityResult> {
+  const userId = await requireActionUserId(ctx);
+  const { route, row } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
+  if (route.kind !== "brand-route") return { complete: false, reason: routeRefusal(route) };
+  if (row?.error || !row?.destination || !route.destinationIdentity || destinationHold(row.destination, false))
+    return { complete: false, reason: "Check the LinkedIn account before checking capacity." };
+  if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
+    return { complete: false, reason: "Buffer asked us to wait before checking again." };
+  const context = bufferAdapterContext({ remaining: 22 });
+  const args = { ...target, brandId: route.brandId, userId, refreshId: row.refreshId };
+  const failure = "Capacity could not be verified. Check again.";
+  const pending = {
+    identity: route.destinationIdentity, channelId: row.destination.channelId,
+    organizationId: row.destination.organizationId, checkedAt: Date.now(),
+    complete: false, providerPosts: [], error: failure,
+  };
+  try {
+    // Invalidate any still-fresh pass before discovery, even if the action
+    // is interrupted and no failure handler ever runs.
+    const pendingId = await ctx.runMutation(internal.queuePlanning.record, { ...args, observation: pending });
+    if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim())
+      return { complete: false, reason: failure };
+    const resolved = await resolveBufferLinkedInChannelId(route, context);
+    if (!resolved.ok || !resolved.destination.organizationId) return { complete: false, reason: failure };
+    if (destinationIdentity(resolved.destination) !== route.destinationIdentity) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: pending, identityMismatch: true,
+      });
+      return { complete: false, reason: "The LinkedIn account changed. Check the account again." };
+    }
+    const hold = destinationHold(resolved.destination, false);
+    if (hold) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: pending, blockedAccount: resolved.destination,
+      });
+      return { complete: false, reason: hold };
+    }
+    const observation = await readBufferQueue(resolved.destination, context);
+    if (!observation.complete) return { complete: false, reason: failure };
+    if (observation.organizationLimit === undefined) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: { ...observation, complete: false, error: "missing-organization-limit" },
+      });
+      return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
+    }
+    await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
+    return { complete: true };
+  } catch {
+    return { complete: false, reason: failure };
+  } finally {
+    if (context.requestBudget?.backoffUntil)
+      await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: context.requestBudget.backoffUntil });
+  }
+}
+
+export const refreshDestination = action({
+  args: { brandId: brandIdValidator }, handler: (ctx, args) => refreshDestinationFor(ctx, args),
+});
+export const refreshPostDestination = action({
+  args: { postId: v.id("v2Posts") }, handler: (ctx, args) => refreshDestinationFor(ctx, args),
+});
+export const refreshCapacity = action({
+  args: { brandId: brandIdValidator }, handler: (ctx, args) => refreshCapacityFor(ctx, args),
+});
+export const refreshPostCapacity = action({
+  args: { postId: v.id("v2Posts") }, handler: (ctx, args) => refreshCapacityFor(ctx, args),
+});
 
 export const queueSelected = action({
   args: { reviewId: v.id("queueReleaseReviews") },
@@ -357,7 +475,7 @@ export const queueSelected = action({
     const userId = await requireActionUserId(ctx);
     if (
       !isBufferLiveGateOn() ||
-      !isFlagApproved(process.env.LIVE_PROVIDER_VALIDATION_APPROVED) ||
+      !bufferLiveChecks().validation ||
       !process.env.BUFFER_API_KEY?.trim()
     )
       return {

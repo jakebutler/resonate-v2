@@ -67,7 +67,7 @@ describe("persistent evidence-bound figures", () => {
     expect((await user.mutation(figureApi.planFigures, { postId })).candidateIds).toEqual([]);
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toBe(hidden);
     const closed = `${hidden}\n</script>\n</div>\n\n## Visible evidence\n\n${table.replace("Hidden", "Reader")}`;
-    await user.mutation(api.publishing.updateContent, { postId, content: closed });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: closed });
     const visible = await user.mutation(figureApi.planFigures, { postId });
     expect(visible.candidateIds).toHaveLength(1);
     const candidate = await user.query(figureApi.getCandidate, { candidateId: visible.candidateIds[0] });
@@ -83,7 +83,7 @@ describe("persistent evidence-bound figures", () => {
     const blocked = await user.mutation(figureApi.planFigures, { postId });
     expect(blocked.candidateIds).toEqual([]);
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toBe(hidden);
-    await user.mutation(api.publishing.updateContent, { postId, content: `${hidden}\n\n## Visible evidence\n\n${table.replace("Hidden", "Reader")}` });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: `${hidden}\n\n## Visible evidence\n\n${table.replace("Hidden", "Reader")}` });
     const visible = await user.mutation(figureApi.planFigures, { postId });
     expect(visible.candidateIds).toHaveLength(1);
     const candidate = await user.query(figureApi.getCandidate, { candidateId: visible.candidateIds[0] });
@@ -100,7 +100,7 @@ describe("persistent evidence-bound figures", () => {
     expect(blocked.reasons.join(" ")).toMatch(/safe insertion anchor|placement/);
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toBe(table);
     const headed = `## Explicit flow\n\n${table}`;
-    await user.mutation(api.publishing.updateContent, { postId, content: headed });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: headed });
     const usable = await user.mutation(figureApi.planFigures, { postId });
     expect(usable.candidateIds).toHaveLength(1);
     const candidate = await user.query(figureApi.getCandidate, { candidateId: usable.candidateIds[0] });
@@ -122,7 +122,7 @@ describe("persistent evidence-bound figures", () => {
     const block = workspace.states[0].insertedBlock!;
     await t.run(ctx => ctx.db.patch(postId, { approvalState: "approved" }));
     const edited = before!.content.replace(block, `${block} APPENDED UNREVIEWED SOURCE-NOTE TEXT`);
-    await user.mutation(api.publishing.updateContent, { postId, content: edited });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: edited });
     const after = await user.query(figureApi.getWorkspace, { postId });
     expect(after.states.find(state => state.selectedCandidateId === candidate._id)?.status).toBe("needs-review");
     expect((await user.query(api.publishing.getPostById, { postId }))?.approvalState).toBe("unapproved");
@@ -145,7 +145,7 @@ describe("persistent evidence-bound figures", () => {
     const blocked = await user.mutation(figureApi.planFigures, { postId });
     expect(blocked.candidateIds).toEqual([]);
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toBe(before?.content);
-    await user.mutation(api.publishing.updateContent, { postId, content: `${hidden}\n\n## Visible\n\n${table.replace("Hidden", "Reader")}` });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: `${hidden}\n\n## Visible\n\n${table.replace("Hidden", "Reader")}` });
     const visible = await user.mutation(figureApi.planFigures, { postId });
     expect(visible.candidateIds).toHaveLength(1);
     const candidate = await user.query(figureApi.getCandidate, { candidateId: visible.candidateIds[0] });
@@ -230,7 +230,7 @@ describe("persistent evidence-bound figures", () => {
   it("rejects bare, malformed and case-variant internal figure protocols even when there are no accepted figures", async () => {
     const { user, postId } = await harness("No supported figure evidence.");
     for (const token of ["resonate-figure://", "resonate-figure://-x", "Resonate-Figure://bad", "resonate-figure:/bad", "resonate-figure:%2F%2Fbad"]) {
-      await user.mutation(api.publishing.updateContent, { postId, content: `No supported figure evidence.\n\n![Unapproved](${token})` });
+      await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: `No supported figure evidence.\n\n![Unapproved](${token})` });
       await expect(user.query(figureApi.getPublicationFigures, { postId })).rejects.toThrow(/malformed|unapproved|ambiguous/);
     }
   });
@@ -323,7 +323,9 @@ describe("persistent evidence-bound figures", () => {
     await t.run(ctx => ctx.db.patch(postId, { content: changed }));
     await expect(user.mutation(figureApi.moveFigure, { ...review(second), insertionAnchor: "## Discussion" })).rejects.toThrow(/Sibling figure evidence/);
     expect((await user.query(api.publishing.getPostById, { postId }))!.content).toBe(changed);
-    await user.mutation(api.publishing.updateContent, { postId, content: changed });
+    // Restore the original so the public edit actually changes the evidence.
+    await t.run(ctx => ctx.db.patch(postId, { content: inserted }));
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: changed });
     expect((await user.query(figureApi.getWorkspace, { postId })).states.find(state => state.selectedCandidateId === first._id)?.status).toBe("needs-review");
     await user.mutation(figureApi.removeFigure, { candidateId: first._id });
     expect(await user.query(figureApi.getPublicationFigures, { postId })).toHaveLength(1);
@@ -353,11 +355,11 @@ describe("persistent evidence-bound figures", () => {
     for (const action of [() => foreign.mutation(figureApi.planFigures, { postId }), () => foreign.query(figureApi.getWorkspace, { postId }), () => foreign.query(figureApi.getPublicationFigures, { postId }), () => foreign.query(figureApi.getReviewHistory, { postId }), () => foreign.mutation(figureApi.acceptCandidate, review), () => foreign.mutation(figureApi.editCandidate, review), () => foreign.mutation(figureApi.moveFigure, { ...review, insertionAnchor: "## Flow" }), () => foreign.mutation(figureApi.removeFigure, { candidateId: candidate._id })]) await expect(action()).rejects.toThrow(/Post not found/);
     await user.mutation(figureApi.acceptCandidate, review);
     const inserted = (await user.query(api.publishing.getPostById, { postId }))!.content;
-    await user.mutation(api.publishing.updateContent, { postId, content: inserted + "\n\n![Unapproved](resonate-figure://unknownID)" });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: inserted + "\n\n![Unapproved](resonate-figure://unknownID)" });
     await expect(user.query(figureApi.getPublicationFigures, { postId })).rejects.toThrow(/unapproved or ambiguous/);
-    await user.mutation(api.publishing.updateContent, { postId, content: inserted + `\n\n![Duplicate](resonate-figure://${candidate._id})` });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: inserted + `\n\n![Duplicate](resonate-figure://${candidate._id})` });
     await expect(user.query(figureApi.getPublicationFigures, { postId })).rejects.toThrow(/unapproved or ambiguous/);
-    await user.mutation(api.publishing.updateContent, { postId, content: inserted.replace("sends feedback", "causes approval") });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: inserted.replace("sends feedback", "causes approval") });
     expect((await user.query(figureApi.getWorkspace, { postId })).states[0].status).toBe("needs-review");
     expect((await user.query(api.publishing.getPostById, { postId }))?.approvalState).toBe("unapproved");
     await t.run(ctx => ctx.db.patch(postId, { userId: VIEWER.subject }));
@@ -427,13 +429,13 @@ describe("persistent evidence-bound figures", () => {
     const candidate = await user.query(figureApi.getCandidate, { candidateId: plan.candidateIds[0] });
     const reviewed = { candidateId: candidate._id, expectedDataSignature: candidate.dataSignature, expectedPresentationSignature: candidate.presentationSignature };
     await user.mutation(figureApi.acceptCandidate, reviewed);
-    await user.mutation(api.publishing.updateContent, { postId, content: article });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: article });
     expect((await user.query(figureApi.getWorkspace, { postId })).states[0].status).toBe("needs-review");
     await user.mutation(figureApi.acceptCandidate, reviewed);
     expect(await user.query(figureApi.getPublicationFigures, { postId })).toHaveLength(1);
-    await user.mutation(api.publishing.updateContent, { postId, content: article + `\n\n![Changed](resonate-figure://${candidate._id})` });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: article + `\n\n![Changed](resonate-figure://${candidate._id})` });
     await expect(user.mutation(figureApi.removeFigure, { candidateId: candidate._id })).rejects.toThrow(/partial or duplicate/);
-    await user.mutation(api.publishing.updateContent, { postId, content: article });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: article });
     await user.mutation(figureApi.removeFigure, { candidateId: candidate._id });
     expect((await user.query(api.publishing.getPostById, { postId }))?.content).toBe(article);
     expect((await user.query(figureApi.getWorkspace, { postId })).states[0].status).toBe("removed");
@@ -509,7 +511,7 @@ describe("persistent evidence-bound figures", () => {
     await t.run(ctx => ctx.db.patch(postId, { content }));
     await user.mutation(figureApi.acceptCandidate, review);
     const inserted = (await user.query(api.publishing.getPostById, { postId }))!.content;
-    await user.mutation(api.publishing.updateContent, { postId, content: "Unrelated introduction\n\n" + inserted });
+    await user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: "Unrelated introduction\n\n" + inserted });
     expect(await user.query(figureApi.getPublicationFigures, { postId })).toHaveLength(1);
     await t.run(ctx => ctx.db.patch(postId, { approvalState: "approved" }));
     await user.mutation(figureApi.attachEvidence, {

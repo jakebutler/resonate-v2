@@ -119,7 +119,36 @@ describe("validateComposedDraft", () => {
         { title: "t", content: `A claim worth making. [${CITATION}]` },
         slot()
       )
-    ).toEqual({ ok: true });
+    ).toEqual({ ok: true, citations: [CITATION] });
+  });
+
+  it("validates raw title, content, first comment and separate citations in order", () => {
+    const refs = [1, 2, 3, 4].map((seq) => "corpus://corvo/corpus_1#excerpt-" + seq);
+    const draft = {
+      title: "[" + refs[3] + "]",
+      content: "[" + refs[1] + "," + refs[3] + "; " + refs[1] + "]",
+      firstComment: refs[2] + ".",
+      citations: [refs[0], refs[2]],
+    };
+    expect(validateComposedDraft(draft, slot({ excerptCitations: refs }))).toEqual({
+      ok: true, citations: [refs[3], refs[1], refs[2], refs[0]],
+    });
+    expect(validateComposedDraft({ title: CITATION, content: "Claim" }, slot()))
+      .toEqual({ ok: true, citations: [CITATION] });
+  });
+
+  it.each([
+    { title: OTHER_CORPUS_CITATION },
+    { firstComment: OTHER_CORPUS_CITATION },
+    { citations: [OTHER_CORPUS_CITATION] },
+    { citations: 1 },
+  ])("rejects an invalid extra field in the parsed response %j", async (extra) => {
+    const answer = JSON.stringify({ title: "Title", content: "[" + CITATION + "]", ...extra });
+    const response = gatewayResponse({ choices: [{ message: { content: answer } }] });
+    const result = await composeSlotDraft({
+      env: { CORTEX_API_KEY: "fixture" }, fetchImpl: vi.fn().mockResolvedValue(response),
+    }, slot());
+    expect(result.ok).toBe(false);
   });
 
   it("refuses placeholder tokens instead of copy", () => {

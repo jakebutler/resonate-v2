@@ -12,6 +12,7 @@ vi.mock("convex/react", () => ({
 
 vi.mock("@/convex/_generated/api", () => ({
   api: {
+    seriesSetup: { listInSetup: "seriesSetup:listInSetup" },
     series: {
       list: "series:list",
       get: "series:get",
@@ -104,7 +105,7 @@ const pickerPosts = [
 ];
 
 function mockQueries({
-  entryPage = [entry],
+  entryPage = [entry] as Array<Omit<typeof entry, "articlePostId"> & { articlePostId?: string; kind?: string; partId?: string }>,
   entryStatus = "Exhausted",
   entriesLoading = false,
   seriesDetail = seriesList[0],
@@ -132,6 +133,23 @@ describe("SeriesWorkspace", () => {
     vi.clearAllMocks();
     useConvexAuthMock.mockReturnValue({ isAuthenticated: true } as never);
     mockQueries();
+  });
+
+  it("counts sequence parts and offers one confirmed detach without article controls", async () => {
+    const part = { ...entry, kind: "sequence", partId: "k1", articlePostId: undefined, posts: entry.posts.slice(1) };
+    const seriesDetail = { ...seriesList[0], kind: "sequence" };
+    mockQueries({ seriesDetail, entryPage: [part] });
+    const detach = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation(((ref: unknown) => ref === "series:detach" ? detach : vi.fn()) as never);
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    expect(screen.queryByText("Attach existing posts")).toBeNull();
+    expect(screen.queryByText("Move up")).toBeNull();
+    expect(screen.getByTestId("series-stat-parts").textContent).toContain("1");
+    const button = screen.getByRole("button", {name: /Detach/i});
+    fireEvent.click(button);
+    expect(detach).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(detach).toHaveBeenCalledWith({seriesId:"series_1",entryId:"entry_1"}));
   });
 
   it("renders the progress block as a labeled stat grid, not a run-on line", () => {
@@ -217,4 +235,22 @@ describe("SeriesWorkspace", () => {
     expect(screen.getAllByTestId("detach-entry")).toHaveLength(1);
     expect(screen.getAllByTestId("detach-companion")).toHaveLength(1);
   });
+});
+
+it("links to new setup and shows only unfinished setup rows when present", () => {
+  vi.mocked(useConvexAuth).mockReturnValue({ isAuthenticated: true } as never);
+  vi.mocked(useQuery).mockImplementation(((ref: unknown) => ref === "seriesSetup:listInSetup" ? [{ _id: "setup_1", title: "A new series", brandId: "corvo", setupStep: "sources" }] : []) as never);
+  vi.mocked(useMutation).mockReturnValue(vi.fn());
+  render(<SeriesWorkspace />);
+  expect(screen.getByRole("link", { name: "New series" })).toHaveAttribute("href", "/series/new");
+  expect(screen.getByRole("heading", { name: "In setup" })).toBeInTheDocument();
+  expect(screen.getByText("Step 2 of 5 · Sources")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/series/new?id=setup_1");
+});
+it("omits the setup list when empty", () => {
+  vi.mocked(useConvexAuth).mockReturnValue({ isAuthenticated: true } as never);
+  vi.mocked(useQuery).mockReturnValue([]);
+  vi.mocked(useMutation).mockReturnValue(vi.fn());
+  render(<SeriesWorkspace />);
+  expect(screen.queryByRole("heading", { name: "In setup" })).not.toBeInTheDocument();
 });

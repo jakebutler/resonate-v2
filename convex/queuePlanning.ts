@@ -1,3 +1,5 @@
+import { destinationValidator } from "./bufferValidators";
+import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
 import { v } from "convex/values";
@@ -5,7 +7,6 @@ import {
   query,
   mutation,
   internalMutation,
-  internalQuery,
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
@@ -16,30 +17,34 @@ import {
   requireUserId,
 } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
-import { readDestination } from "./bufferDestinations";
+import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
+import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
 import { queueObservationValidator } from "./queueValidators";
-import { capacityProjection } from "../lib/queueCapacity";
+import { capacityProjection, currentChannelLimit } from "../lib/queueCapacity";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
 import { scheduleToUtcIso } from "../lib/schedules";
 import { fingerprintPostContent } from "../lib/domain";
 import type { Id, Doc } from "./_generated/dataModel";
 export async function queueCapacity(
   ctx: QueryCtx | MutationCtx,
-  userId: string,
-  brandId: Doc<"v2Posts">["brandId"],
+  target: RoutePost & { userId: string },
 ) {
-  const destinationRecord = await readDestination(ctx, userId, brandId);
+  const { userId, brandId } = target;
+  const { route, row: destinationRecord } = await readPublishRoute(ctx, target);
   const destination = destinationRecord?.destination;
-  if (!destination)
+  if (!destination || route.kind !== "brand-route" || !route.destinationIdentity) {
+    const projection = capacityProjection(null, undefined, [], []);
+    if (route.kind !== "brand-route") projection.unknown = routeRefusal(route);
     return {
-      projection: capacityProjection(null, undefined, [], []),
+      projection,
       snapshot: null,
       constraint: null,
       reservations: [],
       claims: [],
       destination: null,
     };
-  const identity = destinationIdentity(destination);
+  }
+  const identity = route.destinationIdentity;
   const snapshot = await ctx.db
     .query("queueObservations")
     .withIndex("by_user_and_brand", (q) =>
@@ -105,21 +110,11 @@ export async function queueCapacity(
             legacyComplete,
         }
       : null;
-  const channelLimit =
-    constraint && Date.now() - constraint.checkedAt < 30 * 86400000
-      ? constraint.channelLimit
-      : undefined;
+  const channelLimit = currentChannelLimit(constraint);
+  // The organisation limit expires with the queue count. Only the channel
+  // limit can come from the longer-lived plan confirmation.
   const projection = capacityProjection(
-    observation
-      ? {
-          ...observation,
-          organizationLimit:
-            observation.organizationLimit ??
-            (channelLimit !== undefined
-              ? constraint?.organizationLimit
-              : undefined),
-        }
-      : null,
+    observation,
     channelLimit,
     reservations,
     [...claims, ...legacy],
@@ -146,13 +141,17 @@ export async function consumeReservation(
 ) {
   const post = await ctx.db.get(postId);
   if (!post) return;
-  const d = (await readDestination(ctx, post.userId, post.brandId))
-    ?.destination;
-  if (!d && !identity) return;
+  // A receipt owns its original allocation even after a mapping change.
+  if (!identity) {
+    const { route } = await readPublishRoute(ctx, post);
+    if (route.kind !== "brand-route" || !route.destinationIdentity) return;
+    identity = route.destinationIdentity;
+  }
+  const reservedIdentity = identity;
   const row = await ctx.db
     .query("queueReservations")
     .withIndex("by_post_and_identity", (q) =>
-      q.eq("postId", postId).eq("identity", identity ?? destinationIdentity(d!)),
+      q.eq("postId", postId).eq("identity", reservedIdentity),
     )
     .first();
   if (row?.status === "reserved") {
@@ -175,30 +174,52 @@ export const record = internalMutation({
   args: {
     userId: v.string(),
     brandId: brandIdValidator,
+    postId: v.optional(v.id("v2Posts")),
     observation: queueObservationValidator,
+    refreshId: v.optional(v.string()),
+    pendingId: v.optional(v.id("queueObservations")),
+    identityMismatch: v.optional(v.boolean()),
+    blockedAccount: v.optional(destinationValidator),
   },
   returns: v.id("queueObservations"),
   handler: async (ctx, args) => {
-    await requireBrandAccess(ctx, args.userId, args.brandId);
-    const d = (await readDestination(ctx, args.userId, args.brandId))
-      ?.destination;
-    if (!d || destinationIdentity(d) !== args.observation.identity || d.channelId !== args.observation.channelId || d.organizationId !== args.observation.organizationId)
+    const { route, row } = await refreshContext(ctx, args);
+    if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
+    const d = row?.destination;
+    if (!row || !d || route.destinationIdentity !== args.observation.identity || d.channelId !== args.observation.channelId || d.organizationId !== args.observation.organizationId)
       throw new Error("Destination changed during capacity refresh.");
     if (args.observation.providerPosts.length > 1000)
       throw new Error("Queue observation exceeds bounded storage.");
+    if (row.error || row.refreshId !== args.refreshId)
+      throw new Error("Account changed during capacity refresh.");
+    if (args.pendingId) {
+      // Finish in place. Appending the result would let an older lookup
+      // overtake a later failure, even with the same physical account.
+      const latest = await ctx.db.query("queueObservations")
+        .withIndex("by_user_and_brand", q => q.eq("userId", args.userId).eq("brandId", args.brandId))
+        .order("desc").first();
+      if (latest?._id !== args.pendingId || latest.identity !== args.observation.identity || latest.observation.complete)
+        throw new Error("A newer capacity check has started.");
+      if (args.blockedAccount) {
+        if (destinationIdentity(args.blockedAccount) !== args.observation.identity || !destinationHold(args.blockedAccount, false))
+          throw new Error("Account check no longer matches.");
+        await ctx.db.patch(row._id, {
+          destination: { ...args.blockedAccount, firstComment: d.firstComment }, updatedAt: Date.now(),
+        });
+      } else if (args.identityMismatch) {
+        await ctx.db.patch(row._id, { error: "identity-mismatch", updatedAt: Date.now() });
+      } else {
+        await ctx.db.patch(latest._id, { observation: args.observation, checkedAt: args.observation.checkedAt });
+      }
+      return latest._id;
+    }
     return ctx.db.insert("queueObservations", {
-      ...args,
+      brandId: args.brandId,
+      userId: args.userId,
+      observation: args.observation,
       identity: args.observation.identity,
       checkedAt: args.observation.checkedAt,
     });
-  },
-});
-export const context = internalQuery({
-  args: { userId: v.string(), brandId: brandIdValidator },
-  returns: v.any(),
-  handler: async (ctx, args) => {
-    await requireBrandAccess(ctx, args.userId, args.brandId);
-    return readDestination(ctx, args.userId, args.brandId);
   },
 });
 export const confirmConstraint = mutation({
@@ -214,11 +235,12 @@ export const confirmConstraint = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const role = await requireBrandAccess(ctx, userId, args.brandId);
-    const d = (await readDestination(ctx, userId, args.brandId))?.destination;
+    const { route, row: saved } = await readPublishRoute(ctx, brandTarget(userId, args.brandId));
+    const d = saved?.destination;
     if (
       role.role === "viewer" ||
       !d ||
-      destinationIdentity(d) !== args.identity ||
+      route.kind !== "brand-route" || route.destinationIdentity !== args.identity ||
       !Number.isSafeInteger(args.channelLimit) ||
       args.channelLimit < 0 ||
       args.channelLimit > 100000 ||
@@ -272,6 +294,7 @@ export const reserve = mutation({
     const userId = await requireUserId(ctx);
     const series = await ownedSeries(ctx, userId, args.seriesId, true);
     const post = await seriesPost(ctx, userId, series.brandId, args.postId);
+    refuseUnplaced(await latestIntent(ctx, post._id));
     if (
       post.channelId !== "linkedin" ||
       !(await ctx.db
@@ -282,8 +305,10 @@ export const reserve = mutation({
         .first())
     )
       throw new Error("Reserve a linked LinkedIn post.");
-    const d = (await readDestination(ctx, userId, post.brandId))?.destination;
-    if (!d)
+    const { route, row: saved } = await readPublishRoute(ctx, post);
+    if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
+    const d = saved?.destination;
+    if (!d || !route.destinationIdentity)
       throw new Error(
         "Verify the destination before reserving local capacity.",
       );
@@ -301,7 +326,7 @@ export const reserve = mutation({
       throw new Error(
         "A provider receipt already holds this post's slot; no additional reservation is needed.",
       );
-    const identity = destinationIdentity(d);
+    const identity = route.destinationIdentity;
     const old = await ctx.db
       .query("queueReservations")
       .withIndex("by_post_and_identity", (q) =>
@@ -377,7 +402,7 @@ export async function buildQueuePlan(
     if (series.brandId !== args.brandId)
       throw new Error("Series brand mismatch");
   }
-  const capacity = await queueCapacity(ctx, userId, args.brandId);
+  const capacity = await queueCapacity(ctx, brandTarget(userId, args.brandId));
   const rows = await ctx.db
     .query("v2Posts")
     .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -398,23 +423,22 @@ export async function buildQueuePlan(
         .first())
     )
       continue;
-    const intent = await ctx.db
-      .query("v2PublishingIntents")
-      .withIndex("by_post_and_updated_at", (q) => q.eq("postId", post._id))
-      .order("desc")
-      .first();
+    const route = serverRoute(post);
+    const intent = await latestIntent(ctx, post._id);
     const state = await ctx.db
       .query("v2ProviderStates")
       .withIndex("by_post", (q) => q.eq("postId", post._id))
       .order("desc")
       .first();
     const priorHold=await priorDispatchHold(ctx,post._id);
-    const reservation = capacity.reservations.find(
+    const reservation = route.kind === "brand-route" ? capacity.reservations.find(
       (r) => r.postId === post._id && r.status === "reserved",
-    );
+    ) : undefined;
     let dueAt: string | null = null;
     let reason: string | null = null;
-    if (
+    if (route.kind !== "brand-route") reason = routeRefusal(route);
+    else if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;
+    else if (
       post.approvalState !== "approved" ||
       intent?.approvalState !== "approved" ||
       intent.contentFingerprint !==
@@ -497,6 +521,8 @@ export const saveDryRun = mutation({
     const role = await requireBrandAccess(ctx, userId, args.brandId);
     if (role.role === "viewer") throw new Error("Editor access required");
     const plan = await buildQueuePlan(ctx, userId, args);
+    if (plan.candidates.some(({ post }) => serverRoute(post).kind === "account"))
+      throw new Error(ACCOUNTS_NOT_READY);
     const id = await ctx.db.insert("queuePlans", {
       ...args,
       userId,

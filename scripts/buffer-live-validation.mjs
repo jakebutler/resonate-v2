@@ -54,7 +54,15 @@ async function main() {
     "../lib/providerAdapters.ts"
   );
 
+  const { resolvePublishRoute } = await import("../lib/publishRoute.ts");
+  // This standalone validation has no persisted post or channel row.
+  const route = resolvePublishRoute({ brandId: "corvo", channelId: "linkedin" }, {
+    mapping: process.env.BUFFER_LINKEDIN_CHANNELS, routable: true,
+  });
+  if (route.kind !== "brand-route") fail("No LinkedIn route for validation.");
+
   const context = {
+    route,
     env: {
       BUFFER_API_KEY,
       BUFFER_LIVE_SUBMISSION: "approved",
@@ -105,7 +113,7 @@ async function main() {
     JSON.stringify(
       {
         ok: true,
-        channel: "corvo-labs-us",
+        channel: route.channelName,
         dueAt,
         providerPostId: `${String(created.providerPostId).slice(0, 4)}...${String(created.providerPostId).slice(-4)}`,
         refreshedStatus: refreshed.sanitizedResponse.status,
