@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const subject = z.string().regex(/^[^\s*]+$/);
 const brand = z.enum(["personal", "corvo", "lower-db", "freshproof"]);
-const repository = z
+export const repositoryScope = z
   .string()
   .regex(
     /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?\/(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,100}$/,
@@ -13,7 +13,7 @@ const grantsSchema = z.array(
       .object({
         subject,
         capability: z.literal("source:github-import"),
-        scope: repository,
+        scope: repositoryScope,
       })
       .strict(),
     z
@@ -54,7 +54,7 @@ export function holdsGrant(
       grant.subject === subject &&
       grant.capability === capability &&
       (capability === "source:github-import"
-        ? repository.safeParse(scope).success &&
+        ? repositoryScope.safeParse(scope).success &&
           grant.scope.toLowerCase() === scope.toLowerCase()
         : grant.scope === scope),
   );
