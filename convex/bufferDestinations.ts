@@ -131,13 +131,29 @@ export const confirmFirstComment=mutation({args:{brandId:brandIdValidator,postId
  if(access.role==="viewer"||!row?.destination||row.destination.channelId!==args.channelId||!args.evidence.trim()||args.evidence.length>500)throw new Error("Confirm the displayed account and provide plan evidence.");
  const capability={value:args.value,source:"operator-confirmed" as const,checkedAt:Date.now(),evidence:args.evidence.trim()};await ctx.db.patch(row._id,{destination:{...row.destination,firstComment:capability},updatedAt:Date.now()});await audit(ctx,{userId,brandId:args.brandId,action:"buffer.capability_confirmed",summary:"Operator confirmed first-comment entitlement for the displayed channel.",metadata:{channelId:args.channelId,capability}});return null;
 }});
+export function accountReview(post: Doc<"v2Posts">, identity: string, actor: string) {
+  return {identity, actor, fingerprint: releaseVersion(post), schedule: scheduleVersion(post), checkedAt: Date.now()};
+}
+
+export async function saveAccountReview(
+  ctx: MutationCtx, post: Doc<"v2Posts">, review: ReturnType<typeof accountReview>,
+) {
+  await ctx.db.patch(post._id, {destinationReview: review});
+  await audit(ctx, {
+    userId: review.actor, brandId: post.brandId, postId: post._id, action: "buffer.destination_review",
+    summary: "Reviewed exact destination, final payload and schedule; this action sends nothing.",
+    metadata: {identity: review.identity, schedule: review.schedule},
+  });
+}
+
 export const pin=mutation({args:{postId:v.id("v2Posts"),expectedVersion:v.string(),identity:v.string()},returns:v.null(),handler:async(ctx,args)=>{
  const userId=await requireUserId(ctx);const post=await ctx.db.get(args.postId);if(!post||post.userId!==userId||post.channelId!=="linkedin")throw new Error("Post not found");const access=await requireBrandAccess(ctx,userId,post.brandId);if(access.role==="viewer")throw new Error("Editor access required");
  const {route,row}=await readPublishRoute(ctx,post);
  if(route.kind!=="brand-route")throw new Error(routeRefusal(route));
  if(row?.error)throw new Error("Destination refresh failed; refresh Connections.");const hold=destinationHold(row?.destination,Boolean(post.linkedinFirstComment?.trim()));if(hold)throw new Error(hold);
  if(args.expectedVersion!==releaseVersion(post)||args.identity!==destinationIdentity(row!.destination!))throw new Error("Destination or copy changed; review again.");
- await ctx.db.patch(post._id,{destinationReview:{identity:args.identity,fingerprint:args.expectedVersion,schedule:scheduleVersion(post),checkedAt:Date.now(),actor:userId}});await audit(ctx,{userId,brandId:post.brandId,postId:post._id,action:"buffer.destination_review",summary:"Reviewed exact destination, final payload and schedule; this action sends nothing.",metadata:{identity:args.identity,schedule:scheduleVersion(post)}});return null;
+ await saveAccountReview(ctx, post, accountReview(post, args.identity, userId));
+ return null;
 }});
 export const bodyLinkAlternative=mutation({args:{postId:v.id("v2Posts"),expectedVersion:v.string()},returns:v.null(),handler:async(ctx,args)=>{
  const userId=await requireUserId(ctx);const post=await ctx.db.get(args.postId);if(!post||post.userId!==userId||post.channelId!=="linkedin")throw new Error("Post not found");const access=await requireBrandAccess(ctx,userId,post.brandId);if(access.role==="viewer")throw new Error("Editor access required");

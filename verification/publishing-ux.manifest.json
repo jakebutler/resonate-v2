@@ -944,6 +944,25 @@
         "ux-45-words"
       ],
       "description": "Invented offline issue, voice, outline, passages and drafts through the mocked Convex sync channel. Checks disabled-action explanations, enabled primary actions after prerequisites, acceptance/navigation/start order, running-state reload, pre-calendar editing without dates or approvals, default preview, one placement, saved done state, and part one open. New setup/review text and accessible labels use the shared whole-word guard; explicit user/source text and unchanged shell/calendar copy are excluded. This proves the offline path and its words; it does not prove that anything was sent. Parent runs browser verification."
+    },
+    {
+      "id": "ux-19a-receipt",
+      "name": "Verify Buffer's actual post, account, time and status",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/bufferReceipt.test.ts",
+      "description": "Checks real ids, equivalent UTC offsets, draft and approval states, incomplete and conflicting evidence, one bounded lookup and no repeat create."
+    },
+    {
+      "id": "ux-19a-confirm",
+      "name": "Approve and schedule only the post that was reviewed",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/confirmAndSchedule.test.ts",
+      "dependsOn": [
+        "ux-19a-receipt"
+      ],
+      "description": "Checks unchanged records after stale or refused confirmations, racing confirmations, the final check before sending, all seven outcomes, persisted evidence, capacity, claim keys, recording failures and status refresh."
     }
   ]
 }
