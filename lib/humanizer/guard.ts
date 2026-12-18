@@ -44,7 +44,9 @@ export function reviewRevision(draft: PartDraft, candidate: unknown, brand: stri
   if (Math.abs(Array.from(content).length - originalLength) * 100 > originalLength * 15) {
     return keep("The length changed by more than 15%.");
   }
-  const after = summarize(detect(content, { brand }));
+  const afterFindings = detect(content, { brand });
+  if (afterFindings.some(f => f.strict)) return keep("The edit kept a phrase this brand never uses.");
+  const after = summarize(afterFindings);
   if (after.bySeverity.block || after.bySeverity.revise > before.bySeverity.revise) {
     return keep("The edit left a blocked phrase or added more patterns.");
   }

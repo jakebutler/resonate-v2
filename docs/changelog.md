@@ -5835,3 +5835,35 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - codex/humanizer-pass
+
+## 12/18/2026 13:08:31 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/WritingFindings.tsx
+- A	lib/humanizer/__tests__/corvoOverlay.test.ts
+- M	lib/humanizer/__tests__/patterns.test.ts
+- M	lib/humanizer/brandRules.ts
+- M	lib/humanizer/guard.ts
+- M	lib/humanizer/patterns.ts
+- M	lib/humanizer/revision.ts
+- M	lib/humanizer/rule.ts
+
+### Working Tree Snapshot
+
+- M  components/WritingFindings.tsx
+- A  lib/humanizer/__tests__/corvoOverlay.test.ts
+- M  lib/humanizer/__tests__/patterns.test.ts
+- M  lib/humanizer/brandRules.ts
+- M  lib/humanizer/guard.ts
+- M  lib/humanizer/patterns.ts
+- M  lib/humanizer/revision.ts
+- M  lib/humanizer/rule.ts
+
+### Branch
+
+- codex/corvo-voice-overlay

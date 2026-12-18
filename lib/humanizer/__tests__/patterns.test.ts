@@ -30,7 +30,7 @@ it.each([
   ["sentence-rhythm", "We sew. They mend. I stitch. We hem.", "We sew. They mend."],
   ["paragraph-rhythm", "Lean in.\n\nLook up.\n\nWalk out.\n\nGo home.", "Lean in.\n\nLook up."],
   ["hedge", "It can be argued that silk lasts.", "Silk may shrink."],
-  ["corvo-jargon", "We are leveraging silk.", "We are using silk."],
+  ["corvo-jargon", "We built a robust loom.", "We built a strong loom."],
   ["corvo-hype", "A game changer.", "A game of chess."],
 ])("%s stays specific and highlights exact spans", (id, positive, negative) => {
   const options = { brand: id.startsWith("corvo") ? "corvo" : "personal" };
@@ -79,7 +79,7 @@ it.each([
 it("counts families and severity independently and caps the editing rank", async () => {
   const { summarize } = await import("../score");
   expect(summarize(detect("Game-changer. Revolutionary landscape.", { brand: "corvo" }))).toMatchObject({
-    bySeverity: { block: 1, revise: 1, note: 1 }, byFamily: { promotion: 2, vocabulary: 1 },
+    bySeverity: { block: 1, revise: 2, note: 0 }, byFamily: { promotion: 2, vocabulary: 1 },
   });
   expect(summarize(detect("Delve ".repeat(50))).score).toBe(100);
   expect(summarize([]).score).toBe(0);

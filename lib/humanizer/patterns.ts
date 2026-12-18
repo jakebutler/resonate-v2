@@ -1,10 +1,10 @@
 // Adapted from blader/humanizer and harshaneel/humanize (MIT, see NOTICE).
 import { brandFindings, hype } from "./brandRules";
 import { linkOrTag } from "./protected";
-import { rule } from "./rule";
+import { rule, type Finding } from "./rule";
 export type { Finding } from "./rule";
 
-export const HUMANIZER_RULES_VERSION = "1";
+export const HUMANIZER_RULES_VERSION = "2";
 const genericHype = rule("hype", "promotion", "revise", "Describe the result instead of praising it.", hype);
 
 function rhythm(units: RegExp) {
@@ -70,7 +70,20 @@ export const patterns = [
     rhythm(/\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*/g)),
 ];
 
-export function detect(text: string, { brand, dashesPerHundred = 1 }: { brand?: string; dashesPerHundred?: number } = {}) {
+// Corvo voice v3 overlay for the general catalog.
+const corvoStrict = new Set(["significance", "promotion", "chat", "signpost", "closing"]);
+const corvoRevise = new Set(["sentence-rhythm", "paragraph-rhythm"]);
+function corvoOverlay(text: string, f: Finding): Finding {
+  if (corvoStrict.has(f.ruleId)) return { ...f, strict: true };
+  if (corvoRevise.has(f.ruleId)) return { ...f, severity: "revise" };
+  if (f.ruleId === "negative-parallel") {
+    const opener = !/[.!?]\s/.test(text.slice(0, f.start).trim() + " ");
+    return opener ? { ...f, strict: true } : { ...f, severity: "note" };
+  }
+  return f;
+}
+
+export function detect(text: string, { brand, dashesPerHundred = brand === "corvo" ? 0.5 : 1 }: { brand?: string; dashesPerHundred?: number } = {}) {
   const allowance = Math.ceil((text.match(/\S+/g)?.length ?? 0) / 100 * dashesPerHundred);
   const dashes = rule("dash-density", "punctuation", "revise", "Try a sentence break here.",
     s => Array.from(s.matchAll(/—/g)).slice(allowance));
@@ -88,5 +101,6 @@ export function detect(text: string, { brand, dashesPerHundred = 1 }: { brand?: 
     const protectedSpan = link && link.index <= f.start && f.end <= link.index + link[0].length;
     return !protectedSpan && !occupied.has(f.start + ":" + f.end);
   });
-  return [...overlay, ...editable].sort((a, b) => a.start - b.start);
+  const adjusted = brand === "corvo" ? editable.map(f => corvoOverlay(text, f)) : editable;
+  return [...overlay, ...adjusted].sort((a, b) => a.start - b.start);
 }
