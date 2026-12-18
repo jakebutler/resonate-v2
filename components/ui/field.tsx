@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo } from "react"
+import { Children, cloneElement, useId, useMemo, type ReactElement, type ReactNode } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -224,7 +224,26 @@ function FieldError({
   )
 }
 
+type FormControlProps = { id?: string; "aria-describedby"?: string; "aria-invalid"?: React.AriaAttributes["aria-invalid"] }
+export type FormFieldProps = { label: string; hint?: ReactNode; error?: ReactNode; children: ReactElement<FormControlProps>; className?: string }
+
+function FormField({ label, hint, error, children, className }: FormFieldProps) {
+  const generatedId = useId()
+  const control = Children.only(children)
+  const id = control.props.id ?? generatedId
+  const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== ''
+  const hasError = error !== undefined && error !== null && error !== false && error !== ''
+  const describedBy = [control.props['aria-describedby'], hasHint && `${id}-hint`, hasError && `${id}-error`].filter(Boolean).join(' ') || undefined
+  return <Field className={cn('text-rs-md text-rs-ink', className)} data-invalid={hasError || undefined}>
+    <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    {cloneElement(control, { id, 'aria-describedby': describedBy, 'aria-invalid': hasError ? true : control.props['aria-invalid'] })}
+    {hasHint && <FieldDescription id={`${id}-hint`} className="text-rs-ink-muted">{hint}</FieldDescription>}
+    {hasError && <FieldError id={`${id}-error`} className="text-rs-danger">{error}</FieldError>}
+  </Field>
+}
+
 export {
+  FormField,
   Field,
   FieldLabel,
   FieldDescription,

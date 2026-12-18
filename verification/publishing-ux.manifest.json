@@ -534,6 +534,53 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/campaignSession.test.ts"
+    },
+    {
+      "id": "ux-07b-primitives",
+      "name": "Shared publishing primitives preserve semantics, field associations and tone contrast",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/PublishingPrimitives.test.tsx"
+    },
+    {
+      "id": "ux-07b-gallery",
+      "name": "Design gallery covers every new UI file, documents its registry and checks required-action types",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/design/__tests__/DesignGallery.test.tsx"
+    },
+    {
+      "id": "ux-07b-tokens",
+      "name": "New primitives pass the unchanged UX-07a semantic token guard",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/Tokens.test.tsx"
+    },
+    {
+      "id": "ux-07b-field-compatibility",
+      "name": "Existing Field and InputGroup contracts remain unchanged",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/ui/__tests__/FieldAndInputGroup.test.tsx"
+    },
+    {
+      "id": "ux-07b-access",
+      "name": "Design gallery remains a protected route for signed-out people",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/design/design-route.test.ts"
+    },
+    {
+      "id": "ux-07b-gallery-browser",
+      "name": "Design gallery fits desktop and phone widths with visible keyboard focus",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/design-gallery.spec.ts",
+      "dependsOn": [
+        "ux-07b-primitives",
+        "ux-07b-gallery",
+        "ux-07b-access"
+      ]
     }
   ]
 }

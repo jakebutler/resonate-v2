@@ -142,3 +142,43 @@ Five compatibility names remain: `accent` (deprecated) and `default` map exactly
 | InputGroup | Surface, strong line and group action focus outline; inner controls share the group focus mark |
 | Separator | Semantic line color through the shadcn border mapping |
 | ScrollArea | Semantic line scrollbar and action focus outline |
+
+## Gallery
+
+The protected `/design` page renders the single registry in `components/design/gallery.tsx`. Its `color-tokens`, `type-scale` and `radii` sections show the foundations; `button` shows every public appearance and size, with rest, hover, focus, disabled and loading examples. Add a gallery section when adding a UI file. The named pre-existing exceptions in the coverage test may only shrink. Header examples use separate frame documents so their headings and 390px viewport do not change the gallery's page heading.
+
+## PageContainer (`page-container`)
+
+The canvas frame for a page. Props: `width="default" | "narrow"` (default is default), children and normal div props. Centers one content width with 16px phone padding and 24px padding from 640px. Use narrow for setup steps and forms. Do not use it to frame an individual card inside a page.
+
+## PageHeader (`page-header`)
+
+The page's one h1, at rs-2xl. Props: required string `title`, optional `description`, `actions`, `back={{href, label}}` and `className`. Actions wrap below the title on phones. There is no label or icon prop. Do not use it for a panel heading.
+
+## Panel (`panel`)
+
+A line-bordered panel with the panel radius. Props: optional string `title` (h2), `actions`, `footer`, `tone="surface" | "sunken"`, children and normal div props. Use sunken for supporting wells. Do not use a panel as an interactive control.
+
+## List and ListRow (`list`)
+
+A surface ul with li rows. List props: optional `header`, children and normal ul props. ListRow props: required string `title`, optional `secondary`, `leading`, `trailing`, `className`, and either `href` or `onSelect`, never both. The whole linked or selectable row is one focusable target, named by its title. Keep leading and trailing content non-interactive when the row has an action. Do not use it for a data table that needs column semantics.
+
+## Notice (`notice`)
+
+Persistent information with a distinct icon for each tone. Props: `tone="info" | "attention" | "danger" | "success"`, optional string `title`, required body children, optional `action` and `className`. Danger announces an alert; other tones use status. Text uses the tested tone foreground on its soft background. Do not use it for a transient toast or add a dismiss action.
+
+## EmptyState (`empty-state`)
+
+Explains an empty area and offers the next action. Props: required string `title`, `body` and `action`; optional `secondaryAction` and `className`. Do not use it for loading or a failed request that needs an error explanation.
+
+## Stepper (`stepper`)
+
+Shows progress through a short setup. Props: `steps: {id, label, state}[]`, where state is done, current or upcoming; optional `onSelect(id)`, `aria-label` (defaults to Setup steps) and `className`. Supply one current step. Done steps have a tick and become buttons only with onSelect; upcoming steps are static. Below 640px the current step becomes one line, such as Step 2 of 5 · Outline. Do not use it as free navigation between unrelated pages.
+
+## StatusPill (`status-pill`)
+
+A dot and a readable status word. Props: `tone="neutral" | "action" | "success" | "attention" | "danger" | "yours"`, children and normal span props. The yours tone is reserved for You post. Status-to-word mapping belongs to `lib/displayStatus.ts` (UX-13). Do not put publishing rules or status mapping in this visual component.
+
+## FormField (`field`)
+
+A convenience wrapper in the existing Field family; existing exports stay available. Props: required string `label`, one control element as `children`, optional `hint`, `error` and `className`. Preserves a supplied control id or generates one, associates label and descriptions, preserves existing described-by content, and marks errors invalid. The control must forward id and ARIA props to its focusable element. Do not wrap a group of controls; use FieldSet and FieldLegend for a group.
