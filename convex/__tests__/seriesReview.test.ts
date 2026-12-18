@@ -117,6 +117,7 @@ describe("selected immutable editorial approval", () => {
     expect(fetch).not.toHaveBeenCalled();
     await f.user.mutation(api.publishing.updateContent, {
       postId: f.one,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.one }))!.saveVersion, acknowledgeApprovalReset: true,
       content: "Material corrected 43%",
     });
     expect((await f.t.run((ctx) => ctx.db.get(f.one)))!.approvalState).toBe(
@@ -227,6 +228,7 @@ describe("selected immutable editorial approval", () => {
     if (kind === "copy")
       await f.user.mutation(api.publishing.updateContent, {
         postId: f.two,
+        expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.two }))!.saveVersion, acknowledgeApprovalReset: true,
         content: "Changed",
       });
     if (kind === "selection")
@@ -261,6 +263,7 @@ describe("selected immutable editorial approval", () => {
     if (kind === "schedule")
       await f.user.mutation(api.publishing.reschedule, {
         postId: f.two,
+        expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.two }))!.saveVersion,
         scheduledDate: "2030-10-08",
         scheduledTime: "09:00",
         timezone: "America/Los_Angeles",
@@ -315,6 +318,7 @@ describe("selected immutable editorial approval", () => {
     });
     await f.user.mutation(api.publishing.reschedule, {
       postId: f.one,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.one }))!.saveVersion,
       scheduledDate: "2030-10-08",
       scheduledTime: "10:00",
       timezone: "America/Los_Angeles",

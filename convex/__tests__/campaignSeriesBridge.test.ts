@@ -276,6 +276,7 @@ describe("campaign → series bridge (C2)", () => {
       const entry = fixture.queue.queue.find((e) => e.postId === postId)!;
       await fixture.asUser.mutation(api.publishing.updateContent, {
         postId: postId as never,
+        expectedSaveVersion: (await fixture.asUser.query(api.publishing.getCalendarItem, { postId: postId as never }))!.saveVersion, acknowledgeApprovalReset: true,
         content: `${entry.content}\n${artifact.canonicalUrl}`,
       });
       const post = (await t.run((ctx) => ctx.db.get(postId as never)))!;

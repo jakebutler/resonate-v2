@@ -236,6 +236,7 @@ describe("server-owned article dependency", () => {
     await record(f);
     await f.user.mutation(api.publishing.reschedule, {
       postId: f.postId,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.postId }))!.saveVersion,
       scheduledDate: "2000-01-01",
       scheduledTime: "09:00",
     });
@@ -262,10 +263,13 @@ describe("server-owned article dependency", () => {
   it("rejects an article edit while a publication check is in flight", async () => {
     const f = await fixture();
     const article = (await f.t.run((ctx) => ctx.db.get(f.articleId)))!;
-    await f.user.mutation(api.publishing.updateContent, {
+    await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.articleId,
+      expectedSaveVersion: (await f.user.query(api.publishing.getCalendarItem, { postId: f.articleId }))!.saveVersion, acknowledgeApprovalReset: true,
       content: "Changed unpublished copy",
-    });
+    })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await f.t.run(ctx => ctx.db.patch(f.articleId, { content: "Changed unpublished copy" }));
     expect(
       await f.t.mutation(internal.articleDependencies.record, {
         postId: f.articleId,

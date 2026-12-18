@@ -1,3 +1,4 @@
+import { type ComposerValues, saveErrorCode } from "./usePublishingActions";
 import { EditorialFigurePanel } from "@/components/EditorialFigurePanel";
 import { EditorialVisualPanel } from "@/components/EditorialVisualPanel";
 import { LinkedFigureEvidencePanel } from "@/components/LinkedFigureEvidencePanel";
@@ -17,8 +18,19 @@ import {
   slugifyTitle,
   visualPanelsEnabled,
 } from "./BlogFields";
-import { type PersistedCalendarItem, channelLabel } from "./calendarItem";
+import { type PersistedCalendarItem, channelLabel, statusLabel } from "./calendarItem";
 import { Badge } from "./PostDetail";
+
+// Adopt remote metadata only while this input still matches its previous saved value.
+function useSavedField<T>(saved: T) {
+  const [value, setValue] = useState(saved);
+  const [previous, setPrevious] = useState(saved);
+  if (previous !== saved) {
+    setPrevious(saved);
+    if (value === previous) setValue(saved);
+  }
+  return [value, setValue] as const;
+}
 
 export function PersistedPostComposer(props: {
   focusContent: boolean;
@@ -26,27 +38,7 @@ export function PersistedPostComposer(props: {
   embedded?: boolean;
   item: PersistedCalendarItem;
   onPublishSnapshotChange?: (snapshot: BlogPublishSnapshot) => void;
-  onSave: (values: {
-    title: string;
-    content: string;
-    linkedinFirstComment?: string;
-    expectedArticleSignature?: string;
-    scheduledDate: string;
-    scheduledTime: string;
-    timezone: string;
-    blogMetadata?: {
-      blogExcerpt?: string;
-      blogAuthor?: string;
-      blogCategory?: string;
-      blogTags?: string[];
-      blogSlug?: string;
-    blogPublicationIntent?: "draft" | "published";
-    coverImageAlt?: string;
-      heroImageUrl?: string;
-      heroImageStorageId?: Id<"_storage">;
-    preparedHero?: import("@/convex/_generated/dataModel").Doc<"v2Posts">["preparedHero"];
-    };
-  }) => void;
+  onSave: (values: ComposerValues) => Promise<boolean>;
 }) {
   const { item } = props;
   const post = item.post;
@@ -65,6 +57,25 @@ export function PersistedPostComposer(props: {
   const [externalConflict, setExternalConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refusal, setRefusal] = useState<"stale" | "sent" | null>(null);
+  const editVersion = useRef<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const answer = useRef<((accepted: boolean) => void) | null>(null);
+  useEffect(() => () => { answer.current?.(false); }, []);
+  function confirmApprovalReset() {
+    return new Promise<boolean>(resolve => {
+      answer.current = resolve;
+      setConfirming(true);
+    });
+  }
+  function decide(accepted: boolean) {
+    answer.current?.(accepted);
+    answer.current = null;
+    setConfirming(false);
+  }
+  function beginEdit() {
+    editVersion.current ??= item.saveVersion;
+  }
   if (savedArticle.title !== post.title || savedArticle.content !== post.content || savedArticle.firstComment !== (post.linkedinFirstComment ?? "")) {
     const clean = title === savedArticle.title && content === savedArticle.content && linkedinFirstComment === savedArticle.firstComment;
     const acknowledged = title.trim() === post.title && content === post.content && linkedinFirstComment.trim() === (post.linkedinFirstComment ?? "");
@@ -79,18 +90,18 @@ export function PersistedPostComposer(props: {
       setExternalConflict(true);
     }
   }
-  const [blogExcerpt, setBlogExcerpt] = useState(post.blogExcerpt ?? "");
-  const [blogAuthor, setBlogAuthor] = useState(post.blogAuthor ?? DEFAULT_BLOG_AUTHOR);
-  const [blogCategory, setBlogCategory] = useState(
+  const [blogExcerpt, setBlogExcerpt] = useSavedField(post.blogExcerpt ?? "");
+  const [blogAuthor, setBlogAuthor] = useSavedField(post.blogAuthor ?? DEFAULT_BLOG_AUTHOR);
+  const [blogCategory, setBlogCategory] = useSavedField(
     post.blogCategory ?? DEFAULT_BLOG_CATEGORY
   );
-  const [blogTagsInput, setBlogTagsInput] = useState((post.blogTags ?? []).join(", "));
-  const [blogSlug, setBlogSlug] = useState(post.blogSlug ?? slugifyTitle(post.title));
-  const [blogPublicationIntent, setBlogPublicationIntent] = useState<"draft" | "published">(post.blogPublicationIntent ?? "draft");
-  const [coverImageAlt, setCoverImageAlt] = useState(post.coverImageAlt ?? "");
-  const [slugTouched, setSlugTouched] = useState(Boolean(post.blogSlug));
-  const [heroImageUrl, setHeroImageUrl] = useState(post.heroImageUrl ?? "");
-  const [heroImageStorageId, setHeroImageStorageId] = useState<Id<"_storage"> | undefined>(
+  const [blogTagsInput, setBlogTagsInput] = useSavedField((post.blogTags ?? []).join(", "));
+  const [blogSlug, setBlogSlug] = useSavedField(post.blogSlug ?? slugifyTitle(post.title));
+  const [blogPublicationIntent, setBlogPublicationIntent] = useSavedField<"draft" | "published">(post.blogPublicationIntent ?? "draft");
+  const [coverImageAlt, setCoverImageAlt] = useSavedField(post.coverImageAlt ?? "");
+  const [slugTouched, setSlugTouched] = useSavedField(Boolean(post.blogSlug));
+  const [heroImageUrl, setHeroImageUrl] = useSavedField(post.heroImageUrl ?? "");
+  const [heroImageStorageId, setHeroImageStorageId] = useSavedField<Id<"_storage"> | undefined>(
     post.heroImageStorageId
   );
   const [heroUploading, setHeroUploading] = useState(false);
@@ -108,6 +119,30 @@ export function PersistedPostComposer(props: {
   const [timezone, setTimezone] = useState(
     intent?.timezone ?? post.timezone ?? "America/Los_Angeles"
   );
+
+  function reload() {
+    editVersion.current = null;
+    setTitle(post.title);
+    setContent(post.content);
+    setLinkedinFirstComment(post.linkedinFirstComment ?? "");
+    setEditorBaseSignature(JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" }));
+    setScheduledDate(normalizeScheduledDate(intent?.scheduledDate ?? post.scheduledDate) ?? "");
+    setScheduledTime(intent?.scheduledTime ?? post.scheduledTime ?? "");
+    setTimezone(intent?.timezone ?? post.timezone ?? "America/Los_Angeles");
+    setBlogExcerpt(post.blogExcerpt ?? "");
+    setBlogAuthor(post.blogAuthor ?? DEFAULT_BLOG_AUTHOR);
+    setBlogCategory(post.blogCategory ?? DEFAULT_BLOG_CATEGORY);
+    setBlogTagsInput((post.blogTags ?? []).join(", "));
+    setBlogSlug(post.blogSlug ?? slugifyTitle(post.title));
+    setSlugTouched(Boolean(post.blogSlug));
+    setBlogPublicationIntent(post.blogPublicationIntent ?? "draft");
+    setCoverImageAlt(post.coverImageAlt ?? "");
+    setHeroImageUrl(post.heroImageUrl ?? "");
+    setHeroImageStorageId(post.heroImageStorageId);
+    setExternalConflict(false);
+    setRefusal(null);
+    setSaveError(null);
+  }
 
   // Server-side link/fallback edits update an untouched composer field. Preserve
   // local typing when it already differs from the last saved value.
@@ -139,16 +174,21 @@ export function PersistedPostComposer(props: {
   const blogMetadataChanged =
     post.channelId === "corvo-blog" &&
     (blogExcerpt !== (post.blogExcerpt ?? "") ||
-      blogAuthor !== (post.blogAuthor ?? "") ||
-      blogCategory !== (post.blogCategory ?? "") ||
+      blogAuthor !== (post.blogAuthor ?? DEFAULT_BLOG_AUTHOR) ||
+      blogCategory !== (post.blogCategory ?? DEFAULT_BLOG_CATEGORY) ||
       JSON.stringify(blogTags) !== JSON.stringify(post.blogTags ?? []) ||
-      blogSlug !== (post.blogSlug ?? "") ||
+      blogSlug !== (post.blogSlug ?? slugifyTitle(post.title)) ||
       heroImageUrl !== (post.heroImageUrl ?? "") ||
       heroImageStorageId !== post.heroImageStorageId ||
-      blogPublicationIntent !== post.blogPublicationIntent || coverImageAlt !== (post.coverImageAlt ?? ""));
+      blogPublicationIntent !== (post.blogPublicationIntent ?? "draft") || coverImageAlt !== (post.coverImageAlt ?? ""));
   const heroPreviewUrl = heroImageUrl.trim() || resolvedHeroUrl || "";
   const canSave =
     (contentChanged || scheduleChanged || blogMetadataChanged) && title.trim().length > 0;
+
+  useEffect(() => {
+    if (!saving && !refusal && !externalConflict && !contentChanged && !scheduleChanged && !blogMetadataChanged && !heroUploading)
+      editVersion.current = null;
+  }, [saving, refusal, externalConflict, contentChanged, scheduleChanged, blogMetadataChanged, heroUploading]);
 
   const notifyPublishSnapshot = props.onPublishSnapshotChange;
   useEffect(() => {
@@ -222,7 +262,7 @@ export function PersistedPostComposer(props: {
         </div>
       </div>
 
-      <fieldset disabled={saving} className="contents">
+      <fieldset disabled={saving || refusal === "sent"} onChangeCapture={beginEdit} className="contents">
       <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-gray-600">
@@ -339,12 +379,24 @@ export function PersistedPostComposer(props: {
         <EditorialFigurePanel key={`figures-${post._id}`} postId={post._id} brandId={post.brandId} savedContentChanged={contentChanged || externalConflict || saving} />
       </div>}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        {externalConflict && <div role="alert" className="w-full text-sm text-amber-800">
-          The saved article changed while you were editing. Your unsaved text is preserved. Reload the saved article before saving.
-          <button type="button" className="ml-2 underline" onClick={() => {
-            setTitle(post.title); setContent(post.content); setLinkedinFirstComment(post.linkedinFirstComment ?? "");
-            setEditorBaseSignature(JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" })); setExternalConflict(false); setSaveError(null);
-          }}>Reload saved article</button>
+        {confirming && (
+          <div role="alertdialog" aria-label="Confirm edit" className="w-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+            onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); decide(false); } }}>
+            <p className="font-medium">Editing returns this post to draft. Edit anyway?</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" autoFocus className="rounded-md border border-black/20 bg-white px-3 py-2" onClick={() => decide(false)}>Cancel</button>
+              <button type="button" className="rounded-md bg-[#15616d] px-3 py-2 text-white" onClick={() => decide(true)}>Edit anyway</button>
+            </div>
+          </div>
+        )}
+        {refusal === "sent" && <p role="alert" className="w-full text-sm text-red-700">
+          This post can no longer be edited. {statusLabel(post.status)}
+        </p>}
+        {(refusal === "stale" || externalConflict) && <div role="alert" className="w-full text-sm text-amber-800">
+          <span>This post changed somewhere else.</span>
+          <button type="button" className="ml-2 underline" onClick={reload}>
+            {refusal === "stale" ? "Reload" : "Reload saved article"}
+          </button>
         </div>}
         {saveError && <p role="alert" className="w-full text-sm text-red-700">{saveError}</p>}
         <p className="text-xs text-gray-500">
@@ -356,32 +408,41 @@ export function PersistedPostComposer(props: {
         </p>
         <button
           className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#104d56] disabled:opacity-50"
-          disabled={!canSave || saving || externalConflict}
+          disabled={!canSave || saving || externalConflict || refusal !== null}
           onClick={async () => {
             setSaving(true); setSaveError(null);
-            try { await props.onSave({
-              title,
-              content,
-              expectedArticleSignature: post.contentFingerprint === undefined ? undefined : editorBaseSignature,
-              linkedinFirstComment: post.channelId === "linkedin" ? linkedinFirstComment : undefined,
-              scheduledDate,
-              scheduledTime,
-              timezone,
-              blogMetadata: blogMetadataChanged
-                ? {
-                    blogExcerpt: blogExcerpt.trim(),
-                    blogAuthor: blogAuthor.trim(),
-                    blogCategory: blogCategory.trim(),
-                    blogTags: blogTags,
-                    blogSlug: blogSlug.trim(),
-                    heroImageUrl:
-                      heroImageUrl.trim() || resolvedHeroUrl || undefined,
-                    heroImageStorageId,
-                    blogPublicationIntent, coverImageAlt,
-                  }
-                : undefined,
-            }); } catch (error) {
-              setSaveError(error instanceof Error ? error.message : "Composer changes could not be saved.");
+            try {
+              const complete = await props.onSave({
+                confirmApprovalReset,
+                expectedSaveVersion: editVersion.current ?? item.saveVersion,
+                advanceVersion: version => { editVersion.current = version; },
+                title,
+                content,
+                expectedArticleSignature: post.contentFingerprint === undefined ? undefined : editorBaseSignature,
+                linkedinFirstComment: post.channelId === "linkedin" ? linkedinFirstComment : undefined,
+                scheduledDate,
+                scheduledTime,
+                timezone,
+                blogMetadata: blogMetadataChanged
+                  ? {
+                      blogExcerpt: blogExcerpt.trim(),
+                      blogAuthor: blogAuthor.trim(),
+                      blogCategory: blogCategory.trim(),
+                      blogTags: blogTags,
+                      blogSlug: blogSlug.trim(),
+                      heroImageUrl:
+                        heroImageUrl.trim() || resolvedHeroUrl || undefined,
+                      heroImageStorageId,
+                      blogPublicationIntent, coverImageAlt,
+                    }
+                  : undefined,
+              });
+              if (complete) editVersion.current = null;
+            } catch (error) {
+              const code = saveErrorCode(error);
+              if (code === "SAVE_REFUSED_STALE") setRefusal("stale");
+              else if (code === "SAVE_REFUSED_SENT") setRefusal("sent");
+              else setSaveError(error instanceof Error ? error.message : "Composer changes could not be saved.");
             } finally { setSaving(false); }
           }}
           type="button"

@@ -1,3 +1,4 @@
+import type { ComposerValues } from "./usePublishingActions";
 import { ArticleDependencyPanel } from "../ArticleDependencyPanel";
 import { BufferDestinationPanel } from "../BufferDestinationPanel";
 import { DeliveryReceiptPanel } from "../DeliveryReceiptPanel";
@@ -55,26 +56,7 @@ export function PublishingDetailDrawer(props: {
     intentType: "cancel" | "unpublish"
   ) => void;
   onRetry: (item: PersistedCalendarItem) => void;
-  onSaveComposer: (values: {
-    title: string;
-    content: string;
-    expectedArticleSignature?: string;
-    scheduledDate: string;
-    scheduledTime: string;
-    timezone: string;
-    blogMetadata?: {
-      blogExcerpt?: string;
-      blogAuthor?: string;
-      blogCategory?: string;
-      blogTags?: string[];
-      blogSlug?: string;
-    blogPublicationIntent?: "draft" | "published";
-    coverImageAlt?: string;
-      heroImageUrl?: string;
-      heroImageStorageId?: Id<"_storage">;
-    preparedHero?: import("@/convex/_generated/dataModel").Doc<"v2Posts">["preparedHero"];
-    };
-  }) => void;
+  onSaveComposer: (values: ComposerValues) => Promise<boolean>;
   onSubmit: (item: PersistedCalendarItem) => void;
 }) {
   const { item } = props;

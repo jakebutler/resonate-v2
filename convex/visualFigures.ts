@@ -1,3 +1,4 @@
+import { assertPostTransition } from "./postSave";
 import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -307,6 +308,7 @@ async function updateArticle(ctx: MutationCtx, post: Doc<"v2Posts">, content: st
   if (latest) await ctx.db.patch(latest._id, { approvalState: "unapproved", contentFingerprint: fingerprint, updatedAt: Date.now() });
 }
 async function clearFigureFinalApproval(ctx: MutationCtx, post: Doc<"v2Posts">) {
+  await assertPostTransition(ctx, post);
   await ctx.db.patch(post._id, { approvalState: "unapproved", status: post.status === "approved" ? "draft" : post.status, updatedAt: Date.now() });
   let cursor: string | null = null;
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {

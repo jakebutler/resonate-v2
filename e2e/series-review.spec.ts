@@ -69,6 +69,8 @@ test("durable full review selects three then approves exactly two and material c
     .getByRole("textbox", { name: "Content", exact: true })
     .fill("Corrected material copy 43%");
   await page.getByRole("button", { name: "Save Composer Changes" }).click();
+  await page.getByRole("button", { name: "Edit anyway" }).click();
+  await expect(page.getByText("Saved composer changes and cleared approval for re-review.")).toBeVisible();
   await page.goto("/series?seriesId=series-fixture");
   panel = page.getByRole("region", { name: "Selected editorial review" });
   await expect(

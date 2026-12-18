@@ -26,7 +26,7 @@ async function ownedUploadFixture() {
   const bytes = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#15616d" } }).png().toBuffer();
   const { storageId } = await user.action(api.v2Storage.uploadImage, { brandId: "corvo", bytes: Uint8Array.from(bytes).buffer, contentType: "image/png", fileName: "SPECULATIVE-unprepared-owned.png" });
   const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Fictional unprepared hero", content: "Exact fictional article.", scheduledDate: "2030-10-07", scheduledTime: "09:30", timezone: "UTC" });
-  await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogExcerpt: "Fictional excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional", blogTags: ["fictional"], blogSlug: "fictional-unprepared", blogPublicationIntent: "published", coverImageAlt: "Unprepared fictional hero", heroImageStorageId: storageId } });
+  await user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogExcerpt: "Fictional excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional", blogTags: ["fictional"], blogSlug: "fictional-unprepared", blogPublicationIntent: "published", coverImageAlt: "Unprepared fictional hero", heroImageStorageId: storageId } });
   return { t, user, postId };
 }
 async function fixture() {
@@ -79,7 +79,7 @@ describe("bound visual publication read adapter", () => {
 
   it("records the legacy export's approved hero alt with surrounding whitespace", async () => {
     const { user, postId } = await ownedUploadFixture();
-    await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { coverImageAlt: "  Exact approved legacy alt  " } });
+    await user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { coverImageAlt: "  Exact approved legacy alt  " } });
     await user.action(api.blogHero.prepare, { postId, crop: "centre" });
     await user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
     const before = await user.query(api.publishing.getPostById, { postId });
@@ -103,7 +103,7 @@ describe("bound visual publication read adapter", () => {
     const changedSourceUrl = "https://fictional.invalid/changed-source.png";
     const content = Array.from({ length: 6 }, (_, index) => `Exact fictional paragraph ${index + 1}.`).join("\n\n") + `\n\n![Exact manual alt](${heroSourceUrl})\n\nExact ending.`;
     const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Fictional inline hero roundtrip", content, scheduledDate: "2030-10-07", scheduledTime: "09:30", timezone: "UTC" });
-    await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogExcerpt: "Exact reviewed excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional category", blogTags: ["fictional"], blogSlug: "fictional-hero-roundtrip", blogPublicationIntent: "draft", coverImageAlt: "Exact manual alt", heroImageStorageId: storageId } });
+    await user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogExcerpt: "Exact reviewed excerpt", blogAuthor: "Fictional editor", blogCategory: "Fictional category", blogTags: ["fictional"], blogSlug: "fictional-hero-roundtrip", blogPublicationIntent: "draft", coverImageAlt: "Exact manual alt", heroImageStorageId: storageId } });
     await user.action(api.blogHero.prepare, { postId, crop: "centre" });
     await user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
     const sent = await user.query(api.publishing.getPostForPublication, { postId });
@@ -124,7 +124,9 @@ describe("bound visual publication read adapter", () => {
     expect(await t.run(ctx => ctx.db.query("v2PublishAttempts").collect())).toEqual([]);
     expect(await user.mutation(api.publishing.recordVisualPublicationPr, record)).toMatchObject({ recorded: true });
     expect((await user.query(api.publishing.getPostById, { postId })).blogArtifact).toEqual(artifact);
-    await user.mutation(api.publishing.updateContent, { postId, content: sent.post.content.replace(heroSourceUrl!, changedSourceUrl) });
+    await expect(user.mutation(api.publishing.updateContent, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, content: sent.post.content.replace(heroSourceUrl!, changedSourceUrl) })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reproduce out-of-band drift to exercise the independent downstream check.
+    await t.run(ctx => ctx.db.patch(postId, {content: sent.post.content.replace(heroSourceUrl!, changedSourceUrl)}));
     expect(await user.action(api.articlePublication.refresh, { postId })).toMatchObject({ recorded: false, reason: expect.stringContaining("editorial version changed") });
     expect((await user.query(api.publishing.getPostById, { postId })).blogArtifact).toEqual(artifact);
     expect(await t.run(ctx => ctx.db.query("articlePublications").first())).toBeNull();

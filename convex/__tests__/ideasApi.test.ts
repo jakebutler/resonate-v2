@@ -54,7 +54,9 @@ describe("generated ideas API", () => {
   it("schedules GitHub PR frontmatter sync after reschedule when a PR exists", () => {
     const publishing = readFileSync(join(process.cwd(), "convex/publishing.ts"), "utf8");
     expect(publishing).toContain("internal.githubPrSync.syncFrontmatterAfterReschedule");
-    expect(publishing).toContain('providerState?.providerId === "github-pr"');
+    expect(publishing).toContain("if (syncArticle && post.prUrl && post.branchName)");
+    const transition = readFileSync(join(process.cwd(), "lib/postDispatchState.ts"), "utf8");
+    expect(transition).toContain('s.providerId === "github-pr"');
     expect(publishing).toContain("markGithubPrRescheduleNeedsReview");
   });
 });

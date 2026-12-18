@@ -41,6 +41,7 @@ import type * as ideas from "../ideas.js";
 import type * as keywordResearch from "../keywordResearch.js";
 import type * as mockAck from "../mockAck.js";
 import type * as opsAudit from "../opsAudit.js";
+import type * as postSave from "../postSave.js";
 import type * as posts from "../posts.js";
 import type * as preparedImportActions from "../preparedImportActions.js";
 import type * as preparedImports from "../preparedImports.js";
@@ -124,6 +125,7 @@ declare const fullApi: ApiFromModules<{
   keywordResearch: typeof keywordResearch;
   mockAck: typeof mockAck;
   opsAudit: typeof opsAudit;
+  postSave: typeof postSave;
   posts: typeof posts;
   preparedImportActions: typeof preparedImportActions;
   preparedImports: typeof preparedImports;

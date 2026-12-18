@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAction, useMutation, useQuery } from "convex/react";
@@ -48,6 +49,7 @@ vi.mock("@/convex/_generated/api", () => ({
       setApproval: "publishing:setApproval",
       reschedule: "publishing:reschedule",
       updateContent: "publishing:updateContent",
+      updatePlatformSettings: "publishing:updatePlatformSettings",
       updateBlogMetadata: "publishing:updateBlogMetadata",
       submitMockProvider: "publishing:submitMockProvider",
       recordProviderIntent: "publishing:recordProviderIntent",
@@ -79,8 +81,8 @@ const createPostWithIntentMock = vi.fn().mockResolvedValue({
   intentId: "intent_new",
 });
 const setApprovalMock = vi.fn().mockResolvedValue(undefined);
-const rescheduleMock = vi.fn().mockResolvedValue(undefined);
-const updateContentMock = vi.fn().mockResolvedValue(undefined);
+const rescheduleMock = vi.fn().mockResolvedValue({ changed: true, saveVersion: "date" });
+const updateContentMock = vi.fn().mockResolvedValue({ changed: true, saveVersion: "text" });
 const submitMockProviderMock = vi.fn().mockResolvedValue({
   submitted: true,
   attemptId: "attempt_1",
@@ -105,7 +107,7 @@ const recordGithubPrMock = vi.fn().mockResolvedValue({
   recorded: true,
   attemptId: "attempt_pr_1",
 });
-const updateBlogMetadataMock = vi.fn().mockResolvedValue({ updated: true });
+const updateBlogMetadataMock = vi.fn().mockResolvedValue({ changed: true, saveVersion: "blog" });
 const checkArticlePublicationMock=vi.fn().mockResolvedValue({recorded:true,reason:"Production deployment is pending."});
 const recordBlogPrStatusMock = vi.fn().mockResolvedValue({
   updated: true,
@@ -115,6 +117,7 @@ const generateUploadUrlMock = vi.fn().mockResolvedValue("https://upload.example"
 const deletePostMock = vi.fn().mockResolvedValue({ deleted: true });
 
 const unapprovedItem = {
+  saveVersion: "original",
   post: {
     _id: "post_1",
     brandId: "corvo",
@@ -491,6 +494,8 @@ describe("PersistedPublishingPanel", () => {
           return setApprovalMock;
         case "publishing:reschedule":
           return rescheduleMock;
+        case "publishing:updatePlatformSettings":
+          return vi.fn();
         case "publishing:updateContent":
           return updateContentMock;
         case "publishing:submitMockProvider":
@@ -1129,6 +1134,132 @@ describe("PersistedPublishingPanel", () => {
 
   });
 
+  it("stops at a stale first call, keeps the text and explicitly reloads all fields", async () => {
+    updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_REFUSED_STALE"}));
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", {name:"Inspect Approved Reddit validation item"}));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"), {target:{value:"Keep my words."}});
+    fireEvent.change(detail.getByLabelText("Date"), {target:{value:"2026-06-19"}});
+    fireEvent.click(detail.getByRole("button", {name:"Save Composer Changes"}));
+    expect(await detail.findByText("This post changed somewhere else.")).toBeInTheDocument();
+    expect(rescheduleMock).not.toHaveBeenCalled();
+    expect(detail.getByLabelText("Content")).toHaveValue("Keep my words.");
+    fireEvent.click(detail.getByRole("button", {name:"Reload"}));
+    expect(detail.getByLabelText("Content")).toHaveValue(approvedItem.post.content);
+    expect(detail.getByLabelText("Date")).toHaveValue(approvedItem.intent.scheduledDate);
+  });
+
+  it("keeps the original version across a reactive date update and quiet text save", async () => {
+    let current = approvedItem;
+    const query=vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((ref,args)=>ref==="publishing:listCalendarItems"?[current]:query(ref,args));
+    updateContentMock.mockResolvedValueOnce({changed:false,saveVersion:"other-tab"});
+    rescheduleMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_REFUSED_STALE"}));
+    const view=render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", {name:"Inspect Approved Reddit validation item"}));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"), {target:{value:"Matching edit."}});
+    fireEvent.change(detail.getByLabelText("Date"), {target:{value:"2026-06-19"}});
+    current={...current,saveVersion:"other-tab",intent:{...current.intent,scheduledDate:"2026-06-18"}};
+    view.rerender(<PersistedPublishingPanel />);
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    expect(await detail.findByText("This post changed somewhere else.")).toBeInTheDocument();
+    for(const mutation of [updateContentMock,rescheduleMock])expect(mutation).toHaveBeenCalledWith(expect.objectContaining({expectedSaveVersion:"original"}));
+    expect(detail.getByLabelText("Date")).toHaveValue("2026-06-19");
+    fireEvent.click(detail.getByRole("button",{name:"Reload"}));
+    expect(detail.getByLabelText("Date")).toHaveValue("2026-06-18");
+    fireEvent.change(detail.getByLabelText("Date"),{target:{value:"2026-06-20"}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    await waitFor(()=>expect(rescheduleMock).toHaveBeenLastCalledWith(expect.objectContaining({expectedSaveVersion:"other-tab"})));
+  });
+
+  it("does not submit suggested blog defaults when only the date was edited", async () => {
+    const current = { ...blogItem, post: { ...blogItem.post, blogAuthor: undefined, blogCategory: undefined, blogSlug: undefined, blogPublicationIntent: undefined } };
+    const query = vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((ref,args) => ref === "publishing:listCalendarItems" ? [current] : query(ref,args));
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Details Approved Corvo Blog PR item" }));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Date"), { target: { value: "2026-06-19" } });
+    fireEvent.click(detail.getByRole("button", { name: "Save Composer Changes" }));
+    await waitFor(() => expect(rescheduleMock).toHaveBeenCalledTimes(1));
+    expect(updateBlogMetadataMock).not.toHaveBeenCalled();
+    expect(updateContentMock).not.toHaveBeenCalled();
+  });
+
+  it("refreshes untouched blog fields before editing and pins the latest version for a new edit", async () => {
+    let current = blogItem;
+    const query=vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((ref,args)=>ref==="publishing:listCalendarItems"?[current]:query(ref,args));
+    const view = render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button",{name:"Details Approved Corvo Blog PR item"}));
+    const detail=within(screen.getByLabelText("Publishing item detail"));
+    current={...current,saveVersion:"other-tab",post:{...current.post, blogExcerpt:"Other tab's latest excerpt."}};
+    view.rerender(<PersistedPublishingPanel />);
+    expect(detail.getByLabelText("Excerpt")).toHaveValue(current.post.blogExcerpt);
+    fireEvent.change(detail.getByLabelText("Content"),{target:{value:"Fresh article edit."}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    await waitFor(()=>expect(updateContentMock).toHaveBeenCalledWith(expect.objectContaining({expectedSaveVersion:"other-tab"})));
+    expect(updateBlogMetadataMock).not.toHaveBeenCalled();
+    await waitFor(()=>expect(detail.getByLabelText("Content")).toBeEnabled());
+    current={...current,saveVersion:"saved",post:{...current.post,content:"Fresh article edit."}};
+    view.rerender(<PersistedPublishingPanel />);
+    fireEvent.change(detail.getByLabelText("Excerpt"),{target:{value:"New excerpt."}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    await waitFor(()=>expect(updateBlogMetadataMock).toHaveBeenCalledWith(expect.objectContaining({expectedSaveVersion:"saved"})));
+  });
+
+  it("asks once, retries with consent and advances through blog and date saves", async () => {
+    updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_NEEDS_ACKNOWLEDGEMENT"}));
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button",{name:"Details Approved Corvo Blog PR item"}));
+    const detail=within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"),{target:{value:"New article copy."}});
+    fireEvent.change(detail.getByLabelText(/Excerpt/i),{target:{value:"New excerpt."}});
+    fireEvent.change(detail.getByLabelText("Date"),{target:{value:"2026-06-19"}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    const question=await detail.findByRole("alertdialog");
+    expect(question).toHaveTextContent("Editing returns this post to draft. Edit anyway?");
+    expect(updateBlogMetadataMock).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button",{name:"Edit anyway"}));
+    await waitFor(()=>expect(rescheduleMock).toHaveBeenCalledWith(expect.objectContaining({expectedSaveVersion:"blog"})));
+
+    expect(updateContentMock).toHaveBeenCalledTimes(2);
+    expect(updateContentMock).toHaveBeenLastCalledWith(expect.objectContaining({expectedSaveVersion:"original",acknowledgeApprovalReset:true}));
+    expect(updateBlogMetadataMock).toHaveBeenCalledWith(expect.objectContaining({expectedSaveVersion:"text"}));
+    expect(detail.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the pending text and date when approval reset is declined", async () => {
+    updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_NEEDS_ACKNOWLEDGEMENT"}));
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", {name:"Inspect Approved Reddit validation item"}));
+    const detail=within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"), {target:{value:"Keep this copy."}});
+    fireEvent.change(detail.getByLabelText("Date"), {target:{value:"2026-06-19"}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    const question=await detail.findByRole("alertdialog");
+    fireEvent.click(within(question).getByRole("button",{name:"Cancel"}));
+    await waitFor(()=>expect(detail.getByLabelText("Content")).toBeEnabled());
+    expect(detail.getByLabelText("Content")).toHaveValue("Keep this copy.");
+    expect(detail.getByLabelText("Date")).toHaveValue("2026-06-19");
+    expect(updateContentMock).toHaveBeenCalledTimes(1);
+    expect(rescheduleMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the stored status and stops editing on a protected send", async () => {
+    updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_REFUSED_SENT"}));
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", {name:"Inspect Approved Reddit validation item"}));
+    const detail=within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"), {target:{value:"Keep this copy."}});
+    fireEvent.click(detail.getByRole("button",{name:"Save Composer Changes"}));
+    expect(await detail.findByText(/This post can no longer be edited.*Scheduled/i)).toBeInTheDocument();
+    expect(detail.getByLabelText("Content")).toHaveValue("Keep this copy.");
+    expect(rescheduleMock).not.toHaveBeenCalled();
+  });
+
   it("saves content edits through the single composer and clears approval", async () => {
     render(<PersistedPublishingPanel />);
 
@@ -1145,6 +1276,7 @@ describe("PersistedPublishingPanel", () => {
 
     await waitFor(() =>
       expect(updateContentMock).toHaveBeenCalledWith({
+        expectedSaveVersion: "original",
         postId: "post_2",
         title: "Approved Reddit validation item",
         content: "Updated Reddit post body that needs review again.",
@@ -1158,7 +1290,7 @@ describe("PersistedPublishingPanel", () => {
 
   it("locks article inputs while its save is in flight", async () => {
     let finish!: () => void;
-    updateContentMock.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    updateContentMock.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ changed: true, saveVersion: "text" }); }));
     render(<PersistedPublishingPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Inspect Approved Reddit validation item" }));
     const detail = screen.getByLabelText("Publishing item detail");
@@ -1188,6 +1320,7 @@ describe("PersistedPublishingPanel", () => {
 
     await waitFor(() =>
       expect(rescheduleMock).toHaveBeenCalledWith({
+        expectedSaveVersion: "original",
         postId: "post_2",
         scheduledDate: "2026-06-19",
         scheduledTime: "13:15",
@@ -1207,6 +1340,7 @@ describe("PersistedPublishingPanel", () => {
     expect(within(detail).getByText("Content or metadata changed: saving will clear approval.")).toBeInTheDocument();
     fireEvent.click(within(detail).getByRole("button", { name: "Save Composer Changes" }));
     await waitFor(() => expect(updateContentMock).toHaveBeenCalledWith({
+        expectedSaveVersion: "original",
       postId: "post_1", title: unapprovedItem.post.title, content: unapprovedItem.post.content,
       linkedinFirstComment: "https://corvolabs.com/blog/approved-article",
     }));
@@ -1321,6 +1455,7 @@ describe("PersistedPublishingPanel", () => {
     fireEvent.click(within(detail).getByRole("button", { name: "Save Composer Changes" }));
     await waitFor(() =>
       expect(rescheduleMock).toHaveBeenCalledWith({
+        expectedSaveVersion: "original",
         postId: "post_5",
         scheduledDate: "2026-06-22",
         scheduledTime: "11:00",

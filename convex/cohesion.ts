@@ -1,3 +1,4 @@
+import { assertPostTransition } from "./postSave";
 import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import { refuseSequence } from "./shapes";
@@ -202,6 +203,7 @@ export const runCohesionGate = mutation({
             fixedAt: now,
           });
         } else if (post) {
+          await assertPostTransition(ctx, post);
           const updated = applyRegeneratedOpener(post.content, fix.action.opener);
           await ctx.db.patch(post._id, {
             content: updated,
