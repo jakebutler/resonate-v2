@@ -2,11 +2,11 @@
 
 [GitHub epic #247](https://github.com/jakebutler/resonate-v2/issues/247) tracks the [publishing UX plan](../../2026-12-17-publishing-ux-overhaul.md) and [twelve-screen mockup](../../../prototypes/70-publishing-ux/index.html).
 
-The first batch covers 36 prerequisites and the production proof. It includes amendments to #197 and #198. The separate cleanup task #283 stays parked until Jake explicitly starts it. The remaining milestones are in the plan for later review.
+The first batch covers 36 prerequisites and the production proof. It includes amendments to #197 and #198. The separate cleanup task #283 stays parked until Jake explicitly starts it. The second batch contains 33 reviewed issues for immediate repairs, design, the editor, navigation, accounts and Settings. Filing these issues does not authorize a production rollout.
 
 Astra reviewed the first 36 drafts at medium effort. Recovery was split from UX-19a into [UX-19c](UX-19c.md) in response. See [the review responses](../../2026-12-17-publishing-ux-overhaul.md#17-first-issue-review-2026-12-17) for the changes.
 
-Code references are to `origin/main` at `9c118e3`. If code moves, follow the named function.
+First-batch references use `origin/main` at `9c118e3`. Second-batch references use the integrated publishing stack through #281. If code moves, follow the named function.
 
 ## Filed issues
 
@@ -65,6 +65,55 @@ Code references are to `origin/main` at `9c118e3`. If code moves, follow the nam
 ### M11 — Finish
 
 - [#283](https://github.com/jakebutler/resonate-v2/issues/283) · [UX-60 · Remove legacy surfaces (parked)](UX-60.md)
+
+## Second batch
+
+Follow the dependencies inside each issue. The account rollout in #307 requires a reviewed inventory and explicit operator action. Real-data repair in #302 needs separate authorization.
+
+### M0 — Immediate relief (on the current screens)
+
+- [#284](https://github.com/jakebutler/resonate-v2/issues/284) · [UX-04 · Campaign dead end](UX-04.md)
+- [#285](https://github.com/jakebutler/resonate-v2/issues/285) · [UX-05 · Connection card defects](UX-05.md)
+
+### M2 — Design foundations
+
+- [#286](https://github.com/jakebutler/resonate-v2/issues/286) · [UX-07c · Primitives, second set](UX-07c.md)
+- [#287](https://github.com/jakebutler/resonate-v2/issues/287) · [UX-08 · One way to give feedback](UX-08.md)
+- [#288](https://github.com/jakebutler/resonate-v2/issues/288) · [UX-09a · Design guard](UX-09a.md)
+- [#289](https://github.com/jakebutler/resonate-v2/issues/289) · [UX-09b · Vocabulary guard and glossary](UX-09b.md)
+- [#294](https://github.com/jakebutler/resonate-v2/issues/294) · [UX-13 · One status](UX-13.md)
+
+### M5 — Calendar, editor and navigation
+
+- [#290](https://github.com/jakebutler/resonate-v2/issues/290) · [UX-10 · Navigation and Settings area](UX-10.md)
+- [#291](https://github.com/jakebutler/resonate-v2/issues/291) · [UX-11a · One page frame](UX-11a.md)
+- [#292](https://github.com/jakebutler/resonate-v2/issues/292) · [UX-11b · AEO sub-navigation as tabs](UX-11b.md)
+- [#293](https://github.com/jakebutler/resonate-v2/issues/293) · [UX-12 · Ideas inside the shell](UX-12.md)
+- [#295](https://github.com/jakebutler/resonate-v2/issues/295) · [UX-15a · Calendar on the new model](UX-15a.md)
+- [#296](https://github.com/jakebutler/resonate-v2/issues/296) · [UX-16 · Editor sheet](UX-16.md)
+- [#297](https://github.com/jakebutler/resonate-v2/issues/297) · [UX-17b · Autosave](UX-17b.md)
+- [#298](https://github.com/jakebutler/resonate-v2/issues/298) · [UX-62b · Refuse unclean text: articles and batches](UX-62b.md)
+- [#299](https://github.com/jakebutler/resonate-v2/issues/299) · [UX-20 · Blog article in the same pattern](UX-20.md)
+- [#300](https://github.com/jakebutler/resonate-v2/issues/300) · [UX-21 · Details disclosure](UX-21.md)
+- [#301](https://github.com/jakebutler/resonate-v2/issues/301) · [UX-22 · New from anywhere](UX-22.md)
+- [#302](https://github.com/jakebutler/resonate-v2/issues/302) · [UX-63 · Repair posts already stored](UX-63.md)
+
+### M6 — Accounts and settings
+
+- [#303](https://github.com/jakebutler/resonate-v2/issues/303) · [UX-25a · Accounts: model, access, resolver](UX-25a.md)
+- [#304](https://github.com/jakebutler/resonate-v2/issues/304) · [UX-25b · Accounts: inventory and creation](UX-25b.md)
+- [#305](https://github.com/jakebutler/resonate-v2/issues/305) · [UX-26a · By account: lookups and discovery](UX-26a.md)
+- [#306](https://github.com/jakebutler/resonate-v2/issues/306) · [UX-26b · By account: capacity and reservations](UX-26b.md)
+- [#307](https://github.com/jakebutler/resonate-v2/issues/307) · [UX-26c · By account: sending and results](UX-26c.md)
+- [#308](https://github.com/jakebutler/resonate-v2/issues/308) · [UX-26d · By account: batch review](UX-26d.md)
+- [#309](https://github.com/jakebutler/resonate-v2/issues/309) · [UX-26e · By account: the Queue screens](UX-26e.md)
+- [#310](https://github.com/jakebutler/resonate-v2/issues/310) · [UX-27a · Connections: manage accounts](UX-27a.md)
+- [#311](https://github.com/jakebutler/resonate-v2/issues/311) · [UX-27b · Connections: account status](UX-27b.md)
+- [#312](https://github.com/jakebutler/resonate-v2/issues/312) · [UX-28a · Service checks: web server](UX-28a.md)
+- [#313](https://github.com/jakebutler/resonate-v2/issues/313) · [UX-28b · Service checks: database server](UX-28b.md)
+- [#314](https://github.com/jakebutler/resonate-v2/issues/314) · [UX-28c · Connections: services](UX-28c.md)
+- [#315](https://github.com/jakebutler/resonate-v2/issues/315) · [UX-29a · Change a post's account](UX-29a.md)
+- [#316](https://github.com/jakebutler/resonate-v2/issues/316) · [UX-29b · Account pickers](UX-29b.md)
 
 ## Issue format
 
@@ -171,3 +220,8 @@ Each is defined in the issue named. Other issues refer to it by this name.
 | UX-19a | `confirmAndSchedule` outcomes (`scheduled`, `stale-review`, `refused`, `cancelled-before-send`, `rejected`, `held-as-draft`, `unknown`) |
 | UX-19c | `getPublishReadiness` returns `recovery`. `settleUnknownSend({ postId, attemptId })` records a manual check when no id is known. |
 | UX-45 | `e2e/t2-first-series.spec.ts` |
+| UX-62b | `queueReleaseReviews.exclusions` contains non-executable summaries. Only eligible rows and ids may reach dispatch. |
+| UX-25a, UX-25b | `publishingAccounts`, `expectedRevision`, `expectedDefaultsDigest`, `previewAccountInventory`, `createConfiguredAccounts` |
+| UX-26a, UX-26c | `discoverBufferAccounts`, `addBufferAccount`, `refreshAccountDestination`, `refreshAccountCapacity`, `accountSelection` |
+| UX-26d | `prepareQueueReview`, `accountReviewVersion`, `displayedAccountReviewVersion` |
+| UX-28a, UX-28b | `lib/serviceChecks.ts`, `environmentKind`, `validation-not-approved` |
