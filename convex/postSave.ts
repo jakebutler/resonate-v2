@@ -18,10 +18,11 @@ export async function assertPostTransition(
   ctx: MutationCtx,
   post: Doc<"v2Posts">,
   change: "edit-text" | "change-date" | "unapprove" = "edit-text",
+  syncArticleDate = false,
 ) {
   const evidence = await loadDispatchEvidence(ctx, post);
   const articleSync =
-    change === "change-date" &&
+    syncArticleDate && change === "change-date" &&
     allowedTransition("change-article-pr-date", evidence).allowed;
   if (!articleSync) {
     const decision = allowedTransition(change, evidence);
@@ -45,7 +46,7 @@ export async function assertCurrentSave(
   args: { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean },
   change: "edit-text" | "change-date" = "edit-text",
 ) {
-  const sync = await assertPostTransition(ctx, post, change);
+  const sync = await assertPostTransition(ctx, post, change, change === "change-date");
   if (args.expectedSaveVersion !== postSaveVersion({ post, intent }))
     throw new ConvexError({ code: "SAVE_REFUSED_STALE" });
   if (
