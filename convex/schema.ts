@@ -9,6 +9,7 @@ import { visualProfileTables } from "./visualProfileTables";
 import { visualFigureTables } from "./visualFigureTables";
 import { visualStorageTables } from "./visualStorageTables";
 import { visualTextTables } from "./visualTextTables";
+import { cadenceValidator } from "./cadenceValidator";
 import { aeoTables } from "./aeoTables";
 
 const seriesKind = v.optional(v.union(v.literal("article"), v.literal("sequence")));
@@ -232,7 +233,7 @@ export default defineSchema({
   seriesReviewSelections:defineTable({userId:v.string(),seriesId:v.id("postSeries"),postIds:v.array(v.id("v2Posts")),revision:v.number(),updatedAt:v.number()}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewPackets:defineTable({userId:v.string(),seriesId:v.id("postSeries"),selectionId:v.id("seriesReviewSelections"),selectionRevision:v.number(),seriesRevision:v.number(),status:v.union(v.literal("reviewed"),v.literal("approved")),createdAt:v.number(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewRows:defineTable({packetId:v.id("seriesReviewPackets"),postId:v.id("v2Posts"),editorialVersion:v.string(),reviewVersion:v.string(),articleSignature:v.optional(v.string()),visualSignature:v.optional(v.string()),snapshot:v.any(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_packet",["packetId"]),
-  postSeries: defineTable({setupStep:v.optional(v.union(v.literal("basics"),v.literal("sources"),v.literal("outline"),v.literal("drafts"),v.literal("schedule"),v.literal("done"))),campaignId:v.optional(v.id("campaigns")),kind:seriesKind,userId:v.string(),brandId:v2BrandId,title:v.string(),revision:v.number(),createdAt:v.number(),updatedAt:v.number()}).index("by_user",["userId"]).index("by_user_and_brand",["userId","brandId"]),
+  postSeries: defineTable({cadence:v.optional(cadenceValidator),setupStep:v.optional(v.union(v.literal("basics"),v.literal("sources"),v.literal("outline"),v.literal("drafts"),v.literal("schedule"),v.literal("done"))),campaignId:v.optional(v.id("campaigns")),kind:seriesKind,userId:v.string(),brandId:v2BrandId,title:v.string(),revision:v.number(),createdAt:v.number(),updatedAt:v.number()}).index("by_user",["userId"]).index("by_user_and_brand",["userId","brandId"]),
   seriesEntries: defineTable({kind:seriesKind,partId:v.optional(v.string()),seriesId:v.id("postSeries"),key:v.string(),sequence:v.number(),articlePostId:v.optional(v.id("v2Posts")),companionPostIds:v.array(v.id("v2Posts"))}).index("by_series_and_sequence",["seriesId","sequence"]).index("by_series_and_key",["seriesId","key"]),
   seriesPostLinks: defineTable({seriesId:v.id("postSeries"),entryId:v.id("seriesEntries"),postId:v.id("v2Posts")}).index("by_series",["seriesId"]).index("by_series_and_post",["seriesId","postId"]).index("by_post",["postId"]),
   v2Brands: defineTable({

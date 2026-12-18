@@ -1,5 +1,8 @@
 import { postScheduleVersion } from "../lib/socialPayload";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import { CadenceError, type Cadence } from "../lib/cadence";
+import { cadenceValidator } from "./cadenceValidator";
+import { cadenceParts } from "./seriesCadence";
 import { allowedTransition } from "../lib/postDispatchState";
 import { postSaveVersion } from "../lib/postVersion";
 import { scheduleToUtcIso } from "../lib/schedules";
@@ -19,14 +22,16 @@ type Post = Doc<"v2Posts">;
 type Intent = Doc<"v2PublishingIntents">;
 const campaignArgs = { campaignId: v.id("campaigns") };
 
-async function acceptedPlan(ctx: MutationCtx, campaignId: Campaign["_id"]) {
+class PlacementError extends Error {}
+
+async function acceptedPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   const userId = await requireUserId(ctx);
   const campaign = await getOwnedCampaign(ctx, userId, campaignId);
   if ((await requireBrandAccess(ctx, userId, campaign.brandId)).role === "viewer")
-    throw new Error("Series editing requires an editor.");
+    throw new PlacementError("Series editing requires an editor.");
   const plan = await loadSequencePlan(ctx, campaignId);
   if (!plan || plan.shape.status !== "accepted")
-    throw new Error("Accept the series outline first.");
+    throw new PlacementError("Accept the series outline first.");
   return { campaign, parts: plan.parts };
 }
 
@@ -123,17 +128,17 @@ export const getPart = query({
   },
 });
 
-async function placementRows(ctx: MutationCtx, campaign: Campaign, parts: Part[]) {
+async function placementRows(ctx: QueryCtx, campaign: Campaign, parts: Part[]) {
   const posts = await campaignPosts(ctx, campaign);
   const rows = [];
   for (const part of parts) {
     const matches = posts.filter(post => post.sourceSlotId === part._id);
     if (matches.length !== 1)
-      throw new Error(`Part ${part.seq} needs exactly one draft.`);
+      throw new PlacementError(`Part ${part.seq} needs exactly one draft.`);
     const post = matches[0];
     const evidence = await loadDispatchEvidence(ctx, post);
     const intent = evidence.latestIntent;
-    const inconsistent = new Error(`Part ${part.seq} has conflicting schedule records. Check the part before adding the series.`);
+    const inconsistent = new PlacementError(`Part ${part.seq} has conflicting schedule records. Check the part before adding the series.`);
     if (!part.partId || post.channelId !== part.channel || !intent ||
         !samePublisher(campaign, post, intent) || intent.channelId !== post.channelId)
       throw inconsistent;
@@ -152,20 +157,20 @@ type Placement = { partId: string; scheduledDate: string; scheduledTime: string 
 function datesForParts(rows: PartRow[], placements: Placement[], timezone: string, now: number) {
   const dates = new Map<string, { scheduledDate: string; scheduledTime: string; timezone: string }>();
   if (placements.some(p => !rows.some(row => row.partId === p.partId)))
-    throw new Error("A date belongs to an unknown part.");
+    throw new PlacementError("A date belongs to an unknown part.");
   for (const { part, partId, placed } of rows) {
     if (placed) continue;
     const matches = placements.filter(p => p.partId === partId);
-    if (matches.length !== 1) throw new Error(`Choose one date and time for part ${part.seq}.`);
+    if (matches.length !== 1) throw new PlacementError(`Choose one date and time for part ${part.seq}.`);
     const { scheduledDate, scheduledTime } = matches[0];
     const date = { scheduledDate, scheduledTime, timezone };
     let due: number;
     try {
       due = Date.parse(scheduleToUtcIso(date));
     } catch {
-      throw new Error(`Choose a valid local date, time and time zone for part ${part.seq}.`);
+      throw new PlacementError(`Choose a valid local date, time and time zone for part ${part.seq}.`);
     }
-    if (due <= now) throw new Error(`Choose a future date and time for part ${part.seq}.`);
+    if (due <= now) throw new PlacementError(`Choose a future date and time for part ${part.seq}.`);
     dates.set(partId, date);
   }
   return dates;
@@ -173,19 +178,19 @@ function datesForParts(rows: PartRow[], placements: Placement[], timezone: strin
 
 // An existing entry must agree with the plan and its reverse link. Never
 // paper over a broken link by adding another membership.
-async function currentEntries(ctx: MutationCtx, campaign: Campaign, rows: PartRow[]) {
+async function currentEntries(ctx: QueryCtx, campaign: Campaign, rows: PartRow[]) {
   const entries = new Map<string, Doc<"seriesEntries">>();
   const { seriesId, userId } = campaign;
   if (!seriesId) return entries;
   const series = await ownedSeries(ctx, userId, seriesId, true);
   if (series.kind !== "sequence" || series.brandId !== campaign.brandId ||
       (series.campaignId && series.campaignId !== campaign._id))
-    throw new Error("This series does not belong to this outline.");
+    throw new PlacementError("This series does not belong to this outline.");
   const existing = await ctx.db.query("seriesEntries")
     .withIndex("by_series_and_sequence", q => q.eq("seriesId", seriesId)).take(rows.length + 1);
   const links = await ctx.db.query("seriesPostLinks")
     .withIndex("by_series", q => q.eq("seriesId", seriesId)).take(rows.length + 1);
-  const conflict = new Error("Check the existing series links before adding these parts.");
+  const conflict = new PlacementError("Check the existing series links before adding these parts.");
   if (existing.length !== links.length || existing.length > rows.length) throw conflict;
   for (const entry of existing) {
     const parsed = readEntry(series, entry);
@@ -198,6 +203,63 @@ async function currentEntries(ctx: MutationCtx, campaign: Campaign, rows: PartRo
   return entries;
 }
 
+async function placementPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
+  const { campaign, parts } = await acceptedPlan(ctx, campaignId);
+  const rows = await placementRows(ctx, campaign, parts);
+  const { notes } = checkSequence(rows.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0 });
+  const blocking = notes.find(note => note.blocks && rows.some(row => row.partId === note.partId && !row.placed));
+  return { campaign, rows, blocking, now: Date.now() };
+}
+
+async function writePlacement(
+  ctx: MutationCtx,
+  { campaign, rows, now }: Awaited<ReturnType<typeof placementPlan>>,
+  dates: ReturnType<typeof datesForParts>,
+  entries: Awaited<ReturnType<typeof currentEntries>>,
+  cadence?: Cadence,
+) {
+  const { userId, brandId, _id: campaignId } = campaign;
+  const result = { placed: dates.size, alreadyPlaced: rows.length - dates.size };
+  let seriesId = campaign.seriesId;
+  if (!seriesId) {
+    seriesId = await ctx.db.insert("postSeries", {
+      userId, brandId, title: campaign.title, kind: "sequence", campaignId,
+      revision: 0, createdAt: now, updatedAt: now, ...(cadence && { cadence }),
+    });
+    await ctx.db.patch(campaignId, { seriesId, updatedAt: now });
+  } else if (cadence && dates.size) {
+    await ctx.db.patch(seriesId, { cadence, updatedAt: now });
+  }
+  let reordered = false;
+  for (const { partId, part, post, intent } of rows) {
+    const date = dates.get(partId);
+    // Clear the marker inside this transaction before calling the shared
+    // membership guard. No standalone attachment can bypass that guard.
+    if (date) {
+      await ctx.db.patch(post._id, { ...date, updatedAt: now });
+      await ctx.db.patch(intent._id, { ...date, placement: undefined, updatedAt: Math.max(now, intent.updatedAt) });
+    }
+    const entry = entries.get(partId);
+    if (!entry) {
+      await attachSequencePart(ctx, userId, seriesId, partId, post._id, { sequence: part.seq });
+    } else if (entry.sequence !== part.seq) {
+      await ctx.db.patch(entry._id, { sequence: part.seq });
+      reordered = true;
+    }
+  }
+  if (reordered && entries.size === rows.length) {
+    const series = await ctx.db.get(seriesId);
+    await ctx.db.patch(seriesId, { revision: series!.revision + 1, updatedAt: now });
+  }
+  if (dates.size || entries.size !== rows.length || reordered) {
+    await audit(ctx, {
+      userId, brandId, action: "series.place_sequence",
+      summary: "Added the series to the calendar.", metadata: { campaignId, seriesId, ...result },
+    });
+  }
+  return result;
+}
+
 export const placeSequence = mutation({
   args: {
     ...campaignArgs,
@@ -205,51 +267,54 @@ export const placeSequence = mutation({
     timezone: v.string(),
   },
   handler: async (ctx, { campaignId, placements, timezone }) => {
-    const { campaign, parts } = await acceptedPlan(ctx, campaignId);
-    const { userId, brandId } = campaign;
-    const rows = await placementRows(ctx, campaign, parts);
-    const { notes } = checkSequence(rows.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0 });
-    const blocking = notes.find(note => note.blocks && rows.some(row => row.partId === note.partId && !row.placed));
-    if (blocking) throw new Error(blocking.message);
-    const now = Date.now();
+    const plan = await placementPlan(ctx, campaignId);
+    const { campaign, rows, blocking, now } = plan;
+    if (blocking) throw new PlacementError(blocking.message);
     const dates = datesForParts(rows, placements, timezone, now);
     const entries = await currentEntries(ctx, campaign, rows);
-    const result = { placed: dates.size, alreadyPlaced: rows.length - dates.size };
-    let seriesId = campaign.seriesId;
-    if (!seriesId) {
-      seriesId = await ctx.db.insert("postSeries", {
-        userId, brandId, title: campaign.title, kind: "sequence", campaignId,
-        revision: 0, createdAt: now, updatedAt: now,
-      });
-      await ctx.db.patch(campaignId, { seriesId, updatedAt: now });
-    }
-    let reordered = false;
-    for (const { partId, part, post, intent } of rows) {
-      const date = dates.get(partId);
-      // Clear the marker inside this transaction before calling the shared
-      // membership guard. No standalone attachment can bypass that guard.
-      if (date) {
-        await ctx.db.patch(post._id, { ...date, updatedAt: now });
-        await ctx.db.patch(intent._id, { ...date, placement: undefined, updatedAt: Math.max(now, intent.updatedAt) });
-      }
-      const entry = entries.get(partId);
-      if (!entry) {
-        await attachSequencePart(ctx, userId, seriesId, partId, post._id, { sequence: part.seq });
-      } else if (entry.sequence !== part.seq) {
-        await ctx.db.patch(entry._id, { sequence: part.seq });
-        reordered = true;
-      }
-    }
-    if (reordered && entries.size === rows.length) {
-      const series = await ctx.db.get(seriesId);
-      await ctx.db.patch(seriesId, { revision: series!.revision + 1, updatedAt: now });
-    }
-    if (dates.size || entries.size !== rows.length || reordered) {
-      await audit(ctx, {
-        userId, brandId, action: "series.place_sequence",
-        summary: "Added the series to the calendar.", metadata: { campaignId, seriesId, ...result },
-      });
-    }
-    return result;
+    return writePlacement(ctx, plan, dates, entries);
   },
+});
+
+const cadenceArgs = { ...campaignArgs, cadence: cadenceValidator };
+
+async function cadencePlan(ctx: QueryCtx, campaignId: Campaign["_id"], cadence: Cadence) {
+  const plan = await placementPlan(ctx, campaignId);
+  const { campaign, rows, blocking, now } = plan;
+  const proposal = await cadenceParts(ctx, campaign.userId, rows, cadence, now);
+  const dates = datesForParts(rows, proposal.parts, cadence.timezone, now);
+  const entries = await currentEntries(ctx, campaign, rows);
+  const clash = proposal.parts.find(part => part.clash)?.clash;
+  const reason = clash?.message ?? blocking?.message;
+  const preview = { ...proposal, canPlace: !reason, ...(reason ? { reason } : {}) };
+  return { plan, dates, entries, preview, clash };
+}
+
+async function withCadenceErrors<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof ConvexError) throw error;
+    if (error instanceof CadenceError)
+      throw new ConvexError({ code: "invalid-cadence", field: error.field, message: error.message });
+    const message = error instanceof PlacementError ? error.message :
+      "Unable to add this series to the calendar. Check your access and try again.";
+    throw new ConvexError({ code: "cadence-blocked", message });
+  }
+}
+
+export const previewCadence = query({
+  args: cadenceArgs,
+  handler: (ctx, { campaignId, cadence }) => withCadenceErrors(async () =>
+    (await cadencePlan(ctx, campaignId, cadence)).preview),
+});
+
+export const placeByCadence = mutation({
+  args: cadenceArgs,
+  handler: (ctx, { campaignId, cadence }) => withCadenceErrors(async () => {
+    const { plan, dates, entries, preview, clash } = await cadencePlan(ctx, campaignId, cadence);
+    if (clash) throw new ConvexError(clash);
+    if (preview.reason) throw new PlacementError(preview.reason);
+    return writePlacement(ctx, plan, dates, entries, cadence);
+  }),
 });
