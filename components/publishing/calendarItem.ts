@@ -2,6 +2,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { CHANNEL_LABELS, STATUS_LABELS, type BrandId, type ChannelId, type PostStatus } from "@/lib/domain";
 
 export type PersistedCalendarItem = {
+  saveVersion: string;
   post: {
     _id: Id<"v2Posts">;
     updatedAt: number;

@@ -316,6 +316,7 @@ async function reviewBlogMetadata(
   });
   await asUser.mutation(api.publishing.updateBlogMetadata, {
     postId: postId as never,
+    expectedSaveVersion: (await asUser.query(api.publishing.getCalendarItem, { postId: postId as never }))!.saveVersion, acknowledgeApprovalReset: true,
     metadata: {
       blogPublicationIntent: "draft",
       coverImageAlt: "Fixture blog hero",

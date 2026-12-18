@@ -4,6 +4,11 @@
   "description": "Offline checks for the publishing flow. Live account and delivery evidence is collected separately in UX-65.",
   "fixtures": [
     {
+      "name": "blog-export",
+      "module": "e2e/test-support/fixtures/blogExport.fixture.ts",
+      "description": "Offline editor saves, stale versions and approval resets."
+    },
+    {
       "name": "voice",
       "module": "e2e/test-support/fixtures/voice.fixture.ts",
       "description": "Invented offline voices with empty, none-chosen, chosen, no-grant, refused-save and error modes."
@@ -626,6 +631,47 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-17a-version",
+      "name": "Save versions cover copy, settings, article fields, schedules, approvals, status and active claims",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/postVersion.test.ts"
+    },
+    {
+      "id": "ux-17a-writes",
+      "name": "Quiet saves, stale refusals, consent, dispatch protection and guarded article date sync",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/postSave.test.ts",
+      "dependsOn": [
+        "ux-17a-version",
+        "ux-61-evidence"
+      ]
+    },
+    {
+      "id": "ux-17a-editor",
+      "name": "Keep local changes across updates, stop stale saves, reload and confirm approval reset once",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx",
+      "dependsOn": [
+        "ux-17a-writes"
+      ]
+    },
+    {
+      "id": "ux-17a-browser",
+      "name": "Show stale, sent and approval messages at desktop and phone widths",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/blog-export.spec.ts",
+      "fixtures": [
+        "blog-export"
+      ],
+      "dependsOn": [
+        "ux-17a-editor"
+      ]
     }
   ]
 }

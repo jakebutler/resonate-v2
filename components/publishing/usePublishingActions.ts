@@ -1,6 +1,8 @@
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { CHANNEL_LABELS } from "@/lib/domain";
+import { ConvexError } from "convex/values";
+import type { FunctionArgs } from "convex/server";
 import { useAction, useMutation } from "convex/react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +17,25 @@ import {
 } from "./BlogFields";
 import type { PersistedCalendarItem } from "./calendarItem";
 import type { CalendarState } from "./useCalendarState";
+
+export type ComposerValues = {
+  title: string;
+  content: string;
+  linkedinFirstComment?: string;
+  expectedArticleSignature?: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  timezone: string;
+  blogMetadata?: FunctionArgs<typeof api.publishing.updateBlogMetadata>["metadata"];
+  platformSettings?: FunctionArgs<typeof api.publishing.updatePlatformSettings>["platformSettings"];
+  expectedSaveVersion: string;
+  advanceVersion: (version: string) => void;
+  confirmApprovalReset: () => Promise<boolean>;
+};
+
+export function saveErrorCode(error: unknown) {
+  return error instanceof ConvexError ? error.data?.code : undefined;
+}
 
 export function usePublishingActions(calendar: CalendarState) {
   const {
@@ -45,6 +66,7 @@ export function usePublishingActions(calendar: CalendarState) {
   const setApproval = useMutation(api.publishing.setApproval);
   const reschedule = useMutation(api.publishing.reschedule);
   const updateContent = useMutation(api.publishing.updateContent);
+  const updateSettings = useMutation(api.publishing.updatePlatformSettings);
   const submitMockProvider = useMutation(api.publishing.submitMockProvider);
   const recordProviderIntent = useMutation(api.publishing.recordProviderIntent);
   const submitBufferLive = useAction(api.bufferLive.submit);
@@ -122,28 +144,34 @@ export function usePublishingActions(calendar: CalendarState) {
 
   async function handleSaveComposer(
     item: PersistedCalendarItem,
-    values: {
-      title: string;
-      content: string;
-      linkedinFirstComment?: string;
-      expectedArticleSignature?: string;
-      scheduledDate: string;
-      scheduledTime: string;
-      timezone: string;
-      blogMetadata?: {
-        blogExcerpt?: string;
-        blogAuthor?: string;
-        blogCategory?: string;
-        blogTags?: string[];
-        blogSlug?: string;
-    blogPublicationIntent?: "draft" | "published";
-    coverImageAlt?: string;
-        heroImageUrl?: string;
-        heroImageStorageId?: Id<"_storage">;
-    preparedHero?: import("@/convex/_generated/dataModel").Doc<"v2Posts">["preparedHero"];
-      };
-    }
+    values: ComposerValues
   ) {
+    let expectedSaveVersion = values.expectedSaveVersion;
+    let acknowledged = false;
+    let editorialChanged = false;
+    let dateChanged = false;
+    type Result = { changed: boolean; saveVersion: string };
+    type SaveArgs = { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean };
+    async function edit(write: (args: SaveArgs) => Promise<Result>) {
+      const sent = expectedSaveVersion;
+      let result: Result;
+      try {
+        result = await write({ expectedSaveVersion: sent });
+      } catch (error) {
+        if (saveErrorCode(error) !== "SAVE_NEEDS_ACKNOWLEDGEMENT") throw error;
+        if (!acknowledged && !await values.confirmApprovalReset()) return false;
+        acknowledged = true;
+        result = await write({ expectedSaveVersion: sent, acknowledgeApprovalReset: true });
+      }
+      // A quiet no-op may report another tab's newer version. It cannot
+      // authorize this chain's next write, even on a later retry.
+      if (result.changed) {
+        editorialChanged = true;
+        expectedSaveVersion = result.saveVersion;
+        values.advanceVersion(expectedSaveVersion);
+      }
+      return true;
+    }
     const titleChanged = values.title.trim() !== item.post.title;
     const contentChanged = values.content !== item.post.content;
     const firstCommentChanged =
@@ -155,57 +183,45 @@ export function usePublishingActions(calendar: CalendarState) {
       values.scheduledTime !== (item.intent?.scheduledTime ?? item.post.scheduledTime ?? "") ||
       values.timezone !== (item.intent?.timezone ?? item.post.timezone ?? "America/Los_Angeles");
     const blogMetadata = values.blogMetadata;
-    const blogMetadataChanged =
-      item.post.channelId === "corvo-blog" &&
-      blogMetadata !== undefined &&
-      (blogMetadata.blogExcerpt !== (item.post.blogExcerpt ?? "") ||
-        blogMetadata.blogAuthor !== (item.post.blogAuthor ?? "") ||
-        blogMetadata.blogCategory !== (item.post.blogCategory ?? "") ||
-        JSON.stringify(blogMetadata.blogTags ?? []) !==
-          JSON.stringify(item.post.blogTags ?? []) ||
-        blogMetadata.blogSlug !== (item.post.blogSlug ?? "") ||
-        blogMetadata.heroImageUrl !== (item.post.heroImageUrl ?? "") ||
-        blogMetadata.heroImageStorageId !== item.post.heroImageStorageId ||
-        blogMetadata.blogPublicationIntent !== item.post.blogPublicationIntent ||
-        blogMetadata.coverImageAlt !== item.post.coverImageAlt);
-
+    const postId = item.post._id;
     if (titleChanged || contentChanged || firstCommentChanged) {
-      await updateContent({
-        postId: item.post._id,
+      const proceed = await edit(args => updateContent({
+        ...args, postId,
         title: values.title.trim(),
         content: values.content,
         ...(values.expectedArticleSignature !== undefined ? { expectedArticleSignature: values.expectedArticleSignature } : {}),
         ...(item.post.channelId === "linkedin" && values.linkedinFirstComment !== undefined
           ? { linkedinFirstComment: values.linkedinFirstComment.trim() }
           : {}),
-      });
+      }));
+      if (!proceed) return false;
     }
-    if (blogMetadataChanged && blogMetadata) {
-      await updateBlogMetadata({
-        postId: item.post._id,
-        metadata: blogMetadata,
-      });
-    }
+    const platformSettings = values.platformSettings;
+    if (platformSettings && !await edit(args => updateSettings({ ...args, postId, platformSettings }))) return false;
+    if (blogMetadata && !await edit(args => updateBlogMetadata({ ...args, postId, metadata: blogMetadata }))) return false;
     if (scheduleChanged) {
-      await reschedule({
-        postId: item.post._id,
+      const result = await reschedule({
+        postId, expectedSaveVersion,
         scheduledDate: values.scheduledDate,
         scheduledTime: values.scheduledTime,
         timezone: values.timezone,
       });
+      dateChanged = result.changed;
+      if (result.changed) values.advanceVersion(result.saveVersion);
     }
 
-    if (titleChanged || contentChanged || firstCommentChanged || blogMetadataChanged) {
+    if (editorialChanged) {
       setMessage(
-        blogMetadataChanged && !titleChanged && !contentChanged
+        blogMetadata && !titleChanged && !contentChanged
           ? "Saved metadata changes and cleared approval for re-review."
           : "Saved composer changes and cleared approval for re-review."
       );
-    } else if (scheduleChanged) {
+    } else if (dateChanged) {
       setMessage("Saved date/time changes without changing approval.");
     } else {
       setMessage("No composer changes to save.");
     }
+    return true;
   }
 
   async function handleSubmit(item: PersistedCalendarItem) {

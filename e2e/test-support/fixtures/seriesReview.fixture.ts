@@ -1,3 +1,4 @@
+import { SyncMutationFailure } from "../mockConvexSync";
 import { registerSyncFixture, type SyncFixture } from "./registry";
 
 export type SeriesReviewFixture = {
@@ -45,6 +46,7 @@ registerSyncFixture<SeriesReviewFixture>("series-review", () => {
     createdAt: 1,
     updatedAt: 1,
   }));
+  const version = (n: number) => JSON.stringify([n, approved, edited]);
   function current(n: number) {
     return {
       ...posts[n],
@@ -172,10 +174,11 @@ registerSyncFixture<SeriesReviewFixture>("series-review", () => {
             : null;
         if (path === "publishing:listBrands")
           return [{ brandId: "corvo", name: "Corvo Labs" }];
-        if (path === "publishing:getPostById") return current(1);
+        if (path === "publishing:getPostById") return { ...current(1), saveVersion: version(1) };
         if (path === "publishing:listCalendarItems")
           return posts.map((_, n) => ({
             post: current(n),
+            saveVersion: version(n),
             intent: {
               _id: `intent-${n}`,
               scheduledDate: "2030-10-07",
@@ -214,7 +217,13 @@ registerSyncFixture<SeriesReviewFixture>("series-review", () => {
           approved = true;
           result = { approved: true };
         }
-        if (path === "publishing:updateContent") edited = true;
+        if (path === "publishing:updateContent") {
+          if (args.expectedSaveVersion !== version(1)) throw new SyncMutationFailure("Post changed", { code: "SAVE_REFUSED_STALE" });
+          if (current(1).approvalState === "approved" && !args.acknowledgeApprovalReset)
+            throw new SyncMutationFailure("Confirm edit", { code: "SAVE_NEEDS_ACKNOWLEDGEMENT" });
+          edited = true;
+          result = { changed: true, saveVersion: version(1) };
+        }
         return result;
       },
     },

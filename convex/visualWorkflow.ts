@@ -1,4 +1,5 @@
-import { v } from "convex/values";
+import { assertPostTransition } from "./postSave";
+import { ConvexError, v } from "convex/values";
 import { mutation, query, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id, Doc } from "./_generated/dataModel";
@@ -97,6 +98,7 @@ async function imageSlotCurrent(ctx: QueryCtx | MutationCtx, attempt: Doc<"v2Vis
 async function clearFinalApproval(ctx: MutationCtx, postId: Id<"v2Posts">, alreadyReadIntents?: Doc<"v2PublishingIntents">[]) {
   const post = await ctx.db.get(postId);
   if (!post) return;
+  await assertPostTransition(ctx, post);
   const intents = alreadyReadIntents ?? await ctx.db.query("v2PublishingIntents").withIndex("by_post_and_approval_state", q => q.eq("postId", postId).eq("approvalState", "approved")).take(513);
   if (intents.length > 512) throw new Error("Too many approved intents for an atomic visual transition; reconcile publishing intents first");
   await ctx.db.patch(postId, { approvalState: "unapproved", status: post.status === "approved" ? "draft" : post.status, updatedAt: Date.now() });
@@ -693,7 +695,14 @@ export const completeImage = internalMutation({
         await ctx.db.patch(attempt._id, { error: "Result retained without selection: too many approved publishing intents; reconcile intents before selecting" });
         await ctx.db.patch(state._id, { activeImageAttemptId: undefined, updatedAt: Date.now() });
       } else {
-        await clearFinalApproval(ctx, attempt.postId, intents);
+        try {
+          await clearFinalApproval(ctx, attempt.postId, intents);
+        } catch (error) {
+          // Keep the charge and bytes if dispatch began while the image was rendering.
+          if (!(error instanceof ConvexError) || error.data?.code !== "SAVE_REFUSED_SENT") throw error;
+          await ctx.db.patch(attempt._id, { error: "Result retained without selection: publishing has already started" });
+          return versionId;
+        }
         await ctx.db.patch(state._id, { selectedVersionId: versionId, activeImageAttemptId: undefined, relevanceReason: undefined, updatedAt: Date.now() });
       }
     }

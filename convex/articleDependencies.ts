@@ -1,3 +1,4 @@
+import { assertPostTransition, latestSaveVersion } from "./postSave";
 import { providerScheduleHold } from "./bufferAttempts";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../lib/articleContracts";
 import { v } from "convex/values";
@@ -246,6 +247,7 @@ export const details = query({
             )
           : null,
       version: companionReviewVersion(post),
+      saveVersion: await latestSaveVersion(ctx, post),
     };
   },
 });
@@ -281,6 +283,7 @@ export const link = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await own(ctx, userId, args.postId, true);
+    await assertPostTransition(ctx, post);
     const article = await seriesPost(
       ctx,
       userId,
@@ -335,6 +338,7 @@ export const applyLink = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await own(ctx, userId, args.postId, true);
+    await assertPostTransition(ctx, post);
     if (
       !post.companionLink ||
       companionReviewVersion(post) !== args.expectedVersion

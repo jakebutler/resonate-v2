@@ -1,3 +1,5 @@
+import { postSaveVersion } from "../lib/postVersion";
+import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
 import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
@@ -573,7 +575,7 @@ export const listPosts = query({
       .query("v2Posts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
-    return posts
+    const visible = posts
       .filter((post) => accessibleBrands.has(post.brandId))
       .filter((post) => !args.brandIds?.length || args.brandIds.includes(post.brandId))
       .filter(
@@ -581,6 +583,7 @@ export const listPosts = query({
       )
       .filter((post) => !args.statuses?.length || args.statuses.includes(post.status))
       .sort((a, b) => b.updatedAt - a.updatedAt);
+    return Promise.all(visible.map(async post => ({ ...post, saveVersion: await latestSaveVersion(ctx, post) })));
   },
 });
 
@@ -609,6 +612,7 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
   return {
     post,
     intent,
+    saveVersion: postSaveVersion({ post, intent }),
     providerState,
     articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
     attemptCount: attempts.length,
@@ -755,7 +759,8 @@ export const getPostById = query({
     const userId = await requireUserId(ctx);
     const normalizedId = ctx.db.normalizeId("v2Posts", args.postId);
     if (!normalizedId) return null;
-    try { return await getOwnedPost(ctx, userId, normalizedId); } catch { return null; }
+    const post = await getOwnedPost(ctx, userId, normalizedId).catch(() => null);
+    return post && { ...post, saveVersion: await latestSaveVersion(ctx, post) };
   },
 });
 
@@ -1109,6 +1114,7 @@ export const setApproval = mutation({
       throw new Error(
         "This post has entered publishing; approval can no longer be reverted here.",
       );
+    if (args.approvalState !== "approved") await assertPostTransition(ctx, post, "unapprove");
     await applyEditorialApproval(ctx, userId, post, args.approvalState, args);
   }
 });
@@ -1117,21 +1123,27 @@ export const reschedule = mutation({
   args: {
     postId: v.id("v2Posts"),
     scheduledDate: v.string(),
+    expectedSaveVersion: v.string(),
     scheduledTime: v.optional(v.string()),
     timezone: v.optional(v.string()),
   },
-  returns: v.any(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
+    const intent = await latestIntent(ctx, args.postId);
+    if (!intent) throw new Error("Publishing intent not found");
+    const schedule = { scheduledDate: args.scheduledDate, scheduledTime: args.scheduledTime };
+    if (postScheduleVersion({ ...schedule, timezone: args.timezone ?? post.timezone }) === postScheduleVersion(post) &&
+        postScheduleVersion({ ...schedule, timezone: args.timezone ?? intent.timezone }) === postScheduleVersion(intent))
+      return unchanged(post, intent);
     if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     if (post.channelId === "linkedin") {
       const hold = await providerScheduleHold(ctx, post._id);
       if (hold) throw new Error(`Cannot change a provider schedule: ${hold}`);
     }
-    const intent = await latestIntent(ctx, args.postId);
-    if (!intent) throw new Error("Publishing intent not found");
     if (post.blogSyncPending) throw new Error("Article schedule sync is in progress; refresh before changing it again.");
+    const syncArticle = await assertCurrentSave(ctx, post, intent, args, "change-date");
     const syncKey = JSON.stringify([args.scheduledDate, args.scheduledTime ?? null, args.timezone ?? post.timezone]);
     const now = Date.now();
     const timezone = args.timezone ?? post.timezone;
@@ -1158,12 +1170,7 @@ export const reschedule = mutation({
       summary: "Date-only schedule change preserved approval state.",
     });
 
-    if (post.prUrl && post.branchName) {
-      const providerState = await ctx.db
-        .query("v2ProviderStates")
-        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-        .first();
-      if (providerState?.providerId === "github-pr") {
+    if (syncArticle && post.prUrl && post.branchName) {
         await ctx.db.patch(post._id, {blogSyncPending: syncKey});
         await ctx.scheduler.runAfter(0, internal.githubPrSync.syncFrontmatterAfterReschedule, {
           syncKey,
@@ -1180,8 +1187,8 @@ export const reschedule = mutation({
           scheduledTime: args.scheduledTime,
           timezone,
         });
-      }
     }
+    return saved(ctx, post);
   },
 });
 
@@ -1302,19 +1309,16 @@ export const markGithubPrRescheduleNeedsReview = internalMutation({
 export const updateContent = mutation({
   args: {
     postId: v.id("v2Posts"),
+    ...editorialSaveArgs,
     title: v.optional(v.string()),
     content: v.optional(v.string()),
     linkedinFirstComment: v.optional(v.string()),
     expectedArticleSignature: v.optional(v.string()),
   },
-  returns: v.null(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
-    if (args.expectedArticleSignature !== undefined && args.expectedArticleSignature !== JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" })) {
-      throw new Error("Article changed since this composer was loaded. Reload the saved article before saving.");
-    }
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     const intent = await latestIntent(ctx, args.postId);
     if (!intent) throw new Error("Publishing intent not found");
     const title = args.title ?? post.title;
@@ -1323,6 +1327,12 @@ export const updateContent = mutation({
       throw new Error("First comments are only available for LinkedIn posts.");
     }
     const linkedinFirstComment = args.linkedinFirstComment?.trim() ?? post.linkedinFirstComment;
+    if (title === post.title && content === post.content && (linkedinFirstComment ?? "") === (post.linkedinFirstComment ?? ""))
+      return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
+    if (args.expectedArticleSignature !== undefined && args.expectedArticleSignature !== JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" })) {
+      throw new Error("Article changed since this composer was loaded. Reload the saved article before saving.");
+    }
     const now = Date.now();
     if (post.channelId === "corvo-blog") {
       await onArticleChange(ctx, post, { title, content });
@@ -1351,22 +1361,27 @@ export const updateContent = mutation({
       action: "post.content_change",
       summary: "Content change cleared approval.",
     });
-    return null;
+    return saved(ctx, post);
   },
 });
 
 export const updatePlatformSettings = mutation({
-  args: { postId: v.id("v2Posts"), platformSettings: platformSettingsValidator },
+  args: { postId: v.id("v2Posts"), platformSettings: platformSettingsValidator, ...editorialSaveArgs },
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     const intent = await latestIntent(ctx, args.postId);
     if (!intent) throw new Error("Publishing intent not found");
+    // Settings contain scalar values and ordered string arrays. Key order is immaterial.
+    const entries = (value: object) => JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+    if (entries(args.platformSettings) === entries(post.platformSettings ?? {})) return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
     const now = Date.now();
     await ctx.db.patch(args.postId, { platformSettings: args.platformSettings, approvalState: "unapproved", status: "draft", updatedAt: now });
     await ctx.db.patch(intent._id, { approvalState: "unapproved", updatedAt: now });
     await audit(ctx, { userId, brandId: post.brandId, postId: args.postId, intentId: intent._id, action: "post.platform_settings_change", summary: "Platform settings change cleared approval.", metadata: { channelId: post.channelId } });
+    return saved(ctx, post);
   },
 });
 
@@ -1845,6 +1860,7 @@ export const acceptVariantPost = mutation({
     if (post.variantReviewStatus !== "pending") {
       throw new Error("Only pending variants can be accepted.");
     }
+    await assertPostTransition(ctx, post, "change-date");
     await assertReviewedApproval(ctx, post, args.expectedArticleSignature, args.expectedVisualSignature);
     const intent = await latestIntent(ctx, args.postId);
     if (!intent) throw new Error("Publishing intent not found");
@@ -1924,24 +1940,26 @@ export const updateBlogMetadata = mutation({
   args: {
     postId: v.id("v2Posts"),
     metadata: blogMetadataValidator,
+    ...editorialSaveArgs,
   },
-  returns: v.any(),
+  returns: saveResult,
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     if (args.metadata.heroImageStorageId && args.metadata.heroImageStorageId !== post.heroImageStorageId) await assertEditorialStorageAccess(ctx, userId, args.metadata.heroImageStorageId);
-    if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     if (post.channelId !== "corvo-blog") {
+      await assertPostTransition(ctx, post);
       throw new Error("Blog metadata is only available for Corvo Blog posts.");
     }
-    if (args.metadata.blogSlug !== undefined && await hasVisualPublication(ctx, post._id)) await assertVisualAssetSlug(ctx, post, args.metadata.blogSlug);
     const intent = await latestIntent(ctx, args.postId);
     const metadata = {...args.metadata, ...(args.metadata.heroImageUrl && !args.metadata.heroImageStorageId ? {heroImageStorageId: undefined, preparedHero: undefined} : {})};
     if (args.metadata.heroImageStorageId !== undefined && args.metadata.heroImageStorageId !== post.heroImageStorageId) Object.assign(metadata, {preparedHero: undefined});
     const merged = { ...post, ...metadata };
     if (merged.blogSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(merged.blogSlug)) throw new Error("Invalid blog slug");
     const fingerprint = blogEditorialFingerprint(merged);
-    if (fingerprint === blogEditorialFingerprint(post)) return { updated: false };
+    if (fingerprint === blogEditorialFingerprint(post)) return unchanged(post, intent);
+    await assertCurrentSave(ctx, post, intent, args);
+    if (args.metadata.blogSlug !== undefined && await hasVisualPublication(ctx, post._id)) await assertVisualAssetSlug(ctx, post, args.metadata.blogSlug);
     const now = Date.now();
 
     await ctx.db.patch(args.postId, {
@@ -1969,7 +1987,7 @@ export const updateBlogMetadata = mutation({
       summary: "Updated blog metadata and cleared approval for re-review.",
     });
 
-    return { updated: true };
+    return saved(ctx, post);
   },
 });
 
@@ -2947,6 +2965,7 @@ export const recordPreparedHero = internalMutation({
       await ctx.storage.delete(args.hero.storageId);
       return null;
     }
+    await assertPostTransition(ctx, post);
     const intent = await latestIntent(ctx, post._id);
     const fingerprint = blogEditorialFingerprint({...post, preparedHero: args.hero});
     await ctx.db.patch(post._id, {preparedHero: args.hero, approvalState: "unapproved", status: "draft", contentFingerprint: fingerprint, updatedAt: Date.now()});

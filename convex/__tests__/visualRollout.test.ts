@@ -235,7 +235,14 @@ describe("server visual rollout admission", () => {
       const transport = await ctx.db.query("v2ProviderStates").withIndex("by_intent", q => q.eq("intentId", intent._id)).first();
       if (transport) await ctx.db.delete(transport._id);
     });
-    await user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" });
+    await expect(user.mutation(api.publishing.reschedule, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" })).rejects.toThrow("SAVE_REFUSED_SENT");
+    // Reconstruct a legacy schedule written before the dispatch guard existed.
+    await t.run(async ctx => {
+      const schedule = { scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" };
+      const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", q => q.eq("postId", postId)).first())!;
+      await ctx.db.patch(intent._id, schedule);
+      await ctx.db.patch(postId, { ...schedule, status: "scheduled" });
+    });
     expect(await t.run(ctx => ctx.db.system.query("_scheduled_functions").take(4))).toEqual([]);
     const before = await user.query(api.publishing.getPostById, { postId });
     expect(before).toMatchObject({ status: "scheduled", blogPrStatus: "merged", approvalState: "approved" });

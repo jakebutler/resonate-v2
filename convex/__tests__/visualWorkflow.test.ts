@@ -627,6 +627,24 @@ describe("saved editorial visual workflow", () => {
     expect(current.reflections[0].attemptId).not.toBe(reflection.attemptId);
   });
 
+  it("retains a charged image without selecting it or resetting approval during dispatch", async () => {
+    const { t, user, postId } = await selectedPlan();
+    const attemptId = await user.mutation(api.visualWorkflow.requestGeneration, { postId, operationKey: "dispatch-retained-charge" });
+    await t.run(async ctx => {
+      await ctx.db.patch(postId, { approvalState: "approved" });
+      await ctx.db.insert("v2PublishingIntents", { userId: "author", brandId: "corvo", postId, approvalState: "approved", channelId: "corvo-blog", platformId: "corvo-blog", contentFingerprint: "fixture", timezone: "UTC", createdAt: 1, updatedAt: 1, activeBufferClaimKey: "in-progress" });
+    });
+    const before = await t.run(async ctx => [await ctx.db.get(postId), await ctx.db.query("v2PublishingIntents").first()]);
+    const result = await finishImage(t, attemptId);
+    const current = await user.query(api.visualWorkflow.get, { postId });
+    expect(current.attempts[0]).toMatchObject({ status: "completed", resultVersionId: result.versionId });
+    expect(current.month).toMatchObject({ spentMicros: 43, reservedMicros: 0 });
+    expect(current.state.selectedVersionId).toBeUndefined();
+    expect(current.state.activeImageAttemptId).toBeUndefined();
+    await expect(user.mutation(api.visualWorkflow.selectVersion, { postId, versionId: result.versionId })).rejects.toThrow("SAVE_REFUSED_SENT");
+    expect(await t.run(async ctx => [await ctx.db.get(postId), await ctx.db.query("v2PublishingIntents").first()])).toEqual(before);
+  });
+
   it("settles a charged image and retains its bytes when too many approved intents prevent selection", async () => {
     const { t, user, postId } = await selectedPlan();
     const attemptId = await user.mutation(api.visualWorkflow.requestGeneration, { postId, operationKey: "retained-charge" });

@@ -31,7 +31,7 @@ async function setup(brandId: "corvo" | "lower-db" = "corvo") {
   };
   await user.mutation(api.publishing.seedMvpWorkspace, {});
   const { postId } = await user.mutation(api.publishing.createPostWithIntent, { brandId, channelId: "corvo-blog", ...article, timezone: "UTC", scheduledDate: "2026-10-01" });
-  await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogSlug: "review-fictional-schedule",blogTags:["fictional"],blogExcerpt:"Fictional inspection workflow for independent review.",blogAuthor:"Fictional Reviewer",blogCategory:"Fictional Category" } });
+  await user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogSlug: "review-fictional-schedule",blogTags:["fictional"],blogExcerpt:"Fictional inspection workflow for independent review.",blogAuthor:"Fictional Reviewer",blogCategory:"Fictional Category" } });
   return { t, user, postId };
 }
 
@@ -123,7 +123,14 @@ it("blocks a new approved visual publication after legacy rescheduling retained 
  await user.mutation(api.publishing.setApproval,{postId,approvalState:"approved",expectedArticleSignature:review.articleSignature,expectedVisualSignature:review.visualSignature});
  await t.run(ctx=>ctx.db.patch(postId,{status:"published",blogPrStatus:"merged",prUrl:"https://github.com/fictional-owner/fictional-reader/pull/987654",branchName:"blog/fictional-retained-merged"}));
  await t.run(async ctx => { for (const state of await ctx.db.query("v2ProviderStates").collect()) await ctx.db.delete(state._id); });
- await user.mutation(api.publishing.reschedule,{postId,scheduledDate:"2026-10-02",scheduledTime:"12:30",timezone:"America/Los_Angeles"});
+ await expect(user.mutation(api.publishing.reschedule,{postId,expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate:"2026-10-02",scheduledTime:"12:30",timezone:"America/Los_Angeles"})).rejects.toThrow("SAVE_REFUSED_SENT");
+ // Reconstruct a legacy schedule written before the dispatch guard existed.
+ await t.run(async ctx => {
+   const schedule = { scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" };
+   const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", q => q.eq("postId", postId)).first())!;
+   await ctx.db.patch(intent._id, schedule);
+   await ctx.db.patch(postId, { ...schedule, status: "scheduled" });
+ });
  const current=await user.query(api.publishing.getPostById,{postId});
  expect(current).toMatchObject({status:"scheduled",blogPrStatus:"merged",approvalState:"approved"});
  await expect(user.query(api.publishing.getPostForPublication,{postId})).rejects.toThrow(/lifecycle|publishing transition|merged/i);
@@ -141,7 +148,7 @@ vi.mock("../../lib/github", async importOriginal => {
  return {...actual, updatePrFrontmatter:vi.fn(async()=>({ok:true,filePath:"fictional.mdx"})),createBlogPostPR:vi.fn(async()=>({prUrl:"https://github.com/fictional-owner/fictional-reader/pull/987654",branchName:"blog/fictional-new-merged",sanitizedResponse:{repo:"fictional-owner/fictional-reader",prUrl:"https://github.com/fictional-owner/fictional-reader/pull/987654",branchName:"blog/fictional-new-merged",number:987654,state:"open",scheduleTrigger:"pr-body",scheduledDate:"2026-10-02",scheduledTime:"12:30",timezone:"America/Los_Angeles"}})) };
 });
 
-it("stops opted-on new visual PR transport after actual merged-post legacy reschedule",async()=>{
+it("stops opted-on new visual PR transport after a reconstructed merged-post legacy reschedule",async()=>{
  const {t,user,postId,edited}=await approvedEdited();
  // Synthetic trust fields are an offline contract double, never qualification evidence.
  await t.run(async ctx=>{const version=await ctx.db.get(edited.versionId);const attempt=await ctx.db.get(version.attemptId);const quote=await ctx.db.get(attempt.quoteId);await ctx.db.patch(quote._id,{qualification:"live-receipt",provenance:"SYNTHETIC QUALIFIED DOUBLE"});await ctx.db.patch(attempt._id,{quoteProvenance:"SYNTHETIC QUALIFIED DOUBLE"});});
@@ -149,7 +156,14 @@ it("stops opted-on new visual PR transport after actual merged-post legacy resch
  await user.mutation(api.publishing.setApproval,{postId,approvalState:"approved",expectedArticleSignature:review.articleSignature,expectedVisualSignature:review.visualSignature});
  await t.run(ctx=>ctx.db.patch(postId,{status:"published",blogPrStatus:"merged",prUrl:"https://github.com/fictional-owner/fictional-reader/pull/123456",branchName:"blog/fictional-retained-merged"}));
  await t.run(async ctx => { for (const state of await ctx.db.query("v2ProviderStates").collect()) await ctx.db.delete(state._id); });
- await user.mutation(api.publishing.reschedule,{postId,scheduledDate:"2026-10-02",scheduledTime:"12:30",timezone:"America/Los_Angeles"});
+ await expect(user.mutation(api.publishing.reschedule,{postId,expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate:"2026-10-02",scheduledTime:"12:30",timezone:"America/Los_Angeles"})).rejects.toThrow("SAVE_REFUSED_SENT");
+ // Reconstruct a legacy schedule written before the dispatch guard existed.
+ await t.run(async ctx => {
+   const schedule = { scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" };
+   const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", q => q.eq("postId", postId)).first())!;
+   await ctx.db.patch(intent._id, schedule);
+   await ctx.db.patch(postId, { ...schedule, status: "scheduled" });
+ });
  const github=await import("../../lib/github");vi.mocked(github.createBlogPostPR).mockClear();
  const result=await user.action(api.visualPublication.createPr,{postId}).catch(error=>error);
  expect(github.createBlogPostPR).not.toHaveBeenCalled();
@@ -223,7 +237,14 @@ it.each(["open", "draft", "closed"] as const)("keeps recorded %s PR identity aut
   });
   await user.mutation(api.publishing.recordVisualPublicationPrStatus, { postId, expectedPrUrl: prUrl, prStatus, prNumber: 123456 });
   await t.run(async ctx => { for (const state of await ctx.db.query("v2ProviderStates").collect()) await ctx.db.delete(state._id); });
-  await user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" });
+  await expect(user.mutation(api.publishing.reschedule, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" })).rejects.toThrow("SAVE_REFUSED_SENT");
+  // Reconstruct a legacy schedule written before the dispatch guard existed.
+  await t.run(async ctx => {
+    const schedule = { scheduledDate: "2026-10-02", scheduledTime: "12:30", timezone: "America/Los_Angeles" };
+    const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", q => q.eq("postId", postId)).first())!;
+    await ctx.db.patch(intent._id, schedule);
+    await ctx.db.patch(postId, { ...schedule, status: "scheduled" });
+  });
   expect(await user.query(api.publishing.getPostById, { postId })).toMatchObject({ status: "scheduled", blogPrStatus: prStatus, prUrl, branchName: "blog/fictional-recorded", approvalState: "approved" });
   const envelope = () => t.run(async ctx => ({ post: await ctx.db.get(postId), intent: await ctx.db.get(sent.intent._id), attempts: await ctx.db.query("v2PublishAttempts").collect(), visualAttempts: await ctx.db.query("v2VisualAttempts").collect(), figures: await ctx.db.query("v2FigureCandidates").collect(), sources: await ctx.db.query("v2FigureSources").collect() }));
   const before = await envelope();
@@ -237,7 +258,9 @@ it.each(["open", "draft", "closed"] as const)("keeps recorded %s PR identity aut
     () => user.mutation(api.visualLinkedEvidence.importLinkedEvidence, { postId, expectedSnapshotHash: "a".repeat(64), expectedSourceId: null }),
   ]) await expect(call()).rejects.toThrow(/[Ss]eparate publishing transition/);
   expect(await envelope()).toEqual(before);
-  await user.mutation(api.publishing.updateBlogMetadata, { postId, metadata: { blogSlug: "fictional-replacement-slug" } });
+  await expect(user.mutation(api.publishing.updateBlogMetadata, { postId, expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion, acknowledgeApprovalReset: true, metadata: { blogSlug: "fictional-replacement-slug" } })).rejects.toThrow("SAVE_REFUSED_SENT");
+  // Reproduce out-of-band drift to exercise the independent downstream check.
+  await t.run(ctx => ctx.db.patch(postId, { blogSlug: "fictional-replacement-slug", status:"draft", approvalState:"unapproved" }));
   const changed = await envelope();
   expect(changed.post).toMatchObject({ status: "draft", approvalState: "unapproved", blogPrStatus: prStatus, prUrl });
   await expect(user.query(api.publishing.getPostForPublication, { postId })).rejects.toThrow("separate publishing transition");

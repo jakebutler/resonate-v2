@@ -8,7 +8,11 @@ type Args = Record<string, unknown>;
  * optimistic local query patch rolls back, and the error carries the given
  * message. Handlers must not throw anything else.
  */
-export class SyncMutationFailure extends Error {}
+export class SyncMutationFailure extends Error {
+  constructor(message: string, readonly errorData?: { code: string }) {
+    super(message);
+  }
+}
 
 /**
  * Handlers a spec (or a named fixture module) supplies to fake the Convex
@@ -109,6 +113,7 @@ export async function mockConvexSync(page: Page, handlers: SyncHandlers) {
               requestId: m.requestId,
               success: false,
               result: e instanceof Error ? e.message : String(e),
+              errorData: e instanceof SyncMutationFailure ? e.errorData : undefined,
               logLines: [],
             }),
           );
