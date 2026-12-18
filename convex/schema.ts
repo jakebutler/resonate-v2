@@ -1,3 +1,4 @@
+import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator } from "./reviewedDispatch";
 import {companionLinkValidator,publicationEvidenceValidator} from "./articleValidators";
 import {queueObservationValidator} from "./queueValidators";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
@@ -385,6 +386,10 @@ export default defineSchema({
     .index("by_provider_status_and_last_checked",["providerId","status","lastCheckedAt"]),
 
   v2PublishAttempts: defineTable({
+    reviewed: v.optional(v.string()),
+    outcome: v.optional(reviewedOutcomeValidator),
+    dispatchProof: v.optional(dispatchProofValidator),
+    bufferReceipt: v.optional(bufferReceiptValidator),
     postId: v.id("v2Posts"),
     intentId: v.id("v2PublishingIntents"),
     userId: v.string(),

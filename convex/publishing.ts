@@ -1,3 +1,6 @@
+import { buildReviewed, changedReviewFields } from "./publishReview";
+import { bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
+import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator, reviewedResult } from "./reviewedDispatch";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { postSaveVersion } from "../lib/postVersion";
 import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
@@ -10,8 +13,8 @@ import {activeClaimHold, earlierSend, providerScheduleHold} from "./bufferAttemp
 import {companionSubmissionHold,latestPublication} from "./articleDependencies";
 import {consumeReservation} from "./queuePlanning";
 import { linkedInPayload } from "../lib/socialPayload";
-import { channelRoutable, destinationSubmissionHold, readPublishRoute } from "./bufferDestinations";
-import { applyRefresh } from "./bufferDelivery";
+import { accountReview, saveAccountReview, channelRoutable, destinationSubmissionHold, readPublishRoute } from "./bufferDestinations";
+import { applyRefresh, readBufferControl } from "./bufferDelivery";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { ownedSeries } from "./series";
 import { blogArtifactValidator, preparedHeroValidator } from "./blogValidators";
@@ -2108,7 +2111,7 @@ export const listProviderStatesByStatus = internalQuery({
 });
 
 export const recordBufferStatusRefresh = internalMutation({
-  args: {providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
+  args: {bufferReceipt:v.optional(bufferReceiptValidator),providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
   returns:v.any(),handler:async(ctx,args)=>applyRefresh(ctx,args),
 });
 
@@ -2125,12 +2128,18 @@ export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
   args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
+  confirming = false,
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
   const { route, row } = await readPublishRoute(ctx, post);
   if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
-  const intent = await latestIntent(ctx, args.postId);
+  const storedIntent = await latestIntent(ctx, args.postId);
+  // Project both writes in memory. All ordinary eligibility checks, including
+  // the duplicate key, then use the exact state approval would establish.
+  const intent = confirming && storedIntent
+    ? { ...storedIntent, approvalState: "approved" as const, contentFingerprint: fingerprintPostContent(post) }
+    : storedIntent;
   if (intent?.placement === "unplaced")
     return { eligible: false as const, brandId: post.brandId, intentId: intent._id, reason: UNPLACED_MESSAGE };
   const channelReason = bufferChannelHold(post);
@@ -2186,7 +2195,9 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: articleReason,
     };
-  const destinationReason = destinationSubmissionHold(post, row);
+  const review = confirming && route.destinationIdentity
+    ? accountReview(post, route.destinationIdentity, args.userId) : undefined;
+  const destinationReason = destinationSubmissionHold(review ? {...post, destinationReview: review} : post, row);
   if (destinationReason)
     return {
       eligible: false as const,
@@ -2234,6 +2245,7 @@ export async function bufferSubmissionContext(
 
   return {
     eligible: true as const,
+    ...(review ? { review } : {}),
     route,
     brandId: post.brandId,
     intentId: intent._id,
@@ -2348,12 +2360,15 @@ export const claimBufferSubmission = internalMutation({
     postId: v.id("v2Posts"),
     userId: v.string(),
     retry: v.optional(v.boolean()),
+    reviewed: v.optional(v.string()),
     reviewRowId: v.optional(v.id("queueReleaseRows")),
     runId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
       eligible: v.literal(false),
+      outcome: v.optional(v.union(v.literal("stale-review"), v.literal("refused"))),
+      changed: v.optional(v.array(v.string())),
       reason: v.string(),
       brandId: v.optional(brandIdValidator),
       intentId: v.optional(v.id("v2PublishingIntents")),
@@ -2389,8 +2404,27 @@ export const claimBufferSubmission = internalMutation({
     }),
   ),
   handler: async (ctx, args) => {
-    const context = await bufferSubmissionContext(ctx, args);
-    if (!context.eligible) return context;
+    const confirming = args.reviewed !== undefined;
+    const refused = (reason: string) => ({eligible:false as const, outcome:"refused" as const, reason});
+    if (args.reviewed !== undefined) {
+      const {post: stored, reason: access} = await bufferAccess(ctx, args.userId, args.postId);
+      if (!stored) return refused("Post not found");
+      const changed = changedReviewFields(args.reviewed, await buildReviewed(ctx, stored));
+      if (changed.length) {
+        const labels = changed.map(field => field === "firstComment" ? "first comment" : field);
+        return {
+          eligible: false as const, outcome: "stale-review" as const, changed,
+          reason: `Review the post again because the ${new Intl.ListFormat("en").format(labels)} changed.`,
+        };
+      }
+      if (access) return refused(access);
+      if (args.retry || args.reviewRowId || args.runId) return refused("Review this post on its own.");
+      const gate = bufferLiveRefusal();
+      if (gate) return refused(gate);
+      if (bufferWaitUntil(await readBufferControl(ctx))) return refused("Buffer asked us to wait.");
+    }
+    const context = await bufferSubmissionContext(ctx, args, undefined, confirming);
+    if (!context.eligible) return confirming ? refused(context.reason) : context;
     const post = (await ctx.db.get(args.postId))!;
     const intent = (await ctx.db.get(context.intentId))!;
     const idempotencyKey = context.idempotencyKey;
@@ -2437,6 +2471,7 @@ export const claimBufferSubmission = internalMutation({
     }
     // Serialize concurrent claims by patching the intent document.
     const active = activeClaimHold(intent, idempotencyKey, args.retry);
+    if (active && confirming) return refused(active);
     if (active)
       return {
         eligible: false as const,
@@ -2458,6 +2493,18 @@ export const claimBufferSubmission = internalMutation({
       timezone: intent.timezone,
     };
 
+    if (confirming) {
+      if (!context.review || post.blogExportClaimKey) return refused("Review the post and account again.");
+      try {
+        await assertPostPublishable(ctx, post);
+      } catch (error) {
+        if (error instanceof ConvexError) return refused("Check the post text before scheduling.");
+        throw error;
+      }
+      await applyEditorialApproval(ctx, args.userId, post, "approved");
+      await saveAccountReview(ctx, post, context.review);
+    }
+
     await ctx.db.patch(intent._id, {
       activeBufferClaimKey: idempotencyKey,
       updatedAt: now,
@@ -2469,6 +2516,7 @@ export const claimBufferSubmission = internalMutation({
       userId: args.userId,
       providerId: "buffer",
       status: "pending",
+      ...(confirming ? {reviewed: args.reviewed} : {}),
       idempotencyKey,
       retryCount: context.retryCount,
       submissionSnapshot,
@@ -2501,7 +2549,7 @@ export const claimBufferSubmission = internalMutation({
       attemptId,
       retryCount: context.retryCount,
       idempotencyKey,
-      contentFingerprint: intent.contentFingerprint,
+      contentFingerprint: confirming ? fingerprintPostContent(post) : intent.contentFingerprint,
       route: context.route,
       submission: {
         ...submissionSnapshot,
@@ -2532,6 +2580,8 @@ export const recordBufferSubmitResult = internalMutation({
       scheduledTime: v.optional(v.string()),
       timezone: v.string(),
     }),
+    bufferReceipt: v.optional(bufferReceiptValidator),
+    dispatchProof: v.optional(dispatchProofValidator),
     ok: v.boolean(),
     status: bufferAttemptStatusValidator,
     providerStateStatus: bufferProviderStateStatusValidator,
@@ -2541,40 +2591,42 @@ export const recordBufferSubmitResult = internalMutation({
   },
   returns: v.object({
     recorded: v.literal(true),
+    outcome: v.optional(reviewedOutcomeValidator),
     attemptId: v.id("v2PublishAttempts"),
     submitted: v.boolean(),
     stale: v.boolean(),
   }),
-  handler: async (ctx, args) => {
-    const post = await ctx.db.get(args.postId);
-    if (!post || post.userId !== args.userId) {
+  handler: async (ctx, input) => {
+    const post = await ctx.db.get(input.postId);
+    if (!post || post.userId !== input.userId) {
       throw new Error("Post not found");
     }
-    await requireBrandAccess(ctx, args.userId, post.brandId);
+    await requireBrandAccess(ctx, input.userId, post.brandId);
 
-    const intent = await ctx.db.get(args.intentId);
+    const intent = await ctx.db.get(input.intentId);
     if (!intent) throw new Error("Publishing intent not found");
 
-    const attempt = await ctx.db.get(args.attemptId);
+    const attempt = await ctx.db.get(input.attemptId);
     if (
       !attempt ||
       attempt.postId !== post._id ||
       attempt.intentId !== intent._id ||
-      attempt.idempotencyKey !== args.idempotencyKey
+      attempt.idempotencyKey !== input.idempotencyKey
     )
       throw new Error("Submission receipt identity mismatch");
     if (attempt.status !== "pending")
       return {
         recorded: true as const,
         attemptId: attempt._id,
-        submitted: attempt.status === "success",
+        submitted: attempt.reviewed ? attempt.outcome === "scheduled" : attempt.status === "success",
+        ...(attempt.reviewed ? {outcome:attempt.outcome} : {}),
         stale: false,
       };
     const now = Date.now();
     if (
-      args.brandId !== post.brandId ||
+      input.brandId !== post.brandId ||
       intent.postId !== post._id ||
-      intent.userId !== args.userId
+      intent.userId !== input.userId
     )
       throw new Error("Receipt ownership or brand mismatch");
     for (const key of [
@@ -2588,7 +2640,7 @@ export const recordBufferSubmitResult = internalMutation({
       "scheduledTime",
       "timezone",
     ] as const)
-      if (attempt.submissionSnapshot[key] !== args.submissionSnapshot[key])
+      if (attempt.submissionSnapshot[key] !== input.submissionSnapshot[key])
         throw new Error(
           "Submission snapshot does not match the immutable claim",
         );
@@ -2596,6 +2648,8 @@ export const recordBufferSubmitResult = internalMutation({
       .query("queueDispatchClaims")
       .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
       .first();
+    const result = attempt.reviewed ? reviewedResult(input, originalAllocation) : undefined;
+    const args = result ? {...input, ...result} : input;
     const currentCapacity = (await dispatchCapacity(ctx, post)).capacity;
     const currentRelease = await releasePin(ctx, post, currentCapacity);
     const releaseStillValid =
@@ -2604,7 +2658,9 @@ export const recordBufferSubmitResult = internalMutation({
     const allocation = await reconcileAllocation(
       ctx,
       args.attemptId,
-      args.ok && args.providerPostId
+      result?.outcome === "held-as-draft" ? "uncertain"
+      : result?.outcome === "scheduled" && result.providerStateStatus === "published" ? "released"
+      : args.ok && args.providerPostId
         ? "confirmed"
         : args.status === "ambiguous" ||
             args.status === "pending" ||
@@ -2727,6 +2783,11 @@ export const recordBufferSubmitResult = internalMutation({
         : (args.reason ?? "Buffer submission failed.");
 
     await ctx.db.patch(args.attemptId, {
+      ...(result ? {
+        outcome: result.outcome,
+        dispatchProof: result.dispatchProof,
+        bufferReceipt: result.bufferReceipt,
+      } : {}),
       status: effectiveStatus,
       providerPostId: args.providerPostId,
       observedDeliveryStatus: args.providerStateStatus,
@@ -2740,14 +2801,15 @@ export const recordBufferSubmitResult = internalMutation({
       updatedAt: now,
     });
 
-    await ctx.db.patch(args.intentId, {
-      activeBufferClaimKey:
-        effectiveStatus === "ambiguous" ? args.idempotencyKey : undefined,
-      updatedAt: now,
-    });
+    if (!attempt.reviewed || intent.activeBufferClaimKey === args.idempotencyKey)
+      await ctx.db.patch(args.intentId, {
+        activeBufferClaimKey:
+          effectiveStatus === "ambiguous" ? args.idempotencyKey : undefined,
+        updatedAt: now,
+      });
 
     // Only advance provider/post state when the claimed intent is still approved & unchanged.
-    if (intentStillValid || args.providerPostId) {
+    if (intentStillValid || args.providerPostId || (result && intent.activeBufferClaimKey === args.idempotencyKey)) {
       const providerState = await ctx.db
         .query("v2ProviderStates")
         .withIndex("by_intent", (q) => q.eq("intentId", args.intentId))
@@ -2761,7 +2823,7 @@ export const recordBufferSubmitResult = internalMutation({
         lastResponseSummary: summary,
         lastCheckedAt: now,
         lastReceipt: sanitizeProviderResponse(args.sanitizedResponse),
-        dueAt:
+        dueAt: result ? result.bufferReceipt?.dueAt :
           typeof args.sanitizedResponse?.dueAt === "string"
             ? args.sanitizedResponse.dueAt
             : undefined,
@@ -2808,7 +2870,8 @@ export const recordBufferSubmitResult = internalMutation({
     return {
       recorded: true as const,
       attemptId: args.attemptId,
-      submitted: effectiveOk,
+      ...(result ? {outcome:result.outcome} : {}),
+      submitted: effectiveOk && (!result || result.outcome === "scheduled"),
       stale: !intentStillValid,
     };
   },
@@ -3005,6 +3068,9 @@ export const revalidateBufferClaim = internalMutation({
     const { route, row } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);
+    if (attempt.reviewed && (intent?.activeBufferClaimKey !== attempt.idempotencyKey ||
+        bufferLiveRefusal() || bufferWaitUntil(await readBufferControl(ctx))))
+      return "The send is no longer authorised. Review again.";
     if (intent?.placement === "unplaced") return UNPLACED_MESSAGE;
     if (
       !intent ||
@@ -3064,6 +3130,7 @@ export const markDispatchUncertain = internalMutation({
     userId: v.string(),
     providerPostId: v.optional(v.string()),
     receipt: v.optional(v.any()),
+    bufferReceipt: v.optional(bufferReceiptValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -3076,6 +3143,7 @@ export const markDispatchUncertain = internalMutation({
       return null;
     await ctx.db.patch(attempt._id, {
       status: "ambiguous",
+      ...(attempt.reviewed ? {outcome:"unknown" as const, bufferReceipt:args.bufferReceipt} : {}),
       providerPostId: args.providerPostId,
       sanitizedResponse: sanitizeProviderResponse(
         args.receipt ?? { outcome: "uncertain" },
@@ -3088,6 +3156,11 @@ export const markDispatchUncertain = internalMutation({
       "uncertain",
       args.providerPostId,
     );
+    if (attempt.reviewed) {
+      const post = await ctx.db.get(attempt.postId);
+      if (post && post.userId === attempt.userId)
+        await ctx.db.patch(post._id, {status:"needs-review", updatedAt:Date.now()});
+    }
     if (args.providerPostId) {
       const state = await ctx.db
         .query("v2ProviderStates")

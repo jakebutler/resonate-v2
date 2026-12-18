@@ -1,5 +1,6 @@
 "use node";
 
+import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
 import { type BufferRequestBudget, BufferRequestBudgetError } from "../lib/bufferContracts";
@@ -40,7 +41,10 @@ function providerFailureFromError(_error: unknown): ProviderResult {
   return {ok:false,status:"ambiguous",providerStateStatus:"needs-review",reason:"Provider call did not return a definitive receipt; reconcile before retrying.",sanitizedResponse:{providerId:"buffer",outcome:"uncertain"}};
 }
 
+type ConfirmationOutcome = ReviewedOutcome | "refused" | "stale-review";
 type SubmitResult = {
+  outcome?: ConfirmationOutcome;
+  changed?: string[];
   submitted: boolean;
   liveGateOff: boolean;
   reason?: string;
@@ -52,6 +56,7 @@ export async function executeBufferSubmit(
   ctx: ActionCtx,
   args: {
     postId: Id<"v2Posts">;
+    reviewed?: string;
     retry?: boolean;
     reviewRowId?: Id<"queueReleaseRows">;
     runId?: string;
@@ -73,6 +78,7 @@ export async function executeBufferSubmit(
     {
       postId: args.postId,
       userId,
+      reviewed: args.reviewed,
       retry: args.retry,
       reviewRowId: args.reviewRowId,
       runId: args.runId,
@@ -80,7 +86,7 @@ export async function executeBufferSubmit(
   );
 
   if (!claimed.eligible) {
-    if ("brandId" in claimed && claimed.brandId) {
+    if (args.reviewed === undefined && "brandId" in claimed && claimed.brandId) {
       await ctx.runMutation(internal.publishing.auditBufferSkip, {
         postId: args.postId,
         userId,
@@ -93,6 +99,10 @@ export async function executeBufferSubmit(
       submitted: false,
       liveGateOff: false,
       reason: claimed.reason,
+      ...(args.reviewed !== undefined ? {
+        outcome: "outcome" in claimed ? claimed.outcome : "refused" as const,
+        changed: "changed" in claimed ? claimed.changed : undefined,
+      } : {}),
     };
   }
 
@@ -100,6 +110,7 @@ export async function executeBufferSubmit(
   try {
     result = await bufferProviderAdapter.submit(claimed.submission, {
       route: claimed.route,
+      reviewed: args.reviewed !== undefined,
       ...bufferAdapterContext(budget),
       beforeCreate: () =>
         ctx.runMutation(internal.publishing.revalidateBufferClaim, {
@@ -121,12 +132,12 @@ export async function executeBufferSubmit(
       reason:
         "Provider identifier is simulated; no real queued delivery is verified.",
     };
-  if (budget.backoffUntil)
-    await ctx.runMutation(internal.bufferDelivery.recordBackoff, {
-      backoffUntil: budget.backoffUntil,
-    });
   let recorded;
   try {
+    if (budget.backoffUntil)
+      await ctx.runMutation(internal.bufferDelivery.recordBackoff, {
+        backoffUntil: budget.backoffUntil,
+      });
     recorded = await ctx.runMutation(
       internal.publishing.recordBufferSubmitResult,
       {
@@ -148,6 +159,8 @@ export async function executeBufferSubmit(
           scheduledTime: claimed.submission.scheduledTime,
           timezone: claimed.submission.timezone,
         },
+        bufferReceipt: result.bufferReceipt,
+        dispatchProof: result.dispatchProof,
         ok: result.ok,
         status: result.status,
         providerStateStatus: result.providerStateStatus,
@@ -163,6 +176,7 @@ export async function executeBufferSubmit(
         userId,
         providerPostId: result.providerPostId,
         receipt: result.sanitizedResponse,
+        bufferReceipt: result.bufferReceipt,
       });
     } catch {
       /* The initial pending claim remains durable; never replay the create. */
@@ -178,6 +192,7 @@ export async function executeBufferSubmit(
   }
 
   return {
+    ...(args.reviewed !== undefined ? {outcome:recorded.outcome ?? "unknown"} : {}),
     submitted: recorded.submitted,
     liveGateOff: false,
     attemptId: recorded.attemptId,
@@ -190,6 +205,40 @@ export async function executeBufferSubmit(
         : result.reason,
   };
 }
+
+type Confirmation = {
+  outcome: ConfirmationOutcome;
+  sentence: string;
+  changed?: string[];
+  attemptId?: string;
+  providerPostId?: string;
+};
+
+const sentences: Record<ConfirmationOutcome, string> = {
+  "stale-review": "The post changed. Review it again.",
+  refused: "Check the blockers and review this post again.",
+  "cancelled-before-send": "The checks stopped this post before sending. Review it again.",
+  rejected: "Buffer rejected the post. Check the account and review it again.",
+  "held-as-draft": "Buffer holds this as a draft. It is not scheduled.",
+  unknown: "We could not confirm this went out. Check the account before trying again.",
+  scheduled: "Buffer confirmed this post for the account and time you reviewed.",
+};
+
+export const confirmAndSchedule = action({
+  args: { postId: v.id("v2Posts"), reviewed: v.string() },
+  handler: async (ctx, args): Promise<Confirmation> => {
+    const result = await executeBufferSubmit(ctx, args, await requireActionUserId(ctx));
+    const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
+    return {
+      outcome,
+      sentence: outcome === "stale-review" && result.reason ? result.reason : sentences[outcome],
+      changed: result.changed,
+      attemptId: result.attemptId,
+      providerPostId: result.providerPostId,
+    };
+  },
+});
+
 export const submit = action({
   args: { postId: v.id("v2Posts"), retry: v.optional(v.boolean()) },
   returns: v.object({
@@ -293,7 +342,7 @@ export const refreshSubmittedStatuses = internalAction({
         if(state.status==="cancel-intent-recorded"){await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id});continue;}
         const checkedAt=Date.now();let result:ProviderResult;
         try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,context);}catch(error){if(error instanceof BufferRequestBudgetError)break;result=providerFailureFromError(error);}
-        await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(result.ok)refreshed++;
+        await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(result.ok)refreshed++;
       }
     }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
     return {refreshed};
@@ -306,7 +355,7 @@ export const refreshStatus = action({args:{postId:v.id("v2Posts")},returns:v.any
   const budget:BufferRequestBudget={remaining:1};try{
     if(state.status==="cancel-intent-recorded")return {updated:await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id})};
     const checkedAt=Date.now();let result:ProviderResult;try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,bufferAdapterContext(budget));}catch(error){result=providerFailureFromError(error);}
-    return await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});
+    return await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});
   }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
 }});
 type RefreshTarget = { brandId: BrandId } | { postId: Id<"v2Posts"> };

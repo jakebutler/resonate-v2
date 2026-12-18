@@ -60,6 +60,7 @@ import type * as queuePlanning from "../queuePlanning.js";
 import type * as queueRelease from "../queueRelease.js";
 import type * as queueValidators from "../queueValidators.js";
 import type * as research from "../research.js";
+import type * as reviewedDispatch from "../reviewedDispatch.js";
 import type * as series from "../series.js";
 import type * as seriesCadence from "../seriesCadence.js";
 import type * as seriesDrafting from "../seriesDrafting.js";
@@ -154,6 +155,7 @@ declare const fullApi: ApiFromModules<{
   queueRelease: typeof queueRelease;
   queueValidators: typeof queueValidators;
   research: typeof research;
+  reviewedDispatch: typeof reviewedDispatch;
   series: typeof series;
   seriesCadence: typeof seriesCadence;
   seriesDrafting: typeof seriesDrafting;

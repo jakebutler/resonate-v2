@@ -1,3 +1,5 @@
+import { matchesReviewedClaim } from "./reviewedDispatch";
+import { reviewedDeliveryStatus, type BufferReceipt } from "../lib/bufferReceipt";
 import {reconcileAllocation} from "./queueDispatch";
 import { linkedInPayload } from "../lib/socialPayload";
 import {v} from "convex/values";
@@ -6,16 +8,29 @@ import type {Doc,Id} from "./_generated/dataModel";
 import {audit,requireBrandAccess,requireUserId} from "./campaignAccess";
 import {ACTIVE_BUFFER_STATES,mayApplyDelivery} from "../lib/bufferContracts";
 import {sanitizeProviderResponse} from "../lib/sanitize";
-export async function applyRefresh(ctx:MutationCtx,args:{providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
+export async function applyRefresh(ctx:MutationCtx,args:{bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
  const state=await ctx.db.get(args.providerStateId);const post=await ctx.db.get(args.postId);const checkedAt=args.checkedAt??Date.now();
  if(!state||!post||state.postId!==post._id||state.simulated===true||state.providerId!=="buffer"||args.expectedAttemptId&&args.expectedAttemptId!==state.lastAttemptId||args.providerPostId&&args.providerPostId!==state.providerPostId||(state.lastCheckedAt??0)>checkedAt)return {updated:false};
  const receipt=sanitizeProviderResponse((args.sanitizedResponse??{}) as Record<string,unknown>);const updated=typeof receipt.providerUpdatedAt==="string"?Date.parse(receipt.providerUpdatedAt):undefined;
  if(updated&&state.providerUpdatedAt&&updated<state.providerUpdatedAt){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt});return {updated:false};}
+ const attempt=state.lastAttemptId?await ctx.db.get(state.lastAttemptId):null;
+ if (attempt?.reviewed && args.ok !== false) {
+   const claim = await ctx.db.query("queueDispatchClaims")
+     .withIndex("by_attempt", q => q.eq("attemptId", attempt._id)).unique();
+   const actual = reviewedDeliveryStatus(args.bufferReceipt?.status);
+   if (!args.ok || !claim || claim.postId !== state.postId || claim.intentId !== state.intentId ||
+       attempt.providerPostId !== state.providerPostId ||
+       !matchesReviewedClaim(claim, args.bufferReceipt, state.providerPostId) ||
+       actual === "needs-review") {
+     args.ok = false;
+   } else {
+     args.providerStateStatus = actual;
+   }
+ }
  if(args.ok===false){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt,lastReadError:"Provider status could not be verified; delivery receipt retained.",updatedAt:Date.now()});await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_read_failed",summary:"Provider lookup failed; no terminal delivery state inferred.",metadata:{receipt,checkedAt}});return {updated:false};}
  if(!mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt});return {updated:false};}
  const publishedUrl=typeof receipt.publishedUrl==="string"&&/^https:\/\/(www\.)?linkedin\.com\//.test(receipt.publishedUrl)?receipt.publishedUrl:undefined;
  await ctx.db.patch(state._id,{status:args.providerStateStatus,lastCheckedAt:checkedAt,providerUpdatedAt:updated&&Number.isFinite(updated)?updated:state.providerUpdatedAt,dueAt:typeof receipt.dueAt==="string"?receipt.dueAt:state.dueAt,publishedAt:typeof receipt.publishedAt==="string"?receipt.publishedAt:state.publishedAt,publishedUrl:publishedUrl??state.publishedUrl,lastReceipt:receipt,lastReadError:undefined,lastResponseSummary:args.reason??`Verified Buffer ${args.providerStateStatus}`,updatedAt:Date.now()});
- const attempt=state.lastAttemptId?await ctx.db.get(state.lastAttemptId):null;
  const currentVersionMatches=!attempt || attempt.submissionSnapshot.title===post.title&&attempt.submissionSnapshot.content===linkedInPayload(post.content,post.platformSettings)&&(attempt.submissionSnapshot.firstComment??"")===(post.linkedinFirstComment?.trim()??"");
  if(attempt && ["queued","publishing","published","cancelled","removed","failed"].includes(args.providerStateStatus)){
   const terminal=["published","cancelled","removed","failed"].includes(args.providerStateStatus);
