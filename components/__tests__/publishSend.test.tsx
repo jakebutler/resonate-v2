@@ -60,7 +60,8 @@ it("blocks both row and drawer for unsaved changes and uses the existing safe sa
   fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true })); fireEvent.click(fx.detail.getByRole("button", { name: "Schedule…" }));
   await screen.findByText("Save your changes before scheduling.");
   fireEvent.click(fx.detail.getByRole("button", { name: "Save", exact: true }));
-  await waitFor(() => expect(fx.save).toHaveBeenCalledOnce()); await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce();
+  await waitFor(() => expect(fx.save).toHaveBeenCalledOnce()); const reopened = within(await fx.detail.findByLabelText("Schedule review"));
+  expect(await reopened.findByRole("button", { name: "Confirm and schedule" })).toBeEnabled(); expect(fx.prepare).toHaveBeenCalledOnce();
 });
 it.each([false, true])("test mode keeps its explicit simulation control (retry=%s)", async retry => {
   const fx = panel(false, true); fireEvent.click(fx.detail.getByRole("button", { name: retry ? "Retry simulation" : "Simulate submission" }));
@@ -86,7 +87,8 @@ it("reveals the existing approval-reset confirmation during Save, then reopens r
   const acknowledgement = await screen.findByRole("alertdialog", { name: "Confirm edit" });
   expect(acknowledgement).toBeVisible(); expect(screen.queryByLabelText("Schedule review")).toBeNull(); expect(fx.prepare).not.toHaveBeenCalled();
   fireEvent.click(within(acknowledgement).getByRole("button", { name: "Edit anyway" }));
-  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.save).toHaveBeenCalledTimes(2); expect(fx.prepare).toHaveBeenCalledOnce();
+  const reopened = within(await fx.detail.findByLabelText("Schedule review"));
+  expect(await reopened.findByRole("button", { name: "Confirm and schedule" })).toBeEnabled(); expect(fx.save).toHaveBeenCalledTimes(2); expect(fx.prepare).toHaveBeenCalledOnce();
 });
 
 it("disables Save for an empty title and returns to the post for correction", async () => {
