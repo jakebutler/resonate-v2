@@ -513,6 +513,27 @@
       "tier": "offline-fixture",
       "target": "lib/__tests__/sequenceChecks.test.ts",
       "description": "Checks every note code and message, comment-only findings, marker and placeholder precedence, stored citation rules, clean and empty sets, blocking-code restriction, stable ordering, deeply frozen input, import purity and plan vocabulary."
+    },
+    {
+      "id": "ux-36c-series-sources",
+      "name": "Enforce grants, attachment limits, draft holds, live eligibility, complete passage pages and source digests",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesSources.test.ts"
+    },
+    {
+      "id": "ux-36c-campaigns",
+      "name": "Preserve existing campaign source and drafting behavior",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaigns.test.ts"
+    },
+    {
+      "id": "ux-36c-campaign-session",
+      "name": "Preserve existing campaign session behavior",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSession.test.ts"
     }
   ]
 }
