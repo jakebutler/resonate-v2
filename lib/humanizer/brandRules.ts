@@ -1,4 +1,5 @@
 // Local brand policy, layered over the MIT-inspired catalog (see NOTICE).
+import { cleanInvisibles } from "./invisible";
 import { rule, strict } from "./rule";
 
 export const hype = /\bgame[\s\p{Pd}]*chang(?:ing|ers?)\b/giu;
@@ -32,7 +33,7 @@ export function brandFindings(text: string, brand?: string) {
   if (brand !== "corvo") return [];
   // Preserve the publishing check's normalization, then restore UTF-16 offsets
   // so the editor never highlights a different word after a hidden character.
-  const clean = (s: string) => s.normalize("NFKC").replace(/[\u200b-\u200d\u00ad\ufeff*_]/g, "");
+  const clean = (s: string) => cleanInvisibles(s.normalize("NFKC")).replace(/[*_]/g, "");
   const normalized = clean(text);
   const findings = corvoRules.flatMap(r => r.find(normalized));
   if (!findings.length || text === normalized) return findings;

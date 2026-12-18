@@ -11,7 +11,16 @@
       "sha": "9c3dec34dc8e0ed9d26de14a869900a714da8f9e",
       "reviewedAt": "2026-12-18",
       "notes": "Hedges, rhythmic variation, punctuation density and single-pass review."
+    },
+    {
+      "repo": "Jakeschincariol/linkedin-agent-skill",
+      "sha": "add2c23882fe79180737d242ff80a5da205eda6a",
+      "reviewedAt": "2026-12-18",
+      "notes": "Specificity, sentence variation, contractions, invisible characters and general LinkedIn patterns. No typographic replacements."
     }
   ],
-  "ignored": []
+  "ignored": [
+    "AhmadHassan-BTed/Turnitout-Humanizer",
+    "lynote-ai/humanize-text"
+  ]
 }

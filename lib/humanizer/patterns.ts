@@ -1,26 +1,32 @@
-// Adapted from blader/humanizer and harshaneel/humanize (MIT, see NOTICE).
+// Adapted from blader/humanizer, harshaneel/humanize and
+// Jakeschincariol/linkedin-agent-skill (MIT, see NOTICE).
+import { invisible, unusualSpace } from "./invisible";
+import { linkedin } from "./linkedin";
+import { contractions, specificity } from "./signals";
 import { brandFindings, hype } from "./brandRules";
 import { linkOrTag } from "./protected";
 import { rule, type Finding } from "./rule";
 export type { Finding } from "./rule";
 
-export const HUMANIZER_RULES_VERSION = "2";
+export const HUMANIZER_RULES_VERSION = "3";
 const genericHype = rule("hype", "promotion", "revise", "Describe the result instead of praising it.", hype);
 
-function rhythm(units: RegExp) {
+function rhythm(units: RegExp, uniform: (cv: number) => boolean) {
   return (text: string) => {
     const chunks = Array.from(text.matchAll(units));
     if (chunks.length < 4) return [];
     const lengths = chunks.map(m => m[0].trim().split(/\s+/).length);
     const mean = lengths.reduce((sum, n) => sum + n, 0) / lengths.length;
     const variance = lengths.reduce((sum, n) => sum + (n - mean) ** 2, 0) / lengths.length;
-    return variance <= (mean * 0.15) ** 2 ? [chunks[0]] : [];
+    const cv = Math.sqrt(variance) / mean;
+    return uniform(cv) ? [chunks[0]] : [];
   };
 }
 
 export const patterns = [
+  specificity, contractions, invisible, unusualSpace, ...linkedin,
   rule("vocabulary", "vocabulary", "revise", "Use a specific verb or describe what changed.",
-    /\b(?:delv(?:e|es|ing)|seamless(?:ly)?|unleash(?:ing)?|unlock the power|ever-evolving|multifaceted)\b/gi),
+    /\b(?:delv(?:e|es|ing)|seamless(?:ly)?|unleash(?:ing)?|unlock the power|ever-evolving|multifaceted|dive\s+deep\s+into|leveraging|transformative|unparalleled|synergy|needle-moving)\b/gi),
   // Literal uses are common enough that these words alone never trigger a model call.
   rule("ambiguous-word", "vocabulary", "note", "Check whether a more precise word would help.",
     /\b(?:tapestry|testament|pivotal|crucial|landscape|realm|robust|foster|underscore|showcase|navigate|elevate|harness)\b/gi),
@@ -33,7 +39,10 @@ export const patterns = [
   // Only the reframing move ("not just X, it's Y"). A plain "not sure, but"
   // is honest hedging the voice asks for and must never cost a rewrite.
   rule("negative-parallel", "parallelism", "revise", "State the main point directly.",
-    /\b(?:not|(?:is|are|was|were)(?: not|n['’]t))\s+(?:just|only|merely|simply|about)\b[^.!?\n]{1,100}?(?:[,;:]|\s[—–]|\s-{1,2})?\s*(?:but|it['’]s|it (?:is|was)|they['’]re|they (?:are|were)|this is)\b/gi),
+    new RegExp([
+      /\b(?:not|(?:is|are|was|were)(?: not|n['’]t))\s+(?:just|only|merely|simply|about)\b[^.!?\n]{1,100}?(?:[,;:]|\s[—–]|\s-{1,2})?\s*(?:but|it['’]s|it (?:is|was)|they['’]re|they (?:are|were)|this is)\b/.source,
+      /\b(?:it|this)(?:['’]s not| is(?: not|n['’]t)) (?:about [^.!?\n]{2,60}[.!]\s+it['’]s about|(?:just|only) [^.!?\n]{2,60}\.\s+it['’]s)\b/.source,
+    ].join("|"), "gi")),
   // A note until the Corvo voice interview decides how lists of three should be treated.
   rule("triads", "parallelism", "note", "Keep the most useful examples and vary the list structure.", text => {
     const lists = Array.from(text.matchAll(/\b[\w-]+, (?:[\w-]+ ){0,3}[\w-]+,? (?:and|or) [\w-]+/gi));
@@ -65,9 +74,9 @@ export const patterns = [
   rule("heading", "formatting", "note", "Consider sentence case for the heading.",
     /^#{1,6} +[A-Z][a-z]+(?: +(?:[A-Z][\w-]+|of|and|the|in|for)){2,}[ \t]*$/gm),
   rule("sentence-rhythm", "rhythm", "note", "Sentence lengths are similar. Try varying the pace.",
-    rhythm(/[^\s.!?][^.!?\n]*[.!?]?/g)),
+    rhythm(/[^\s.!?][^.!?\n]*[.!?]?/g, cv => cv < 0.35)),
   rule("paragraph-rhythm", "rhythm", "note", "Paragraphs have similar lengths. Check the pacing.",
-    rhythm(/\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*/g)),
+    rhythm(/\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*/g, cv => cv <= 0.15)),
 ];
 
 // Corvo voice v3 overlay for the general catalog.
@@ -99,6 +108,9 @@ export function detect(text: string, { brand, dashesPerHundred = brand === "corv
     while (links[i] && links[i].index + links[i][0].length <= f.start) i++;
     const link = links[i];
     const protectedSpan = link && link.index <= f.start && f.end <= link.index + link[0].length;
+    // Hidden characters are flagged even inside protected tokens. Generated
+    // copy is cleaned before the guard establishes its token baseline.
+    if (f.ruleId === invisible.id) return true;
     return !protectedSpan && !occupied.has(f.start + ":" + f.end);
   });
   const adjusted = brand === "corvo" ? editable.map(f => corvoOverlay(text, f)) : editable;

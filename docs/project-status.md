@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/18/2026 13:08:31 PST
+Last updated: 12/18/2026 13:40:10 PST
 
 ## State
 
@@ -16,26 +16,23 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 43ab051 Merge pull request #358 from jakebutler/codex/humanizer-pass
+- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
 
 ## Recent Commits
 
-- 43ab051 Merge pull request #358 from jakebutler/codex/humanizer-pass
-- e4e4248 Keep honest hedges out of the rewrite pass and fold style notes
-- 3215f53 Cover watcher label setup and multi-page issue lookup
-- 31bffe8 Keep general suggestions out of protected links and scope attribution to the claim
-- 677c1c5 Protect compound rates and unfamiliar measurement units in revisions
+- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
+- 526e919 Flag invisible characters and clean generated series copy before review
+- 8625d1e Pin LinkedIn humanizer and add advisory specificity, voice and sentence CV checks
+- b3a6419 Merge pull request #360 from jakebutler/codex/corvo-voice-overlay
+- eae27c2 Apply the Corvo voice v3 humanizer overlay
 
 ## Local Working Tree
 
-- M  components/WritingFindings.tsx
-- A  lib/humanizer/__tests__/corvoOverlay.test.ts
-- M  lib/humanizer/__tests__/patterns.test.ts
-- M  lib/humanizer/brandRules.ts
-- M  lib/humanizer/guard.ts
+- M  lib/humanizer/__tests__/invisible.test.ts
+- M  lib/humanizer/__tests__/signals.test.ts
+- M  lib/humanizer/invisible.ts
 - M  lib/humanizer/patterns.ts
-- M  lib/humanizer/revision.ts
-- M  lib/humanizer/rule.ts
+- M  lib/humanizer/signals.ts
 
 ## Next Agent Pickup
 
@@ -44,4 +41,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- codex/corvo-voice-overlay
+- codex/humanizer-li-port

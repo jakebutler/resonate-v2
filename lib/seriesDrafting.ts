@@ -1,3 +1,4 @@
+import { cleanInvisibles } from "./humanizer/invisible";
 import { corvoEditorialDirection } from "./corvoWriting";
 import { campaignDraftingCredential, type DraftingExcerpt } from "./campaignDrafting";
 import { containsPlaceholderTokens } from "./campaignDrafts";
@@ -158,7 +159,7 @@ export function parseDraft(value: unknown, offered: string[]): PartDraft | null 
     if (key === "citations") continue;
     if (!["content", "title", "firstComment", "linkedinFirstComment"].includes(key) ||
         typeof text !== "string") return null;
-    const { cleanText, citations } = extractSourceMarkers(text);
+    const { cleanText, citations } = extractSourceMarkers(cleanInvisibles(text));
     if (containsPlaceholderTokens(cleanText) || findUnpublishable(cleanText).length) return null;
     returned.push(...citations);
     if (key === "content") content = cleanText.trim();
@@ -208,7 +209,15 @@ export async function callSeriesGateway(call: { body: string; offered: string[];
   if (typeof answer !== "string") throw new SeriesDraftFailure("invalid-json");
   let value: unknown;
   try { value = JSON.parse(answer); } catch { throw new SeriesDraftFailure("invalid-json"); }
-  if (!call.numbered || kind === "revision") return value;
+  if (kind === "revision") {
+    // Compare clean copy on both sides of the guard. Leave the provider's
+    // change list subject to the usual exact-substring check.
+    if (value && typeof value === "object" && "text" in value && typeof value.text === "string") {
+      value.text = cleanInvisibles(value.text);
+    }
+    return value;
+  }
+  if (!call.numbered) return value;
   if (kind === "drafts") return restoreCitations(value, call.offered);
   if (!value || typeof value !== "object" || !("parts" in value) || !Array.isArray(value.parts)) {
     throw new SeriesDraftFailure("validation");
