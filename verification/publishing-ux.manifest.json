@@ -505,6 +505,14 @@
         "cb-01-calendar",
         "cb-01-approval"
       ]
+    },
+    {
+      "id": "ux-35d-sequence-checks",
+      "name": "Pure sequence checks cover blocking text, source notes, repeated openings and deterministic immutable results",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/sequenceChecks.test.ts",
+      "description": "Checks every note code and message, comment-only findings, marker and placeholder precedence, stored citation rules, clean and empty sets, blocking-code restriction, stable ordering, deeply frozen input, import purity and plan vocabulary."
     }
   ]
 }
