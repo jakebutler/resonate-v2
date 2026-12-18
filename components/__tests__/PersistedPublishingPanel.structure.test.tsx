@@ -3,6 +3,7 @@ import { act } from "react";
 import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useQuery } from "convex/react";
+import * as calendarView from "@/components/publishing/calendarView";
 import { PersistedPublishingPanel } from "@/components/PersistedPublishingPanel";
 
 // Freeze the shared shell's classes at the pre-extraction boundary. UX-07a
@@ -81,6 +82,8 @@ let empty = false;
 const queryCalls: Array<[string, unknown]> = [];
 
 beforeEach(() => {
+  // Match the original calendar fixture regardless of the runner’s timezone.
+  vi.spyOn(calendarView, "fallbackDisplayTimezone").mockReturnValue("America/Los_Angeles");
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 5, 12, 12));
   vi.stubEnv("NEXT_PUBLIC_EDITORIAL_VISUALS_ENABLED", "1");

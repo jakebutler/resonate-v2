@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import ts from 'typescript'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { colorTokens, gallery } from '../gallery'
@@ -64,13 +65,13 @@ describe('UX-07b design gallery', () => {
     }
   })
   it('compiles the required action and mutually exclusive row type contracts', () => {
-    const config = ts.readConfigFile(join(process.cwd(), 'tsconfig.json'), ts.sys.readFile)
-    const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd())
-    const program = ts.createProgram([
-      join(process.cwd(), 'components/ui/__tests__/PublishingPrimitives.test.tsx'),
-      join(process.cwd(), 'app/design/page.tsx'),
-    ], { ...parsed.options, incremental: false, noEmit: true, types: ['node', 'vitest/globals', '@testing-library/jest-dom'] })
-    const diagnostics = ts.getPreEmitDiagnostics(program)
-    expect(diagnostics.map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))).toEqual([])
-  }, 30000)
+    // The page imports the Convex API graph. Run tsc outside the instrumented
+    // worker and allow a minute for a cold compile on a shared CI runner.
+    const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc')
+    const result = spawnSync(process.execPath, [compiler, '--project', 'tsconfig.gallery.json', '--pretty', 'false'], {
+      encoding: 'utf8',
+    })
+    if (result.error) throw result.error
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+  }, 60_000)
 })
