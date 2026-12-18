@@ -136,6 +136,7 @@ it.each(["throws", "partial page", "missing organisation limit", "lost flags"])(
     if (mode === "lost flags") f.serve(org, { channels: [{ ...channel, isLocked: undefined }] });
     const result = await f.prepare();
     expect(result.ready).toBe(false);
+    if (mode === "missing organisation limit") expect(check(result, "capacity")).toMatchObject({sentence: expect.stringMatching(/did not report.*limit/i)});
     expect(check(result, "capacity")).toMatchObject({ result: "unknown", fix: { target: "bufferLive.refreshPostCapacity" } });
     expect((await f.evidence()).capacity?.observation.complete).toBe(false);
     expect(result).toEqual(await f.read());
@@ -338,4 +339,21 @@ it("discards a late queue response after another account check, even for the sam
   expect(await first).toMatchObject({ complete: false });
   expect(check(await f.read(), "capacity")).toMatchObject({ result: "unknown" });
   await f.refusedThenRecover();
+});
+
+it("records a newly paused queue against the account during the second check", async () => {
+  const f = await fixture();
+  f.serve(org, channels, org, {channels: [{...channel, isQueuePaused:true}]});
+  const result = await f.prepare();
+  expect(check(result,"account")).toMatchObject({result:"fail", sentence:expect.stringMatching(/paused/i)});
+  expect(check(result,"capacity")).toMatchObject({result:"unknown"});
+  expect(f.calls()).toHaveLength(4);
+});
+it.each(["BUFFER_API_KEY", "LIVE_PROVIDER_VALIDATION_APPROVED", "BUFFER_LIVE_SUBMISSION"])("does not invalidate good evidence when %s is missing", async key => {
+  const f = await fixture();
+  const before = await f.evidence();
+  vi.stubEnv(key, "");
+  expect((await f.prepare()).ready).toBe(false);
+  expect(await f.evidence()).toEqual(before);
+  expect(f.calls()).toEqual([]);
 });

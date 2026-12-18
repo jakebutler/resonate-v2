@@ -85,6 +85,8 @@ export function capacityProjection(
   ).length;
   let unknown: string | null = null;
   if (!observation) unknown = "Capacity has not been checked.";
+  else if (!observation.complete && observation.error === "missing-organization-limit")
+    unknown = "Verify the organization queue ceiling.";
   else if (!observation.complete)
     unknown = "Provider pagination is incomplete; capacity is unknown.";
   else if (

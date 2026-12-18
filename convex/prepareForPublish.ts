@@ -13,12 +13,20 @@ export const prepareForPublish = action({
       ctx.runQuery(api.publishReadiness.getPublishReadiness, args);
     const before = await read();
     if (before.checks.some(check =>
-      ["route", "access", "service-wait"].includes(check.id) && check.result !== "pass"
+      ["route", "access", "service-wait", "live-switches", "credentials"].includes(check.id) && check.result !== "pass"
     )) return before;
 
-    const account = await ctx.runAction(api.bufferLive.refreshPostDestination, args);
-    if (account.verified && !bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {}))) {
-      await ctx.runAction(api.bufferLive.refreshPostCapacity, args);
+    try {
+      const account = await ctx.runAction(api.bufferLive.refreshPostDestination, args);
+      if (account.verified && !bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {}))) {
+        await ctx.runAction(api.bufferLive.refreshPostCapacity, args);
+      }
+    } catch (error) {
+      // A route or grant may change while a read is in progress. Never
+      // present a cached pass if the failed read left no persisted blocker.
+      const latest = await read();
+      if (latest.ready) throw error;
+      return latest;
     }
     return read();
   },

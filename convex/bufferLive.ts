@@ -375,10 +375,21 @@ async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promis
       });
       return { complete: false, reason: "The LinkedIn account changed. Check the account again." };
     }
-    if (destinationHold(resolved.destination, false)) return { complete: false, reason: failure };
+    const hold = destinationHold(resolved.destination, false);
+    if (hold) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: pending, blockedAccount: resolved.destination,
+      });
+      return { complete: false, reason: hold };
+    }
     const observation = await readBufferQueue(resolved.destination, context);
-    if (!observation.complete || observation.organizationLimit === undefined)
-      return { complete: false, reason: failure };
+    if (!observation.complete) return { complete: false, reason: failure };
+    if (observation.organizationLimit === undefined) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: { ...observation, complete: false, error: "missing-organization-limit" },
+      });
+      return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
+    }
     await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
     return { complete: true };
   } catch {

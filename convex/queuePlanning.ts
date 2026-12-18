@@ -1,3 +1,4 @@
+import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
@@ -178,6 +179,7 @@ export const record = internalMutation({
     refreshId: v.optional(v.string()),
     pendingId: v.optional(v.id("queueObservations")),
     identityMismatch: v.optional(v.boolean()),
+    blockedAccount: v.optional(destinationValidator),
   },
   returns: v.id("queueObservations"),
   handler: async (ctx, args) => {
@@ -198,7 +200,13 @@ export const record = internalMutation({
         .order("desc").first();
       if (latest?._id !== args.pendingId || latest.identity !== args.observation.identity || latest.observation.complete)
         throw new Error("A newer capacity check has started.");
-      if (args.identityMismatch) {
+      if (args.blockedAccount) {
+        if (destinationIdentity(args.blockedAccount) !== args.observation.identity || !destinationHold(args.blockedAccount, false))
+          throw new Error("Account check no longer matches.");
+        await ctx.db.patch(row._id, {
+          destination: { ...args.blockedAccount, firstComment: d.firstComment }, updatedAt: Date.now(),
+        });
+      } else if (args.identityMismatch) {
         await ctx.db.patch(row._id, { error: "identity-mismatch", updatedAt: Date.now() });
       } else {
         await ctx.db.patch(latest._id, { observation: args.observation, checkedAt: args.observation.checkedAt });
