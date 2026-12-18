@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
 import {
-  buildSeriesRequests, callSeriesGateway, inputBudget, parseDraft, parseOutline, requestVersion,
+  buildSeriesRequests, callSeriesGateway, DraftingAuthError, inputBudget, parseDraft, parseOutline, requestVersion,
   type DraftKind, type PartDraft,
 } from "../lib/seriesDrafting";
 import { containsPlaceholderTokens } from "../lib/campaignDrafts";
@@ -35,6 +35,7 @@ function refuse(code: string, message: string): Refusal {
 const missing = refuse("campaign-not-found", "Campaign not found");
 const denied = refuse("brand-access-denied", "You don't have access to edit this brand.");
 const invalid = refuse("invalid-outline", "The outline came back in a form that could not be used. Ask again.");
+const authFailed = refuse("drafting-auth-failed", "The drafting service denied the request. Ask a workspace owner to check the connection before trying again.");
 const large = refuse("input-too-large", "These sources and this outline are too large to draft together. Remove a source, shorten the voice or outline, or use fewer parts, then try again.");
 const notAccepted = refuse("outline-not-accepted", "Accept the outline before drafting.");
 const drafted = refuse("already-drafted", "This series is already drafted.");
@@ -176,6 +177,7 @@ function runSummary(run: Run | undefined, serverNow: number) {
   else if (reason === "stale") message = stale(kind).message;
   else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? callsMade).message;
   else if (reason === "invalid-outline") message = invalid.message;
+  else if (reason === authFailed.code) message = authFailed.message;
   return { runId: _id, kind, status, callsMade, reason, leaseUntil, message };
 }
 
@@ -327,12 +329,13 @@ export const authorizeDraftCall = internalMutation({
 });
 
 export const failDraftRun = internalMutation({
-  args: { runId: runIdArg, reason: v.union(v.literal("invalid-outline"), v.literal("invalid-draft")) },
-  handler: async (ctx, { runId }) => {
+  args: { runId: runIdArg, reason: v.union(v.literal("invalid-outline"), v.literal("invalid-draft"), v.literal("drafting-auth-failed")) },
+  handler: async (ctx, { runId, reason }) => {
     const run = await ctx.db.get(runId);
     if (!run || run.userId !== await requireUserId(ctx)) return missing;
     if (run.status !== "running") return run.reason === "expired" ? interrupted(run.kind) : stale(run.kind);
-    const failure = run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.callsMade));
+    const failure = reason === authFailed.code ? authFailed
+      : run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.callsMade));
     return endRun(ctx, run, "failed", run.leaseUntil <= Date.now() ? interrupted(run.kind) : failure);
   },
 });
@@ -369,8 +372,10 @@ export const proposeOutline = action({
       if (!call.ok) return call;
       const parts = parseOutline(await callSeriesGateway(call.body), claim.partCount, call.offered);
       if (parts) return await ctx.runMutation(api.storeOutline, { runId, parts });
-    } catch {
-      // Fail closed without exposing the gateway's error or response.
+    } catch (error) {
+      if (error instanceof DraftingAuthError) {
+        return ctx.runMutation(api.failDraftRun, { runId, reason: "drafting-auth-failed" });
+      }
     }
     return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-outline" });
   },
@@ -433,8 +438,10 @@ export const draftParts = action({
         drafts.push(draft);
       }
       if (drafts.length === callCount) return await ctx.runMutation(api.storeDrafts, { runId, drafts });
-    } catch {
-      // Record a stable reason only. Gateway errors may contain private data.
+    } catch (error) {
+      if (error instanceof DraftingAuthError) {
+        return ctx.runMutation(api.failDraftRun, { runId, reason: "drafting-auth-failed" });
+      }
     }
     return ctx.runMutation(api.failDraftRun, { runId, reason: "invalid-draft" });
   },

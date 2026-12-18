@@ -93,7 +93,7 @@ describe("Drafts setup", () => {
     if (["part-without-passages", "no-usable-passages", "input-too-large"].includes(code)) expect(screen.getByRole("button", { name: "Edit outline" })).toBeEnabled();
     if (code === "over-limit") expect(screen.getByText(/does not restore/)).toBeInTheDocument();
   });
-  it.each(["drafting-failed", "stale", "interrupted"])("shows failed %s runs and retries once", async reason => {
+  it.each(["drafting-failed", "drafting-auth-failed", "stale", "interrupted"])("shows failed %s runs and retries once", async reason => {
     state.data = data({ latestRun: run({ reason }) }); render(<DraftsStep {...props()} />);
     expect(screen.getByRole("alert")).toHaveTextContent("The drafting answer was incomplete.");
     expect(screen.getByRole("alert")).toHaveTextContent("Nothing was saved.");

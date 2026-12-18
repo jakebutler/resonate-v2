@@ -128,7 +128,11 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
   const text = (part: Part, field: FieldName) => edits.current[part.partId ?? part._id]?.values[field] ?? part[field] ?? "";
   const failed = Object.values(edits.current).some(edit => Object.values(edit.errors).some(Boolean));
   const missingTitle = parts.findIndex(part => !text(part, "title").trim());
-  const refusal = message ?? pricing?.refusal;
+  const latest = pricing?.latestRun;
+  const connectionFailure = !accepted && !writing && latest?.kind === "outline" && latest.status === "failed" &&
+    latest.reason === "drafting-auth-failed" && latest.message
+    ? { code: latest.reason, message: latest.message } : null;
+  const refusal = message ?? pricing?.refusal ?? connectionFailure;
   const costRefusal = pricing?.refusal?.code === "already-running" && !effectiveRunning ? null : pricing?.refusal;
   const noVoice = pricing?.voice === null;
   const commonReason = !pricing ? "Loading drafting details…" : modelActionsDisabled

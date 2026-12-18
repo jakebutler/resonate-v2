@@ -10,7 +10,7 @@ export function recoveryFor(code: string) {
     voice: code === "voice-not-chosen" || code === "input-too-large",
     sources: isAccessRefusal(code),
     outline: ["invalid-title", "part-without-passages", "no-usable-passages", "input-too-large", "over-limit"].includes(code),
-    retry: ["expired", "interrupted", "stale", "invalid-draft", "drafting-failed", "drafting-interrupted"].includes(code),
+    retry: ["expired", "interrupted", "stale", "invalid-draft", "drafting-auth-failed", "drafting-failed", "drafting-interrupted"].includes(code),
   };
 }
 export function draftingRefusal(data: DraftingData, launch?: DraftingRefusal | null) {

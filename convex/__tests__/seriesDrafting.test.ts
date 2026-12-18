@@ -215,6 +215,32 @@ it.each(["part", "voice", "classification", "grant", "passage", "excluded", "tit
   },
 );
 
+it.each([401, 403])("reports HTTP %i without treating rejected credentials as a malformed outline", async status => {
+  const f = await fixture();
+  vi.stubEnv("CORTEX_API_KEY", "");
+  vi.stubEnv("OPENAI_API_KEY", "fixture-credential");
+  const before = await f.plan();
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  const rejected = new Response("Confidential fixture-credential", { status });
+  network.mockResolvedValueOnce(rejected);
+  const result = await f.propose();
+  const message = "The drafting service denied the request. Ask a workspace owner to check the connection before trying again.";
+  expect(result).toEqual({ ok: false, code: "drafting-auth-failed", message });
+  expect(rejected.bodyUsed).toBe(false);
+  expect(network).toHaveBeenCalledTimes(1);
+  expect(await f.plan()).toEqual(before);
+  const cost = await f.cost();
+  expect(cost).toMatchObject({ effectiveRunning: false, spentCents: 4,
+    latestRun: { status: "failed", reason: "drafting-auth-failed", callsMade: 1, message } });
+  const audit = await f.t.run(ctx => ctx.db.query("v2AuditEvents").collect());
+  expect(JSON.stringify([cost, await f.history(), audit, logs.map(log => log.mock.calls)]))
+    .not.toMatch(/Confidential|fixture-credential|silver kite|Fixture voice/);
+  vi.stubEnv("OPENAI_API_KEY", "replacement");
+  expect(await f.propose()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(await f.cost()).toMatchObject({ spentCents: 8, latestRun: { status: "stored", message: null } });
+});
+
 it.each(["count", "empty", "uncited", "bare-title", "unoffered", "placeholder", "exception"])("fails unusable %s without saving or leaking details", async issue => {
   const f = await fixture();
   const before = await f.plan();
@@ -490,6 +516,17 @@ it.each([
   }
   expect([await f.output(), await f.history(), await f.plan()]).toEqual(before);
   expect(network).not.toHaveBeenCalled();
+});
+
+it("stops on a credential rejection mid-series without storing partial drafts", async () => {
+  const f = await accepted();
+  const before = await f.output();
+  network.mockResolvedValueOnce(draftResponse()).mockResolvedValueOnce(new Response("private", { status: 401 }));
+  expect(await f.draft()).toMatchObject({ ok: false, code: "drafting-auth-failed" });
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(await f.read()).toMatchObject({ latestRun: { status: "failed", callsMade: 2, reason: "drafting-auth-failed",
+    message: expect.stringContaining("check the connection") }, spentCents: 8 });
+  expect(await f.output()).toEqual(before);
 });
 
 it.each(["other-part", "empty", "placeholder", "finder", "exception"])("fails part two atomically on %s", async issue => {
