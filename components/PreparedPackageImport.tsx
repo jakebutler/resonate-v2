@@ -176,7 +176,7 @@ export function PreparedPackageImport() {
       <label className="block">
         Manifest JSON file
         <input
-          className="block"
+          className="block w-full min-w-0 max-w-full"
           type="file"
           disabled={busy}
           accept="application/json,.json"
@@ -204,7 +204,7 @@ export function PreparedPackageImport() {
       <label className="block">
         Prepared files
         <input
-          className="block"
+          className="block w-full min-w-0 max-w-full"
           type="file"
           disabled={busy}
           multiple
@@ -217,7 +217,7 @@ export function PreparedPackageImport() {
       <label className="block">
         Prepared folder
         <input
-          className="block"
+          className="block w-full min-w-0 max-w-full"
           type="file"
           disabled={busy}
           multiple
