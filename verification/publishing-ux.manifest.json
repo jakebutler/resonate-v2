@@ -672,6 +672,27 @@
       "dependsOn": [
         "ux-17a-editor"
       ]
+    },
+    {
+      "id": "ux-62a-buffer-text",
+      "name": "Single sends, retries and reviewed rows check assembled LinkedIn text before claiming, preserve prior evidence and audit only counts by kind",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/bufferText.test.ts"
+    },
+    {
+      "id": "ux-62a-buffer-panel",
+      "name": "The editor displays the refusal without claiming Buffer queued the post",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/bufferTextPanel.test.tsx"
+    },
+    {
+      "id": "ux-62a-buffer-boundary",
+      "name": "Application sends use the eligible claim and the standalone validation tool remains synthetic",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/bufferSubmitBoundary.test.ts"
     }
   ]
 }
