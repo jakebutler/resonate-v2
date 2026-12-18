@@ -975,6 +975,13 @@ export const deletePost = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     refuseUnplaced(await latestIntent(ctx, post._id));
+    if (post.sourceCampaignId && post.sourceSlotId) {
+      const slot = await ctx.db.get(post.sourceSlotId);
+      const shape = slot && await ctx.db.get(slot.shapeId);
+      if (shape?.preset === "sequence" && shape.campaignId === post.sourceCampaignId) {
+        throw new Error("This series part must keep its draft, even when detached.");
+      }
+    }
     if (await ctx.db.query("seriesPostLinks").withIndex("by_post", q => q.eq("postId", post._id)).first()) throw new Error("Detach the post from its series before deleting it.");
     if(post.prUrl||post.blogArtifact||post.blogExportClaimKey)throw new Error("Publication receipts and pending exports must be retained; this post cannot be deleted.");
     const receipt=await ctx.db.query("v2PublishAttempts").withIndex("by_post",q=>q.eq("postId",post._id)).take(101);

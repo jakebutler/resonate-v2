@@ -1,3 +1,4 @@
+import { postScheduleVersion } from "../lib/socialPayload";
 import { v } from "convex/values";
 import { allowedTransition } from "../lib/postDispatchState";
 import { postSaveVersion } from "../lib/postVersion";
@@ -65,7 +66,7 @@ export const createEmptyParts = mutation({
 function partRow(part: Part, post: Post, intent: Intent | null) {
   return {
     part, partId: part.partId!, post, intent,
-    placed: !!post.scheduledDate && intent?.placement !== "unplaced" && post.scheduledDate === intent?.scheduledDate,
+    placed: !!post.scheduledDate && !!intent && intent.placement !== "unplaced" && postScheduleVersion(post) === postScheduleVersion(intent),
     saveVersion: postSaveVersion({ post, intent }),
   };
 }

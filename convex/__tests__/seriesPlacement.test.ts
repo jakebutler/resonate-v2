@@ -369,3 +369,22 @@ it("checks the latest marker again at the last Buffer claim check", async () => 
   expect(await t.mutation(internal.publishing.revalidateBufferClaim, { attemptId, userId })).toBe(message);
   expect(await snapshot()).toEqual(before);
 });
+
+it("retains a placed sequence post after the entry is detached", async () => {
+  const f = await drafted();
+  await f.place();
+  const {seriesId, entryId, postId} = (await f.snapshot()).links[0];
+  await f.user.mutation(api.series.detach, { seriesId, entryId, postId });
+  const before = await f.snapshot();
+  await expect(f.user.mutation(api.publishing.deletePost, { postId })).rejects.toThrow(/series part/i);
+  expect(await f.snapshot()).toEqual(before);
+});
+it("refuses to keep an earlier placement with different times on the intent and post", async () => {
+  const f = await drafted();
+  await f.place();
+  const row = (await f.list())[0];
+  await f.t.run(ctx => ctx.db.patch(row.intent!._id, { scheduledTime: "23:45" }));
+  const before = await f.snapshot();
+  await expect(f.place()).rejects.toThrow(/conflicting schedule/);
+  expect(await f.snapshot()).toEqual(before);
+});
