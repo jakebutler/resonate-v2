@@ -267,10 +267,13 @@ it("binds the review to the post, attempt identity and state, text, account, sch
   const seen = new Set<string>();
   async function changed() {
     const r = await f.read();
-    expect(r.ready).toBe(true);
-    expect(r.reviewed).toBeTruthy();
-    expect(seen.has(r.reviewed!)).toBe(false);
-    seen.add(r.reviewed!);
+    const digest = await f.t.run(async ctx => buildReviewed(ctx, (await ctx.db.get(f.postId))!));
+    // After the first legacy attempt, identity still changes but a fresh
+    // scheduling token is withheld until earlier history can be verified.
+    expect(r.ready).toBe(seen.size === 0);
+    expect(r.reviewed).toBe(seen.size === 0 ? digest : undefined);
+    expect(seen.has(digest)).toBe(false);
+    seen.add(digest);
   }
   await changed();
   const id = await f.attempt("unavailable", true);

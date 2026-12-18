@@ -548,6 +548,61 @@ describe("publishing cross-brand authorization", () => {
     expect(recorded).toMatchObject({ submitted: false, stale: true });
   });
 
+  it("allows correction and rescheduling after a proven pre-dispatch refusal", async () => {
+    const t = createTestHarness();
+    const { asUser, userId } = await setupCorvoOnlyMember(t);
+    const { postId } = await asUser.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo",
+      channelId: "linkedin",
+      title: "Cancel me",
+      content: "Queued then cancelled",
+      scheduledDate: "2030-06-21",
+    });
+    await asUser.mutation(api.publishing.setApproval, {
+      postId,
+      approvalState: "approved",
+    });
+
+    await reviewFixtureDestination(t,asUser,userId,postId);
+    const claimed = await asUser.mutation(internal.publishing.claimBufferSubmission, {
+      postId,
+      userId,
+    });
+    if (!claimed.eligible) throw new Error("expected eligible");
+
+    await asUser.mutation(internal.publishing.recordBufferSubmitResult, {
+      postId,
+      userId,
+      intentId: claimed.intentId,
+      brandId: claimed.brandId,
+      attemptId: claimed.attemptId,
+      idempotencyKey: claimed.idempotencyKey,
+      retryCount: 0,
+      submissionSnapshot: {
+        postId: claimed.submission.postId,
+        brandId: claimed.submission.brandId,
+        channelId: claimed.submission.channelId,
+        title: claimed.submission.title,
+        content: claimed.submission.content,
+        scheduledDate: claimed.submission.scheduledDate,
+        scheduledTime: claimed.submission.scheduledTime,
+        timezone: claimed.submission.timezone,
+      },
+      ok: false,
+      status: "permanent-failure",
+      providerStateStatus: "needs-review",
+      sanitizedResponse: {providerId:"buffer",phase:"preflight",dispatched:false},
+    });
+    const version = async () => (await asUser.query(api.publishing.getCalendarItem, {postId}))!.saveVersion;
+    await asUser.mutation(api.publishing.updateContent, {
+      postId, content:"Corrected", expectedSaveVersion:await version(), acknowledgeApprovalReset:true,
+    });
+    await asUser.mutation(api.publishing.reschedule, {
+      postId, scheduledDate:"2030-06-25", expectedSaveVersion:await version(),
+    });
+    expect((await t.run(ctx => ctx.db.get(postId)))).toMatchObject({content:"Corrected",scheduledDate:"2030-06-25"});
+  });
+
   it("records Buffer cancel round-trip against provider state", async () => {
     const t = createTestHarness();
     const { asUser, userId } = await setupCorvoOnlyMember(t);

@@ -963,6 +963,14 @@
         "ux-19a-receipt"
       ],
       "description": "Checks unchanged records after stale or refused confirmations, racing confirmations, the final check before sending, all seven outcomes, persisted evidence, capacity, claim keys, recording failures and status refresh."
+    },
+    {
+      "id": "ux-19c-recovery",
+      "name": "Recover interrupted single-post scheduling and prevent duplicate sends",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishRecovery.test.ts",
+      "description": "Checks reload before and after the deadline, fresh review after proven non-dispatch, original account and time verification on status reads, settlement refusals without writes, racing checks, late results, replay protection and allocation ownership."
     }
   ]
 }

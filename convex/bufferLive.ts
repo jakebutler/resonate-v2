@@ -1,5 +1,6 @@
 "use node";
 
+import { stopGuidance } from "../lib/publishRecovery";
 import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
@@ -231,7 +232,9 @@ export const confirmAndSchedule = action({
     const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
     return {
       outcome,
-      sentence: outcome === "stale-review" && result.reason ? result.reason : sentences[outcome],
+      sentence: outcome === "cancelled-before-send" || outcome === "rejected"
+        ? stopGuidance(result.reason)
+        : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome],
       changed: result.changed,
       attemptId: result.attemptId,
       providerPostId: result.providerPostId,
@@ -342,13 +345,13 @@ export const refreshSubmittedStatuses = internalAction({
         if(state.status==="cancel-intent-recorded"){await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id});continue;}
         const checkedAt=Date.now();let result:ProviderResult;
         try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,context);}catch(error){if(error instanceof BufferRequestBudgetError)break;result=providerFailureFromError(error);}
-        await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(result.ok)refreshed++;
+        const applied = await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{poll:true,bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(applied.updated)refreshed++;
       }
     }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
     return {refreshed};
   },
 });
-export const refreshStatus = action({args:{postId:v.id("v2Posts")},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
+export const refreshStatus = action({args:{postId:v.id("v2Posts"),attemptId:v.optional(v.id("v2PublishAttempts"))},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
   const userId=await requireActionUserId(ctx);const state: import("./_generated/dataModel").Doc<"v2ProviderStates"> = await ctx.runQuery(internal.bufferDelivery.refreshContext,{...args,userId});
   if(!isBufferLiveGateOn())return {updated:false,reason:"Live provider gate is off."};
   if(!await ctx.runMutation(internal.bufferDelivery.claimPoll,{}))return {updated:false,reason:"Provider check is already running or rate limited; wait before checking again."};
