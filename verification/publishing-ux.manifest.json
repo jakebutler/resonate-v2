@@ -225,6 +225,28 @@
       "runner": "vitest",
       "tier": "offline-fixture",
       "target": "components/__tests__/ResearchApp.test.tsx"
+    },
+    {
+      "id": "cb-02-transitions",
+      "name": "Calendar decisions honor placement, dispatch, schedule and approval precedence",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/calendarTransition.test.ts",
+      "dependsOn": [
+        "ux-61-classes"
+      ]
+    },
+    {
+      "id": "cb-02-materialization",
+      "name": "Add to calendar preserves protected posts, refuses conflicts before writes and repairs missing series links",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/calendarMaterialization.test.ts",
+      "dependsOn": [
+        "cb-02-transitions",
+        "ux-61-evidence",
+        "ux-34a-membership"
+      ]
     }
   ]
 }
