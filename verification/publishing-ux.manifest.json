@@ -2,7 +2,13 @@
   "featureId": "publishing-ux",
   "name": "Publishing UX",
   "description": "Offline checks for the publishing flow. Live account and delivery evidence is collected separately in UX-65.",
-  "fixtures": [],
+  "fixtures": [
+    {
+      "name": "voice",
+      "module": "e2e/test-support/fixtures/voice.fixture.ts",
+      "description": "Invented offline voices with empty, none-chosen, chosen, no-grant, refused-save and error modes."
+    }
+  ],
   "criteria": [
     {
       "id": "ux-67-scopes",
@@ -581,6 +587,31 @@
         "ux-07b-gallery",
         "ux-07b-access"
       ]
+    },
+    {
+      "id": "ux-37b-workspace",
+      "name": "Voice setup, grants, saved snapshots, stale saves, versions and safe navigation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/settings/voice/__tests__/VoiceWorkspace.test.tsx",
+      "dependsOn": [
+        "ux-37a-voice"
+      ],
+      "description": "Invented voice text; tests empty and metadata-only access, explicit setup, writing, edit/cancel, stale text retention and reload, field errors, replacement choice, restore, inline navigation, safe returns, loading and retry."
+    },
+    {
+      "id": "ux-37b-browser",
+      "name": "Offline voice setup, write, save, choose, restore and restricted access",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/voice.spec.ts",
+      "fixtures": [
+        "voice"
+      ],
+      "dependsOn": [
+        "ux-37b-workspace"
+      ],
+      "description": "Named sync fixture uses invented text only. Covers initial setup without choice, creation, version 2 and 3 saves, moving the chosen pill, restore to version 4, restricted view, refused saves, navigation and keyboard layouts at 1360px and 390px. Parent runs browser checks and captures."
     }
   ]
 }

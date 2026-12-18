@@ -30,3 +30,6 @@ export type { QueueReleaseFixture } from "./queueRelease.fixture";
 export type { SeriesPostsFixture } from "./seriesPosts.fixture";
 export type { SeriesReviewFixture } from "./seriesReview.fixture";
 export type { SeriesUrlFiltersFixture } from "./seriesUrlFilters.fixture";
+
+import "./voice.fixture";
+export type { VoiceFixture } from "./voice.fixture";
