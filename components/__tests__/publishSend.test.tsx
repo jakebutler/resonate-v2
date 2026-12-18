@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
@@ -74,4 +75,15 @@ it("keeps article approval and Open pull request", () => {
 });
 it("shows the disabled live switch without offering test sends outside test mode", () => {
   panel(false); expect(screen.queryByRole("button", { name: /simulate submission|retry simulation/i })).toBeNull(); expect(screen.getAllByText("Live sending is turned off.").length).toBeGreaterThan(0);
+});
+
+it("reveals the existing approval-reset confirmation during Save, then reopens review", async () => {
+  const fx = panel(true); fx.save.mockRejectedValueOnce(new ConvexError({ code: "SAVE_NEEDS_ACKNOWLEDGEMENT" }));
+  fireEvent.change(fx.detail.getByLabelText("Content"), { target: { value: "Approved copy changed" } });
+  fireEvent.click(fx.detail.getByRole("button", { name: "Schedule…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save", exact: true }));
+  const acknowledgement = await screen.findByRole("alertdialog", { name: "Confirm edit" });
+  expect(acknowledgement).toBeVisible(); expect(screen.queryByLabelText("Schedule review")).toBeNull(); expect(fx.prepare).not.toHaveBeenCalled();
+  fireEvent.click(within(acknowledgement).getByRole("button", { name: "Edit anyway" }));
+  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.save).toHaveBeenCalledTimes(2); expect(fx.prepare).toHaveBeenCalledOnce();
 });

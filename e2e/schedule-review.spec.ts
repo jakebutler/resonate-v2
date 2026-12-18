@@ -4,7 +4,7 @@ import { SCHEDULE_PREVIEW_TEXT, type ScheduleReviewFixture, type ScheduleReviewM
 import { readPublishingCopy } from "./test-support/publishingWords";
 
 const outcomes = ["scheduled", "stale-review", "refused", "cancelled-before-send", "rejected", "held-as-draft", "unknown"] as const;
-const states = ["unsaved", "checking", "blocked", "review", "confirming", "empty", "error", "pending", "unknown-with-id", "settled-hold", ...outcomes] as const;
+const states = ["unsaved", "checking", "blocked", "viewer", "review", "confirming", "empty", "error", "pending", "unknown-with-id", "settled-hold", ...outcomes] as const;
 for (const width of [1360, 390]) {
   for (const state of states) {
     test(`UX-19b ${state} at ${width}px`, async ({ page }) => {
@@ -42,6 +42,9 @@ for (const width of [1360, 390]) {
           else await expect(review.getByText("We could not confirm this went out. Check the account before trying again.", { exact: true })).toBeVisible();
           expect(fx.calls.filter(call => call.path === "bufferLive:confirmAndSchedule")).toEqual([{ path: "bufferLive:confirmAndSchedule", args: { postId: "schedule-post", reviewed: "schedule-reviewed-exact" } }]);
         }
+      } else if (state === "viewer") {
+        await expect(review.getByText("You need editor access to schedule this post.", { exact: true })).toBeVisible();
+        await expect(review.getByRole("button", { name: "Confirm and schedule" })).toHaveCount(0);
       } else if (state === "blocked") {
         await expect(review.getByRole("list", { name: "What needs attention" }).getByRole("listitem")).toHaveCount(3);
       } else if (state === "empty") await expect(review.getByText("Enter text for this post.", { exact: true })).toBeVisible();
@@ -55,6 +58,11 @@ for (const width of [1360, 390]) {
       await expect(review.getByRole("button", { name: /retry/i })).toHaveCount(0);
       expect(await readPublishingCopy(review, [SCHEDULE_PREVIEW_TEXT, "More from the harbor crew."])).toEqual([]);
       await page.screenshot({ path: `test-results/ux-19b-${state}-${width}.png`, fullPage: true });
+      if (state === "unknown") {
+        await review.getByRole("button", { name: "I checked: it is not there", exact: true }).click();
+        await expect(review.getByText(/drafts, scheduled and published posts/)).toBeVisible();
+        await page.screenshot({ path: `test-results/ux-19b-settlement-confirm-${width}.png`, fullPage: true });
+      }
       if (state === "checking" || state === "confirming") fx.release();
     });
   }

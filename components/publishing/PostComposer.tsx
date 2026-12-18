@@ -189,9 +189,12 @@ export function PersistedPostComposer(props: {
     (contentChanged || scheduleChanged || blogMetadataChanged) && title.trim().length > 0;
 
   const notifyScheduleEditor = props.onScheduleEditorChange;
+  const reportedScheduleEdit = useRef(false);
   const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || externalConflict || Boolean(refusal);
   useEffect(() => {
-    notifyScheduleEditor?.(scheduleUnsaved ? { postId: post._id, unsavedChanges: true, save: () => saveButton.current?.click() } : null);
+    if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
+    reportedScheduleEdit.current = scheduleUnsaved;
+    notifyScheduleEditor?.({ postId: post._id, unsavedChanges: scheduleUnsaved, save: () => saveButton.current?.click() });
   }, [notifyScheduleEditor, post._id, scheduleUnsaved]);
   useEffect(() => () => { notifyScheduleEditor?.(null); }, [notifyScheduleEditor]);
 

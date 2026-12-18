@@ -288,12 +288,22 @@ export function focusScheduleFix(root: ParentNode | null, target: string) {
 
 export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome }: { postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [waitingForSave, setWaitingForSave] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const dirty = editor?.postId === postId && editor.unsavedChanges;
+  useEffect(() => {
+    if (waitingForSave && editor?.postId === postId && !editor.unsavedChanges) { setWaitingForSave(false); setOpen(true); }
+  }, [waitingForSave, editor, postId]);
   function close() { setOpen(false); trigger.current?.focus(); }
+  function saveThenReview() {
+    // The editor owns approval acknowledgement, stale-save errors and refusals.
+    // Reveal it during saving so those controls remain reachable, then reopen
+    // only after the editor reports that the saved version is clean.
+    setWaitingForSave(true); close(); editor?.save();
+  }
   return <div className={embedded && open ? "w-full" : undefined}>
-    <Button ref={trigger} onClick={() => setOpen(true)} aria-expanded={open}>Schedule…</Button>
+    <Button ref={trigger} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>Schedule…</Button>
     {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
       data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
       onKeyDown={event => {
@@ -305,7 +315,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }
       }}>
-      <div className={embedded ? undefined : "w-full max-w-2xl"}><ScheduleReview postId={postId} unsavedChanges={Boolean(dirty)} onSave={editor?.postId === postId ? editor.save : undefined} onClose={close} onFix={target => { close(); onFix?.(target); }} onOutcome={onOutcome} /></div>
+      <div className={embedded ? undefined : "w-full max-w-2xl"}><ScheduleReview postId={postId} unsavedChanges={Boolean(dirty)} onSave={editor?.postId === postId ? saveThenReview : undefined} onClose={close} onFix={target => { close(); onFix?.(target); }} onOutcome={onOutcome} /></div>
     </div>}
   </div>;
 }
