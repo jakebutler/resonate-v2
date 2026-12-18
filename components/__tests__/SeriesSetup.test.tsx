@@ -5,7 +5,7 @@ import { useQuery, useMutation } from "convex/react";
 const mocks = vi.hoisted(() => ({ replace: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQueries: () => ({sources: []}), useAction: vi.fn(), useQuery: vi.fn(), useMutation: vi.fn() }));
-vi.mock("@/convex/_generated/api", () => ({ api: { githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels" }, voice: { listForBrand: "voice" } } }));
+vi.mock("@/convex/_generated/api", () => ({ api: { seriesDrafting: {draftParts: "draftParts"}, githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels" }, voice: { listForBrand: "voice" } } }));
 const data = { series: { _id: "series_1", title: "Lantern", brandId: "corvo", setupStep: "sources" }, campaignId: "campaign_1", step: "sources", basics: { title: "Lantern", brandId: "corvo", partCount: 5, brandLocked: false, partCountLocked: false }, voice: { state: "not-set-up" }, modelActionsDisabled: true, account: null };
 beforeEach(() => {
   vi.clearAllMocks();

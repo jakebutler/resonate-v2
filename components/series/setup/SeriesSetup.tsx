@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useAction, useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { BRANDS } from "@/lib/domain";
@@ -12,6 +12,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { DraftsStep } from "./DraftsStep";
+import type { DraftingRefusal } from "./draftingCopy";
 import { OutlineStep } from "./OutlineStep";
 import { SourcesStep } from "./SourcesStep";
 import { BasicsStep } from "./BasicsStep";
@@ -33,11 +35,32 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   const [error, setError] = useState("");
   const currentStep = setup && navigation?.from === setup.step ? navigation.to : setup?.step ?? "basics";
   useEffect(() => { if (setup?.step === "done" && id) router.replace(`/series?seriesId=${id}`); }, [setup?.step, id, router]);
+  const draftParts = useAction(api.seriesDrafting.draftParts);
+  const [launchError, setLaunchError] = useState<DraftingRefusal | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const launchId = useRef(0);
+  async function launch() {
+    if (!setup || setup.modelActionsDisabled) return;
+    const request = ++launchId.current;
+    setLaunchError(null);
+    await move("drafts");
+    setLaunching(true);
+    void draftParts({campaignId: setup.campaignId}).then(result => {
+      if (request === launchId.current && !result.ok) setLaunchError(result);
+    }).catch(() => {
+      if (request === launchId.current) setLaunchError({code: "interrupted", message: "Check the drafting status before trying again."});
+    }).finally(() => { if (request === launchId.current) setLaunching(false); });
+  }
   const flushRef = useRef<(() => Promise<boolean>) | null>(null);
   const registerBeforeNavigate = useCallback((flush: typeof flushRef.current) => {
     flushRef.current = flush;
   }, []);
   async function canLeave() {
+    if (dirty) {
+      setError("Save your changes or close the draft before leaving.");
+      return false;
+    }
     return !flushRef.current || await flushRef.current();
   }
   async function goBack(step: SetupStep) {
@@ -71,7 +94,7 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   const brandName = setup && BRANDS.find(brand => brand.id === setup.basics.brandId)?.name;
   return <PageContainer width="narrow" onClickCapture={event => {
       const link = (event.target as Element).closest("a[href]");
-      if (!link || !flushRef.current || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!link || (!flushRef.current && !dirty) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const href = link.getAttribute("href");
       if (!href?.startsWith("/") || href.startsWith("//")) return;
       event.preventDefault();
@@ -86,8 +109,12 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
     {currentStep === "basics" ? <BasicsStep key={initialSeriesId && initialSeriesId !== createdId ? initialSeriesId : "new"} setup={setup ?? undefined} seriesId={id} authenticated={isAuthenticated} save={save} onContinue={seriesId => move("sources", seriesId)} /> :
       currentStep === "sources" && setup ? <SourcesStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled} onNext={() => move("outline")} onBack={() => move("basics")} /> :
       currentStep === "outline" && setup ? <OutlineStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled}
-        registerBeforeNavigate={registerBeforeNavigate} onReopen={() => move("outline")}
+        registerBeforeNavigate={registerBeforeNavigate} onAccepted={launch} onReopen={() => move("outline")}
         onNext={() => move("drafts")} onBack={() => move("sources")} /> :
+      currentStep === "drafts" && setup ? <DraftsStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled}
+        launching={launching} launchError={launchError} onClearLaunchError={() => { launchId.current++; setLaunchError(null); setLaunching(false); }}
+        onDirtyChange={setDirty} onSources={() => void move("sources").catch(() => {})}
+        onNext={() => move("schedule")} onBack={() => move("outline")} /> :
       <Panel><p>This step is not available yet.</p><Button className="mt-4" variant="secondary" onClick={() => void move(SETUP_STEPS[Math.max(0, index - 1)]).catch(() => {})}>Back</Button></Panel>}
     {error && <p role="alert" className="text-rs-danger">{error}</p>}
   </PageContainer>;
