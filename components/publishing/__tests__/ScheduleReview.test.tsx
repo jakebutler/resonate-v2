@@ -171,3 +171,13 @@ it("finishes one preparation under StrictMode's repeated mount effects", async (
   render(<StrictMode><ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} /></StrictMode>);
   await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce();
 });
+
+it.each(["The original send failed. It cannot be sent again.", "The original send was cancelled. It cannot be sent again."])("preserves an inspect-only recovery cause: %s", sentence => {
+  fx.readiness = { ...ready, recovery: recovery({ nextAction: "inspect", sentence }) }; show();
+  expect(screen.getByText(sentence)).toBeVisible(); expect(screen.queryByRole("button", { name: /Review again|Confirm and schedule|it is not there/ })).toBeNull();
+});
+it.each(["rejected", "cancelled-before-send"] as const)("preserves the saved %s cause", outcome => {
+  const sentence = outcome === "rejected" ? "Buffer did not accept this post: the account is disconnected. Nothing was sent." : "Nothing was sent. The account changed before sending.";
+  fx.readiness = { ...ready, recovery: recovery({ outcome, nextAction: "review", sentence }) }; show();
+  expect(screen.getByText(sentence)).toBeVisible(); expect(fx.prepare).not.toHaveBeenCalled();
+});

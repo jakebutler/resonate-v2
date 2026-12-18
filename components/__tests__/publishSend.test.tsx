@@ -48,7 +48,8 @@ it.each(["row", "drawer"])("%s schedules the same post with the same unchanged r
   const review = within(await screen.findByLabelText("Schedule review"));
   const confirm = await review.findByRole("button", { name: "Confirm and schedule" });
   expect(review.getByTestId("schedule-review-text").textContent).toBe(fx.readiness.preview.text);
-  fireEvent.click(confirm); await review.findByText(/^Scheduled for/);
+  confirm.focus(); fireEvent.click(confirm); await review.findByText(/^Scheduled for/);
+  expect(screen.getByLabelText("Schedule review")).toContainElement(document.activeElement as HTMLElement);
   expect(fx.confirm).toHaveBeenCalledExactlyOnceWith({ postId: "draft", reviewed: fx.readiness.reviewed }); expect(fx.live).not.toHaveBeenCalled(); expect(fx.simulated).not.toHaveBeenCalled();
   fireEvent.click(review.getByRole("button", { name: "Done" })); expect(trigger).toHaveFocus();
 });
@@ -86,4 +87,21 @@ it("reveals the existing approval-reset confirmation during Save, then reopens r
   expect(acknowledgement).toBeVisible(); expect(screen.queryByLabelText("Schedule review")).toBeNull(); expect(fx.prepare).not.toHaveBeenCalled();
   fireEvent.click(within(acknowledgement).getByRole("button", { name: "Edit anyway" }));
   await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.save).toHaveBeenCalledTimes(2); expect(fx.prepare).toHaveBeenCalledOnce();
+});
+
+it("disables Save for an empty title and returns to the post for correction", async () => {
+  const fx = panel(true); fireEvent.change(fx.detail.getByLabelText("Title", { exact: true }), { target: { value: "" } });
+  fireEvent.click(fx.detail.getByRole("button", { name: "Schedule…" }));
+  expect(await screen.findByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Back to post", exact: true }));
+  expect(screen.queryByLabelText("Schedule review")).toBeNull(); expect(fx.detail.getByLabelText("Title", { exact: true })).toBeVisible();
+  expect(fx.prepare).not.toHaveBeenCalled(); expect(fx.save).not.toHaveBeenCalled();
+});
+it("keeps Save disabled after a stale refusal and exposes the existing correction controls", async () => {
+  const fx = panel(true); fx.save.mockRejectedValueOnce(new ConvexError({ code: "SAVE_REFUSED_STALE" }));
+  fireEvent.change(fx.detail.getByLabelText("Content"), { target: { value: "Changed copy" } });
+  fireEvent.click(fx.detail.getByRole("button", { name: "Save Composer Changes" })); await screen.findByText("This post changed somewhere else.");
+  fireEvent.click(fx.detail.getByRole("button", { name: "Schedule…" })); expect(await screen.findByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Back to post", exact: true }));
+  expect(fx.detail.getByRole("button", { name: "Reload", exact: true })).toBeVisible(); expect(fx.prepare).not.toHaveBeenCalled();
 });

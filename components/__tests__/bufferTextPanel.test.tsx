@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { useQuery, useAction } from "convex/react";
+import { useQuery, useAction, useQueries } from "convex/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PersistedPublishingPanel } from "@/components/PersistedPublishingPanel";
 
 vi.mock("convex/react", () => ({
-  useQuery: vi.fn(),
+  useQuery: vi.fn(), useQueries: vi.fn(), useConvex: () => ({ query: vi.fn() }),
   useAction: vi.fn(),
   useMutation: () => vi.fn(),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
@@ -16,16 +16,17 @@ vi.mock("@/components/SocialConnectionsPanel", () => ({
 afterEach(() => {
   vi.useRealTimers();
 });
-it("shows the refusal after clicking Submit to Buffer without reporting success", async () => {
+it("shows the text refusal in Schedule without confirming or reporting success", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2030, 9, 7, 12));
   const reason =
     "This text still has 1 source note. Remove it, then schedule again.";
-  const submit = vi
-    .fn()
-    .mockResolvedValue({ submitted: false, liveGateOff: false, reason });
+  const readiness = {ready:false, checks:[{id:"text", result:"fail", sentence:reason}]};
+  const prepare = vi.fn().mockResolvedValue(readiness);
+  const submit = vi.fn();
+  vi.mocked(useQueries).mockReturnValue({readiness});
   vi.mocked(useAction).mockImplementation((ref) =>
-    getFunctionName(ref) === "bufferLive:submit" ? submit : vi.fn(),
+    getFunctionName(ref) === "prepareForPublish:prepareForPublish" ? prepare : submit,
   );
   const schedule = {
     scheduledDate: "2030-10-07",
@@ -63,8 +64,10 @@ it("shows the refusal after clicking Submit to Buffer without reporting success"
     }
   });
   render(<PersistedPublishingPanel />);
-  fireEvent.click(screen.getByRole("button", { name: /submit to buffer/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
   expect(await screen.findByText(reason)).toBeInTheDocument();
-  expect(submit).toHaveBeenCalledWith({ postId: "post_li" });
+  expect(prepare).toHaveBeenCalledWith({ postId: "post_li" });
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).not.toBeInTheDocument();
   expect(screen.queryByText(/queued in buffer/i)).not.toBeInTheDocument();
 });

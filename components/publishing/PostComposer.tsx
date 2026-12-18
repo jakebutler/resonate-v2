@@ -190,12 +190,13 @@ export function PersistedPostComposer(props: {
 
   const notifyScheduleEditor = props.onScheduleEditorChange;
   const reportedScheduleEdit = useRef(false);
+  const scheduleSaveAllowed = canSave && !saving && !externalConflict && refusal === null;
   const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || externalConflict || Boolean(refusal);
   useEffect(() => {
     if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
     reportedScheduleEdit.current = scheduleUnsaved;
-    notifyScheduleEditor?.({ postId: post._id, unsavedChanges: scheduleUnsaved, save: () => saveButton.current?.click() });
-  }, [notifyScheduleEditor, post._id, scheduleUnsaved]);
+    notifyScheduleEditor?.({ postId: post._id, unsavedChanges: scheduleUnsaved, canSave: scheduleSaveAllowed, save: () => saveButton.current?.click() });
+  }, [notifyScheduleEditor, post._id, scheduleUnsaved, scheduleSaveAllowed]);
   useEffect(() => () => { notifyScheduleEditor?.(null); }, [notifyScheduleEditor]);
 
   useEffect(() => {

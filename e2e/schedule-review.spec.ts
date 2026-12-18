@@ -92,11 +92,16 @@ test("UX-19b pending reload rechecks the deadline, asks again, and retains origi
 
 test("UX-19b row keyboard review keeps focus inside and restores it on close", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2035-01-22T18:00:00Z"));
-  await mockSyncFixture<ScheduleReviewFixture>(page, "schedule-review");
+  const fx = await mockSyncFixture<ScheduleReviewFixture>(page, "schedule-review"); fx.mode = "blocked";
   await page.goto("/?postId=schedule-post");
   const row = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Read the tide", exact: true }) });
   const trigger = row.getByRole("button", { name: "Schedule…" }); await trigger.focus(); await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Schedule post" });
+  await expect(dialog.getByRole("list", { name: "What needs attention" }).getByRole("listitem")).toHaveCount(3);
+  await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Check account", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("complementary", { name: "Publishing item detail" }).getByRole("button", { name: "Refresh destination", exact: true })).toBeFocused();
+  fx.mode = "review"; await trigger.focus(); await page.keyboard.press("Enter");
   await expect(dialog.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
   await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Confirm and schedule" })).toBeFocused();
   await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();

@@ -17,11 +17,12 @@ import { StatusPill } from "@/components/ui/status-pill";
 type Readiness = PublishReadiness & { recovery?: PublishRecovery };
 type Preview = NonNullable<Readiness["preview"]>;
 type Confirmation = { outcome: "scheduled" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown"; sentence: string; changed?: string[]; attemptId?: string; providerPostId?: string };
-export type ScheduleEditorState = { postId: Id<"v2Posts">; unsavedChanges: boolean; save: () => void };
+export type ScheduleEditorState = { postId: Id<"v2Posts">; unsavedChanges: boolean; canSave?: boolean; save: () => void };
 export type ScheduleReviewProps = {
   postId: Id<"v2Posts">;
   unsavedChanges: boolean;
   onSave?: () => void;
+  saveDisabled?: boolean;
   onClose: () => void;
   onFix?: (target: string) => void;
   onOutcome?: (sentence: string) => void;
@@ -70,7 +71,7 @@ function outcomeSentence(result: Confirmation, preview?: Preview) {
   }
 }
 
-export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix, onOutcome }: ScheduleReviewProps) {
+export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = false, onClose, onFix, onOutcome }: ScheduleReviewProps) {
   const client = useConvex();
   const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
@@ -91,7 +92,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
   const refresh = useAction(api.bufferLive.refreshStatus);
   const settle = useMutation(api.publishing.settleUnknownSend);
   const [read, setRead] = useState<{ base: typeof live; result: Readiness }>();
-  const current = read && read.base === live ? read.result : live;
+  const current = live === undefined || live instanceof Error ? live : read && read.base === live ? read.result : live;
   const [prepared, setPrepared] = useState<Readiness>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -102,14 +103,16 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
   const preparedOnce = useRef(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
+  const statusRead = useRef(0);
   const liveRef = useRef(live);
   liveRef.current = live;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   async function readStatus(): Promise<Readiness> {
-    const value = await client.query(api.publishReadiness.getPublishReadiness, { postId }) as Readiness;
+    const base = liveRef.current;
+    const value = await client.query(api.publishReadiness.getPublishReadiness, { postId, refreshKey: -(++statusRead.current) }) as Readiness;
     if (!value) throw new Error("Status unavailable");
-    if (mounted.current) { setRead({ base: liveRef.current, result: value }); setError(false); }
+    if (mounted.current) { setRead({ base, result: value }); setError(false); }
     return value;
   }
   async function reviewAgain() {
@@ -121,9 +124,10 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
       // while the server says the earlier attempt needs reconciliation.
       const status = await readStatus();
       if (status.recovery && status.recovery.nextAction !== "review") return;
+      const base = liveRef.current;
       const next = await prepare({ postId }) as Readiness;
       setReviewedAttempt(status.recovery?.attemptId);
-      if (mounted.current) { setPrepared(next); setRead({ base: liveRef.current, result: next }); }
+      if (mounted.current) { setPrepared(next); setRead({ base, result: next }); }
     } catch { if (mounted.current) setError(true); }
     finally { preparing.current = false; if (mounted.current) setBusy(false); }
   }
@@ -131,8 +135,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
     if (unsavedChanges) { preparedOnce.current = false; return; }
     if (!current || current instanceof Error || current.recovery || preparedOnce.current) return;
     preparedOnce.current = true; preparing.current = true; setBusy(true);
+    const base = liveRef.current;
     void prepare({ postId }).then(value => {
-      if (mounted.current) { setPrepared(value as Readiness); setRead({ base: liveRef.current, result: value as Readiness }); }
+      if (mounted.current) { setPrepared(value as Readiness); setRead({ base, result: value as Readiness }); }
     }).catch(() => { if (mounted.current) setError(true); }).finally(() => {
       preparing.current = false; if (mounted.current) setBusy(false);
     });
@@ -199,7 +204,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
   const cancel = <Button variant="secondary" onClick={onClose} disabled={inFlight.current}>Cancel</Button>;
   if (unsavedChanges) {
     body = <Notice>Save your changes before scheduling.</Notice>;
-    controls = <><Button onClick={onSave} disabled={!onSave}>Save</Button>{cancel}</>;
+    controls = <><Button onClick={onSave} disabled={!onSave || saveDisabled}>Save</Button>{saveDisabled ? <Button variant="secondary" onClick={onClose}>Back to post</Button> : cancel}</>;
   } else if (error || current instanceof Error) {
     body = <Notice tone="danger">{unavailableSentence}</Notice>;
     controls = <><Button onClick={() => void checkStatus()} disabled={busy}>Check status</Button>{cancel}</>;
@@ -209,7 +214,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
     body = <ReviewText preview={prepared.preview} />;
     controls = <><Button disabled>Confirm and schedule</Button>{cancel}</>;
   } else if (recovery) {
-    const sentence = recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.nextAction === "hold" ? recovery.sentence : recovery.outcome === "unknown" ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    const sentence = recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" ? "success" : "attention"}>{sentence}</Notice>
       <ReviewAccount preview={{ ...recovery, text: "" }} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">Open original account</a>
@@ -247,7 +252,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix,
 
 export function ScheduleReviewPanel({ children, footer, autoFocus = true }: { children: ReactNode; footer: ReactNode; autoFocus?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (autoFocus) panel.current?.focus(); }, [autoFocus]);
+  useEffect(() => {
+    if (autoFocus && !panel.current?.contains(document.activeElement)) panel.current?.focus();
+  }, [autoFocus, footer]);
   return <div ref={panel} tabIndex={-1} aria-label="Schedule review" className="w-full min-w-0 outline-none">
     <Panel title="Schedule review" className="w-full" footer={<div className="flex flex-wrap gap-2">{footer}</div>}>
       <div className="max-h-[55dvh] min-w-0 space-y-4 overflow-y-auto overscroll-contain" aria-live="polite" aria-atomic="false">{children}</div>
@@ -292,9 +299,9 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const dirty = editor?.postId === postId && editor.unsavedChanges;
-  useEffect(() => {
-    if (waitingForSave && editor?.postId === postId && !editor.unsavedChanges) { setWaitingForSave(false); setOpen(true); }
-  }, [waitingForSave, editor, postId]);
+  if (waitingForSave && editor?.postId === postId && !editor.unsavedChanges) {
+    setWaitingForSave(false); setOpen(true);
+  }
   function close() { setOpen(false); trigger.current?.focus(); }
   function saveThenReview() {
     // The editor owns approval acknowledgement, stale-save errors and refusals.
@@ -315,7 +322,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }
       }}>
-      <div className={embedded ? undefined : "w-full max-w-2xl"}><ScheduleReview postId={postId} unsavedChanges={Boolean(dirty)} onSave={editor?.postId === postId ? saveThenReview : undefined} onClose={close} onFix={target => { close(); onFix?.(target); }} onOutcome={onOutcome} /></div>
+      <div className={embedded ? undefined : "w-full max-w-2xl"}><ScheduleReview key={`${postId}:${dirty ? "unsaved" : "saved"}`} postId={postId} unsavedChanges={Boolean(dirty)} saveDisabled={editor?.postId === postId && editor.canSave === false} onSave={editor?.postId === postId ? saveThenReview : undefined} onClose={close} onFix={target => { close(); onFix?.(target); }} onOutcome={onOutcome} /></div>
     </div>}
   </div>;
 }
