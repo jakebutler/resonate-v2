@@ -112,7 +112,7 @@ async function calendarPlan(
 }
 
 const refusalMessages = {
-  unplaced: UNPLACED_MESSAGE,
+  unplaced: `${UNPLACED_MESSAGE} Open the Series screen to choose dates.`,
   unknown: "We can’t tell whether this post was sent.",
   inconsistent: "The sending records disagree about this post’s status.",
   "dates-disagree": "The post and calendar dates, times or time zones don’t match.",
