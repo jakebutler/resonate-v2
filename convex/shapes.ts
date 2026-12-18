@@ -112,9 +112,8 @@ async function insertPart(
   channel: Doc<"campaignSlots">["channel"],
   seq: number
 ) {
-  if (channel === "corvo-blog") throw new Error("Choose a social channel for the series.");
   const slotId = await ctx.db.insert("campaignSlots", {
-    shapeId, channel, seq, role: "part", mediaType: "post", title: "", angle: "",
+    shapeId, channel, seq, role: "part", mediaType: channel === "corvo-blog" || channel === "linkedin-article" ? "article" : "post", title: "", angle: "",
   });
   // The database assigns a unique id even when a deleted position is reused.
   const partId = String(slotId);
@@ -455,8 +454,9 @@ function validateSequence(parts: Doc<"campaignSlots">[]) {
   checkPartCount(parts.length);
   const ids = new Set<string>();
   for (const [index, part] of parts.entries()) {
-    if (part.channel === "corvo-blog" || part.channel !== parts[0].channel) {
-      throw new Error("All parts must use one channel other than the blog.");
+    if (part.channel !== parts[0].channel || part.mediaType !== parts[0].mediaType ||
+        ((part.channel === "corvo-blog" || part.channel === "linkedin-article") && part.mediaType !== "article")) {
+      throw new Error("All parts must use one channel and the same format.");
     }
     if (!part.partId?.trim() || ids.has(part.partId)) {
       throw new Error("Each part needs a distinct ID.");

@@ -47,7 +47,7 @@ describe("Schedule setup", () => {
     expect(screen.getByRole("list", { name: "Dates for each part" })).toHaveTextContent("Part 1 · Wed, Feb 5 · 5:43 PM");
     expect(screen.getByRole("list", { name: "Dates for each part" })).toHaveTextContent("Part 5 · Mon, Feb 17 · 5:43 PM");
     expect(screen.getByText("Publishing from Corvo Labs")).toBeInTheDocument();
-    expect(screen.getByText("They land as drafts. Nothing goes out until you schedule it.")).toBeVisible();
+    expect(screen.getByText("This saves draft dates in Resonate. Nothing will be published automatically.")).toBeVisible();
   });
   it("blocks on loading and stale previews until the edited rhythm has been checked", async () => {
     vi.useFakeTimers(); const p = props(); const view = render(<ScheduleStep {...p} />);
@@ -89,7 +89,7 @@ describe("Schedule setup", () => {
       expectedDates: parts.map(({ partId, scheduledDate, scheduledTime, timezone }) => ({ partId, scheduledDate, scheduledTime, timezone })) }); expect(add()).toBeDisabled();
     await act(async () => { finish({ placed: 5, alreadyPlaced: 0 }); });
     expect(p.onNext).toHaveBeenCalledTimes(1); expect(screen.getByRole("heading", { name: "5 drafts are on the calendar" })).toHaveFocus();
-    expect(screen.getByRole("link", { name: "Open part 1" })).toHaveAttribute("href", "/?postId=post-1");
+    expect(screen.getByRole("link", { name: "Open part 1" })).toHaveAttribute("href", "/series/review?seriesId=series-one&postId=post-1");
     expect(screen.getByRole("link", { name: "View series" })).toHaveAttribute("href", "/series?seriesId=series-one");
     expect(screen.queryByRole("button", { name: "Back", exact: true })).not.toBeInTheDocument();
   });
@@ -170,4 +170,19 @@ it("requires an explicit fresh preview after dates expire and never retries plac
   expect(state.place).toHaveBeenCalledTimes(2);
   expect(state.place.mock.calls[1][0].expectedDates).toEqual(parts.map(({ partId, scheduledTime, timezone }) =>
     ({ partId, scheduledDate: "2031-03-01", scheduledTime, timezone })));
+});
+
+it("offers a full workweek over New Year and an every-day option", async () => {
+  vi.useFakeTimers();
+  const cadence = { everyWeeks: 2, weekdays: [2], time: "09:00", startDate: "2026-12-22", timezone: "America/Los_Angeles" };
+  render(<ScheduleStep {...props(cadence)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Monday–Friday" }));
+  expect(screen.getByLabelText("Starting")).toHaveValue("2026-12-28");
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(state.queries.mock.lastCall?.[0].preview.args.cadence).toEqual({ ...cadence, everyWeeks: 1, weekdays: [1,2,3,4,5], startDate: "2026-12-28" });
+  fireEvent.click(screen.getByRole("button", { name: "Every day" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(state.queries.mock.lastCall?.[0].preview.args.cadence.weekdays).toEqual([1,2,3,4,5,6,7]);
+  expect(state.place).not.toHaveBeenCalled();
+  vi.useRealTimers();
 });

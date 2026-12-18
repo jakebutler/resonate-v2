@@ -7,7 +7,11 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { normalizeScheduledDate } from "@/lib/calendarDates";
 import { useAction, useQuery } from "convex/react";
+import { corvoWritingIssue } from "@/lib/corvoWriting";
 import { Save } from "lucide-react";
+import { FormField } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -33,16 +37,39 @@ function useSavedField<T>(saved: T) {
   return [value, setValue] as const;
 }
 
+function CopyArticle({ title, body, brand }: { title: string; body: string; brand: string }) {
+  const [message, setMessage] = useState("");
+  const issue = corvoWritingIssue(brand, title, body);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText([title, body].join("\n\n"));
+      setMessage("Article copied.");
+    } catch {
+      setMessage("Clipboard unavailable. Select the text and copy it manually.");
+    }
+  }
+  return <div className="space-y-2 text-rs-sm">
+    <p>Publish manually in LinkedIn’s article editor. The calendar date is a reminder.</p>
+    {issue && <p className="text-rs-attention">{issue.message}</p>}
+    <button type="button" disabled={!title.trim() || !body.trim() || issue?.blocks} onClick={copy}
+      className="min-h-11 rounded-control border border-rs-line px-3 font-medium text-rs-action disabled:opacity-50">
+      Copy article
+    </button>
+    <p role="status">{message}</p>
+  </div>;
+}
+
 export function PersistedPostComposer(props: {
   focusContent: boolean;
   onContentFocused: () => void;
   embedded?: boolean;
+  seriesReview?: { saved: boolean; readOnly: boolean };
   item: PersistedCalendarItem;
   onPublishSnapshotChange?: (snapshot: BlogPublishSnapshot) => void;
   onSave: (values: ComposerValues) => Promise<boolean>;
   onScheduleEditorChange?: (state: ScheduleEditorState | null) => void;
 }) {
-  const { item } = props;
+  const { item, seriesReview } = props;
   const post = item.post;
   const intent = item.intent;
   // v2-owned storage module — the legacy posts.generateUploadUrl retires at
@@ -190,7 +217,7 @@ export function PersistedPostComposer(props: {
 
   const notifyScheduleEditor = props.onScheduleEditorChange;
   const reportedScheduleEdit = useRef(false);
-  const scheduleSaveAllowed = canSave && !saving && !externalConflict && refusal === null;
+  const scheduleSaveAllowed = canSave && !saving && !externalConflict && refusal === null && !seriesReview?.readOnly;
   const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || externalConflict || Boolean(refusal);
   useEffect(() => {
     if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
@@ -262,7 +289,7 @@ export function PersistedPostComposer(props: {
           : "mt-5 rounded-lg border border-black/10 p-4"
       }
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {!seriesReview && <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h4 className="text-sm font-semibold">Composer</h4>
           <p className="mt-1 text-xs text-gray-500">
@@ -274,10 +301,43 @@ export function PersistedPostComposer(props: {
           <Badge>{post.brandId}</Badge>
           <Badge>{channelLabel(post.channelId)}</Badge>
         </div>
-      </div>
+      </div>}
 
-      <fieldset disabled={saving || refusal === "sent"} onChangeCapture={beginEdit} className="contents">
-      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
+      <fieldset disabled={saving || refusal === "sent" || seriesReview?.readOnly} onChangeCapture={beginEdit} className="contents">
+      {seriesReview ? (
+        <div className="space-y-4">
+          <FormField label="Post text">
+            <Textarea className="min-h-56 max-h-[50dvh] resize-y px-3 py-3 leading-relaxed"
+              value={content} onChange={event => setContent(event.target.value)} />
+          </FormField>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[1fr_0.8fr_1.35fr]">
+            <FormField label="Date">
+              <Input className="min-h-11" type="date" value={scheduledDate}
+                onChange={event => setScheduledDate(event.target.value)} />
+            </FormField>
+            <FormField label="Time">
+              <Input className="min-h-11" type="time" value={scheduledTime}
+                onChange={event => setScheduledTime(event.target.value)} />
+            </FormField>
+            <FormField label="Timezone">
+              <Input className="min-h-11" data-schedule-fix="timezone" value={timezone}
+                onChange={event => setTimezone(event.target.value)} />
+            </FormField>
+          </div>
+          <details className="space-y-3 text-rs-md" open={Boolean(post.linkedinFirstComment?.trim())}>
+            <summary className="cursor-pointer font-medium text-rs-action">
+              {post.linkedinFirstComment?.trim() ? "First comment and title" : "Edit title or add a first comment"}
+            </summary>
+            <FormField label="Title" hint="The title helps you find this part in Resonate." error={!title.trim() ? "Enter a title to save this post." : undefined}>
+              <Input className="min-h-11" data-schedule-fix="title" value={title} onChange={event => setTitle(event.target.value)} />
+            </FormField>
+            <FormField label="First comment" hint="Leave this blank unless your Buffer plan supports first comments.">
+              <Textarea aria-label="First comment" value={linkedinFirstComment}
+                onChange={event => setLinkedinFirstComment(event.target.value)} />
+            </FormField>
+          </details>
+        </div>
+      ) : <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-gray-600">
             Title
@@ -303,6 +363,7 @@ export function PersistedPostComposer(props: {
               value={content}
             />
           </label>
+          {post.channelId === "linkedin-article" && <CopyArticle title={title} body={content} brand={post.brandId} />}
           {post.channelId === "linkedin" && (
             <label className="block text-xs font-semibold text-gray-600">
               First comment
@@ -384,7 +445,7 @@ export function PersistedPostComposer(props: {
             />
           )}
         </div>
-      </div>
+      </div>}
 
       </fieldset>
       {visualPanelsEnabled() && post.channelId === "corvo-blog" && <div className="mt-4">
@@ -413,17 +474,23 @@ export function PersistedPostComposer(props: {
           </button>
         </div>}
         {saveError && <p role="alert" className="w-full text-sm text-red-700">{saveError}</p>}
-        <p className="text-xs text-gray-500">
+        {seriesReview ? <p role="status" className="text-rs-sm text-rs-ink-muted">
+          {saving ? "Saving…" : scheduleUnsaved
+            ? contentChanged && post.approvalState === "approved" ? "Saving the new text will clear approval." : "Unsaved changes"
+            : seriesReview.saved ? "Changes saved" : ""}
+        </p> : <p className="text-xs text-gray-500">
           {contentChanged || blogMetadataChanged
             ? "Content or metadata changed: saving will clear approval."
             : scheduleChanged
               ? "Schedule-only change: approval is preserved."
               : "No unsaved composer changes."}
-        </p>
+        </p>}
         <button
-          className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#104d56] disabled:opacity-50"
+          className={seriesReview
+            ? "inline-flex min-h-11 items-center gap-2 rounded-control border border-rs-line-strong px-3 py-2 text-rs-md font-medium text-rs-ink enabled:hover:bg-rs-sunken disabled:opacity-50"
+            : "inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#104d56] disabled:opacity-50"}
           ref={saveButton}
-          disabled={!canSave || saving || externalConflict || refusal !== null}
+          disabled={!scheduleSaveAllowed}
           onClick={async () => {
             setSaving(true); setSaveError(null);
             try {
@@ -463,7 +530,7 @@ export function PersistedPostComposer(props: {
           type="button"
         >
           <Save size={15} />
-          Save Composer Changes
+          {seriesReview ? "Save changes" : "Save Composer Changes"}
         </button>
       </div>
     </section>

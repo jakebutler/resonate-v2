@@ -1,3 +1,4 @@
+import { corvoWritingIssue } from "../lib/corvoWriting";
 import type { PublishRecovery } from "../lib/publishRecovery";
 import { v } from "convex/values";
 import { submissionChecks } from "../lib/approvalGate";
@@ -274,12 +275,14 @@ export async function readPublishReadiness(
   const approvalCurrent = gate && !gate.approval && !gate.version && post.approvalState === "approved";
   // Buffer only sends the assembled body and comment. A new editorial approval
   // also checks the title. Existing approvals retain the normal send rules.
-  const titleBlocked = !approvalCurrent && findUnpublishable(post.title).length > 0;
+  const titleIssue = corvoWritingIssue(post.brandId, post.title);
+  const titleBlocked = !approvalCurrent && (findUnpublishable(post.title).length > 0 || titleIssue?.blocks);
   const schedule = savedScheduleHold(post, intent);
   const time = exactScheduleHold(post);
   const text = linkedInPayload(post.content, post.platformSettings);
   const firstComment = post.linkedinFirstComment?.trim() || undefined;
-  const textReason = bufferTextReason(text, firstComment);
+  const language = corvoWritingIssue(post.brandId, text, firstComment);
+  const textReason = bufferTextReason(text, firstComment) ?? (language?.blocks ? language.message : null);
   const account = accountCheck(row?.destination, row?.error);
   const allocation = await dispatchCapacity(ctx, post);
   const { capacity } = allocation;
@@ -331,13 +334,13 @@ export async function readPublishReadiness(
           "text",
           text.trim() ? textReason : "Enter text for this post.",
           field(
-            firstComment && findUnpublishable(firstComment).length ? "linkedinFirstComment" : "content",
+            firstComment && (findUnpublishable(firstComment).length || corvoWritingIssue(post.brandId, firstComment)?.blocks) ? "linkedinFirstComment" : "content",
           ),
         )
       : titleBlocked
         ? fail(
             "text",
-            "Remove unfinished or private details from the title before approval.",
+            titleIssue?.blocks ? titleIssue.message : "Remove unfinished or private details from the title before approval.",
             field("title"),
           )
         : pass("text", "The text is ready."),

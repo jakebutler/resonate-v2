@@ -95,3 +95,14 @@ it("allows removing approval from marked text before dispatch", async () => {
   await user.mutation(api.publishing.setApproval, { postId, approvalState: "unapproved" });
   expect(await t.run(({ db }) => db.get(postId))).toMatchObject({ content: marker, approvalState: "unapproved" });
 });
+
+it.each(["title", "content", "linkedinFirstComment"])("blocks Corvo hype in %s before approval and review without altering the saved draft", async field => {
+  const { t, user, postId, snapshot } = await fixture();
+  await t.run(({ db }) => db.patch(postId, { [field]: "Game-changing news" }));
+  const before = await snapshot();
+  await expect(user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" }))
+    .rejects.toMatchObject({ data: { code: "UNPUBLISHABLE_TEXT", findings: [{ field, kind: "brand-language" }] } });
+  const review = await user.query(api.publishReadiness.getPublishReadiness, { postId });
+  expect(review.checks).toContainEqual(expect.objectContaining({ id: "text", result: "fail", fix: expect.objectContaining({ target: field }) }));
+  expect(await snapshot()).toEqual(before);
+});

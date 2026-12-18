@@ -347,3 +347,24 @@ it("ignores an accepted response if the step unmounts before acceptance complete
   await act(async () => { accepted.resolve({ ok: true }); });
   expect(p.onNext).not.toHaveBeenCalled();
 });
+
+it("treats our own proposal as progress during a double click and shows angle guidance", async () => {
+  const waiting = deferred<{ ok: true }>();
+  state.propose.mockReturnValueOnce(waiting.promise);
+  state.plan = plan([part(1, ""), part(2, "")]);
+  const p = props(); const view = render(<OutlineStep {...p} />);
+  const propose = screen.getByRole("button", { name: "Propose an outline" });
+  await act(async () => { fireEvent.click(propose); fireEvent.click(propose); });
+  const refusal = { code: "already-running", message: "An outline is already being written." };
+  state.cost = cost({ effectiveRunning: true, refusal });
+  state.drafting = drafting({ effectiveRunning: true, refusal });
+  view.rerender(<OutlineStep {...p} />);
+  expect(state.propose).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Writing an outline of 2 parts…")).toBeInTheDocument();
+  expect(screen.queryByText(refusal.message)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => { waiting.resolve({ ok: true }); });
+  state.cost = cost(); state.drafting = drafting(); state.plan = plan();
+  view.rerender(<OutlineStep {...p} />);
+  expect(screen.getByLabelText("Part 1 angle")).toHaveAccessibleDescription(/One or two sentences/);
+});

@@ -1,5 +1,7 @@
 "use client";
 
+import { corvoWritingIssue } from "@/lib/corvoWriting";
+
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQueries } from "convex/react";
@@ -39,7 +41,7 @@ function serverError(error: unknown) {
   const raw = error instanceof Error ? error.message : "";
   const known = raw.match(/Part \d+ (?:title must be at most 200 characters\.|angle must be at most 600 characters\.|needs a title\.|is invalid\.)/);
   if (known) return known[0];
-  for (const message of [accessMessage, "You don't have access to edit this brand.", "A series needs 2 to 12 parts.", "All parts must use one channel other than the blog.", "The outline revision is missing."]) {
+  for (const message of [accessMessage, "You don't have access to edit this brand.", "A series needs 2 to 12 parts.", "All parts must use one channel and the same format.", "The outline revision is missing."]) {
     if (raw.includes(message)) return message;
   }
   return "The outline could not be saved. Try again.";
@@ -128,18 +130,23 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
   const text = (part: Part, field: FieldName) => edits.current[part.partId ?? part._id]?.values[field] ?? part[field] ?? "";
   const failed = Object.values(edits.current).some(edit => Object.values(edit.errors).some(Boolean));
   const missingTitle = parts.findIndex(part => !text(part, "title").trim());
+  const titleIssues = parts.map(part => corvoWritingIssue(setup.basics.brandId, text(part, "title")));
+  const blockedTitle = titleIssues.findIndex(issue => issue?.blocks);
   const latest = pricing?.latestRun;
   const connectionFailure = !accepted && !writing && latest?.kind === "outline" && latest.status === "failed" &&
     latest.reason === "drafting-auth-failed" && latest.message
     ? { code: latest.reason, message: latest.message } : null;
-  const refusal = message ?? pricing?.refusal ?? connectionFailure;
-  const costRefusal = pricing?.refusal?.code === "already-running" && !effectiveRunning ? null : pricing?.refusal;
+  // A subscription can observe our own claim before the action returns.
+  // The lease and the synchronous click guard already prevent a second run.
+  const costRefusal = pricing?.refusal?.code === "already-running" ? null : pricing?.refusal;
+  const refusal = (message?.code === "already-running" && writing ? null : message) ?? costRefusal ?? connectionFailure;
   const noVoice = pricing?.voice === null;
   const commonReason = !pricing ? "Loading drafting details…" : modelActionsDisabled
     ? "Choose a voice and finish setting up drafting to continue." : noVoice
       ? pricing.refusal?.message ?? "Choose a voice to continue." : !pricing.draftingSetUp ? "Drafting is not set up yet." : "";
   const modelReason = costRefusal?.message ?? commonReason;
   const draftReason = !pricing || !recovery ? "Loading drafting details…" : missingTitle >= 0 ? `Part ${missingTitle + 1} needs a title.` :
+    blockedTitle >= 0 ? `Edit the title of part ${blockedTitle + 1} before drafting.` :
     failed ? "Save the changes before drafting." : saving ? "Saving the outline…" : writing ? "An outline or drafts are being written." :
     recovery.refusal?.message ?? recovery.budgetRefusal?.message ?? commonReason;
 
@@ -151,7 +158,10 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     return () => clearTimeout(timer);
   }, [effectiveRunning, pricing?.leaseUntil, pricing?.serverNow, refreshKey]);
   useEffect(() => {
-    if (effectiveRunning) proposalSawRun.current = true;
+    if (effectiveRunning) {
+      proposalSawRun.current = true;
+      setMessage(current => current?.code === "already-running" ? null : current);
+    }
   }, [effectiveRunning]);
   useEffect(() => {
     const target = focusPart.current;
@@ -272,7 +282,7 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     finally { if (token === operationToken.current) { operation.current = false; if (active.current) setBusy(false); } }
   }
   async function propose() {
-    if (modelReason || effectiveRunning || (proposing && !proposalSawRun.current)) return;
+    if (operation.current || modelReason || writing) return;
     // A timed-out proposal owns only its own token, not the retry's outcome.
     const token = ++proposalToken.current;
     setReplace(false);
@@ -310,7 +320,7 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
   const showParts = accepted || manual || writing || parts.some(part => !!part.title?.trim());
   return <div className="space-y-5">
     {pricing.voice && <p className="text-rs-ink-muted">Drafting in the {pricing.voice.name} voice, version {pricing.voice.version} · <Link className="text-rs-action underline" href={voiceHref(setup.basics.brandId, setup.series._id)}>View voice</Link></p>}
-    {refusal && <Notice tone="danger" action={noticeAction}>{refusal.message}</Notice>}
+    {refusal && <Notice tone={refusal.code === "already-running" ? "info" : "danger"} action={noticeAction}>{refusal.message}</Notice>}
     {!refusal && noVoice && <Notice tone="attention" action={noticeAction}>No voice set up yet for this brand.</Notice>}
     {!refusal && modelReason && <Notice tone="attention">{modelReason}</Notice>}
     {accepted && <Notice action={<Button className={control} disabled={busy} onClick={() => void perform(() => navigate(onNext), false)}>Go to Drafts</Button>}>This outline has been accepted, so it can&apos;t be changed here.</Notice>}
@@ -321,12 +331,15 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
       if (refusal) { setMessage(refusal); return; }
       if (onReopen) await navigate(onReopen);
     }, false)}>Edit outline</Button>}
-    {accepted && !recovery.canReopenUndraftedOutline && recovery.reopenRefusal && <Notice tone="attention">{recovery.reopenRefusal.message}</Notice>}
+    {accepted && !writing && !recovery.canReopenUndraftedOutline && recovery.reopenRefusal && <Notice tone="attention">{recovery.reopenRefusal.message}</Notice>}
     {recovery.budgetRefusal && <Notice tone="attention">{recovery.budgetRefusal.message}</Notice>}
     {writing && <p role="status">{pricing.activeRun?.kind === "drafts" ? "Drafts are being written…" : `Writing an outline of ${parts.length} parts…`}</p>}
     {expired && !accepted && <Notice tone="attention" action={<Button className={control} disabled={!!modelReason || busy || saving} onMouseDown={preserveFocus} onClick={() => void propose()}>Try again</Button>}>The outline was interrupted. Try again.</Notice>}
     <Panel title="Outline">
-      {!showParts ? <EmptyState title="No outline yet" body={`Resonate can propose ${parts.length} parts from your sources, in the ${pricing.voice?.name ?? "chosen"} voice.`}
+      {writing && !parts.some(part => part.title?.trim()) ? <ol aria-hidden="true" className="divide-y divide-rs-line">
+        {parts.map((part, i) => <li className="space-y-2 py-4" key={part._id}><span className="text-rs-sm text-rs-ink-muted">Part {i + 1}</span>
+          <div className="h-4 w-2/3 rounded bg-rs-line motion-safe:animate-pulse" /><div className="h-3 w-5/6 rounded bg-rs-line motion-safe:animate-pulse" /></li>)}
+      </ol> : !showParts ? <EmptyState title="No outline yet" body={`Resonate can propose ${parts.length} parts from your sources, in the ${pricing.voice?.name ?? "chosen"} voice.`}
         action={<Button className={control} disabled={!!modelReason || locked} onClick={() => void propose()}>Propose an outline</Button>}
         secondaryAction={<Button variant="ghost" className={control} onClick={() => setManual(true)}>Write the outline myself</Button>} /> :
         <List aria-label="Outline parts">{parts.map((part, index) => {
@@ -344,10 +357,12 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
               const props = { value, disabled: busy || writing, "aria-label": `Part ${index + 1} ${field}`,
                 onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(part, field, event.target.value), onBlur: () => { void flush(); } };
               return <FormField key={field} label={field === "title" ? "Title" : "Angle"} error={errors?.[field]}
-                hint={count >= limit * .9 ? `${count} of ${limit} characters` : undefined}>
+                hint={count >= limit * .9 ? `${count} of ${limit} characters` : field === "angle"
+                  ? "One or two sentences is enough. Name the takeaway and an example to focus on. This guides the draft and won’t appear as a separate field in the post." : undefined}>
                 {field === "title" ? <Input {...props} ref={input => { if (input) titleInputs.current.set(id, input); else titleInputs.current.delete(id); }} /> : <Textarea {...props} />}
               </FormField>;
             })}
+            {titleIssues[index] && <Notice tone="attention">{titleIssues[index].message}</Notice>}
             {refs.length ? <Button variant="ghost" className={control} aria-expanded={!!expanded[id]} aria-controls={`${reasonId}-${id}`} onClick={() => setExpanded(current => ({ ...current, [id]: !current[id] }))}>Draws on {refs.length} {refs.length === 1 ? "passage" : "passages"}</Button> : <p className="text-rs-sm text-rs-ink-muted">Draws on no passages yet.</p>}
             {expanded[id] && <Panel id={`${reasonId}-${id}`} tone="sunken" title="Passages">
               {unique.map(passage => <div key={passage._id} className="space-y-2 py-3"><p className="whitespace-pre-wrap break-words">{passage.text}</p><p className="text-rs-sm text-rs-ink-muted">{passage.provenance}</p></div>)}
@@ -383,7 +398,7 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
       })}>Draft all {parts.length} parts</Button>}
       <p className="text-rs-sm text-rs-ink-muted">After drafts are saved, the outline can&apos;t be changed here.</p>
     </div>
-    {!accepted && draftReason && <p id={reasonId} className="text-rs-sm text-rs-ink-muted">{draftReason}</p>}
+    {!accepted && !writing && draftReason && <p id={reasonId} className="text-rs-sm text-rs-ink-muted">{draftReason}</p>}
     <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
   </div>;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { seriesFormats } from "@/lib/seriesFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
@@ -12,12 +13,16 @@ import { Notice } from "@/components/ui/notice";
 import { Panel } from "@/components/ui/panel";
 import { voiceHref, type SeriesSetupData, type SetupBasics, type SetupVoice } from "./types";
 
+function brandIcon(id: string) {
+  return id ? `url("/brands/${id}.${id === "corvo" || id === "personal" ? "svg" : "ico"}")` : undefined;
+}
+
 function saveFailure(error: unknown) {
   if (error instanceof Error && error.message === "The connection was interrupted.") return error.message;
   return "The series could not be saved. Try again.";
 }
 
-type Values = Pick<SetupBasics, "title" | "brandId" | "partCount">;
+type Values = Pick<SetupBasics, "title" | "brandId" | "partCount" | "format">;
 export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, registerBeforeNavigate, onDirtyChange }: {
   setup?: SeriesSetupData; seriesId?: string; authenticated: boolean;
   save: (values: Values) => Promise<Id<"postSeries">>;
@@ -28,7 +33,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   const defaults = useQuery(api.publishing.getNewPostDefaults, authenticated ? {} : "skip") as { editableBrandIds: Values["brandId"][]; lastCreatedBrandId: Values["brandId"] | null } | undefined;
   const brands = BRANDS.filter(brand => defaults?.editableBrandIds.includes(brand.id));
   const defaultBrand = brands.find(brand => brand.id === defaults?.lastCreatedBrandId)?.id ?? brands[0]?.id;
-  const [values, setValues] = useState<Values>({ title: setup?.basics.title ?? "", brandId: setup?.basics.brandId ?? defaultBrand ?? "" as Values["brandId"], partCount: setup?.basics.partCount ?? 5 });
+  const [values, setValues] = useState<Values>({ title: setup?.basics.title ?? "", brandId: setup?.basics.brandId ?? defaultBrand ?? "" as Values["brandId"], partCount: setup?.basics.partCount ?? 5, format: setup?.basics.format });
   const latest = useRef(values);
   if (!values.brandId && defaultBrand && !setup) {
     latest.current = { ...values, brandId: defaultBrand };
@@ -66,6 +71,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   function update(patch: Partial<Values>) {
     discarded.current = false;
     latest.current = { ...latest.current, ...patch };
+    if (latest.current.format === "corvo-blog" && latest.current.brandId !== "corvo") latest.current.format = "linkedin";
     setValues(latest.current);
     setStatus("idle");
   }
@@ -125,17 +131,26 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
       <Input disabled={!access} ref={titleInput} name="title" value={values.title} onChange={e => update({ title: e.target.value })} onBlur={blur} />
     </FormField>
     <FormField label="Brand" hint={setup?.basics.brandLocked ? "The brand cannot change after a source has been added." : undefined}>
-      <select className="h-10 rounded-control border border-rs-line bg-rs-surface px-3 text-rs-ink focus-visible:outline-2 focus-visible:outline-rs-action" value={values.brandId} disabled={!defaults || !brands.length || setup?.basics.brandLocked || (!!setup && !access)} onChange={e => update({ brandId: e.target.value as Values["brandId"] })} onBlur={blur}>
+      <select className="series-brand h-11 rounded-control border border-rs-line bg-rs-surface pl-10 pr-3 text-rs-ink focus-visible:outline-2 focus-visible:outline-rs-action" style={{ backgroundImage: brandIcon(values.brandId) }} value={values.brandId} disabled={!defaults || !brands.length || setup?.basics.brandLocked || (!!setup && !access)} onChange={e => update({ brandId: e.target.value as Values["brandId"] })} onBlur={blur}>
         {!brands.some(brand => brand.id === values.brandId) && <option value={values.brandId}>{values.brandId ? "Brand unavailable" : "No editable brands"}</option>}
-        {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+        {brands.map(brand => <option key={brand.id} value={brand.id} style={{ backgroundImage: brandIcon(brand.id) }}>{brand.name}</option>)}
       </select>
     </FormField>
-    <div className="space-y-1"><p className="font-medium">Format</p><p className="text-rs-ink-muted">LinkedIn posts in sequence</p></div>
-    <FormField label="Number of parts" error={partError} hint={setup?.basics.partCountLocked ? "An outline exists. Add or remove parts in Outline." : "Between 2 and 12 posts."}>
+    <FormField label="Format" hint={setup?.basics.partCountLocked ? "The outline sets the format for all parts." : values.format === "linkedin-article"
+      ? "Draft and plan articles here. Publish them manually in LinkedIn’s article editor."
+      : values.format === "corvo-blog" ? "Draft blog posts here and review each one before opening a pull request." :
+      values.brandId !== "corvo" ? "Blog posts are available for Corvo Labs." : "Each part is a separate LinkedIn post."}>
+      <select className="h-11 rounded-control border border-rs-line bg-rs-surface px-3" value={values.format ?? "linkedin"}
+        disabled={!access || setup?.basics.partCountLocked}
+        onChange={e => update({ format: e.target.value as Values["format"] })} onBlur={blur}>
+        {Object.entries(seriesFormats).map(([key, label]) => <option key={key} value={key} disabled={key === "corvo-blog" && values.brandId !== "corvo"}>{label}</option>)}
+      </select>
+    </FormField>
+    <FormField label="Number of parts" error={partError} hint={setup?.basics.partCountLocked ? "An outline exists. Add or remove parts in Outline." : "Between 2 and 12 parts."}>
       <Input type="number" min={2} max={12} step={1} value={Number.isNaN(values.partCount) ? "" : values.partCount} disabled={!access || setup?.basics.partCountLocked} onChange={e => update({ partCount: e.target.value === "" ? NaN : Number(e.target.value) })} onBlur={blur} />
     </FormField>
     {access && <><div className="space-y-2"><p className="font-medium">Account</p>
-      {accountName ? <p>Publishing from {accountName}</p> : <Notice tone="attention" action={<Link className="underline" href="/#connections">Connections</Link>}>No LinkedIn account is connected for {brandName}. You can set the series up now and connect one before scheduling.</Notice>}
+      {values.format === "corvo-blog" ? <p>Corvo Labs blog</p> : values.format === "linkedin-article" ? <p>Choose the author in LinkedIn when publishing.</p> : accountName ? <p>Publishing from {accountName}</p> : <Notice tone="attention" action={<Link className="underline" href="/#connections">Connections</Link>}>No LinkedIn account is connected for {brandName}. You can set the series up now and connect one before scheduling.</Notice>}
     </div>
     <div className="space-y-2"><p className="font-medium">Voice</p>
       {voice.state === "chosen" ? <div className="flex flex-wrap gap-2"><p>Voice: {voice.name}, version {voice.version}</p><Link className="text-rs-action underline" href={link}>View or change</Link></div> : <Notice tone="attention" action={<Link className="underline" href={link}>Set up a voice</Link>}>No voice set up yet for {brandName}. Resonate can&apos;t propose an outline or draft until you choose one.</Notice>}

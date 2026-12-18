@@ -30,6 +30,10 @@ export function rhythmSentence(cadence: ScheduleCadence) {
   const days = new Intl.ListFormat("en-US", { style: "long", type: "conjunction" }).format(names);
   const count = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven"][names.length];
   const rhythm = cadence.everyWeeks === 1 ? "every week" : `every ${cadence.everyWeeks} weeks`;
+  if (cadence.everyWeeks === 1 && (names.length === 7 || (names.length === 5 && cadence.weekdays.every(day => day <= 5)))) {
+    const interval = names.length === 7 ? "every day" : "each weekday";
+    return `One part ${interval} at ${timeWords(cadence.time)} starting ${dateWords(cadence.startDate)}`;
+  }
   return names.length === 1 ? `One part ${rhythm} on ${days} at ${timeWords(cadence.time)} starting ${dateWords(cadence.startDate)}` :
     `${count} parts ${rhythm}, on ${days}, at ${timeWords(cadence.time)} starting ${dateWords(cadence.startDate)}`;
 }

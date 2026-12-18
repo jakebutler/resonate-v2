@@ -1,3 +1,5 @@
+import { corvoEditorialDirection } from "./corvoWriting";
+
 // Real campaign draft generation over the citation plumbing.
 //
 // Follows the answer-engine precedent (lib/answerEngine.ts): the Cortex
@@ -150,6 +152,7 @@ export type DraftingExcerpt = {
 };
 
 export type DraftingSlotInput = {
+  brandId?: string;
   seq: number;
   slotId: string;
   role: string;
@@ -207,7 +210,7 @@ export function buildDraftingMessages(slot: DraftingSlotInput): {
   user: string;
 } {
   return {
-    system: SYSTEM_PROMPT,
+    system: slot.brandId === "corvo" ? SYSTEM_PROMPT + "\n" + corvoEditorialDirection : SYSTEM_PROMPT,
     user: `${formatSlotBrief(slot)}\n\n${formatExcerpts(slot)}\n\nCompose this slot's draft now. Return the JSON object.`,
   };
 }

@@ -152,6 +152,17 @@ describe("SeriesWorkspace", () => {
     await waitFor(() => expect(detach).toHaveBeenCalledWith({seriesId:"series_1",entryId:"entry_1"}));
   });
 
+  it("opens previously placed LinkedIn parts in the focused series review", () => {
+    const part = { ...entry, kind: "sequence", partId: "k1", articlePostId: undefined, posts: entry.posts.slice(1) };
+    const seriesDetail = { ...seriesList[0], kind: "sequence", setupStep: "done" };
+    mockQueries({ seriesDetail, entryPage: [part] });
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    for (const name of ["Companion one", "Review part 1"]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", "/series/review?seriesId=series_1&postId=post_2");
+    }
+    expect(screen.getByTestId("series-review-panel")).not.toBeVisible();
+  });
+
   it("renders the progress block as a labeled stat grid, not a run-on line", () => {
     render(<SeriesWorkspace initialSeriesId="series_1" />);
     const progress = screen.getByTestId("series-progress");

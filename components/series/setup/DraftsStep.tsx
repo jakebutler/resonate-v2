@@ -8,6 +8,7 @@ import { List } from "@/components/ui/list";
 import { Notice } from "@/components/ui/notice";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { DraftProgress } from "./DraftProgress";
 import { DraftPartEditor } from "./DraftPartEditor";
 import { draftingRefusal, isAccessRefusal, money, recoveryFor, type DraftingData, type DraftingRefusal } from "./draftingCopy";
 import { voiceHref, type SetupStepProps } from "./types";
@@ -145,12 +146,18 @@ function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchEr
         {refusal.code === "drafting-not-set-up" && <p>Drafting needs to be set up on this server.</p>}
         {refusal.code === "over-limit" && <><p>This series has reached its drafting limit.</p><p>{money(data.spentCents)} spent of a {money(data.limitCents)} limit. Reopening the outline or removing a source does not restore spent budget.</p></>}
       </Notice> : !parts.length && <EmptyState title="Nothing drafted yet" body={costLine} action={<Button className={control} disabled={modelActionsDisabled || navigating || data.planStatus !== "accepted"} onClick={() => void draft()}>Draft all {data.partCount} parts</Button>} />}
+      {(running || starting) && data.activeRun?.kind !== "outline" && !parts.length && <DraftProgress
+        total={data.partCount} current={running ? data.activeRun?.callsMade ?? 0 : 0} previews={running ? data.previews ?? [] : []} />}
       {refusal && recovery?.outline && !data.canReopenUndraftedOutline && data.reopenRefusal && <p className="text-rs-ink-muted">{data.reopenRefusal.message}</p>}
       {parts.length > 0 && <Panel title={`${parts.length} of ${data.partCount} drafted`}>
-        <List aria-label="Drafts">{parts.map(row => <li key={row.partId} className="space-y-2 px-4 py-3">
+        <List aria-label="Drafts">{parts.map(row => <li key={row.partId} aria-current={selected === row.partId ? "true" : undefined}
+          className={`space-y-2 px-4 py-3 ${selected === row.partId ? "border-l-4 border-rs-action bg-rs-action-soft" : ""}`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1"><p className="text-rs-sm text-rs-ink-muted">Part {row.part.seq} of {data.partCount}</p><h3 className="font-medium">{row.part.title ?? row.post.title}</h3><p className="line-clamp-3 whitespace-pre-wrap text-rs-ink-muted">{row.post.content}</p></div>
-            <Button className={control} variant="secondary" ref={button => { if (button) opens.current.set(row.partId, button); else opens.current.delete(row.partId); }} disabled={editorDirty} onClick={() => address(row.partId)}>Open</Button>
+            <div className="min-w-0 flex-1"><p className="text-rs-sm text-rs-ink-muted">Part {row.part.seq} of {data.partCount}
+              {selected === row.partId && editorDirty ? <span className="ml-2 font-medium text-rs-attention">Unsaved changes</span> :
+                row.post.editedAt && <span className="ml-2 font-medium text-rs-action">Edited</span>}</p><h3 className="font-medium">{row.post.title}</h3><p className="line-clamp-3 whitespace-pre-wrap text-rs-ink-muted">{row.post.content}</p></div>
+            <Button className={control} variant="secondary" ref={button => { if (button) opens.current.set(row.partId, button); else opens.current.delete(row.partId); }} aria-expanded={selected === row.partId} disabled={editorDirty || selected === row.partId}
+              onClick={() => address(row.partId)}>{selected === row.partId ? "Editing" : "Open"}</Button>
           </div>
           {data.notes.filter(note => note.partId === row.partId).map((note, index) => <p key={`${note.code}-${index}`} className={note.blocks ? "text-rs-attention" : "text-rs-ink-muted"}>{note.blocks && <span className="mr-2 font-medium">Fix before scheduling</span>}{note.message}</p>)}
         </li>)}</List>

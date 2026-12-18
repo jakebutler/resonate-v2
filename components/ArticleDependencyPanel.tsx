@@ -5,6 +5,7 @@ import { useAction, useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { calendarDayOffset } from "@/lib/schedules";
+import { exactScheduleHold } from "@/lib/articleContracts";
 import { linkedInPayload } from "@/lib/socialPayload";
 type Detail = {
   post: Doc<"v2Posts">;
@@ -16,15 +17,17 @@ type Detail = {
   version: string;
   saveVersion: string;
 };
-export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
+export function ArticleDependencyPanel({ postId, linkedOnly = false }: { postId: Id<"v2Posts">; linkedOnly?: boolean }) {
   const { isAuthenticated } = useConvexAuth();
   const detail = useQuery(
     api.articleDependencies.details,
     isAuthenticated ? { postId } : "skip",
   ) as Detail | undefined;
+  const optional = detail?.post.channelId === "linkedin" && !detail.post.companionLink && !detail.article &&
+    (!detail.hold || detail.hold === exactScheduleHold(detail.post));
   const candidates = useQuery(
     api.articleDependencies.candidates,
-    isAuthenticated && detail?.post.channelId !== "corvo-blog"
+    isAuthenticated && detail && detail.post.channelId !== "corvo-blog" && !(linkedOnly && optional)
       ? { postId }
       : "skip",
   ) as { posts: Doc<"v2Posts">[]; partial: boolean } | undefined;
@@ -59,7 +62,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
       setBusy(false);
     }
   }
-  if (!detail) return null;
+  if (!detail || (linkedOnly && optional)) return null;
   const { post, article, receipt, proposal } = detail;
   const e = receipt?.evidence;
   let offsetPreview: ReturnType<typeof calendarDayOffset> | undefined;
@@ -75,7 +78,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
   } catch (error) {
     offsetError = error instanceof Error ? error.message : "Invalid offset";
   }
-  return (
+  const panel = (
     <section
       aria-label="Article publication dependency"
       className="mb-4 space-y-3 rounded border p-3 text-sm"
@@ -90,6 +93,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
           <label>
             Parent article
             <select
+              data-schedule-fix="articleDependencies.link"
               className="ml-2 max-w-full rounded border p-2"
               value={parent || post.companionLink?.articlePostId || ""}
               onChange={(ev) => setParent(ev.target.value)}
@@ -157,7 +161,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
           {article.blogArtifact.canonicalUrl}
         </a>
       )}
-      <dl>
+      {article && <dl>
         <dt>PR / head / merge</dt>
         <dd>
           {e?.prState ?? article?.blogPrStatus ?? "unverified"} · head{" "}
@@ -174,8 +178,8 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
           {e?.availability ?? "unverified"} · checked{" "}
           {e ? new Date(e.checkedAt).toLocaleString() : "never"}
         </dd>
-      </dl>
-      {detail.hold && <p role="status">Held: {detail.hold}</p>}
+      </dl>}
+      {!optional && detail.hold && <p role="status">Held: {detail.hold}</p>}
       {article?.prUrl && (
         <button
           disabled={busy}
@@ -204,6 +208,7 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
             </>
           )}
           <button
+            data-schedule-fix="articleDependencies.applyLink"
             disabled={busy}
             className="rounded border px-3 py-2"
             onClick={() =>
@@ -273,5 +278,13 @@ export function ArticleDependencyPanel({ postId }: { postId: Id<"v2Posts"> }) {
       )}
       {message && <p role="status">{message}</p>}
     </section>
+  );
+  if (!optional) return panel;
+  return (
+    <details className="mb-4 space-y-2 text-rs-md">
+      <summary className="cursor-pointer font-medium text-rs-action">Link a blog post (optional)</summary>
+      <p className="text-rs-ink-muted">Only link a blog post if this post needs its published URL. You can publish a standalone post without one.</p>
+      {panel}
+    </details>
   );
 }

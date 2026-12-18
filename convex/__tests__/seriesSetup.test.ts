@@ -209,3 +209,52 @@ it("retains Drafts when a materialization exists after a proposed-outline recove
   });
   expect((await owner.query(get, { seriesId })).step).toBe("drafts");
 });
+
+it.each(["linkedin", "corvo-blog", "linkedin-article"])("keeps %s through outline editing, creation, and calendar placement", async format => {
+  const { t, owner } = await fixture();
+  const seriesId = await owner.mutation(start, { ...defaults, partCount: 2, format });
+  const setup = await owner.query(get, { seriesId });
+  expect(setup.basics.format).toBe(format);
+  const shapeId = (await snapshot(t)).shapes[0]._id;
+  await owner.mutation(makeFunctionReference<"mutation">("shapes:addPart"), { shapeId });
+  for (const part of (await snapshot(t)).parts) {
+    expect(part).toMatchObject({ channel: format, mediaType: format === "linkedin" ? "post" : "article" });
+    await owner.mutation(makeFunctionReference<"mutation">("shapes:updateSlot"), { shapeId, slotId: part._id, title: "Part " + part.seq });
+  }
+  await owner.mutation(makeFunctionReference<"mutation">("shapes:acceptShape"), { shapeId });
+  await expect(owner.mutation(save, { ...defaults, seriesId, partCount: 3, format: format === "linkedin" ? "corvo-blog" : "linkedin" })).rejects.toThrow(/outline/i);
+  const campaignId = setup.campaignId;
+  const { postIds: ids } = await owner.mutation(makeFunctionReference<"mutation">("seriesPlacement:createEmptyParts"), { campaignId });
+  const rows = await owner.query(makeFunctionReference<"query">("seriesPlacement:listParts"), { campaignId });
+  for (const row of rows) {
+    await owner.mutation(makeFunctionReference<"mutation">("publishing:updateContent"), {
+      postId: row.post._id, content: "We tried a different path " + row.part.seq, expectedSaveVersion: row.saveVersion,
+    });
+  }
+  const cadence = { everyWeeks: 1, weekdays: [1, 2, 3, 4, 5], startDate: "2035-01-01", time: "09:00", timezone: "America/Los_Angeles" };
+  expect(await owner.mutation(makeFunctionReference<"mutation">("seriesPlacement:placeByCadence"), { campaignId, cadence })).toMatchObject({ placed: 3 });
+  const posts = await t.run(ctx => ctx.db.query("v2Posts").collect());
+  expect(posts).toHaveLength(3);
+  for (const post of posts) {
+    expect(post).toMatchObject({ status: "draft", approvalState: "unapproved", channelId: format, editedAt: expect.any(Number) });
+    expect(ids).toContain(post._id);
+  }
+  const states = await t.run(ctx => ctx.db.query("v2ProviderStates").collect());
+  if (format === "linkedin-article") {
+    expect(states.every(state => !state.providerId)).toBe(true);
+    const result = await owner.query(makeFunctionReference<"query">("publishReadiness:getPublishReadiness"), { postId: ids[0] });
+    expect(result.ready).toBe(false);
+    expect(result.checks).toContainEqual(expect.objectContaining({ id: "channel", result: "fail" }));
+  }
+});
+
+it("restricts blog publishing to its configured brand and preserves format on resize", async () => {
+  const { t, owner } = await fixture();
+  await expect(owner.mutation(start, { ...defaults, brandId: "personal", format: "corvo-blog" })).rejects.toThrow(/blog/);
+  const seriesId = await owner.mutation(start, defaults);
+  await owner.mutation(save, { ...defaults, seriesId, partCount: 6, format: "linkedin-article" });
+  await owner.mutation(save, { ...defaults, seriesId, partCount: 7 });
+  const rows = await snapshot(t);
+  expect(rows.parts).toHaveLength(7);
+  expect(rows.parts.every(p => p.channel === "linkedin-article" && p.mediaType === "article")).toBe(true);
+});

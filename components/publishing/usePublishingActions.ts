@@ -61,17 +61,14 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
     null
   );
 
+  const handleSaveComposer = useComposerSave(setMessage);
   const seedWorkspace = useMutation(api.publishing.seedMvpWorkspace);
   const createPostWithIntent = useMutation(api.publishing.createPostWithIntent);
   const setApproval = useMutation(api.publishing.setApproval);
-  const reschedule = useMutation(api.publishing.reschedule);
-  const updateContent = useMutation(api.publishing.updateContent);
-  const updateSettings = useMutation(api.publishing.updatePlatformSettings);
   const submitMockProvider = useMutation(api.publishing.submitMockProvider);
   const recordProviderIntent = useMutation(api.publishing.recordProviderIntent);
   const cancelBufferLive = useAction(api.bufferLive.cancelOrUnpublish);
   const recordGithubPr = useMutation(api.publishing.recordGithubPr);
-  const updateBlogMetadata = useMutation(api.publishing.updateBlogMetadata);
   const checkArticlePublication = useAction(api.articlePublication.refresh);
   const deletePost = useMutation(api.publishing.deletePost);
   const [creating, setCreating] = useState<string | null>(null);
@@ -139,88 +136,6 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
       catch (error) { setMessage(error instanceof Error ? error.message : "Approval changed; reload and review."); return; }
     } else await setApproval({ postId, approvalState: "approved" });
     setMessage("Approved item. Date-only reschedules now preserve approval.");
-  }
-
-  async function handleSaveComposer(
-    item: PersistedCalendarItem,
-    values: ComposerValues
-  ) {
-    let expectedSaveVersion = values.expectedSaveVersion;
-    let acknowledged = false;
-    let editorialChanged = false;
-    let dateChanged = false;
-    type Result = { changed: boolean; saveVersion: string };
-    type SaveArgs = { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean };
-    async function edit(write: (args: SaveArgs) => Promise<Result>) {
-      const sent = expectedSaveVersion;
-      let result: Result;
-      try {
-        result = await write({ expectedSaveVersion: sent });
-      } catch (error) {
-        if (saveErrorCode(error) !== "SAVE_NEEDS_ACKNOWLEDGEMENT") throw error;
-        if (!acknowledged && !await values.confirmApprovalReset()) return false;
-        acknowledged = true;
-        result = await write({ expectedSaveVersion: sent, acknowledgeApprovalReset: true });
-      }
-      // A quiet no-op may report another tab's newer version. It cannot
-      // authorize this chain's next write, even on a later retry.
-      if (result.changed) {
-        editorialChanged = true;
-        expectedSaveVersion = result.saveVersion;
-        values.advanceVersion(expectedSaveVersion);
-      }
-      return true;
-    }
-    const titleChanged = values.title.trim() !== item.post.title;
-    const contentChanged = values.content !== item.post.content;
-    const firstCommentChanged =
-      item.post.channelId === "linkedin" &&
-      values.linkedinFirstComment !== undefined &&
-      values.linkedinFirstComment.trim() !== (item.post.linkedinFirstComment ?? "").trim();
-    const scheduleChanged =
-      values.scheduledDate !== (item.intent?.scheduledDate ?? item.post.scheduledDate ?? "") ||
-      values.scheduledTime !== (item.intent?.scheduledTime ?? item.post.scheduledTime ?? "") ||
-      values.timezone !== (item.intent?.timezone ?? item.post.timezone ?? "America/Los_Angeles");
-    const blogMetadata = values.blogMetadata;
-    const postId = item.post._id;
-    if (titleChanged || contentChanged || firstCommentChanged) {
-      const proceed = await edit(args => updateContent({
-        ...args, postId,
-        title: values.title.trim(),
-        content: values.content,
-        ...(values.expectedArticleSignature !== undefined ? { expectedArticleSignature: values.expectedArticleSignature } : {}),
-        ...(item.post.channelId === "linkedin" && values.linkedinFirstComment !== undefined
-          ? { linkedinFirstComment: values.linkedinFirstComment.trim() }
-          : {}),
-      }));
-      if (!proceed) return false;
-    }
-    const platformSettings = values.platformSettings;
-    if (platformSettings && !await edit(args => updateSettings({ ...args, postId, platformSettings }))) return false;
-    if (blogMetadata && !await edit(args => updateBlogMetadata({ ...args, postId, metadata: blogMetadata }))) return false;
-    if (scheduleChanged) {
-      const result = await reschedule({
-        postId, expectedSaveVersion,
-        scheduledDate: values.scheduledDate,
-        scheduledTime: values.scheduledTime,
-        timezone: values.timezone,
-      });
-      dateChanged = result.changed;
-      if (result.changed) values.advanceVersion(result.saveVersion);
-    }
-
-    if (editorialChanged) {
-      setMessage(
-        blogMetadata && !titleChanged && !contentChanged
-          ? "Saved metadata changes and cleared approval for re-review."
-          : "Saved composer changes and cleared approval for re-review."
-      );
-    } else if (dateChanged) {
-      setMessage("Saved date/time changes without changing approval.");
-    } else {
-      setMessage("No composer changes to save.");
-    }
-    return true;
   }
 
   async function handleSimulate(item: PersistedCalendarItem, retry = false) {
@@ -446,3 +361,92 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
 }
 
 export type PublishingActions = ReturnType<typeof usePublishingActions>;
+
+// Both calendar and series edits must preserve approval, version and conflict checks.
+export function useComposerSave(setMessage: (message: string) => void) {
+  const reschedule = useMutation(api.publishing.reschedule);
+  const updateContent = useMutation(api.publishing.updateContent);
+  const updateSettings = useMutation(api.publishing.updatePlatformSettings);
+  const updateBlogMetadata = useMutation(api.publishing.updateBlogMetadata);
+  return async function handleSaveComposer(
+    item: PersistedCalendarItem,
+    values: ComposerValues
+  ) {
+    let expectedSaveVersion = values.expectedSaveVersion;
+    let acknowledged = false;
+    let editorialChanged = false;
+    let dateChanged = false;
+    type Result = { changed: boolean; saveVersion: string };
+    type SaveArgs = { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean };
+    async function edit(write: (args: SaveArgs) => Promise<Result>) {
+      const sent = expectedSaveVersion;
+      let result: Result;
+      try {
+        result = await write({ expectedSaveVersion: sent });
+      } catch (error) {
+        if (saveErrorCode(error) !== "SAVE_NEEDS_ACKNOWLEDGEMENT") throw error;
+        if (!acknowledged && !await values.confirmApprovalReset()) return false;
+        acknowledged = true;
+        result = await write({ expectedSaveVersion: sent, acknowledgeApprovalReset: true });
+      }
+      // A quiet no-op may report another tab's newer version. It cannot
+      // authorize this chain's next write, even on a later retry.
+      if (result.changed) {
+        editorialChanged = true;
+        expectedSaveVersion = result.saveVersion;
+        values.advanceVersion(expectedSaveVersion);
+      }
+      return true;
+    }
+    const titleChanged = values.title.trim() !== item.post.title;
+    const contentChanged = values.content !== item.post.content;
+    const firstCommentChanged =
+      item.post.channelId === "linkedin" &&
+      values.linkedinFirstComment !== undefined &&
+      values.linkedinFirstComment.trim() !== (item.post.linkedinFirstComment ?? "").trim();
+    const scheduleChanged =
+      values.scheduledDate !== (item.intent?.scheduledDate ?? item.post.scheduledDate ?? "") ||
+      values.scheduledTime !== (item.intent?.scheduledTime ?? item.post.scheduledTime ?? "") ||
+      values.timezone !== (item.intent?.timezone ?? item.post.timezone ?? "America/Los_Angeles");
+    const blogMetadata = values.blogMetadata;
+    const postId = item.post._id;
+    if (titleChanged || contentChanged || firstCommentChanged) {
+      const proceed = await edit(args => updateContent({
+        ...args, postId,
+        title: values.title.trim(),
+        content: values.content,
+        ...(values.expectedArticleSignature !== undefined ? { expectedArticleSignature: values.expectedArticleSignature } : {}),
+        ...(item.post.channelId === "linkedin" && values.linkedinFirstComment !== undefined
+          ? { linkedinFirstComment: values.linkedinFirstComment.trim() }
+          : {}),
+      }));
+      if (!proceed) return false;
+    }
+    const platformSettings = values.platformSettings;
+    if (platformSettings && !await edit(args => updateSettings({ ...args, postId, platformSettings }))) return false;
+    if (blogMetadata && !await edit(args => updateBlogMetadata({ ...args, postId, metadata: blogMetadata }))) return false;
+    if (scheduleChanged) {
+      const result = await reschedule({
+        postId, expectedSaveVersion,
+        scheduledDate: values.scheduledDate,
+        scheduledTime: values.scheduledTime,
+        timezone: values.timezone,
+      });
+      dateChanged = result.changed;
+      if (result.changed) values.advanceVersion(result.saveVersion);
+    }
+
+    if (editorialChanged) {
+      setMessage(
+        blogMetadata && !titleChanged && !contentChanged
+          ? "Saved metadata changes and cleared approval for re-review."
+          : "Saved composer changes and cleared approval for re-review."
+      );
+    } else if (dateChanged) {
+      setMessage("Saved date/time changes without changing approval.");
+    } else {
+      setMessage("No composer changes to save.");
+    }
+    return true;
+  };
+}

@@ -206,7 +206,7 @@ async function currentEntries(ctx: QueryCtx, campaign: Campaign, rows: PartRow[]
 async function placementPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   const { campaign, parts } = await acceptedPlan(ctx, campaignId);
   const rows = await placementRows(ctx, campaign, parts);
-  const { notes } = checkSequence(rows.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0 });
+  const { notes } = checkSequence(rows.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0, brandId: campaign.brandId });
   const blocking = notes.find(note => note.blocks && rows.some(row => row.partId === note.partId && !row.placed));
   return { campaign, rows, blocking, now: Date.now() };
 }

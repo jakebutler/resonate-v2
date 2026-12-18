@@ -107,6 +107,7 @@ export const loadLiveDraftContext = internalQuery({
     })[];
     for (const slot of slots) {
       if (args.slotId && slot._id !== args.slotId) continue;
+      if (slot.channel === "linkedin-article") throw new Error("Draft LinkedIn articles in series setup.");
       const idea = slot.ideaId ? await ctx.db.get(slot.ideaId) : undefined;
       const citations = [...new Set([
         ...(idea?.excerptCitations ?? []), ...(slot.excerptCitations ?? []),
@@ -284,7 +285,7 @@ export const generateLiveDraftSet = action({
   handler: async (ctx, args): Promise<LiveDraftSetOutcome> => {
     const userId = await requireUserId(ctx);
 
-    const { slots } = await ctx.runQuery(
+    const { slots, brandId } = await ctx.runQuery(
       internal.draftGeneration.loadLiveDraftContext,
       { campaignId: args.campaignId, userId }
     );
@@ -324,7 +325,7 @@ export const generateLiveDraftSet = action({
         { campaignId: args.campaignId, userId, slotId: original.slotId }
       )).slots[0];
       if (!slot) throw new Error("The outline changed. Please start drafting again.");
-      const draft = await composeSlotDraft({ env: process.env }, slot);
+      const draft = await composeSlotDraft({ env: process.env }, { ...slot, brandId });
       if (!draft.ok) {
         throw new Error(
           `Could not draft part #${slot.seq}. ${draft.reason} No drafts were saved.`

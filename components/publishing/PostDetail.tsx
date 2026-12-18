@@ -1,5 +1,5 @@
 import { focusScheduleFix, ScheduleReviewTrigger, type ScheduleEditorState } from "./ScheduleReview";
-import type { ComposerValues } from "./usePublishingActions";
+import { useComposerSave, type ComposerValues } from "./usePublishingActions";
 import { ArticleDependencyPanel } from "../ArticleDependencyPanel";
 import { BufferDestinationPanel } from "../BufferDestinationPanel";
 import { DeliveryReceiptPanel } from "../DeliveryReceiptPanel";
@@ -7,11 +7,17 @@ import { DeliveryReceiptPanel } from "../DeliveryReceiptPanel";
 import { MarkdownPreview } from "@/components/shell/MarkdownPreview";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
+import { BRANDS } from "@/lib/domain";
+import { PageContainer } from "@/components/ui/page-container";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatusPill } from "@/components/ui/status-pill";
+import { Panel } from "@/components/ui/panel";
+import { Notice } from "@/components/ui/notice";
 import { useQuery } from "convex/react";
 import { Ban, CheckCircle2, ExternalLink, FileText, History, RotateCcw, Send, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { type BlogPublishSnapshot, blogPrBlockedReason, blogPrReady } from "./BlogFields";
 import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
@@ -340,7 +346,7 @@ export function PublishingDetailDrawer(props: {
             <CheckCircle2 size={15} />
             Approve
           </button>}
-          {showLiveBuffer && <ScheduleReviewTrigger postId={post._id} editor={props.scheduleEditor} embedded={true} onOutcome={props.onScheduleOutcome} onFix={target => focusScheduleFix(drawer.current, target)} />}
+          {showLiveBuffer && <ScheduleReviewTrigger postId={post._id} editor={props.scheduleEditor} embedded={true} onOutcome={props.onScheduleOutcome} onFix={target => focusScheduleFix(drawer.current, target, post.brandId)} />}
           {isLinkedIn && hasRoute && props.bufferLiveGateResolved && !props.bufferLiveEnabled && !props.devMode && (
             <p className="w-full text-xs text-gray-500" role="note">Live sending is turned off.</p>
           )}
@@ -515,5 +521,112 @@ export function KeyValue(props: { label: string; value: string }) {
       <dt className="font-medium text-gray-500">{props.label}</dt>
       <dd className="mt-0.5 break-words text-gray-800">{props.value}</dd>
     </div>
+  );
+}
+
+export function SeriesPostEditor({ item, series, position, count, live }: {
+  item: PersistedCalendarItem;
+  series: Doc<"postSeries">;
+  position: number;
+  count: number;
+  live?: boolean;
+}) {
+  const { post, providerState } = item;
+  const root = useRef<HTMLElement>(null);
+  const [editor, setEditor] = useState<ScheduleEditorState | null>(null);
+  const [outcome, setOutcome] = useState("");
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const save = useComposerSave(() => setSaved(true));
+  const brand = BRANDS.find(brand => brand.id === post.brandId)?.name;
+  const dirty = Boolean(editor?.unsavedChanges);
+
+  function fix(target: string) {
+    if (target.startsWith("bufferLive.") || target.startsWith("bufferDestinations.")) {
+      setAccountOpen(true);
+      window.setTimeout(() => focusScheduleFix(root.current, target, post.brandId), 0);
+    } else focusScheduleFix(root.current, target, post.brandId);
+  }
+
+  // A local date or even a "scheduled" post status is not proof of a send.
+  // Ask the same recovery check used by Schedule review for any prior attempt.
+  const attempted = item.attemptCount > 0 || Boolean(providerState?.providerPostId) ||
+    Boolean(providerState?.status && providerState.status !== "not-submitted");
+  const prior = useQuery(api.publishReadiness.getPublishReadiness, attempted ? { postId: post._id } : "skip");
+  const confirmed = prior?.recovery?.outcome === "scheduled";
+  const status = confirmed ? (providerState?.status === "published" ? "Published" : "Scheduled")
+    : attempted ? "Check status" : "Draft";
+
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    function protectLink(event: MouseEvent) {
+      if (!(event.target instanceof Element) || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest<HTMLAnchorElement>('a[href]');
+      if (!link || link.target === "_blank") return;
+      if (!window.confirm("Leave without saving your changes?")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    window.addEventListener("beforeunload", warn);
+    document.addEventListener("click", protectLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", protectLink, true);
+    };
+  }, [dirty]);
+
+  return (
+    <PageContainer width="narrow">
+      <PageHeader title={series.title}
+        back={{ href: `/series?seriesId=${encodeURIComponent(series._id)}`, label: "Back to series" }}
+        description={`Part ${position} of ${count} · ${brand} · LinkedIn`} />
+      <main ref={root} aria-label="Review series post" className="min-w-0 space-y-4">
+        <Panel title={post.title} actions={<StatusPill tone={confirmed ? "success" : "neutral"}>{status}</StatusPill>}>
+          <PersistedPostComposer
+            embedded
+            item={item}
+            focusContent={false}
+            onContentFocused={() => {}}
+            onSave={values => save(item, values)}
+            onScheduleEditorChange={setEditor}
+            seriesReview={{ saved, readOnly: confirmed || hasLiveBufferProviderPost(providerState) }}
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-rs-line pt-4">
+            {live === undefined ? <p role="status">Checking scheduling access…</p>
+              : !live ? <Notice tone="attention">Live sending is turned off. You can still save a draft.</Notice>
+              : <>
+                <p className="min-w-48 flex-1 text-rs-md text-rs-ink-muted">
+                  {attempted ? "Check the result of the earlier scheduling request."
+                    : "This date is only a plan. Review the post, account and time before you confirm."}
+                </p>
+                <ScheduleReviewTrigger
+                  postId={post._id}
+                  label={attempted ? "View status" : "Schedule…"}
+                  editor={editor}
+                  onFix={fix}
+                  onOutcome={setOutcome}
+                />
+              </>}
+          </div>
+          {outcome && !dirty && <Notice className="mt-4">{outcome}</Notice>}
+        </Panel>
+        <details className="space-y-3 text-rs-md" open={accountOpen} onToggle={event => setAccountOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer font-medium text-rs-action">LinkedIn account and queue limits</summary>
+          {accountOpen && <>
+            <BufferDestinationPanel brandId={post.brandId} post={post} hideReview />
+            <a className="inline-block text-rs-action underline"
+              href={`/queue?brandId=${encodeURIComponent(post.brandId)}`}>Review queue limits</a>
+            {attempted && <DeliveryReceiptPanel postId={post._id} />}
+          </>}
+        </details>
+        <ArticleDependencyPanel postId={post._id} linkedOnly />
+      </main>
+    </PageContainer>
   );
 }

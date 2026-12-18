@@ -278,6 +278,25 @@ const blogItemWithPr = {
 };
 
 describe("PersistedPublishingPanel", () => {
+  it("copies a LinkedIn article for manual publication without offering Buffer or blog publication", async () => {
+    const current = {
+      ...blogItem, providerState: undefined,
+      post: { ...blogItem.post, channelId: "linkedin-article", title: "Field notes", content: "The tide came in early." },
+    };
+    const query = vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((reference, args) =>
+      reference === "publishing:listCalendarItems" ? [current] : query(reference, args));
+    const writeText = vi.mocked(navigator.clipboard.writeText).mockClear();
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Details Field notes" }));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    expect(detail.queryByRole("button", { name: /Open PR|Schedule|Send to Buffer/ })).toBeNull();
+    fireEvent.click(detail.getByRole("button", { name: "Copy article" }));
+    expect(await detail.findByText("Article copied.")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("Field notes\n\nThe tide came in early.");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("disables detail Open PR with the current non-visual export review reason", () => {
     const current = { ...blogItem, post: { ...blogItem.post, contentFingerprint: "current-article" } };
     const query = vi.mocked(useQuery).getMockImplementation()!;
@@ -580,7 +599,7 @@ describe("PersistedPublishingPanel", () => {
 
   const defaults = {
     brandIds: ["personal", "corvo", "lower-db", "freshproof"],
-    platformIds: ["linkedin", "reddit", "corvo-blog", "x", "youtube", "instagram", "tiktok"],
+    platformIds: ["linkedin", "linkedin-article", "reddit", "corvo-blog", "x", "youtube", "instagram", "tiktok"],
     statuses: ["draft", "approved", "scheduled", "submitted", "queued", "publishing", "cancel-requested", "provider-draft", "published", "needs-review", "failed", "unavailable", "pr-created"],
   };
   const latestFilters = () => vi.mocked(useQuery).mock.calls.filter(([ref]) => ref === "publishing:listCalendarItems").at(-1)?.[1];

@@ -101,7 +101,7 @@ test("T2: issue link to five dated drafts and part 1 scheduled, with an actionab
 
   await expect(setup.getByRole("heading", { name: "5 drafts are on the calendar", exact: true })).toBeFocused();
   const open = setup.getByRole("link", { name: "Open part 1", exact: true });
-  await expect(open).toHaveAttribute("href", "/?postId=t2-post-1");
+  await expect(open).toHaveAttribute("href", "/series/review?seriesId=t2-series&postId=t2-post-1");
   await expect(open).toBeEnabled();
   await expect(setup.getByRole("link", { name: "View series", exact: true })).toHaveAttribute("href", "/series?seriesId=t2-series");
   await checkWords();
@@ -111,10 +111,15 @@ test("T2: issue link to five dated drafts and part 1 scheduled, with an actionab
   expect(fixture.calls.filter(path => path === "seriesPlacement:placeByCadence")).toHaveLength(1);
   expect(fixture.calls.some(path => /approve|reserve|submit|publishNow|prepareForPublish/i.test(path))).toBe(false);
   await open.click();
-  await expect(page).toHaveURL(/\/\?postId=t2-post-1$/);
-  const editor = page.getByRole("complementary", { name: "Publishing item detail" });
+  await expect(page).toHaveURL(/\/series\/review\?seriesId=t2-series&postId=t2-post-1$/);
+  const editor = page.getByRole("main", { name: "Review series post" });
   await expect(editor).toBeVisible();
-  await expect(editor.getByRole("textbox", { name: "Content", exact: true })).toHaveValue(T2_TEXT.posts[0]);
+  await expect(page.getByRole("link", { name: "Back to series" })).toHaveAttribute("href", "/series?seriesId=t2-series");
+  await expect(editor.getByRole("textbox", { name: "Post text", exact: true })).toHaveValue(T2_TEXT.posts[0]);
+  await expect(editor.getByLabel("Date", { exact: true })).toHaveValue("2026-12-22");
+  await expect(editor.getByText("Draft", { exact: true })).toBeVisible();
+  expect(await readPublishingCopy(editor, userAndSourceContent)).toEqual([]);
+  expect(fixture.calls.some(path => /approve|reserve|submit|publishNow|prepareForPublish|confirmAndSchedule/i.test(path))).toBe(false);
   await editor.getByRole("button", { name: "Schedule…", exact: true }).click();
   const review = editor.getByLabel("Schedule review", { exact: true });
   await expect(review.getByRole("button", { name: "Confirm and schedule", exact: true })).toBeEnabled();

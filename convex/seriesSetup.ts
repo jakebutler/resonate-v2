@@ -7,6 +7,15 @@ import { ownedSeries } from "./series";
 import { voiceForBrand } from "./voice";
 import { eligiblePassagesForCampaign } from "./seriesSources";
 
+import { formatForSeries, seriesFormats, type SeriesFormat } from "../lib/seriesFormat";
+
+const formatValidator = v.optional(v.union(v.literal("linkedin"), v.literal("corvo-blog"), v.literal("linkedin-article")));
+function formatFields(channel: SeriesFormat) {
+  return { channel, mediaType: channel === "linkedin" ? "post" as const : "article" as const };
+}
+function checkFormat(brand: BrandId, format: SeriesFormat) {
+  if (format === "corvo-blog" && brand !== "corvo") throw new Error("Only Corvo Labs has a blog destination.");
+}
 const steps = ["basics", "sources", "outline", "drafts", "schedule", "done"] as const;
 const stepValidator = v.union(v.literal("basics"), v.literal("sources"), v.literal("outline"), v.literal("drafts"), v.literal("schedule"), v.literal("done"));
 type Context = QueryCtx | MutationCtx;
@@ -28,45 +37,54 @@ export async function ownedSetup(ctx: Context, userId: string, seriesId: Id<"pos
   const parts = (await ctx.db.query("campaignSlots").withIndex("by_shape", q => q.eq("shapeId", shape._id)).collect()).sort((a, b) => a.seq - b.seq);
   return { series, campaign, shape, parts };
 }
-async function insertPart(ctx: MutationCtx, shapeId: Id<"campaignShapes">, seq: number) {
-  const slotId = await ctx.db.insert("campaignSlots", { shapeId, seq, channel: "linkedin", role: "part", mediaType: "post", title: "", angle: "" });
+async function insertPart(ctx: MutationCtx, shapeId: Id<"campaignShapes">, seq: number, format: SeriesFormat) {
+  const slotId = await ctx.db.insert("campaignSlots", { shapeId, seq, ...formatFields(format), role: "part", title: "", angle: "" });
   await ctx.db.patch(slotId, { partId: String(slotId) });
 }
 export const start = mutation({
-  args: { brandId: brandIdValidator, title: v.string(), partCount: v.number() },
-  handler: async (ctx, { brandId, title, partCount }) => {
+  args: { brandId: brandIdValidator, title: v.string(), partCount: v.number(), format: formatValidator },
+  handler: async (ctx, { brandId, title, partCount, format = "linkedin" }) => {
     const userId = await requireUserId(ctx);
     await requireEditor(ctx, userId, brandId);
     validBasics(title, partCount);
+    checkFormat(brandId, format);
     const now = Date.now();
     const seriesId = await ctx.db.insert("postSeries", { userId, brandId, title: title.trim(), kind: "sequence", setupStep: "basics", revision: 0, createdAt: now, updatedAt: now });
     const campaignId = await ctx.db.insert("campaigns", { userId, brandId, title: title.trim(), status: "active", corpusIds: [], seriesId, createdAt: now, updatedAt: now });
     await ctx.db.patch(seriesId, { campaignId });
     const shapeId = await ctx.db.insert("campaignShapes", { campaignId, preset: "sequence", revision: 1, status: "proposed", createdAt: now, updatedAt: now });
-    for (let seq = 1; seq <= partCount; seq++) await insertPart(ctx, shapeId, seq);
-    await audit(ctx, { userId, brandId, action: "series.start_setup", summary: `Started series “${title.trim()}” with ${partCount} LinkedIn parts.`, metadata: { seriesId, campaignId, shapeId } });
+    for (let seq = 1; seq <= partCount; seq++) await insertPart(ctx, shapeId, seq, format);
+    await audit(ctx, { userId, brandId, action: "series.start_setup", summary: `Started series “${title.trim()}” with ${partCount} ${seriesFormats[format]}.`, metadata: { seriesId, campaignId, shapeId } });
     return seriesId;
   },
 });
 export const saveBasics = mutation({
-  args: { seriesId: v.id("postSeries"), title: v.string(), brandId: brandIdValidator, partCount: v.number() },
-  handler: async (ctx, { seriesId, title, brandId, partCount }) => {
+  args: { seriesId: v.id("postSeries"), title: v.string(), brandId: brandIdValidator, partCount: v.number(), format: formatValidator },
+  handler: async (ctx, { seriesId, title, brandId, partCount, format: requested }) => {
     const userId = await requireUserId(ctx);
     const { series, campaign, shape, parts } = await ownedSetup(ctx, userId, seriesId, true);
     validBasics(title, partCount);
+    const previous = formatForSeries(parts[0]?.channel);
+    const format = requested ?? previous;
+    checkFormat(brandId, format);
+    const reformat = previous !== format;
     if (brandId !== series.brandId) {
       await requireEditor(ctx, userId, brandId);
       if (campaign.corpusIds.length) throw new Error("The brand cannot change after a source has been added.");
     }
-    if (partCount !== parts.length && (parts.some(part => part.title?.trim()) || shape.status === "accepted")) throw new Error("Change the number of parts in Outline after an outline exists.");
-    if (partCount !== parts.length && shape.revision === undefined) throw new Error("The outline revision is missing.");
+    if (parts.some(part => part.title?.trim()) || shape.status === "accepted") {
+      if (reformat) throw new Error("The format cannot change after an outline exists.");
+      if (partCount !== parts.length) throw new Error("Change the number of parts in Outline after an outline exists.");
+    }
+    if ((reformat || partCount !== parts.length) && shape.revision === undefined) throw new Error("The outline revision is missing.");
     const trimmedTitle = title.trim();
-    if (series.title === trimmedTitle && series.brandId === brandId && partCount === parts.length) return null;
+    if (!reformat && series.title === trimmedTitle && series.brandId === brandId && partCount === parts.length) return null;
     const now = Date.now();
-    if (partCount !== parts.length) {
-      for (let i = parts.length; i < partCount; i++) await insertPart(ctx, shape._id, i + 1);
+    if (reformat || partCount !== parts.length) {
+      if (reformat) for (const part of parts.slice(0, partCount)) await ctx.db.patch(part._id, formatFields(format));
+      for (let i = parts.length; i < partCount; i++) await insertPart(ctx, shape._id, i + 1, format);
       for (const part of parts.slice(partCount)) await ctx.db.delete(part._id);
-      await ctx.db.patch(shape._id, { revision: shape.revision! + Math.abs(partCount - parts.length), updatedAt: now });
+      await ctx.db.patch(shape._id, { revision: shape.revision! + Number(reformat) + Math.abs(partCount - parts.length), updatedAt: now });
     }
     await ctx.db.patch(seriesId, { title: trimmedTitle, brandId, updatedAt: now, revision: series.revision + 1 });
     await ctx.db.patch(campaign._id, { title: trimmedTitle, brandId, updatedAt: now });
@@ -117,7 +135,7 @@ export const get = query({
       if (!materialization && !linkedPost && !campaignPost) step = "outline";
     }
     return { series, campaignId: campaign._id, step,
-      basics: { title: series.title, brandId: series.brandId, partCount: parts.length, brandLocked: campaign.corpusIds.length > 0, partCountLocked: shape.status === "accepted" || parts.some(part => !!part.title?.trim()) },
+      basics: { format: formatForSeries(parts[0]?.channel), title: series.title, brandId: series.brandId, partCount: parts.length, brandLocked: campaign.corpusIds.length > 0, partCountLocked: shape.status === "accepted" || parts.some(part => !!part.title?.trim()) },
       voice, modelActionsDisabled: voice.state !== "chosen",
       account: account ? { name: account.socialAccountLabel || account.label, channelId: account.channelId } : null };
   },

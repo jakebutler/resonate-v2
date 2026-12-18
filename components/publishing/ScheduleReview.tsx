@@ -40,10 +40,14 @@ const fixNames: Record<string, string> = {
   "bufferDestinations.pin": "Review account",
   "bufferLive.refreshStatus": "Check sending status",
   "articlePublication.refresh": "Check article",
+  "queuePlanning.confirmConstraint": "Check queue limits",
+  "articleDependencies.link": "Choose article",
+  "articleDependencies.applyLink": "Review link",
   "publishing.reschedule": "Edit date and time",
   "seriesPlacement.placeSequence": "Open series",
 };
 function checkSentence(check: ReadinessCheck) {
+  if (check.id === "plan-limit" && check.result === "unknown") return "Confirm the queue limit for this account in Queue planning.";
   if (check.result === "unknown") return `We could not check ${unknownChecks[check.id] ?? "this requirement"}. Check it before scheduling.`;
   if (check.fix?.kind === "setting") return "The Buffer connection needs to be set up.";
   return check.sentence;
@@ -278,9 +282,13 @@ function ReadinessBlockers({ checks, onFix, onRecheck }: { checks: ReadinessChec
 }
 
 // Both entry points route a blocker to the same existing account/editor control.
-export function focusScheduleFix(root: ParentNode | null, target: string) {
+export function focusScheduleFix(root: ParentNode | null, target: string, brandId?: string) {
   if (target === "Connections" || target === "Settings") { window.location.assign("/#connections"); return; }
   if (target === "seriesPlacement.placeSequence") { window.location.assign("/series"); return; }
+  if (target === "queuePlanning.confirmConstraint" && brandId) {
+    window.location.assign(`/queue?brandId=${encodeURIComponent(brandId)}`);
+    return;
+  }
   if (!root) return;
   let control = [...root.querySelectorAll<HTMLElement>("[data-schedule-fix]")].find(element => element.dataset.scheduleFix === target);
   if (!control && target === "bufferLive.refreshStatus") control = root.querySelector<HTMLElement>('[aria-label="Delivery receipt"] button') ?? undefined;
@@ -298,7 +306,7 @@ export function focusScheduleFix(root: ParentNode | null, target: string) {
   control.scrollIntoView?.({ block: "center" }); control.focus();
 }
 
-export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome }: { postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
+export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome, label = "Schedule…" }: { label?: string; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
   const [waitingForSave, setWaitingForSave] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -315,7 +323,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
     setWaitingForSave(true); close(); editor?.save();
   }
   return <div className={embedded && open ? "w-full" : undefined}>
-    <Button ref={trigger} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>Schedule…</Button>
+    <Button ref={trigger} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
     {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
       data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
       onKeyDown={event => {

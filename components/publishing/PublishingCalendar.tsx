@@ -302,7 +302,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
                           onScheduleOutcome={actions.setMessage}
                           onScheduleFix={target => {
                             setManualSelectedPostId(item.post._id);
-                            window.setTimeout(() => focusScheduleFix(document.querySelector('[aria-label="Publishing item detail"]'), target), 0);
+                            window.setTimeout(() => focusScheduleFix(document.querySelector('[aria-label="Publishing item detail"]'), target, item.post.brandId), 0);
                           }}
                           bufferLiveBusy={bufferLiveBusyPostId === item.post._id}
                           bufferLiveEnabled={bufferLiveEnabled}
