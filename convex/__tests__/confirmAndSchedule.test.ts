@@ -3,7 +3,7 @@ import { api, internal } from "../_generated/api";
 import { destinationIdentity } from "../../lib/bufferContracts";
 import { postScheduleVersion, socialReleaseVersion } from "../../lib/socialPayload";
 import { seedCapacity } from "../../test-support/queueCapacityFixture";
-import { confirmFixture, receipt } from "./helpers/confirmFixture";
+import { confirmFixture, receipt } from "./helpers/confirm.fixture";
 
 afterEach(() => {
   vi.unstubAllGlobals();

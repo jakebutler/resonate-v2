@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { queueCapacity } from "../queuePlanning";
 import { api, internal } from "../_generated/api";
-import { confirmFixture, receipt } from "./helpers/confirmFixture";
+import { confirmFixture, receipt } from "./helpers/confirm.fixture";
 import type { Id } from "../_generated/dataModel";
 
 afterEach(() => {
