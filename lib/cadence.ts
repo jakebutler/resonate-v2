@@ -44,26 +44,31 @@ export function cadenceDates(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !Number.isFinite(day.getTime()) ||
       day.toISOString().slice(0, 10) !== startDate)
     throw new CadenceError("startDate", "Choose a valid start date.");
-  if (startDate < localDay(now, timezone))
+  const today = localDay(now, timezone);
+  if (count > 0 && startDate < today)
     throw new CadenceError("startDate", "Choose a start date of today or later.");
 
-  // Count Monday-based calendar weeks from the week containing the start
-  // date. UTC here advances the civil date only, never the local send time.
+  // Anchor Monday-based calendar weeks to the first selected day whose
+  // time is still ahead, even if that day is taken. UTC advances civil dates
+  // only; a fortnight does not delay the first date or become a rolling span.
   const dates: string[] = [];
   const firstWeekday = day.getUTCDay() || 7;
+  let firstWeek: number | undefined;
   for (let offset = firstWeekday - 1; dates.length < count; offset++, day.setUTCDate(day.getUTCDate() + 1)) {
     if (day.getUTCFullYear() > 9999)
       throw new CadenceError("startDate", "Choose an earlier start date.");
-    if (Math.floor(offset / 7) % everyWeeks || !weekdays.includes(offset % 7 + 1)) continue;
+    const week = Math.floor(offset / 7);
+    if (!weekdays.includes(offset % 7 + 1) || (firstWeek !== undefined && (week - firstWeek) % everyWeeks)) continue;
     const scheduledDate = day.toISOString().slice(0, 10);
-    if (taken.has(scheduledDate)) continue;
     let due: string;
     try {
       due = scheduleToUtcIso({ scheduledDate, scheduledTime: time, timezone });
     } catch {
       throw new CadenceError("time", `Choose another time. ${time} is missing or ambiguous on ${scheduledDate}.`);
     }
-    if (Date.parse(due) > now) dates.push(scheduledDate);
+    if (Date.parse(due) <= now) continue;
+    firstWeek ??= week;
+    if (!taken.has(scheduledDate)) dates.push(scheduledDate);
   }
   return dates;
 }

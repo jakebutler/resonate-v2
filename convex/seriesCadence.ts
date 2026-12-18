@@ -110,13 +110,21 @@ export async function cadenceParts(
   }
   const visible = new Set<Doc<"postSeries">["_id"]>();
   for (const { first, last } of searchWindows(dates)) {
-    const posts = ctx.db.query("v2Posts").withIndex("by_scheduled_date", q =>
-      q.gte("scheduledDate", first).lte("scheduledDate", last));
+    const posts = ctx.db.query("v2Posts").withIndex("by_user_and_scheduled_date", q =>
+      q.eq("userId", userId).gte("scheduledDate", first).lte("scheduledDate", last));
     for await (const post of posts) {
       if (post.userId !== userId || post.status === "cancelled" || post.status === "removed") continue;
       const series = await linkedSequence(ctx, post);
       if (!series) continue;
-      const day = localDay(instant(post), cadence.timezone);
+      let day: string;
+      try {
+        day = localDay(instant(post), cadence.timezone);
+      } catch {
+        // A malformed time cannot prove this nearby day is free. The series
+        // may be hidden, so identify the calendar date without naming it.
+        throw new ConvexError({ code: "cadence-blocked",
+          message: `Check the date and time of the series part dated ${post.scheduledDate} on the calendar before adding these drafts.` });
+      }
       const candidate = proposed.get(day);
       if (!candidate || await channel(post) !== candidate.key || candidate.part.clash) continue;
       // Ownership can outlast brand or source access. Keep the day blocked

@@ -13,7 +13,7 @@ const rhythm: Cadence = {
   everyWeeks: 1, weekdays: [2], time: "09:00", startDate: "2035-04-03", timezone: "America/Los_Angeles",
 };
 const tuesdays = ["2035-04-03", "2035-04-10", "2035-04-17", "2035-04-24", "2035-05-01"];
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 async function fixture(futureAccount = false) {
   // Only the forward-compatibility cases inject the future accountId field.
@@ -268,5 +268,71 @@ it("reports only the affected day and preserves a previously saved rhythm when a
     data: { code: "cadence-clash", message: expect.stringMatching(/Part 5 would land on 2035-05-01/) },
   });
   expect((await second.preview()).parts.map(p => p.status)).toEqual(["proposed", "proposed", "proposed", "proposed", "clash"]);
+  expect(await snapshot()).toEqual(before);
+});
+
+it("rejects expired preview dates before any write and accepts only an explicitly refreshed preview", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2035-04-03T15:59Z"));
+  const { draft, user, snapshot } = await fixture();
+  const first = await draft();
+  const shown = await first.preview();
+  const expectedDates = shown.parts.map(({ partId, scheduledDate, scheduledTime, timezone }) =>
+    ({ partId, scheduledDate, scheduledTime, timezone }));
+  clock.mockReturnValue(Date.parse("2035-04-03T16:01Z"));
+  const before = await snapshot();
+  await expect(user.mutation(placement.placeByCadence, { campaignId: first.campaignId, cadence: rhythm, expectedDates }))
+    .rejects.toMatchObject({ data: { code: "cadence-blocked", field: "preview", message: expect.stringMatching(/Refresh.*dates/i) } });
+  expect(await snapshot()).toEqual(before);
+  const refreshed = await user.query(placement.previewCadence, { campaignId: first.campaignId, cadence: rhythm,
+    refreshKey: "after-time-change" });
+  expect(refreshed.parts[0].scheduledDate).toBe("2035-04-10");
+  expect(await user.mutation(placement.placeByCadence, { campaignId: first.campaignId, cadence: rhythm,
+    expectedDates: refreshed.parts.map(({ partId, scheduledDate, scheduledTime, timezone }) =>
+      ({ partId, scheduledDate, scheduledTime, timezone })) })).toEqual({ placed: 5, alreadyPlaced: 0 });
+});
+
+it("allows a fully placed historical rhythm to preview and repeat without changing any row", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2035-04-03T15:59Z"));
+  const { draft, snapshot } = await fixture();
+  const first = await draft();
+  await first.place();
+  const before = await snapshot();
+  clock.mockReturnValue(Date.parse("2036-01-01T12:00Z"));
+  expect(await first.preview()).toMatchObject({ canPlace: true, parts: Array(5).fill(expect.objectContaining({ status: "already-placed" })) });
+  expect(await first.place()).toEqual({ placed: 0, alreadyPlaced: 5 });
+  expect(await snapshot()).toEqual(before);
+});
+
+it.each(["25:00", "01:30"])("names the date of another series' invalid time %s without exposing its title", async scheduledTime => {
+  const { t, draft, snapshot } = await fixture();
+  const first = await draft("Private series title");
+  const second = await draft("Second");
+  await first.place();
+  const scheduledDate = scheduledTime === "01:30" ? "2035-11-04" : tuesdays[0];
+  await t.run(ctx => ctx.db.patch(first.rows[0].post._id, { scheduledDate, scheduledTime }));
+  const cadence = scheduledTime === "01:30" ? { ...rhythm, startDate: scheduledDate, weekdays: [7] } : rhythm;
+  const before = await snapshot();
+  for (const action of [second.preview, second.place]) {
+    await expect(action(cadence)).rejects.toMatchObject({ data: { code: "cadence-blocked",
+      message: expect.stringMatching(new RegExp(`Check.*${scheduledDate}`)) } });
+    try { await action(cadence); } catch (error) { expect(String(error)).not.toContain("Private series title"); }
+  }
+  expect(await snapshot()).toEqual(before);
+});
+
+it("keeps a day blocked without naming a clashing series whose source access has been lost", async () => {
+  const { t, draft, snapshot } = await fixture();
+  const first = await draft("Hidden source title");
+  const second = await draft("Second");
+  await first.place();
+  await t.run(async ({ db }) => {
+    const sourceId = await db.insert("corpora", { origin: "github-issue", sourceRepo: "private/notes", version: 1,
+      brandId: "corvo", createdAt: 1, status: "active" });
+    await db.patch(first.campaignId, { corpusIds: [sourceId] });
+  });
+  const before = await snapshot();
+  for (const action of [second.preview, second.place]) {
+    await expect(action()).rejects.toMatchObject({ data: { code: "cadence-blocked", message: expect.stringMatching(/Check your access/) } });
+  }
   expect(await snapshot()).toEqual(before);
 });

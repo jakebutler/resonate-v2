@@ -304,15 +304,27 @@ async function withCadenceErrors<T>(action: () => Promise<T>): Promise<T> {
 }
 
 export const previewCadence = query({
-  args: cadenceArgs,
+  // A different key creates a fresh subscription when time alone invalidates
+  // a preview; Convex queries do not react to the passage of wall-clock time.
+  args: { ...cadenceArgs, refreshKey: v.optional(v.string()) },
   handler: (ctx, { campaignId, cadence }) => withCadenceErrors(async () =>
     (await cadencePlan(ctx, campaignId, cadence)).preview),
 });
 
 export const placeByCadence = mutation({
-  args: cadenceArgs,
-  handler: (ctx, { campaignId, cadence }) => withCadenceErrors(async () => {
+  args: { ...cadenceArgs, expectedDates: v.optional(v.array(v.object({
+    partId: v.string(), scheduledDate: v.string(), scheduledTime: v.string(), timezone: v.string(),
+  }))) },
+  handler: (ctx, { campaignId, cadence, expectedDates }) => withCadenceErrors(async () => {
     const { plan, dates, entries, preview, clash } = await cadencePlan(ctx, campaignId, cadence);
+    if (expectedDates) {
+      const expected = new Map(expectedDates.map(part => [part.partId, part]));
+      if (expected.size !== expectedDates.length || expected.size !== preview.parts.length || preview.parts.some(part => {
+        const shown = expected.get(part.partId);
+        return !shown || shown.scheduledDate !== part.scheduledDate || shown.scheduledTime !== part.scheduledTime || shown.timezone !== part.timezone;
+      })) throw new ConvexError({ code: "cadence-blocked", field: "preview",
+        message: "The preview dates have changed. Refresh dates and check them before adding the drafts." });
+    }
     if (clash) throw new ConvexError(clash);
     if (preview.reason) throw new PlacementError(preview.reason);
     return writePlacement(ctx, plan, dates, entries, cadence);
