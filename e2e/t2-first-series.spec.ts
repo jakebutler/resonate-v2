@@ -15,7 +15,7 @@ test("T2: issue link to five dated drafts and part 1 open, with an actionable ne
   await page.goto("/series");
   await page.getByRole("link", { name: "New series", exact: true }).click();
   await expect(setup.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
-  await expect(setup.getByText("Give the series a title.", { exact: true })).toBeVisible();
+  await expect(setup.locator("#setup-continue-reason")).toHaveText("Give the series a title.");
   await checkWords();
   await setup.getByRole("textbox", { name: "Title", exact: true }).fill(T2_TEXT.series);
   await expect(setup.getByRole("spinbutton", { name: "Number of parts" })).toHaveValue("5");
