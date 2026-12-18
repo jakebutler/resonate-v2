@@ -36,3 +36,6 @@ export type { VoiceFixture } from "./voice.fixture";
 
 import "./seriesSetup.fixture";
 export type { SeriesSetupFixture } from "./seriesSetup.fixture";
+
+import "./t2FirstSeries.fixture";
+export type { T2FirstSeriesFixture } from "./t2FirstSeries.fixture";

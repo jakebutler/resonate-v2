@@ -9,9 +9,8 @@ import { BRANDS } from "@/lib/domain";
 import { Stepper } from "@/components/ui/stepper";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
-import { Panel } from "@/components/ui/panel";
+import { ScheduleStep } from "./ScheduleStep";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Button } from "@/components/ui/button";
 import { DraftsStep } from "./DraftsStep";
 import type { DraftingRefusal } from "./draftingCopy";
 import { OutlineStep } from "./OutlineStep";
@@ -33,8 +32,17 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   const setStep = useMutation(api.seriesSetup.setStep);
   const [navigation, setNavigation] = useState<{ from: SetupStep; to: SetupStep }>();
   const [error, setError] = useState("");
-  const currentStep = setup && navigation?.from === setup.step ? navigation.to : setup?.step ?? "basics";
-  useEffect(() => { if (setup?.step === "done" && id) router.replace(`/series?seriesId=${id}`); }, [setup?.step, id, router]);
+  // Keep the placement receipt on screen. A fresh visit to the saved URL redirects.
+  const [finishing, setFinishing] = useState<string>();
+  const showingReceipt = !!id && finishing === id;
+  const currentStep = showingReceipt ? "schedule" :
+    setup && navigation?.from === setup.step ? navigation.to : setup?.step ?? "basics";
+  async function finishPlacement() {
+    setFinishing(id);
+    try { await move("done"); }
+    catch (error) { setFinishing(undefined); throw error; }
+  }
+  useEffect(() => { if (setup?.step === "done" && !showingReceipt && id) router.replace(`/series?seriesId=${id}`); }, [setup?.step, id, router, showingReceipt]);
   const draftParts = useAction(api.seriesDrafting.draftParts);
   const [launchError, setLaunchError] = useState<DraftingRefusal | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -89,7 +97,7 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   }
   if (id && setup === null) return <PageContainer width="narrow"><EmptyState title="This series could not be found." body="Return to your series to continue." action={<Link href="/series" className="text-rs-action underline">Back to Series</Link>} /></PageContainer>;
   if (id && !setup && !createdId) return <PageContainer width="narrow"><p role="status">Loading series…</p></PageContainer>;
-  if (setup?.step === "done") return <PageContainer width="narrow"><p role="status">Opening series…</p></PageContainer>;
+  if (setup?.step === "done" && !showingReceipt) return <PageContainer width="narrow"><p role="status">Opening series…</p></PageContainer>;
   const index = SETUP_STEPS.indexOf(currentStep as typeof SETUP_STEPS[number]);
   const brandName = setup && BRANDS.find(brand => brand.id === setup.basics.brandId)?.name;
   return <PageContainer width="narrow" onClickCapture={event => {
@@ -100,12 +108,12 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
       event.preventDefault();
       void canLeave().then(ok => { if (ok) router.push(href); });
     }} data-testid="series-setup" data-model-actions-disabled={setup?.modelActionsDisabled ?? true}>
-    <PageHeader title={setup?.series.title ?? "New series"} back={{ href: "/series", label: "Series" }} description={currentStep !== "basics" && setup ? <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
+    <PageHeader title={setup?.series.title ?? "New series"} back={{ href: "/series", label: "Series" }} description={currentStep !== "basics" && !showingReceipt && setup ? <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
       <span>{brandName} · {setup.basics.partCount} LinkedIn posts · {setup.voice.state === "chosen" ? `${setup.voice.name} voice` : "No voice yet"} ·</span>
       {setup.voice.state === "not-set-up" && <><Link href={voiceHref(setup.basics.brandId, id)} className="text-rs-action underline">Set up a voice</Link><span>·</span></>}
       <button className="text-rs-action underline" onClick={() => void goBack("basics").catch(() => {})}>Change</button>
     </div> : undefined} />
-    <Stepper steps={SETUP_STEPS.map((step, i) => ({ id: step, label: SETUP_LABELS[step], state: i === index ? "current" : i < index ? "done" : "upcoming" }))} onSelect={step => void goBack(step as SetupStep).catch(() => {})} />
+    {!showingReceipt && <Stepper steps={SETUP_STEPS.map((step, i) => ({ id: step, label: SETUP_LABELS[step], state: i === index ? "current" : i < index ? "done" : "upcoming" }))} onSelect={step => void goBack(step as SetupStep).catch(() => {})} />}
     {currentStep === "basics" ? <BasicsStep key={initialSeriesId && initialSeriesId !== createdId ? initialSeriesId : "new"} setup={setup ?? undefined} seriesId={id} authenticated={isAuthenticated} save={save} onContinue={seriesId => move("sources", seriesId)} /> :
       currentStep === "sources" && setup ? <SourcesStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled} onNext={() => move("outline")} onBack={() => move("basics")} /> :
       currentStep === "outline" && setup ? <OutlineStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled}
@@ -115,7 +123,8 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
         launching={launching} launchError={launchError} onClearLaunchError={() => { launchId.current++; setLaunchError(null); setLaunching(false); }}
         onDirtyChange={setDirty} onSources={() => void move("sources").catch(() => {})}
         onNext={() => move("schedule")} onBack={() => move("outline")} /> :
-      <Panel><p>This step is not available yet.</p><Button className="mt-4" variant="secondary" onClick={() => void move(SETUP_STEPS[Math.max(0, index - 1)]).catch(() => {})}>Back</Button></Panel>}
+      currentStep === "schedule" && setup ? <ScheduleStep setup={setup} onNext={finishPlacement}
+        modelActionsDisabled={setup.modelActionsDisabled} onBack={() => move("drafts")} /> : null}
     {error && <p role="alert" className="text-rs-danger">{error}</p>}
   </PageContainer>;
 }

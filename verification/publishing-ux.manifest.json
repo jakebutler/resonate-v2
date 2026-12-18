@@ -17,6 +17,11 @@
       "name": "series-setup",
       "module": "e2e/test-support/fixtures/seriesSetup.fixture.ts",
       "description": "Invented series setup, save failures, linked accounts and voice choices."
+    },
+    {
+      "name": "t2-first-series",
+      "module": "e2e/test-support/fixtures/t2FirstSeries.fixture.ts",
+      "description": "Invented offline issue-to-calendar journey; chosen Corvo Labs voice, five-part outline, controllable persisted drafting run, editable unplaced drafts and cadence placement. Registered directly through registry.ts; no live service calls."
     }
   ],
   "criteria": [
@@ -909,6 +914,36 @@
       "tier": "offline-fixture",
       "target": "components/series/setup/__tests__/DraftsStep.test.tsx",
       "description": "Invented harbor text. Covers no automatic drafting, cost and duplicate-start controls, progress and lease-expiry refresh, unresolved browser actions, failed and refused starts, exhausted budgets, guarded outline recovery, read-only notes, private-access changes, stable part addresses, guarded saves, stale text retention, inline discard and keyboard focus. Parent owns frame launch ordering and browser verification."
+    },
+    {
+      "id": "ux-45-schedule",
+      "name": "Schedule uses preview dates, validates rhythm, contains every refusal, preserves existing dates and hands off to part one",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/ScheduleStep.test.tsx",
+      "description": "Tests written before the step. Covers defaults and stored rhythm, one/two days and two-week copy, unusual server dates/times, delayed preview and stale suppression, accessible field errors, clashes, out-of-order note, one placement with the displayed rhythm, four refusals, partial and completed placement, missing account, done focus/links, progress retry without replacement, keyboard day selection and placement, and diagnostic containment. Parent owns frame setStep integration, saved-route redirect, removal from In setup and responsive screenshots."
+    },
+    {
+      "id": "ux-45-words",
+      "name": "The shared publishing vocabulary helper checks whole words and phrases while excluding explicit user and source text",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/publishingWords.test.ts"
+    },
+    {
+      "id": "ux-45-t2",
+      "name": "T2 reaches five dated drafts from an issue link and opens part one on the calendar with an actionable next step throughout",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/t2-first-series.spec.ts",
+      "fixtures": [
+        "t2-first-series"
+      ],
+      "dependsOn": [
+        "ux-45-schedule",
+        "ux-45-words"
+      ],
+      "description": "Invented offline issue, voice, outline, passages and drafts through the mocked Convex sync channel. Checks disabled-action explanations, enabled primary actions after prerequisites, acceptance/navigation/start order, running-state reload, pre-calendar editing without dates or approvals, default preview, one placement, saved done state, and part one open. New setup/review text and accessible labels use the shared whole-word guard; explicit user/source text and unchanged shell/calendar copy are excluded. This proves the offline path and its words; it does not prove that anything was sent. Parent runs browser verification."
     }
   ]
 }
