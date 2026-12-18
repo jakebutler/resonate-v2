@@ -2,7 +2,7 @@ import { cadenceDates, type Cadence } from "../../../lib/cadence";
 import { registerSyncFixture } from "./registry";
 
 const NOW = Date.parse("2026-12-17T18:00:00Z");
-const citation = "corpus://corvo/t2-source#t2-passage-1";
+const citation = "corpus://corvo/t2-source#excerpt-1";
 export const T2_TEXT = {
   series: "Harbor field notes",
   sourceTitle: "Reading the harbor together",
