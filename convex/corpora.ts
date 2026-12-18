@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import { sourceRefusal } from "@/lib/sourceSafety";
+import { hasLocalPath } from "@/lib/localPath";
 import {
   internalMutation,
   mutation,
@@ -53,6 +55,7 @@ const excerptInputValidator = v.object({
 const documentInputValidator = v.object({
   name: v.string(),
   kind: corpusDocumentKindValidator,
+  text: v.optional(v.string()),
   meta: v.optional(v.any()),
   excerpts: v.array(excerptInputValidator),
 });
@@ -67,33 +70,21 @@ export const createCorpusVersion = mutation({
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
 
-    if (args.documents.length === 0) {
-      throw new Error("A corpus version requires at least one document.");
-    }
-    const excerptCount = args.documents.reduce(
-      (total, document) => total + document.excerpts.length,
-      0
-    );
-    if (excerptCount === 0) {
-      throw new Error(
-        "A corpus version requires at least one accepted excerpt."
-      );
-    }
-
-    const result = await insertCorpusVersion(ctx, {
+    return await insertCorpusVersion(ctx, {
       userId,
       brandId: args.brandId,
       origin: args.origin,
       documents: args.documents,
       auditAction: "corpus.version_created",
     });
-    return result;
   },
 });
 
 type CorpusDocumentInput = {
   name: string;
   kind: "md" | "txt" | "json" | "csv" | "pdf";
+  /** Original source when available, scanned but never stored. */
+  text?: string;
   meta?: unknown;
   excerpts: {
     text: string;
@@ -104,7 +95,7 @@ type CorpusDocumentInput = {
 };
 
 /** Shared immutable-version insert helper for both ingest journeys. */
-async function insertCorpusVersion(
+export async function insertCorpusVersion(
   ctx: MutationCtx,
   input: {
     userId: string;
@@ -115,15 +106,17 @@ async function insertCorpusVersion(
   }
 ) {
   const { userId, brandId, origin, documents } = input;
+  const refusal = sourceRefusal(documents);
+  if (refusal) throw new Error(refusal);
   const excerptCount = documents.reduce(
     (total, document) => total + document.excerpts.length,
     0
   );
   if (documents.length === 0) {
-    throw new Error("A corpus version requires at least one document.");
+    throw new Error("Choose at least one source.");
   }
   if (excerptCount === 0) {
-    throw new Error("A corpus version requires at least one accepted excerpt.");
+    throw new Error("Choose at least one accepted passage.");
   }
 
   const latest = await ctx.db
@@ -161,6 +154,8 @@ async function insertCorpusVersion(
         sensitivity: excerpt.sensitivity ?? "unreviewed",
         labels: excerpt.labels,
         reviewState: "accepted",
+        exclusion: hasLocalPath(excerpt.text) || hasLocalPath(excerpt.provenance)
+          ? "local-path" : undefined,
       });
     }
   }
@@ -208,6 +203,7 @@ export const importLabBundle = internalMutation({
       .map((document) => ({
         name: document.name,
         kind: document.kind,
+        text: document.text,
         meta: { source: "cli", bytes: document.text.length },
         excerpts: document.excerpts
           .filter((excerpt) => !excerpt.unusable)

@@ -822,6 +822,7 @@ export default defineSchema({
     sensitivity: excerptSensitivity,
     labels: v.optional(v.array(v.string())),
     reviewState: excerptReviewState,
+    exclusion: v.optional(v.literal("local-path")),
   })
     .index("by_corpus", ["corpusId"])
     .index("by_corpus_and_document", ["corpusId", "documentId"])

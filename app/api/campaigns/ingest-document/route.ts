@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { extractText, getDocumentProxy } from "unpdf";
 import dns from "node:dns";
+import { sourceRefusal } from "@/lib/sourceSafety";
 import {
   BlockedUrlError,
   isRedirectStatus,
@@ -20,6 +21,7 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 const MAX_REDIRECT_HOPS = 5;
 
 type IngestDocument = {
+  text: string;
   name: string;
   kind: DocumentKind;
   meta: Record<string, unknown>;
@@ -45,6 +47,7 @@ async function extractPdf(
   return {
     name,
     kind: "pdf",
+    text: pages.join("\n"),
     meta: { pages: pageCount },
     excerpts,
   };
@@ -220,6 +223,7 @@ export async function POST(req: NextRequest) {
         documents.push({
           name: file.name,
           kind,
+          text,
           meta: { bytes: file.size },
           excerpts: segmentDocument({ name: file.name, kind, text }),
         });
@@ -236,6 +240,7 @@ export async function POST(req: NextRequest) {
         documents.push({
           name,
           kind: "txt",
+          text: body.text,
           meta: { source: "paste" },
           excerpts: segmentDocument({ name, kind: "txt", text: body.text }),
         });
@@ -253,6 +258,7 @@ export async function POST(req: NextRequest) {
           documents.push({
             name: fetched.name,
             kind: fetched.kind,
+            text: fetched.text,
             meta: { source: "url", url: body.url },
             excerpts: segmentDocument({
               name: fetched.name,
@@ -282,5 +288,11 @@ export async function POST(req: NextRequest) {
     0
   );
 
-  return NextResponse.json({ documents, excerptCount: totalExcerpts });
+  const refusal = sourceRefusal(documents);
+  if (refusal) return NextResponse.json({ error: refusal }, { status: 422 });
+
+  return NextResponse.json({
+    documents: documents.map(({ name, kind, meta, excerpts }) => ({ name, kind, meta, excerpts })),
+    excerptCount: totalExcerpts,
+  });
 }

@@ -11,6 +11,7 @@
 // publishing stay in their own human-gated mutations.
 
 import { containsPlaceholderTokens } from "./campaignDrafts";
+import { checkReturnedCitations } from "./sourceSafety";
 
 const DEFAULT_CORTEX_BASE_URL = "https://cortex.corvolabs.com";
 
@@ -164,7 +165,7 @@ export type DraftingSlotInput = {
 };
 
 export type CampaignDraftResult =
-  | { ok: true; title: string; content: string }
+  | { ok: true; title: string; content: string; citations: string[] }
   | { ok: false; reason: string };
 
 const SYSTEM_PROMPT = `You are a campaign content drafter. You compose one post for a slot in an accepted campaign shape.
@@ -211,16 +212,18 @@ export function buildDraftingMessages(slot: DraftingSlotInput): {
   };
 }
 
-const CITATION_PATTERN = /corpus:\/\/[^\s\])]+/g;
+type ReturnedDraft = {
+  title: string;
+  content: string;
+  firstComment?: string;
+  citations?: string[];
+  excerptCitations?: string[];
+};
 
-/**
- * Composition validation: real copy, no placeholder tokens, and citations
- * confined to the slot's grounding set (and present when grounding exists).
- */
+/** Read the raw answer before any markers are removed for publication. */
 export function validateComposedDraft(
-  draft: { title: string; content: string },
-  slot: DraftingSlotInput
-): { ok: true } | { ok: false; reason: string } {
+  draft: ReturnedDraft, slot: DraftingSlotInput
+): ReturnType<typeof checkReturnedCitations> {
   if (!draft.content.trim()) {
     return { ok: false, reason: "the model returned no draft content" };
   }
@@ -230,34 +233,34 @@ export function validateComposedDraft(
       reason: "the model returned placeholder tokens instead of real copy",
     };
   }
-  const allowed = new Set(slot.excerptCitations ?? []);
-  const cited = [...new Set(draft.content.match(CITATION_PATTERN) ?? [])];
-  const foreign = cited.filter((citation) => !allowed.has(citation));
-  if (foreign.length > 0) {
-    return {
-      ok: false,
-      reason: `the draft cites excerpts outside its grounding set (${foreign[0]}${foreign.length > 1 ? ` and ${foreign.length - 1} more` : ""})`,
-    };
+  const offered = slot.excerptCitations ?? [];
+  const inline = [draft.title, draft.content, draft.firstComment ?? ""].flatMap((text) =>
+    (text.match(/corpus:\/\/[^\s[\](){}<>"'`,;]*/gi) ?? [])
+      .map((citation) => citation.replace(/[.!?:…]+$/u, ""))
+  );
+  const checked = checkReturnedCitations([
+    ...inline, ...(draft.citations ?? []), ...(draft.excerptCitations ?? []),
+  ], offered);
+  if (!checked.ok) return checked;
+  if (offered.length && !checked.citations.length) {
+    return { ok: false, reason: "The draft cites none of the available passages. Please cite as you draft." };
   }
-  if (allowed.size > 0 && cited.length === 0) {
-    return {
-      ok: false,
-      reason: "the draft cites none of its grounding excerpts — cite as you draft",
-    };
-  }
-  return { ok: true };
+  return checked;
 }
 
-function parseDraftJson(raw: string): { title: string; content: string } | null {
+function parseDraftJson(raw: string): ReturnedDraft | null {
   // Tolerate markdown fencing around the JSON object; everything else is refused.
   const stripped = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
   try {
     const parsed: unknown = JSON.parse(stripped);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const title = (parsed as { title?: unknown }).title;
-    const content = (parsed as { content?: unknown }).content;
+    const { title, content, firstComment, citations, excerptCitations } = parsed as Record<string, unknown>;
     if (typeof title !== "string" || typeof content !== "string") return null;
-    return { title: title.trim(), content };
+    if (firstComment !== undefined && typeof firstComment !== "string") return null;
+    const isList = (value: unknown): value is string[] | undefined =>
+      value === undefined || (Array.isArray(value) && value.every((ref) => typeof ref === "string"));
+    if (!isList(citations) || !isList(excerptCitations)) return null;
+    return { title: title.trim(), content, firstComment, citations, excerptCitations };
   } catch {
     return null;
   }
@@ -334,5 +337,6 @@ export async function composeSlotDraft(
     ok: true,
     title: draft.title || slot.title || `Slot ${slot.seq} — ${slot.mediaType}`,
     content: draft.content,
+    citations: validation.citations,
   };
 }

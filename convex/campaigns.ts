@@ -15,10 +15,10 @@ import {
 } from "./campaignAccess";
 import {
   assertGroundingAllowed,
-  buildCorpusCitation,
   parseCorpusCitation,
 } from "@/lib/campaignGrounding";
 import { verifyMockAcknowledgment } from "./mockAck";
+import { eligiblePassages } from "./sourceEligibility";
 import {
   suggestCampaignIdeas,
   type IdeaFlavor,
@@ -192,35 +192,19 @@ export const suggestIdeas = mutation({
     // versions (each in seq order), same result on every reload. The sampled
     // window is recorded in the audit event so suggestions stay explainable.
     const SUGGESTION_EXCERPT_CAP = 60;
-    const corpusGroups: SuggestionExcerptInput[][] = [];
-    for (const corpusId of campaign.corpusIds) {
-      const excerpts = await ctx.db
-        .query("corpusExcerpts")
-        .withIndex("by_corpus", (q) => q.eq("corpusId", corpusId))
-        .collect();
-      const group: SuggestionExcerptInput[] = [];
-      for (const excerpt of excerpts.sort((a, b) => a.seq - b.seq)) {
-        // D-17: internal-only excerpts are never quoted; only excerpts whose
-        // review state is accepted are quotable at all.
-        if (excerpt.sensitivity === "internal-only") continue;
-        if (excerpt.reviewState !== "accepted") continue;
-        group.push({
-          seq: excerpt.seq,
-          text: excerpt.text,
-          provenance: excerpt.provenance,
-          citation: buildCorpusCitation({
-            brandId: campaign.brandId,
-            corpusId: String(corpusId),
-            seq: excerpt.seq,
-          }),
-        });
-      }
-      corpusGroups.push(group);
+    const passages = await eligiblePassages(ctx, campaign.corpusIds);
+    const groups = new Map<string, SuggestionExcerptInput[]>();
+    for (const { corpusId, brandId, seq, text, provenance, citation } of passages) {
+      if (brandId !== campaign.brandId) continue;
+      const group = groups.get(corpusId) ?? [];
+      group.push({ seq, text, provenance, citation });
+      groups.set(corpusId, group);
     }
+    const corpusGroups = [...groups.values()];
     const excerptInputs = corpusGroups.flat();
     if (excerptInputs.length === 0) {
       throw new Error(
-        "Attach a corpus version before requesting suggested ideas."
+        "Attach a source with at least one usable passage before asking for ideas."
       );
     }
     let excerptWindow = excerptInputs;
