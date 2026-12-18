@@ -583,6 +583,49 @@ export const listPosts = query({
   },
 });
 
+function isCalendarPost(post: Doc<"v2Posts">) {
+  return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
+}
+
+async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
+  const intent = await latestIntent(ctx, post._id);
+  const providerState = intent
+    ? await ctx.db
+        .query("v2ProviderStates")
+        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
+        .first()
+    : null;
+  // The full attempt rows and per-post audit trail used to ship for
+  // every post on every reactive tick (an O(posts × events) N+1). The
+  // list only needs a bounded count + the latest attempt; the drawer
+  // loads the full trail for one post at a time via getPostAuditTrail.
+  const attempts = intent
+    ? await ctx.db
+        .query("v2PublishAttempts")
+        .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
+        .take(11)
+    : [];
+  return {
+    post,
+    intent,
+    providerState,
+    articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
+    attemptCount: attempts.length,
+    lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
+  };
+}
+
+export const getCalendarItem = query({
+  args: { postId: v.string() },
+  handler: async (ctx, { postId }) => {
+    const userId = await requireUserId(ctx);
+    const id = ctx.db.normalizeId("v2Posts", postId);
+    if (!id) return null;
+    const post = await getOwnedPost(ctx, userId, id).catch(() => null);
+    return post && isCalendarPost(post) ? calendarRow(ctx, post) : null;
+  },
+});
+
 export const listCalendarItems = query({
   args: {
     seriesId: v.optional(v.id("postSeries")),
@@ -637,46 +680,13 @@ export const listCalendarItems = query({
     const filteredPosts = posts
       .filter(post => !seriesPostIds || seriesPostIds.has(post._id))
       .filter((post) => accessibleBrands.has(post.brandId))
-      .filter(
-        (post) =>
-          post.variantReviewStatus !== "pending" &&
-          post.variantReviewStatus !== "rejected"
-      )
+      .filter(isCalendarPost)
       .filter((post) => !args.brandIds?.length || args.brandIds.includes(post.brandId))
       .filter(
         (post) => !args.platformIds?.length || args.platformIds.includes(post.platformId)
       );
 
-    const hydrated = await Promise.all(
-      filteredPosts.map(async (post) => {
-        const intent = await latestIntent(ctx, post._id);
-        const providerState = intent
-          ? await ctx.db
-              .query("v2ProviderStates")
-              .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-              .first()
-          : null;
-        // The full attempt rows and per-post audit trail used to ship for
-        // every post on every reactive tick (an O(posts × events) N+1). The
-        // list only needs a bounded count + the latest attempt; the drawer
-        // loads the full trail for one post at a time via getPostAuditTrail.
-        const attempts = intent
-          ? await ctx.db
-              .query("v2PublishAttempts")
-              .withIndex("by_intent", (q) => q.eq("intentId", intent._id))
-              .take(11)
-          : [];
-        return {
-          post,
-          intent,
-          providerState,
-          articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
-          attemptCount: attempts.length,
-          lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
-        };
-      })
-    );
-
+    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post)));
     return hydrated.sort((a, b) => b.post.updatedAt - a.post.updatedAt);
   },
 });

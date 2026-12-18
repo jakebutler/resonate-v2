@@ -39,7 +39,7 @@ vi.mock("@/convex/_generated/api", () => ({
     publishing: {
       getApprovalReview: "publishing:getApprovalReview",
       listBrands: "publishing:listBrands",
-      getPostById: "publishing:getPostById",
+      getCalendarItem: "publishing:getCalendarItem",
       listCalendarItems: "publishing:listCalendarItems",
       getPostAuditTrail: "publishing:getPostAuditTrail",
       seedMvpWorkspace: "publishing:seedMvpWorkspace",
@@ -429,6 +429,8 @@ describe("PersistedPublishingPanel", () => {
   });
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 10, 12));
     vi.clearAllMocks();
     vi.stubEnv("NEXT_PUBLIC_EDITORIAL_VISUALS_ENABLED", "1");
     bufferLiveEnabledMock = false;
@@ -512,6 +514,7 @@ describe("PersistedPublishingPanel", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -532,6 +535,9 @@ describe("PersistedPublishingPanel", () => {
   it("renders publishing calendar items with approval and submission state", () => {
     render(<PersistedPublishingPanel />);
 
+    expect(document.querySelectorAll('[aria-current="date"]')).toHaveLength(1);
+    expect(document.querySelector('[aria-current="date"]')).toHaveTextContent("10");
+    expect(useQuery).toHaveBeenCalledWith("publishing:getCalendarItem", "skip");
     expect(screen.getByText("Publishing calendar")).toBeInTheDocument();
     expect(screen.getByTestId("social-connections-panel")).toBeInTheDocument();
     expect(screen.getByText("June 2026")).toBeInTheDocument();
@@ -552,36 +558,66 @@ describe("PersistedPublishingPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /next week/i }));
     expect(screen.getByText("Jun 14 - Jun 20, 2026")).toBeInTheDocument();
     expect(screen.getByText("No scheduled items in this week.")).toBeInTheDocument();
+    expect(document.querySelector('[aria-current="date"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(screen.getByText("Jun 7 - Jun 13, 2026")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "month" }));
     fireEvent.click(screen.getByRole("button", { name: /previous month/i }));
     expect(screen.getByText("May 2026")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /previous month/i }));
+    expect(screen.getByText("April 2026")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(screen.getByText("June 2026")).toBeInTheDocument();
   });
+
+  const defaults = {
+    brandIds: ["personal", "corvo", "lower-db", "freshproof"],
+    platformIds: ["linkedin", "reddit", "corvo-blog", "x", "youtube", "instagram", "tiktok"],
+    statuses: ["draft", "approved", "scheduled", "submitted", "queued", "publishing", "cancel-requested", "provider-draft", "published", "needs-review", "failed", "unavailable", "pr-created"],
+  };
+  const latestFilters = () => vi.mocked(useQuery).mock.calls.filter(([ref]) => ref === "publishing:listCalendarItems").at(-1)?.[1];
 
   it("passes brand, platform, and status filters to the calendar query", () => {
     render(<PersistedPublishingPanel />);
-
-    expect(useQuery).toHaveBeenCalledWith("publishing:listCalendarItems", {
-      brandIds: ["corvo"],
-      platformIds: ["linkedin", "reddit", "corvo-blog"],
-      statuses: ["draft", "scheduled", "submitted", "queued", "publishing", "published", "cancel-requested", "cancelled", "removed", "provider-draft", "needs-review", "pr-created"],
-    });
-
+    expect(latestFilters()).toEqual(defaults);
+    fireEvent.click(screen.getByRole("checkbox", {name:"Cancelled"}));
+    expect(latestFilters()).toEqual({...defaults, statuses: [...defaults.statuses, "cancelled"]});
     fireEvent.click(screen.getByText("FreshProof"));
     fireEvent.click(screen.getByText("YouTube"));
-    fireEvent.click(screen.getByRole("checkbox", {name:"Published",exact:true}));
+    expect(latestFilters()).toMatchObject({
+      brandIds: defaults.brandIds.filter(x => x !== "freshproof"),
+      platformIds: defaults.platformIds.filter(x => x !== "youtube"),
+    });
+  });
 
-    const calendarCalls = vi
-      .mocked(useQuery)
-      .mock.calls.filter((call) => call[0] === "publishing:listCalendarItems");
-    expect(calendarCalls.at(-1)).toEqual([
-      "publishing:listCalendarItems",
-      {
-        brandIds: ["corvo", "freshproof"],
-        platformIds: ["linkedin", "reddit", "corvo-blog", "youtube"],
-        statuses: ["draft", "scheduled", "submitted", "queued", "publishing", "cancel-requested", "cancelled", "removed", "provider-draft", "needs-review", "pr-created"],
-      },
-    ]);
+  it("starts on today even if every post is in another month", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId: "corvo"}];
+      if (ref === "publishing:listCalendarItems") return [{
+        ...unapprovedItem, intent: {...unapprovedItem.intent, scheduledDate: "2026-04-10"},
+        post: {...unapprovedItem.post, scheduledDate: "2026-04-10"},
+      }];
+    });
+    render(<PersistedPublishingPanel />);
+    expect(screen.getByText("June 2026")).toBeInTheDocument();
+  });
+
+  it("keeps the grid for empty results and resets changed or fully unchecked filters", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId: "corvo"}];
+      if (ref === "publishing:listCalendarItems") return [];
+    });
+    render(<PersistedPublishingPanel />);
+    expect(screen.getByText("Your calendar is empty")).toBeInTheDocument();
+    expect(document.querySelector('[aria-current="date"]')).toHaveTextContent("10");
+    for (const name of ["FreshProof", "Personal", "Corvo Labs", "the lower dB"]) {
+      fireEvent.click(screen.getByRole("checkbox", {name}));
+      expect(screen.getByText("No posts match your filters.")).toBeInTheDocument();
+    }
+    expect(latestFilters()).toBe("skip");
+    fireEvent.click(screen.getByRole("button", {name:"Reset filters"}));
+    expect(latestFilters()).toEqual(defaults);
   });
 
   it("creates blank posts from the zero-state actions", async () => {
@@ -1258,6 +1294,7 @@ describe("PersistedPublishingPanel", () => {
     await waitFor(() =>
       expect(deletePostMock).toHaveBeenCalledWith({ postId: "post_1" })
     );
+    expect(screen.queryByLabelText("Publishing item detail")).toBeNull();
   });
 
   it("opens an undated draft from the unscheduled section", () => {
@@ -1277,27 +1314,46 @@ describe("PersistedPublishingPanel", () => {
     expect(screen.getByLabelText("Date")).toHaveValue("");
   });
 
-  it("opens a composer link whose brand and status were excluded by default", async () => {
-    const item = {
-      ...approvedItem,
-      post: { ...approvedItem.post, status: "unavailable", channelId: "youtube", platformId: "youtube" },
-    };
-    vi.mocked(useQuery).mockImplementation((reference, args) => {
-      if (reference === "publishing:listBrands") return [{ brandId: "corvo", name: "Corvo Labs" }];
-      if (reference === "publishing:getPostById") return item.post;
-      if (reference === "publishing:listCalendarItems") {
-        const filters = args as { brandIds: string[]; statuses: string[]; platformIds: string[] };
-        return filters.brandIds.includes("freshproof") && filters.statuses.includes("unavailable") && filters.platformIds.includes("youtube") ? [item] : [];
-      }
-      return undefined;
+  it("opens a cancelled composer link without changing filters", () => {
+    const item = {...approvedItem, post: {...approvedItem.post, status: "cancelled"}};
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return item;
+      if (ref === "publishing:listCalendarItems") return [];
     });
     render(<PersistedPublishingPanel initialPostId="post_2" />);
-    await waitFor(() => expect(screen.getByLabelText("Publishing item detail")).toBeInTheDocument());
     expect(screen.getByLabelText("Title")).toHaveValue(item.post.title);
+    expect(screen.getByRole("checkbox", {name:"Cancelled"})).not.toBeChecked();
+    expect(latestFilters()).toEqual(defaults);
+  });
+
+  it("preserves edits through a filter change and closes when the fallback becomes null", () => {
+    let fallback: typeof unapprovedItem | null | undefined;
+    vi.mocked(useQuery).mockImplementation((ref, args) => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:listCalendarItems") return (args as {brandIds:string[]}).brandIds.includes("corvo") ? [unapprovedItem] : [];
+      if (ref === "publishing:getCalendarItem") return fallback;
+    });
+    const view = render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", {name:"Details Scheduled LinkedIn validation item"}));
+    fireEvent.change(screen.getByLabelText("Title"), {target:{value:"Unsaved"}});
+    fireEvent.click(screen.getByRole("checkbox", {name:"Corvo Labs"}));
+    expect(useQuery).toHaveBeenCalledWith("publishing:getCalendarItem", {postId:"post_1"});
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved");
+    fallback = unapprovedItem;
+    view.rerender(<PersistedPublishingPanel />);
+    expect(screen.getByText("This post is hidden by your filters.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toHaveValue("Unsaved");
+    fallback = null;
+    view.rerender(<PersistedPublishingPanel />);
+    expect(screen.queryByLabelText("Publishing item detail")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", {name:"Corvo Labs"}));
+    expect(screen.queryByLabelText("Publishing item detail")).toBeNull();
   });
 
   it("selects a post when initialPostId matches a visible calendar item", () => {
     render(<PersistedPublishingPanel initialPostId="post_2" />);
+    expect(useQuery).toHaveBeenCalledWith("publishing:getCalendarItem", "skip");
     const detail = screen.getByLabelText("Publishing item detail");
     expect(within(detail).getByRole("heading", { level: 3, name: "Approved Reddit validation item" })).toBeInTheDocument();
   });
@@ -1485,9 +1541,7 @@ describe("PersistedPublishingPanel", () => {
     });
     render(<PersistedPublishingPanel initialSeriesId="series-lower-db" />);
     expect(useQuery).toHaveBeenCalledWith("publishing:listCalendarItems", {
-      brandIds: ["lower-db"], seriesId: "series-lower-db",
-      platformIds: ["linkedin", "reddit", "corvo-blog"],
-      statuses: ["draft", "scheduled", "submitted", "queued", "publishing", "published", "cancel-requested", "cancelled", "removed", "provider-draft", "needs-review", "pr-created"],
+      ...defaults, brandIds: ["lower-db"], seriesId: "series-lower-db",
     });
   });
   it("holds an unavailable calendar series until the user selects an accessible filter", () => {

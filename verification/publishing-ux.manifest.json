@@ -133,6 +133,20 @@
       "prerequisites": [],
       "dependsOn": [],
       "description": "Checks existing queue planning and reservations."
+    },
+    {
+      "id": "ux-01-today",
+      "name": "Calendar follows local today and keeps filtered editors open",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx"
+    },
+    {
+      "id": "ux-01-row",
+      "name": "Calendar detail shares list hydration and excludes inaccessible or unreviewed variants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/calendarItem.test.ts"
     }
   ]
 }
