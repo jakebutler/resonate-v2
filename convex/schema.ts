@@ -897,6 +897,23 @@ export default defineSchema({
     .index("by_shape", ["shapeId"])
     .index("by_shape_and_seq", ["shapeId", "seq"]),
 
+  seriesDraftRuns: defineTable({
+    campaignId: v.id("campaigns"),
+    userId: v.string(),
+    kind: v.literal("outline"),
+    status: v.union(v.literal("running"), v.literal("stored"), v.literal("discarded"), v.literal("failed")),
+    snapshot: v.string(),
+    voiceProfileId: v.id("voiceProfiles"),
+    voiceVersion: v.number(),
+    estimateCents: v.number(),
+    spentCents: v.number(),
+    callsMade: v.number(),
+    claimedAt: v.number(),
+    leaseUntil: v.number(),
+    finishedAt: v.optional(v.number()),
+    reason: v.optional(v.string()),
+  }).index("by_campaign", ["campaignId"]),
+
   materializations: defineTable({
     campaignId: v.id("campaigns"),
     shapeId: v.id("campaignShapes"),
