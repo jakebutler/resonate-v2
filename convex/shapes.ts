@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -301,6 +302,7 @@ async function requireOwnedIdea(
   if (!idea || idea.userId !== userId) {
     throw new Error("Idea not found");
   }
+  await requireCitations(ctx, userId, idea.excerptCitations);
   return idea;
 }
 
@@ -547,6 +549,7 @@ export const getCampaignShape = query({
       )
     ).filter((entry) => entry.idea !== null);
 
+    await requireCitations(ctx, userId, workingSet.flatMap(entry => entry.idea?.excerptCitations ?? []));
     if (!shape) {
       const briefOnly = await ctx.db
         .query("campaignBriefs")

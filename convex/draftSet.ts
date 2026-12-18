@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import { refuseSequence } from "./shapes";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -79,6 +80,7 @@ export const generateDraftSet = mutation({
     const ideaDocs = new Map<string, Doc<"ideas">>();
     for (const ideaId of ideaIds) {
       const idea = await ctx.db.get(ideaId);
+      await requireCitations(ctx, userId, idea?.excerptCitations);
       if (idea) ideaDocs.set(String(ideaId), idea);
     }
 

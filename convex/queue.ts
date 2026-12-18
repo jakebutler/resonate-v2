@@ -1,4 +1,5 @@
 import { normalizeScheduledDate } from "../lib/calendarDates";
+import { requireSourceAccess } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
@@ -39,6 +40,9 @@ async function countUnreviewedCitations(
       if (!parsed) continue;
       const corpusId = ctx.db.normalizeId("corpora", parsed.corpusId);
       if (!corpusId) continue;
+      const source = await ctx.db.get(corpusId);
+      if (!source) continue;
+      await requireSourceAccess(ctx, draft.post.userId, source);
       const excerpt = await ctx.db
         .query("corpusExcerpts")
         .withIndex("by_corpus_and_seq", (q) =>

@@ -1,3 +1,4 @@
+import { requireCitations, requireSourceAccess } from "./sourceAccess";
 import { v } from "convex/values";
 import {
   query,
@@ -266,6 +267,7 @@ export async function rowDisplay(
     ? ctx.db.normalizeId("ideas", post.sourceIdeaId)
     : null;
   const idea = ideaId ? await ctx.db.get(ideaId) : null;
+  await requireCitations(ctx, series.userId, idea?.excerptCitations);
   const ideaTitle =
     idea && idea.userId === post.userId
       ? (idea.title ?? idea.text.slice(0, 80))
@@ -288,6 +290,7 @@ export async function rowDisplay(
       : null;
     const corpus = corpusId ? await ctx.db.get(corpusId) : null;
     if (parsed && corpus && corpus.brandId === series.brandId) {
+      await requireSourceAccess(ctx, series.userId, corpus);
       const excerpt = await ctx.db
         .query("corpusExcerpts")
         .withIndex("by_corpus_and_seq", (q) =>
@@ -297,7 +300,7 @@ export async function rowDisplay(
       if (excerpt) {
         text = excerpt.text;
         const document = await ctx.db.get(excerpt.documentId);
-        documentName = document?.name ?? null;
+        documentName = document?.corpusId === corpus._id ? document.name : null;
       }
     }
     citations.push({ citation, documentName, text });
