@@ -12,6 +12,7 @@ import { visualStorageTables } from "./visualStorageTables";
 import { visualTextTables } from "./visualTextTables";
 import { cadenceValidator } from "./cadenceValidator";
 import { aeoTables } from "./aeoTables";
+import { draftFailureCategory } from "../lib/seriesDraftFailure";
 
 const seriesKind = v.optional(v.union(v.literal("article"), v.literal("sequence")));
 const v2BrandId = v.union(
@@ -920,6 +921,7 @@ export default defineSchema({
     spentCents: v.number(),
     callsMade: v.number(),
     failedPart: v.optional(v.number()),
+    failureCategory: v.optional(draftFailureCategory),
     claimedAt: v.number(),
     leaseUntil: v.number(),
     finishedAt: v.optional(v.number()),
