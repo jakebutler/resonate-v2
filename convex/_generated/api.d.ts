@@ -76,6 +76,7 @@ import type * as visualTextConfig from "../visualTextConfig.js";
 import type * as visualTextTables from "../visualTextTables.js";
 import type * as visualWorkflow from "../visualWorkflow.js";
 import type * as visualWorkflowTables from "../visualWorkflowTables.js";
+import type * as voice from "../voice.js";
 import type * as workflow from "../workflow.js";
 
 import type {
@@ -153,6 +154,7 @@ declare const fullApi: ApiFromModules<{
   visualTextTables: typeof visualTextTables;
   visualWorkflow: typeof visualWorkflow;
   visualWorkflowTables: typeof visualWorkflowTables;
+  voice: typeof voice;
   workflow: typeof workflow;
 }>;
 
