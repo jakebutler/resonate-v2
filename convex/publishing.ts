@@ -2809,9 +2809,14 @@ export const recordBufferSubmitResult = internalMutation({
       : args.status === "pending"
         ? ("ambiguous" as const)
         : args.status;
+    // The older submit path also records preflight holds. Only a definitive
+    // refusal without any receipt is safe to edit and schedule again.
+    const neverSent = !args.ok && !args.providerPostId && !args.bufferReceipt &&
+      (args.status === "permanent-failure" || args.status === "retryable-failure") &&
+      (args.sanitizedResponse?.phase === "preflight" || args.sanitizedResponse?.dispatched === false);
     const effectiveProviderStatus = !intentStillValid
       ? ("needs-review" as const)
-      : args.providerStateStatus;
+      : neverSent ? ("failed" as const) : args.providerStateStatus;
     if (!intentStillValid && allocation?.reviewRowId)
       await ctx.db.patch(allocation.reviewRowId, {
         status: "needs-review",
