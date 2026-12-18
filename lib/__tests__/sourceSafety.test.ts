@@ -4,6 +4,13 @@ import { checkReturnedCitations, findSecrets, passageEligibility } from "../sour
 
 const key = "ghp_inventedFixture000000";
 
+it.each(["github_pat_", "sk_live_", "rk_live_"])("refuses a bare %s credential without an assignment", prefix => {
+  const secret = prefix + "fixtureCredential_1234567890";
+  const findings = findSecrets("Issue comment: " + secret);
+  expect(findings.length).toBeGreaterThan(0);
+  expect(JSON.stringify(findings)).not.toContain(secret);
+});
+
 describe("local references", () => {
   it.each([
     "/Users/kim", "/Users/kim/notes.md", "/home/jan", "/home/jan/.config",
