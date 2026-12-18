@@ -26,9 +26,10 @@ type Refusal = { code: string; message: string };
 type FieldName = "title" | "angle";
 type Edit = { values: Partial<Record<FieldName, string>>; dirty: Partial<Record<FieldName, boolean>>; errors: Partial<Record<FieldName, string>> };
 export type OutlineStepProps = SetupStepProps & {
+  onDirtyChange?: (dirty: boolean) => void;
   registerBeforeNavigate?: (flush: (() => Promise<boolean>) | null) => void;
   onReopen?: () => Promise<void>;
-  onAccepted?: () => Promise<void>;
+  onAccepted?: (priorRun?: string | null) => Promise<void>;
 };
 const control = "min-h-11 h-auto max-w-full whitespace-normal";
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -51,7 +52,7 @@ function refused(result: unknown): Refusal | null {
 export function OutlineStep(props: OutlineStepProps) {
   return <OutlineWorkspace key={props.setup.campaignId} {...props} />;
 }
-function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReopen, onAccepted, registerBeforeNavigate }: OutlineStepProps) {
+function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReopen, onAccepted, registerBeforeNavigate, onDirtyChange }: OutlineStepProps) {
   const campaignId = setup.campaignId;
   const proposeOutline = useAction(api.seriesDrafting.proposeOutline);
   const updateSlot = useMutation(api.shapes.updateSlot);
@@ -104,6 +105,13 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     (drafting && !(drafting instanceof Error) && drafting.refusal?.code.includes("access"));
   const inaccessible = !!queryError || !!accessRefused;
   accessible.current = !inaccessible;
+  const wasInaccessible = useRef(false);
+  // Keep page subscriptions: a revoked passage must keep the whole view hidden.
+  if (inaccessible && !wasInaccessible.current) {
+    edits.current = {}; changed.current = false; proposalToken.current++;
+    setExpanded({}); setReplace(false); setRemoveId(null); setProposing(false);
+  }
+  wasInaccessible.current = inaccessible;
   const data = plan && !(plan instanceof Error) ? plan : undefined;
   const pricing = cost && !(cost instanceof Error) ? cost : undefined;
   const recovery = drafting && !(drafting instanceof Error) ? drafting : undefined;
@@ -182,7 +190,9 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
   }, [parts, expanded, cursors, pages, inaccessible]);
 
   const flush = useCallback(async (): Promise<boolean> => {
-    if (pendingSave.current) return pendingSave.current;
+    const hasDirty = () => Object.values(edits.current).some(edit => Object.values(edit.dirty).some(Boolean));
+    if (!hasDirty()) return true;
+    if (pendingSave.current) { if (!await pendingSave.current) return false; return flush(); }
     if (!data?.shape || inaccessible || !active.current) return false;
     if (Object.values(edits.current).some(edit => Object.values(edit.errors).some(Boolean))) return false;
     const shapeId = data.shape._id;
@@ -191,18 +201,20 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     setSaving(true);
     const task = (async () => {
       for (const part of dirtyParts) {
-        if (!active.current) return false;
+        if (!active.current || !accessible.current) return false;
         const edit = edits.current[part.partId ?? part._id];
         const fields = (["title", "angle"] as const).filter(field => edit.dirty[field]);
         const values = Object.fromEntries(fields.map(field => [field, edit.values[field]]));
         try {
           const result = await updateSlot({ shapeId, slotId: part._id, ...values });
+          if (!active.current || !accessible.current) return false;
           const refusal = refused(result); if (refusal) throw new Error(refusal.message);
           for (const field of fields) if (edit.values[field] === values[field]) { edit.dirty[field] = false; delete edit.errors[field]; }
         } catch (error) {
           const copy = serverError(error);
-          for (const field of fields) edit.errors[field] = copy;
-          if (copy === accessMessage) setMessage({ code: "source-access-denied", message: copy });
+          if (!active.current || !accessible.current) return false;
+          for (const field of fields) if (edit.values[field] === values[field]) edit.errors[field] = copy;
+          if (copy === accessMessage || copy === "You don't have access to edit this brand.") setMessage({ code: "source-access-denied", message: copy });
           if (active.current) renderEdits(value => value + 1);
           return false;
         }
@@ -210,9 +222,14 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
       return active.current && accessible.current;
     })();
     pendingSave.current = task;
-    try { return await task; }
-    finally { pendingSave.current = null; if (active.current) { setSaving(false); renderEdits(value => value + 1); } }
+    let saved: boolean;
+    try { saved = await task; }
+    finally { if (pendingSave.current === task) pendingSave.current = null; if (active.current) { setSaving(false); renderEdits(value => value + 1); } }
+    return saved && (!hasDirty() || await flush());
   }, [data?.shape, inaccessible, parts, updateSlot]);
+  const dirty = Object.values(edits.current).some(edit => Object.values(edit.dirty).some(Boolean));
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     registerBeforeNavigate?.(flush);
     return () => registerBeforeNavigate?.(null);
@@ -233,6 +250,14 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     const edit = edits.current[id] ??= { values: {}, dirty: {}, errors: {} };
     edit.values[field] = value; edit.dirty[field] = true; delete edit.errors[field]; changed.current = true;
     renderEdits(value => value + 1);
+  }
+  async function navigate(action: () => Promise<void>) {
+    if (!active.current) return;
+    try { await action(); }
+    catch { if (active.current) setMessage({ code: "navigation-failed", message: "This step could not be saved. Try again." }); }
+  }
+  async function back() {
+    if (await flush() && active.current) await navigate(onBack);
   }
   async function perform(action: () => Promise<void>, flushFirst = true) {
     if (operation.current || inaccessible) return;
@@ -271,23 +296,26 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     });
   }
   const preserveFocus = (event: React.MouseEvent) => event.preventDefault();
-  const noticeAction = refusal?.code === "no-usable-passages" ? <Button variant="secondary" className={control} onClick={() => void perform(onBack)}>Back to Sources</Button> :
+  const noticeAction = refusal?.code === "no-usable-passages" ? <Button variant="secondary" className={control} onClick={() => void back()}>Back to Sources</Button> :
     noVoice || refusal?.code === "voice-not-chosen" ? <Link className="text-rs-action underline" href={voiceHref(setup.basics.brandId, setup.series._id)}>Set up a voice</Link> : undefined;
 
-  if (inaccessible) return <Notice tone="danger">{accessRefused ? refusal?.message ?? accessMessage : queryError ? serverError(queryError) : accessMessage}</Notice>;
-  if (!data || !pricing || !recovery) return <p role="status">Loading outline…</p>;
-  if (!data.shape) return <Notice tone="attention">This series has no outline to fill yet.</Notice>;
+  const backAction = <Button variant="secondary" className={control} onClick={() => void back()}>Back to Sources</Button>;
+  if (inaccessible) return <Notice tone="danger" action={backAction}>{accessRefused ? refusal?.message ?? accessMessage : queryError ? serverError(queryError) : accessMessage}</Notice>;
+  if (!data || !pricing || !recovery) return <div className="space-y-5"><p role="status">Loading outline…</p>{backAction}</div>;
+  if (!data.shape) return <Notice tone="attention" action={backAction}>This series has no outline to fill yet.</Notice>;
   const showParts = accepted || manual || writing || parts.some(part => !!part.title?.trim());
   return <div className="space-y-5">
     {pricing.voice && <p className="text-rs-ink-muted">Drafting in the {pricing.voice.name} voice, version {pricing.voice.version} · <Link className="text-rs-action underline" href={voiceHref(setup.basics.brandId, setup.series._id)}>View voice</Link></p>}
     {refusal && <Notice tone="danger" action={noticeAction}>{refusal.message}</Notice>}
     {!refusal && noVoice && <Notice tone="attention" action={noticeAction}>No voice set up yet for this brand.</Notice>}
     {!refusal && modelReason && <Notice tone="attention">{modelReason}</Notice>}
-    {accepted && <Notice action={<Button className={control} disabled={busy} onClick={() => void perform(onNext, false)}>Go to Drafts</Button>}>This outline has been accepted, so it can&apos;t be changed here.</Notice>}
+    {accepted && <Notice action={<Button className={control} disabled={busy} onClick={() => void perform(() => navigate(onNext), false)}>Go to Drafts</Button>}>This outline has been accepted, so it can&apos;t be changed here.</Notice>}
     {accepted && recovery.canReopenUndraftedOutline && <Button variant="secondary" className={control} disabled={busy || writing} onClick={() => void perform(async () => {
-      const result = await reopenOutline({ campaignId }); const refusal = refused(result);
+      const result = await reopenOutline({ campaignId });
+      if (!active.current || !accessible.current) return;
+      const refusal = refused(result);
       if (refusal) { setMessage(refusal); return; }
-      await onReopen?.();
+      if (onReopen) await navigate(onReopen);
     }, false)}>Edit outline</Button>}
     {accepted && !recovery.canReopenUndraftedOutline && recovery.reopenRefusal && <Notice tone="attention">{recovery.reopenRefusal.message}</Notice>}
     {recovery.budgetRefusal && <Notice tone="attention">{recovery.budgetRefusal.message}</Notice>}
@@ -309,7 +337,7 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
             <h3 className="font-semibold">Part {index + 1} of {parts.length}</h3>
             {accepted ? <><p className="break-words font-medium">{part.title}</p><p className="whitespace-pre-wrap break-words text-rs-ink-muted">{part.angle}</p></> : (["title", "angle"] as const).map(field => {
               const value = text(part, field); const count = Array.from(value).length; const limit = field === "title" ? 200 : 600;
-              const props = { value, disabled: locked, "aria-label": `Part ${index + 1} ${field}`,
+              const props = { value, disabled: busy || writing, "aria-label": `Part ${index + 1} ${field}`,
                 onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(part, field, event.target.value), onBlur: () => { void flush(); } };
               return <FormField key={field} label={field === "title" ? "Title" : "Angle"} error={errors?.[field]}
                 hint={count >= limit * .9 ? `${count} of ${limit} characters` : undefined}>
@@ -341,11 +369,13 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
     </Panel>
     <p className="text-rs-ink-muted">Drafting {parts.length} parts will cost about {money(pricing.draftingEstimateCents)}. This series has used {money(pricing.spentCents)} of its {money(pricing.limitCents)} limit.</p>
     <div className="flex flex-wrap items-center gap-3">
-      <Button variant="secondary" className={control} disabled={busy || saving} onMouseDown={preserveFocus} onClick={() => void perform(onBack)}>Back</Button>
+      <Button variant="secondary" className={control} disabled={busy || saving} onMouseDown={preserveFocus} onClick={() => void back()}>Back</Button>
       {!accepted && <Button className={control} disabled={!!draftReason || busy} aria-describedby={reasonId} onMouseDown={preserveFocus} onClick={() => void perform(async () => {
-        const result = await acceptShape({ shapeId: data.shape!._id }); const refusal = refused(result);
+        const result = await acceptShape({ shapeId: data.shape!._id });
+        if (!active.current || !accessible.current) return;
+        const refusal = refused(result);
         if (refusal) { setMessage(refusal); return; }
-        await (onAccepted ?? onNext)();
+        await navigate(onAccepted ? () => onAccepted(recovery.latestRun?.runId ?? null) : onNext);
       })}>Draft all {parts.length} parts</Button>}
       <p className="text-rs-sm text-rs-ink-muted">After drafts are saved, the outline can&apos;t be changed here.</p>
     </div>
