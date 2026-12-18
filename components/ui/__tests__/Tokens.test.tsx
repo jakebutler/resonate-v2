@@ -72,7 +72,7 @@ describe('UX-07a token contract', () => {
 
   it.each([[Input, 'textbox'], [Textarea, 'textbox']] as const)('puts inputs on surface with a strong line and action outline', (Control, role) => {
     render(<Control aria-label="Content" />)
-    expect(screen.getByRole(role, { name: 'Content' })).toHaveClass('bg-rs-surface', 'border-rs-line-strong', 'focus-visible:outline-solid', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action')
+    expect(screen.getByRole(role, { name: 'Content' })).toHaveClass('text-rs-lg', 'md:text-rs-md', 'bg-rs-surface', 'border-rs-line-strong', 'focus-visible:outline-solid', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action')
   })
 
   it('puts Modal on surface and titles in the sans type scale', () => {
