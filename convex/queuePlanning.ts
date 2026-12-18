@@ -19,7 +19,7 @@ import { ownedSeries, seriesPost } from "./series";
 import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
 import { queueObservationValidator } from "./queueValidators";
-import { capacityProjection } from "../lib/queueCapacity";
+import { capacityProjection, currentChannelLimit } from "../lib/queueCapacity";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
 import { scheduleToUtcIso } from "../lib/schedules";
 import { fingerprintPostContent } from "../lib/domain";
@@ -109,10 +109,7 @@ export async function queueCapacity(
             legacyComplete,
         }
       : null;
-  const channelLimit =
-    constraint && Date.now() - constraint.checkedAt < 30 * 86400000
-      ? constraint.channelLimit
-      : undefined;
+  const channelLimit = currentChannelLimit(constraint);
   const projection = capacityProjection(
     observation
       ? {

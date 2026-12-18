@@ -17,10 +17,7 @@ import {
 } from "../lib/providerAdapters";
 import { requireUserId as requireActionUserId } from "./campaignAccess";
 
-function isFlagApproved(value: string | undefined): boolean {
-  const normalized = (value ?? "").trim().toLowerCase();
-  return normalized === "approved" || normalized === "true" || normalized === "1";
-}
+import { bufferLiveChecks, bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
 
 function bufferAdapterContext(requestBudget?:BufferRequestBudget) {
   return {
@@ -30,14 +27,12 @@ function bufferAdapterContext(requestBudget?:BufferRequestBudget) {
       BUFFER_LIVE_SUBMISSION: process.env.BUFFER_LIVE_SUBMISSION,
       LIVE_PROVIDER_VALIDATION_APPROVED: process.env.LIVE_PROVIDER_VALIDATION_APPROVED,
     },
-    liveProviderValidationApproved: isFlagApproved(
-      process.env.LIVE_PROVIDER_VALIDATION_APPROVED
-    ),
+    liveProviderValidationApproved: bufferLiveChecks().validation,
   };
 }
 
 function isBufferLiveGateOn() {
-  return process.env.BUFFER_LIVE_SUBMISSION === "approved";
+  return bufferLiveChecks().live;
 }
 
 function providerFailureFromError(_error: unknown): ProviderResult {
@@ -64,27 +59,10 @@ export async function executeBufferSubmit(
   userId: string,
   budget: BufferRequestBudget = { remaining: 20 },
 ): Promise<SubmitResult> {
-  if (!isBufferLiveGateOn()) {
-    return {
-      submitted: false,
-      liveGateOff: true,
-      reason:
-        "Buffer live submission requires BUFFER_LIVE_SUBMISSION=approved.",
-    };
-  }
-
-  if (
-    !isFlagApproved(process.env.LIVE_PROVIDER_VALIDATION_APPROVED) ||
-    !process.env.BUFFER_API_KEY?.trim()
-  )
-    return {
-      submitted: false,
-      liveGateOff: true,
-      reason:
-        "Live provider validation approval and configured server credential are required.",
-    };
+  const reason = bufferLiveRefusal();
+  if (reason) return { submitted: false, liveGateOff: true, reason };
   const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if ((control?.backoffUntil ?? 0) > Date.now())
+  if (bufferWaitUntil(control))
     return {
       submitted: false,
       liveGateOff: false,
@@ -343,7 +321,7 @@ async function refreshDestinationFor(ctx: ActionCtx, target: RefreshTarget): Pro
   if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY)
     return { verified: false, reason: "Read-only provider validation requires the configured approval gate and credential." };
   const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if ((control?.backoffUntil ?? 0) > Date.now())
+  if (bufferWaitUntil(control))
     return { verified: false, reason: "Provider rate limited; wait before checking." };
   const args = { ...target, brandId: route.brandId, userId };
   try {
@@ -373,7 +351,7 @@ async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promis
   if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY)
     return { complete: false, reason: "Read-only provider validation requires the configured approval gate and credential." };
   const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if ((control?.backoffUntil ?? 0) > Date.now())
+  if (bufferWaitUntil(control))
     return { complete: false, reason: "Provider rate limited; wait before checking." };
   try {
     const resolved = await resolveBufferLinkedInChannelId(route, context);
@@ -413,7 +391,7 @@ export const queueSelected = action({
     const userId = await requireActionUserId(ctx);
     if (
       !isBufferLiveGateOn() ||
-      !isFlagApproved(process.env.LIVE_PROVIDER_VALIDATION_APPROVED) ||
+      !bufferLiveChecks().validation ||
       !process.env.BUFFER_API_KEY?.trim()
     )
       return {

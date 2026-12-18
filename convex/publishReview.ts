@@ -1,0 +1,88 @@
+import type { Doc } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { earlierSend } from "./bufferAttempts";
+import { readPublishRoute } from "./bufferDestinations";
+import { latestIntent } from "./intentPlacement";
+import { releasePin, sha256 } from "./queueDispatch";
+import { queueCapacity } from "./queuePlanning";
+
+const fields = [
+  "post",
+  "text",
+  "hashtags",
+  "firstComment",
+  "time",
+  "timezone",
+  "account",
+  "evidence",
+  "attempt",
+] as const;
+type ReviewField = (typeof fields)[number];
+
+export function changedReviewFields(reviewed: string, current: string): ReviewField[] {
+  if (reviewed === current) return [];
+  try {
+    const before = JSON.parse(reviewed);
+    const after = JSON.parse(current);
+    const changes = fields.filter((field) => before[field] !== after[field]);
+    if (changes.length) return changes;
+  } catch {
+    // A malformed or non-canonical review cannot authorize a claim.
+  }
+  return ["post"];
+}
+
+async function reviewInputs(ctx: QueryCtx, post: Doc<"v2Posts">) {
+  const intent = await latestIntent(ctx, post._id);
+  const { route, row } = await readPublishRoute(ctx, post);
+  const capacity = await queueCapacity(ctx, post);
+  const { attempt } = await earlierSend(ctx, post._id, intent);
+  return { intent, route, row, capacity, attempt };
+}
+
+// Rebuild even for a now-blocked post. Keep each part separate so a change
+// to one input doesn't get reported as a change to every derived value.
+export async function buildReviewed(
+  ctx: QueryCtx,
+  post: Doc<"v2Posts">,
+  inputs?: Awaited<ReturnType<typeof reviewInputs>>,
+): Promise<string> {
+  const { intent, route, row, capacity, attempt } = inputs ?? (await reviewInputs(ctx, post));
+  const { facts, version, payloadHash } = await releasePin(ctx, post, capacity);
+  const { hashtags, ...settings } = (post.platformSettings ?? {}) as { hashtags?: string[] };
+  const parts: Record<ReviewField, unknown> = {
+    post: [
+      post._id,
+      post.brandId,
+      post.channelId,
+      post.title,
+      post.companionLink,
+      settings,
+      intent?._id,
+    ],
+    text: post.content,
+    hashtags: hashtags ?? null,
+    firstComment: post.linkedinFirstComment ?? null,
+    time: [post.scheduledDate, post.scheduledTime, intent?.scheduledDate, intent?.scheduledTime],
+    timezone: [post.timezone, intent?.timezone],
+    account: [
+      route.kind,
+      route.kind === "brand-route" ? route.channelName : null,
+      route.kind === "brand-route" ? route.destinationIdentity : null,
+    ],
+    evidence: [
+      facts.destination,
+      facts.snapshotId,
+      facts.constraint,
+      facts.articleReceipt,
+      facts.reservation,
+      Boolean(row?.error),
+    ],
+    attempt: [attempt, facts.priorFailure],
+  };
+  const digests = await Promise.all(
+    fields.map(async (field) => [field, await sha256(JSON.stringify(parts[field]))] as const),
+  );
+  // Bind the exact assembled send as well as the independently comparable inputs.
+  return JSON.stringify({ ...Object.fromEntries(digests), version, payloadHash });
+}
