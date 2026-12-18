@@ -360,3 +360,32 @@ describe("campaign → series bridge (C2)", () => {
     ).rejects.toThrow("Article must be a blog; companions must use social channels");
   });
 });
+
+it("refuses to bridge into a sequence without changing membership", async () => {
+  const { t, fixture } = await bridgeFixture();
+  const { ensureCampaignSeries } = await import("../campaignSeries");
+  const campaign = (await t.run((ctx) => ctx.db.get(fixture.campaignId)))!;
+  const seriesId = await t
+    .withIdentity({ subject: campaign.userId })
+    .mutation(api.series.create, {
+      brandId: campaign.brandId,
+      title: "Parts",
+      kind: "sequence",
+    });
+  const post = (await t.run((ctx) =>
+    ctx.db.get(fixture.queue.queue[0].postId),
+  ))!;
+  await expect(
+    t.run((ctx) =>
+      ensureCampaignSeries(ctx, campaign.userId, { ...campaign, seriesId }, [
+        { post, seq: 1 },
+      ]),
+    ),
+  ).rejects.toThrow(
+    "This series is a sequence of posts. It has no lead article and no supporting posts.",
+  );
+  expect(await bridgeLinks(t, seriesId)).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.get(seriesId))).toMatchObject({
+    revision: 0,
+  });
+});

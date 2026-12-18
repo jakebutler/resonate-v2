@@ -10,7 +10,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { audit, requireUserId, requireBrandAccess } from "./campaignAccess";
-import { seriesPost } from "./series";
+import { readEntry, seriesPost } from "./series";
 import { blogEditorialFingerprint } from "../lib/blogContract";
 import {
   companionReviewVersion,
@@ -40,14 +40,23 @@ export async function companionSubmissionHold(
   const schedule = exactScheduleHold(post);
   if (schedule) return schedule;
   if (!post.companionLink) {
-    if (
-      await ctx.db
-        .query("seriesPostLinks")
-        .withIndex("by_post", (q) => q.eq("postId", post._id))
-        .first()
-    )
-      return "Link the series companion's parent article and review its canonical URL.";
-    return null;
+    const repair = "This post's place in its series could not be confirmed. Open the series to repair it.";
+    // The extra row only detects overflow. Batch reviews call this repeatedly,
+    // so a paginated query (one per Convex transaction) is unsuitable here.
+    const links = await ctx.db.query("seriesPostLinks")
+      .withIndex("by_post", q => q.eq("postId", post._id)).take(21);
+    if (links.length > 20) return repair;
+    let needsParent = false;
+    for (const membership of links) {
+      const series = await ctx.db.get(membership.seriesId);
+      const entry = await ctx.db.get(membership.entryId);
+      if (!series || !entry || series.userId !== post.userId || series.brandId !== post.brandId) return repair;
+      const parsed = readEntry(series, entry);
+      if (parsed.kind === "malformed" || !parsed.postIds.includes(post._id)) return repair;
+      if (parsed.kind === "article") needsParent = true;
+      else if (post.channelId === "corvo-blog") return repair;
+    }
+    return needsParent ? "Link the series companion's parent article and review its canonical URL." : null;
   }
   const link = post.companionLink;
   if (link.placement === "first-comment" && post.channelId !== "linkedin") return "First-comment placement requires LinkedIn; review a body link.";

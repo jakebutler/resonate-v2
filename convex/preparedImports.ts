@@ -8,7 +8,7 @@ import {
 } from "./_generated/server";
 import { audit, requireUserId, requireBrandAccess } from "./campaignAccess";
 import { createCanonicalPost } from "./publishing";
-import { attachEntry, seriesPost } from "./series";
+import { attachEntry, seriesPost, ownedSeries, requireArticleSeries } from "./series";
 import { blogEditorialFingerprint } from "../lib/blogContract";
 import { fingerprintPostContent } from "../lib/domain";
 import type {
@@ -230,6 +230,7 @@ export const reviewContext = internalQuery({
       throw new Error("Import review not found");
     await authorized(ctx, args.userId, review.brandId);
     const pkg = (await ctx.db.get(review.packageId))!;
+    if (pkg.seriesId) requireArticleSeries(await ownedSeries(ctx, args.userId, pkg.seriesId, true));
     const receipt = await ctx.db
       .query("preparedImportReceipts")
       .withIndex("by_package_and_entry", (q) =>
@@ -306,6 +307,7 @@ export const commit = internalMutation({
       throw new Error("Import review not found");
     await authorized(ctx, args.userId, review.brandId);
     const pkg = (await ctx.db.get(review.packageId))!;
+    if (pkg.seriesId) requireArticleSeries(await ownedSeries(ctx, args.userId, pkg.seriesId, true));
     const items = review.items as ResolvedPreparedItem[];
     const manifest = {
       brandId: review.brandId,

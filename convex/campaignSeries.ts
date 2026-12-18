@@ -1,3 +1,4 @@
+import { readEntry, requireArticleSeries } from "./series";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { audit, requireBrandAccess } from "./campaignAccess";
@@ -41,7 +42,7 @@ function entryKey(draft: BridgeDraft): string {
  * materialized before the bridge existed are handled by the same call.
  *
  * Grouping rule: `seriesPostLinks` (what the review machinery checks) hangs
- * off `seriesEntries`, and an entry needs an article anchor. The campaign's
+ * off `seriesEntries`. This bridge creates article entries only. The campaign's
  * corvo-blog post anchors the entry with every social post as a companion
  * (matching every shape preset's single pillar); additional blog posts anchor
  * their own entries; a campaign with no blog post anchors on its first post
@@ -66,6 +67,8 @@ export async function ensureCampaignSeries(
     const normalized = ctx.db.normalizeId("postSeries", campaign.seriesId);
     series = normalized ? ((await ctx.db.get(normalized)) ?? null) : null;
   }
+
+  if (series) requireArticleSeries(series);
 
   // Posts already linked to the bridge series stay put; only the missing
   // links are created.
@@ -159,6 +162,7 @@ export async function ensureCampaignSeries(
       touched = true;
     }
     if (!entryRow) throw new Error("Series entry creation failed");
+    if (readEntry(series, entryRow).kind !== "article") throw new Error("Invalid campaign article entry");
     for (const postId of [entry.articlePostId, ...entry.companionPostIds]) {
       if (linked.has(String(postId))) continue;
       await ctx.db.insert("seriesPostLinks", {

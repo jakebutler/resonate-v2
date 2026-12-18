@@ -104,7 +104,7 @@ const pickerPosts = [
 ];
 
 function mockQueries({
-  entryPage = [entry],
+  entryPage = [entry] as Array<Omit<typeof entry, "articlePostId"> & { articlePostId?: string; kind?: string; partId?: string }>,
   entryStatus = "Exhausted",
   entriesLoading = false,
   seriesDetail = seriesList[0],
@@ -132,6 +132,23 @@ describe("SeriesWorkspace", () => {
     vi.clearAllMocks();
     useConvexAuthMock.mockReturnValue({ isAuthenticated: true } as never);
     mockQueries();
+  });
+
+  it("counts sequence parts and offers one confirmed detach without article controls", async () => {
+    const part = { ...entry, kind: "sequence", partId: "k1", articlePostId: undefined, posts: entry.posts.slice(1) };
+    const seriesDetail = { ...seriesList[0], kind: "sequence" };
+    mockQueries({ seriesDetail, entryPage: [part] });
+    const detach = vi.fn().mockResolvedValue(undefined);
+    useMutationMock.mockImplementation(((ref: unknown) => ref === "series:detach" ? detach : vi.fn()) as never);
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    expect(screen.queryByText("Attach existing posts")).toBeNull();
+    expect(screen.queryByText("Move up")).toBeNull();
+    expect(screen.getByTestId("series-stat-parts").textContent).toContain("1");
+    const button = screen.getByRole("button", {name: /Detach/i});
+    fireEvent.click(button);
+    expect(detach).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(detach).toHaveBeenCalledWith({seriesId:"series_1",entryId:"entry_1"}));
   });
 
   it("renders the progress block as a labeled stat grid, not a run-on line", () => {

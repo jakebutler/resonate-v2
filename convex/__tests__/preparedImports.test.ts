@@ -344,3 +344,38 @@ it.each([true, false])(
     }
   },
 );
+
+it("rejects a sequence package before storing the hero or creating drafts", async () => {
+  const { t, user, manifest, files, bytes } = await fixture();
+  const reviewId = await review(user, {
+    manifest: JSON.stringify(manifest),
+    entryKey: "entry-0",
+    files: files(0),
+  });
+  const seriesId = await user.mutation(api.series.create, {
+    brandId: "corvo",
+    title: "Parts",
+    kind: "sequence",
+  });
+  await t.run(async (ctx) =>
+    ctx.db.patch((await ctx.db.get(reviewId))!.packageId, { seriesId }),
+  );
+  const snapshot = () =>
+    t.run(async (ctx) => [
+      await ctx.db.system.query("_storage").collect(),
+      await ctx.db.query("preparedImportAssets").collect(),
+      await ctx.db.query("v2Posts").collect(),
+      await ctx.db.query("preparedImportReceipts").collect(),
+      await ctx.db.get(seriesId),
+    ]);
+  const before = await snapshot();
+  await expect(
+    user.action(api.preparedImportActions.commitEntry, {
+      reviewId,
+      heroBase64: bytes.toString("base64"),
+    }),
+  ).rejects.toThrow(
+    "This series is a sequence of posts. It has no lead article and no supporting posts.",
+  );
+  expect(await snapshot()).toEqual(before);
+});
