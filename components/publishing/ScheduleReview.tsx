@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -252,8 +252,13 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
 export function ScheduleReviewPanel({ children, footer, autoFocus = true }: { children: ReactNode; footer: ReactNode; autoFocus?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (autoFocus && !panel.current?.contains(document.activeElement)) panel.current?.focus();
+  // A pending confirmation disables the focused button before the response
+  // replaces it. Keep the next Tab inside the review even before first paint.
+  useLayoutEffect(() => {
+    const root = panel.current;
+    if (!autoFocus || !root) return;
+    const active = document.activeElement;
+    if (!root.contains(active) || active?.matches(":disabled")) root.focus();
   }, [autoFocus, footer]);
   return <div ref={panel} tabIndex={-1} aria-label="Schedule review" className="w-full min-w-0 outline-none">
     <Panel title="Schedule review" className="w-full" footer={<div className="flex flex-wrap gap-2">{footer}</div>}>
