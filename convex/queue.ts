@@ -14,7 +14,10 @@ import {
 } from "@/lib/campaignShapes";
 import { draftSetFingerprint } from "@/lib/draftSetFingerprint";
 import { formatYmdFromOffset } from "@/lib/formatYmd";
-import { latestIntent } from "./publishing";
+import { loadDispatchEvidence } from "./postDispatchEvidence";
+import { dispatchClass } from "@/lib/postDispatchState";
+import { decideCalendarTransition } from "@/lib/calendarTransition";
+import { fingerprintPostContent } from "@/lib/domain";
 
 const SCHEDULE_TIMES = ["09:00", "13:30", "16:00"];
 
@@ -90,6 +93,24 @@ async function loadCampaignDrafts(
   return { shape, slots, drafts };
 }
 
+async function calendarPlan(
+  ctx: Parameters<typeof loadDispatchEvidence>[0],
+  post: Doc<"v2Posts">
+) {
+  const evidence = await loadDispatchEvidence(ctx, post);
+  const intent = evidence.latestIntent;
+  const contentFingerprint = fingerprintPostContent(post);
+  const decision = decideCalendarTransition(post, intent, dispatchClass(evidence), contentFingerprint);
+  return { post, intent, contentFingerprint, decision };
+}
+
+const refusalMessages = {
+  unplaced: "Place this series from the series screen.",
+  unknown: "We can’t tell whether this post was sent.",
+  inconsistent: "The sending records disagree about this post’s status.",
+  "dates-disagree": "The post and calendar dates, times or time zones don’t match.",
+};
+
 export const materializeDraftSet = mutation({
   args: { campaignId: v.id("campaigns") },
   handler: async (ctx, args) => {
@@ -162,92 +183,120 @@ export const materializeDraftSet = mutation({
       }
     }
 
-    // C2 bridge: materialized posts join a reviewable series automatically so
-    // the campaign queue can drive batch review and queue release. Runs
-    // before the already-materialized early return, so a fully linked
-    // campaign is a no-op and campaigns materialized before the bridge
-    // existed are linked on their next materialize call.
-    const seriesId = await ensureCampaignSeries(ctx, userId, campaign, drafts);
-
-    const alreadyScheduled = drafts.filter(
-      (draft) => draft.post.status === "scheduled" || draft.post.status === "approved"
+    const plans = await Promise.all(drafts.map(({ post }) => calendarPlan(ctx, post)));
+    const refusals = plans.flatMap(({ post, decision }) =>
+      decision.action === "refuse"
+        ? [`${post.title} (${post._id}) — ${refusalMessages[decision.reason]}`]
+        : []
     );
-    if (alreadyScheduled.length === drafts.length) {
-      return { materialized: false, reason: "already materialized", seriesId };
+    const totals = {
+      draftCount: drafts.length,
+      unreviewedExcerptCount: await countUnreviewedCitations(ctx, drafts),
+    };
+    if (refusals.length) {
+      return {
+        materialized: false,
+        seriesId: campaign.seriesId ?? null,
+        reason: refusals.join("\n"),
+        ...totals,
+        scheduledCount: 0,
+        refreshedCount: 0,
+        skippedCount: drafts.length,
+      };
+    }
+
+    // All refusals precede the first write. Bridge failures must roll back.
+    const seriesId = await ensureCampaignSeries(ctx, userId, campaign, drafts);
+    const idsFor = (action: "schedule" | "refresh" | "keep") =>
+      plans.filter(plan => plan.decision.action === action).map(plan => plan.post._id);
+    const scheduledPostIds = idsFor("schedule");
+    const refreshedPostIds = idsFor("refresh");
+    const skippedPostIds = idsFor("keep");
+    const counts = {
+      ...totals,
+      scheduledCount: scheduledPostIds.length,
+      refreshedCount: refreshedPostIds.length,
+      skippedCount: skippedPostIds.length,
+    };
+    if (counts.skippedCount === drafts.length) {
+      return { materialized: false, reason: "already materialized", seriesId, ...counts };
     }
 
     const now = Date.now();
     const timezone = "America/Los_Angeles";
-
-    // D-17: warn when the batch quotes excerpts still marked unreviewed.
-    const unreviewedCount = await countUnreviewedCitations(ctx, drafts);
-
-    for (let index = 0; index < drafts.length; index += 1) {
-      const draft = drafts[index]!;
-      const scheduledDate = formatYmdFromOffset(1 + Math.floor(index / SCHEDULE_TIMES.length), now, timezone);
-      const scheduledTime = SCHEDULE_TIMES[index % SCHEDULE_TIMES.length]!;
-
-      const existingIntent = await ctx.db
-        .query("v2PublishingIntents")
-        .withIndex("by_post", (q) => q.eq("postId", draft.post._id))
-        .first();
-      if (existingIntent) {
-        await ctx.db.patch(existingIntent._id, {
-          scheduledDate,
-          scheduledTime,
+    // Compare civil days, then advance in UTC to avoid DST shifts.
+    const today = formatYmdFromOffset(0, now, timezone);
+    const lastDay = plans.reduce((latest, { intent }) =>
+      intent?.scheduledDate && intent.scheduledDate > latest ? intent.scheduledDate : latest,
+      today
+    );
+    const base = Date.parse(lastDay + "T00:00:00Z");
+    let index = 0;
+    for (const { post, intent, contentFingerprint, decision } of plans) {
+      if (decision.action === "keep") continue;
+      if (decision.action === "refresh" && intent) {
+        await ctx.db.patch(intent._id, { contentFingerprint, updatedAt: now });
+        await ctx.db.patch(post._id, {
+          status: "scheduled",
+          scheduledDate: intent.scheduledDate,
+          scheduledTime: intent.scheduledTime,
+          timezone: intent.timezone,
           updatedAt: now,
         });
+        continue;
+      }
+      if (decision.action !== "schedule") throw new Error("Invalid calendar decision");
+      const schedule = {
+        scheduledDate: formatYmdFromOffset(1 + Math.floor(index / SCHEDULE_TIMES.length), base, "UTC"),
+        scheduledTime: SCHEDULE_TIMES[index % SCHEDULE_TIMES.length]!,
+        timezone,
+        updatedAt: now,
+      };
+      index++;
+      if (intent) {
+        await ctx.db.patch(intent._id, { ...schedule, contentFingerprint });
       } else {
         const intentId = await ctx.db.insert("v2PublishingIntents", {
-          postId: draft.post._id,
+          postId: post._id,
           userId,
           brandId: campaign.brandId,
-          channelId: draft.post.channelId,
-          platformId: draft.post.platformId,
-          scheduledDate,
-          scheduledTime,
-          timezone,
+          channelId: post.channelId,
+          platformId: post.platformId,
+          ...schedule,
           approvalState: "unapproved",
-          contentFingerprint: draft.post.contentFingerprint,
+          contentFingerprint,
           createdAt: now,
-          updatedAt: now,
         });
         await ctx.db.insert("v2ProviderStates", {
-          postId: draft.post._id,
+          postId: post._id,
           intentId,
           status: "not-submitted",
           createdAt: now,
           updatedAt: now,
         });
       }
-
-      await ctx.db.patch(draft.post._id, {
-        status: "scheduled",
-        approvalState: "unapproved",
-        scheduledDate,
-        scheduledTime,
-        timezone,
-        updatedAt: now,
-      });
+      await ctx.db.patch(post._id, { ...schedule, status: "scheduled" });
     }
 
     await audit(ctx, {
       userId,
       brandId: campaign.brandId,
       action: "campaign.materialize",
-      summary: `Materialized a ${drafts.length}-draft batch to the calendar as scheduled-but-unapproved for "${campaign.title}". Nothing auto-approves.${unreviewedCount > 0 ? ` Warning: ${unreviewedCount} cited excerpt(s) are still marked unreviewed.` : ""}`,
+      summary: `${counts.scheduledCount} scheduled-but-unapproved, ${counts.refreshedCount} refreshed and ${counts.skippedCount} unchanged for "${campaign.title}".${counts.unreviewedExcerptCount > 0 ? ` Warning: ${counts.unreviewedExcerptCount} cited passage(s) are still marked unreviewed.` : ""}`,
       metadata: {
         campaignId: String(campaign._id),
         materializationId: String(materialization._id),
-        draftCount: drafts.length,
-        unreviewedExcerptCount: unreviewedCount,
+        ...counts,
+        scheduledPostIds,
+        refreshedPostIds,
+        skippedPostIds,
       },
     });
 
     return {
       materialized: true,
-      draftCount: drafts.length,
-      unreviewedExcerptCount: unreviewedCount,
+      reason: undefined,
+      ...counts,
       seriesId,
     };
   },
@@ -262,11 +311,10 @@ export const getCampaignQueue = query({
     const { drafts } = await loadCampaignDrafts(ctx, campaign._id, userId);
 
     const queue = [];
+    let unplacedCount = 0;
     for (const draft of drafts) {
-      // Resolve the same way the calendar does (latest by updatedAt) so the
-      // campaign queue and the calendar can never disagree about a post's
-      // schedule when it has more than one intent.
-      const intent = await latestIntent(ctx, draft.post._id);
+      const { intent, decision } = await calendarPlan(ctx, draft.post);
+      if (decision.action === "schedule") unplacedCount++;
       queue.push({
         postId: String(draft.post._id),
         seq: draft.seq,
@@ -292,6 +340,7 @@ export const getCampaignQueue = query({
       queue,
       approvedCount,
       totalCount: queue.length,
+      unplacedCount,
       nextSeq: nextUnapproved?.seq ?? null,
       allApproved: queue.length > 0 && approvedCount === queue.length,
       materialized: queue.some((entry) => entry.status === "scheduled"),
