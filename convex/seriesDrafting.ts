@@ -13,7 +13,8 @@ import { action, internalMutation, mutation, query, type MutationCtx, type Query
 import { audit, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { sha256 } from "./queueDispatch";
 import { createUnplacedPart, listPartsForCampaign, sequenceCheckInput } from "./seriesPlacement";
-import { eligiblePassagesForCampaign, sourceInputDigest } from "./seriesSources";
+import { hasGrant } from "./accessGrants";
+import { eligiblePassagesForCampaign, SourceReadLimitError } from "./seriesSources";
 import { loadSequencePlan } from "./shapes";
 import { sourceDenied, visibleSources } from "./sourceAccess";
 import { voiceForBrand } from "./voice";
@@ -121,7 +122,12 @@ export async function buildSeriesDraftInput(
       return refuse("no-outline", "This series has no outline to fill yet.");
     }
     const { parts, shape } = plan;
-    const passages = await eligiblePassagesForCampaign(ctx, userId, campaignId);
+    const { passages, digest: sources } = await eligiblePassagesForCampaign(ctx, userId, campaignId, { includeDigest: true });
+    // MVP membership is self-service. Never send private voice text to a
+    // paid model on that authority alone, even for pasted sources.
+    if (!await hasGrant(ctx, userId, "voice:edit", campaign.brandId)) {
+      return refuse("voice-permission-required", "Ask the workspace owner for permission to draft with this brand’s voice.");
+    }
     if (!passages.length) return refuse("no-usable-passages",
       "None of this series' sources has a passage that can be used. Add a source, or write the outline yourself.");
     const requests = buildSeriesRequests({
@@ -129,6 +135,12 @@ export async function buildSeriesDraftInput(
       voice: voice.markdown, parts, passages,
     }, kind);
     if (kind === "drafts") {
+      for (const [i, part] of parts.entries()) {
+        const { cleanText } = extractSourceMarkers(part.title ?? "");
+        if ((!!part.title && !cleanText.trim()) || containsPlaceholderTokens(cleanText) || findUnpublishable(cleanText).length) {
+          return refuse("invalid-title", "Part " + (i + 1) + " needs a finished title. Edit it in the outline before drafting.");
+        }
+      }
       const offered = new Set(passages.map(p => p.citation));
       const index = parts.findIndex(part =>
         part.excerptCitations?.length && !part.excerptCitations.some(ref => offered.has(ref)));
@@ -136,7 +148,6 @@ export async function buildSeriesDraftInput(
     }
     const input = inputBudget(requests);
     if (input.tooLarge) return { ...large, input };
-    const sources = await sourceInputDigest(ctx, userId, campaignId);
     const digest = await sha256(JSON.stringify({
       format: requestVersion, kind, campaignId, userId, title: campaign.title, brand: campaign.brandId,
       seriesId: campaign.seriesId, seriesTitle: series?.title, seriesBrand: series?.brandId,
@@ -149,6 +160,7 @@ export async function buildSeriesDraftInput(
       campaign, shape, revision: plan.shape.revision, parts, voice,
     };
   } catch (error) {
+    if (error instanceof SourceReadLimitError) return large;
     if (error instanceof Error && [sourceDenied, "Brand access denied", "Ambiguous brand membership"].includes(error.message)) {
       return refuse("source-access-denied", sourceDenied);
     }
@@ -162,7 +174,7 @@ function runSummary(run: Run | undefined, serverNow: number) {
   let message: string | null = null;
   if (reason === "expired" || (status === "running" && leaseUntil <= serverNow)) message = interrupted(kind).message;
   else if (reason === "stale") message = stale(kind).message;
-  else if (reason === "invalid-draft") message = invalidDraft(callsMade).message;
+  else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? callsMade).message;
   else if (reason === "invalid-outline") message = invalid.message;
   return { runId: _id, kind, status, callsMade, reason, leaseUntil, message };
 }
@@ -253,8 +265,8 @@ export const reopenUndraftedOutline = mutation({
   },
 });
 
-async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal) {
-  await ctx.db.patch(run._id, { status, reason: refusal.code, finishedAt: Date.now() });
+async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal, failedPart?: number) {
+  await ctx.db.patch(run._id, { status, reason: refusal.code, failedPart, finishedAt: Date.now() });
   return refusal;
 }
 
@@ -380,9 +392,9 @@ export const storeDrafts = internalMutation({
       const result = parseDraft(draft, requests[i].offered);
       // The post inherits the accepted title. Its outline markers are not
       // citations returned by this draft and must not enter sourceExcerptIds.
-      const { cleanText: title } = extractSourceMarkers(parts[i].title ?? "");
+      const { cleanText: title } = extractSourceMarkers(requests[i].includeTitle ? parts[i].title ?? "" : "Part " + (i + 1));
       if (!result || containsPlaceholderTokens(title) || findUnpublishable(title).length) {
-        return endRun(ctx, run, "failed", invalidDraft(i + 1));
+        return endRun(ctx, run, "failed", invalidDraft(i + 1), i + 1);
       }
       checked.push({ part: { ...parts[i], title }, ...result });
     }

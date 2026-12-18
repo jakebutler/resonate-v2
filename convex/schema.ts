@@ -909,6 +909,7 @@ export default defineSchema({
     estimateCents: v.number(),
     spentCents: v.number(),
     callsMade: v.number(),
+    failedPart: v.optional(v.number()),
     claimedAt: v.number(),
     leaseUntil: v.number(),
     finishedAt: v.optional(v.number()),

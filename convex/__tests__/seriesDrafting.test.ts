@@ -19,7 +19,7 @@ const runs = internal.seriesDrafting;
 
 beforeEach(() => {
   vi.stubGlobal("fetch", network.mockReset());
-  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }]));
+  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }, {subject: userId, capability: "voice:edit", scope: brandId}]));
   vi.stubEnv("CORTEX_API_KEY", "fixture-credential");
   vi.stubEnv("CORTEX_BASE_URL", gateway);
   vi.stubEnv("OPENAI_API_KEY", "");
@@ -123,10 +123,10 @@ it("stores in place, replaces on retry, counts before dispatch and reports live 
     status: "stored", kind: "outline", callsMade: 1, voiceVersion: 3, voiceProfileId: f.voiceId,
     snapshot: expect.stringMatching(/^series-v1:[a-f0-9]{64}$/), spentCents: 4, estimateCents: 4,
   }]);
-  network.mockImplementationOnce(async () => response(f.answer.map(() => ({ title: "New", angle: "Changed", citations: [] }))));
+  network.mockImplementationOnce(async () => response(f.answer.map(() => ({ title: "New", angle: "Changed", citations: [f.citation] }))));
   expect(await f.propose()).toMatchObject({ ok: true });
   expect((await f.plan()).parts).toEqual(before.parts.map(part => ({
-    ...part, title: "New", angle: "Changed", excerptCitations: [],
+    ...part, title: "New", angle: "Changed", excerptCitations: [f.citation],
   })));
   expect((await f.plan()).shape?.revision).toBe(3);
   expect(await f.cost()).toMatchObject({ spentCents: 8, effectiveRunning: false });
@@ -215,10 +215,12 @@ it.each(["part", "voice", "classification", "grant", "passage", "excluded", "tit
   },
 );
 
-it.each(["count", "empty", "unoffered", "placeholder", "exception"])("fails unusable %s without saving or leaking details", async issue => {
+it.each(["count", "empty", "uncited", "bare-title", "unoffered", "placeholder", "exception"])("fails unusable %s without saving or leaking details", async issue => {
   const f = await fixture();
   const before = await f.plan();
   const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  if (issue === "uncited") f.answer[1].citations = [];
+  if (issue === "bare-title") f.answer[1].title = "Wind " + f.citation;
   if (issue === "count") f.answer.pop();
   if (issue === "empty") f.answer[1].title = "";
   if (issue === "unoffered") f.answer[3].angle = "corpus://corvo/other#excerpt-7";
@@ -432,6 +434,7 @@ it("claims one five-part run, dispatches safe requests in order and stores one e
     .not.toMatch(/Flying|Storms|silver kite|Fixture voice|fixture-credential|Wind 1|excerpt-/);
   expect(output.states).toHaveLength(5);
   for (const [i, { post, intent, placed }] of state.parts.entries()) {
+    if (i === 1) expect(post.title).not.toContain("Excluded title");
     expect(placed).toBe(false);
     expect(post).toMatchObject({ content: "Flying " + (i + 1) + ".", status: "draft", approvalState: "unapproved",
       sourceExcerptIds: i === 0 ? [f.third] : i === 1 ? [f.citation] : [] });
@@ -680,4 +683,20 @@ it("checks the full drafting budget before acceptance, separately from the outli
   expect(preview.budgetRefusal?.code).toBe("over-limit");
   expect(preview.refusal?.code).toBe("over-limit");
   expect(network).not.toHaveBeenCalled();
+});
+
+it("identifies an unusable inherited title before claiming or paying for any draft", async () => {
+  const f = await accepted();
+  await f.t.run(ctx => ctx.db.patch(f.parts[1]._id, {title:"A {{missing}} link"}));
+  expect(await f.draft()).toMatchObject({ ok:false, code:"invalid-title", message:expect.stringMatching(/Part 2/) });
+  expect(network).not.toHaveBeenCalled();
+  expect((await f.cost()).spentCents).toBe(0);
+});
+
+it("refuses paid use of private voice text without a deployment grant even with editor and source access", async () => {
+  const f = await fixture();
+  vi.stubEnv(grantSetting, JSON.stringify([{ subject: userId, capability: "source:github-import", scope }]));
+  expect(await f.propose()).toMatchObject({ok:false, code:"voice-permission-required"});
+  expect(network).not.toHaveBeenCalled();
+  expect(await f.history()).toEqual([]);
 });

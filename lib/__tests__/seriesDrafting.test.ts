@@ -61,9 +61,10 @@ it("admits exactly the per-call and run limits and refuses either limit plus one
 });
 
 it("validates every field in first-use order and uses the plan's Unicode code point limits", () => {
-  const part = { title: "🌿".repeat(200), angle: "🌱".repeat(600), citations: [] };
+  const part = { title: "🌿".repeat(200), angle: "🌱".repeat(600), citations: [first] };
   const parse = (changes: object) => parseOutline({ parts: [{ ...part, ...changes }] }, 1, [first, second]);
-  expect(parse({})).toMatchObject([{ title: part.title, angle: part.angle, citations: [] }]);
+  expect(parse({})).toMatchObject([{ title: part.title, angle: part.angle, citations: [first] }]);
+  expect(parse({ citations: [] })).toBeNull();
   expect(parse({ title: "one [" + second + "]", angle: first + ".", citations: [second] }))
     .toMatchObject([{ citations: [second, first] }]);
   for (const changes of [
