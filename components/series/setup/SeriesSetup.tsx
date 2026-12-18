@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { SourcesStep } from "./SourcesStep";
 import { BasicsStep } from "./BasicsStep";
 import { SETUP_STEPS, SETUP_LABELS, voiceHref, type SetupStep, type SeriesSetupData, type SetupBasics } from "./types";
 export type { SetupStepProps, SeriesSetupData } from "./types";
@@ -64,7 +65,9 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
       <button className="text-rs-action underline" onClick={() => void move("basics").catch(() => {})}>Change</button>
     </div> : undefined} />
     <Stepper steps={SETUP_STEPS.map((step, i) => ({ id: step, label: SETUP_LABELS[step], state: i === index ? "current" : i < index ? "done" : "upcoming" }))} onSelect={step => void move(step as SetupStep).catch(() => {})} />
-    {currentStep === "basics" ? <BasicsStep key={initialSeriesId && initialSeriesId !== createdId ? initialSeriesId : "new"} setup={setup ?? undefined} seriesId={id} authenticated={isAuthenticated} save={save} onContinue={seriesId => move("sources", seriesId)} /> : <Panel><p>This step is not available yet.</p><Button className="mt-4" variant="secondary" onClick={() => void move(SETUP_STEPS[Math.max(0, index - 1)]).catch(() => {})}>Back</Button></Panel>}
+    {currentStep === "basics" ? <BasicsStep key={initialSeriesId && initialSeriesId !== createdId ? initialSeriesId : "new"} setup={setup ?? undefined} seriesId={id} authenticated={isAuthenticated} save={save} onContinue={seriesId => move("sources", seriesId)} /> :
+      currentStep === "sources" && setup ? <SourcesStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled} onNext={() => move("outline")} onBack={() => move("basics")} /> :
+      <Panel><p>This step is not available yet.</p><Button className="mt-4" variant="secondary" onClick={() => void move(SETUP_STEPS[Math.max(0, index - 1)]).catch(() => {})}>Back</Button></Panel>}
     {error && <p role="alert" className="text-rs-danger">{error}</p>}
   </PageContainer>;
 }

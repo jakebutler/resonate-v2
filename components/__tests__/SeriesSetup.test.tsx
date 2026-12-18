@@ -4,8 +4,8 @@ import { SeriesSetup } from "@/components/series/setup/SeriesSetup";
 import { useQuery, useMutation } from "convex/react";
 const mocks = vi.hoisted(() => ({ replace: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
-vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQuery: vi.fn(), useMutation: vi.fn() }));
-vi.mock("@/convex/_generated/api", () => ({ api: { seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels" }, voice: { listForBrand: "voice" } } }));
+vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQueries: () => ({sources: []}), useAction: vi.fn(), useQuery: vi.fn(), useMutation: vi.fn() }));
+vi.mock("@/convex/_generated/api", () => ({ api: { githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels" }, voice: { listForBrand: "voice" } } }));
 const data = { series: { _id: "series_1", title: "Lantern", brandId: "corvo", setupStep: "sources" }, campaignId: "campaign_1", step: "sources", basics: { title: "Lantern", brandId: "corvo", partCount: 5, brandLocked: false, partCountLocked: false }, voice: { state: "not-set-up" }, modelActionsDisabled: true, account: null };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -39,6 +39,8 @@ it("resumes Sources with one disabled model flag and no forward Stepper action",
   render(<SeriesSetup initialSeriesId="series_1" />);
   expect(screen.getByText(/No voice yet/)).toBeInTheDocument();
   expect(document.querySelector('[aria-current="step"]')).toHaveTextContent("Sources");
+  expect(screen.getByLabelText(/GitHub issue link/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Outline" })).not.toBeInTheDocument();
   expect(screen.getByTestId("series-setup")).toHaveAttribute("data-model-actions-disabled", "true");
   const link = screen.getByRole("link", { name: "Set up a voice" });
