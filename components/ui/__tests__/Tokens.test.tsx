@@ -66,13 +66,13 @@ describe('UX-07a token contract', () => {
 
   it.each(['primary', 'secondary', 'ghost', 'danger', 'accent', 'default', 'outline', 'destructive', 'link'] as const)('gives %s the same focus and disabled treatment', variant => {
     const classes = buttonVariants({ variant }).split(' ')
-    expect(classes).toEqual(expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action', 'disabled:opacity-50']))
+    expect(classes).toEqual(expect.arrayContaining(['focus-visible:outline-solid', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action', 'disabled:opacity-50']))
     expect(classes.filter(value => value.includes('hover:'))).toSatisfy((values: string[]) => values.every(value => value.includes('not-disabled:not-aria-disabled:hover:')))
   })
 
   it.each([[Input, 'textbox'], [Textarea, 'textbox']] as const)('puts inputs on surface with a strong line and action outline', (Control, role) => {
     render(<Control aria-label="Content" />)
-    expect(screen.getByRole(role, { name: 'Content' })).toHaveClass('bg-rs-surface', 'border-rs-line-strong', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action')
+    expect(screen.getByRole(role, { name: 'Content' })).toHaveClass('bg-rs-surface', 'border-rs-line-strong', 'focus-visible:outline-solid', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-rs-action')
   })
 
   it('puts Modal on surface and titles in the sans type scale', () => {

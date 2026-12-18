@@ -10,7 +10,7 @@ const secondaryClasses = "border-rs-line-strong bg-rs-surface text-rs-ink not-di
 const dangerClasses = "border-rs-danger bg-rs-danger-soft text-rs-danger"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-control border border-transparent bg-clip-padding text-rs-md font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rs-action active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-rs-danger [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-control border border-transparent bg-clip-padding text-rs-md font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rs-action active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-rs-danger [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
