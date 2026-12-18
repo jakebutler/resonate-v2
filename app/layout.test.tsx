@@ -8,7 +8,7 @@ const { clerkProviderEntries, convexProviderProps } = vi.hoisted(() => ({
 
 vi.mock("next/font/google", () => ({
   Geist: () => ({ variable: "--font-geist" }),
-  Inter: () => ({ variable: "--font-inter" }),
+  Forum: () => ({ variable: "--font-forum-loaded" }),
 }));
 vi.mock("@clerk/nextjs", () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
