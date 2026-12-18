@@ -247,6 +247,20 @@
         "ux-61-evidence",
         "ux-34a-membership"
       ]
+    },
+    {
+      "id": "ux-35a-sequence-plans",
+      "name": "Sequence ownership, stable parts, revisions, Unicode limits, acceptance and legacy drafting refusals",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignShape.test.ts"
+    },
+    {
+      "id": "ux-35a-outline",
+      "name": "Show sequence parts read-only and keep layout switching exclusive to articles",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/CampaignShapeBuilder.test.tsx"
     }
   ]
 }

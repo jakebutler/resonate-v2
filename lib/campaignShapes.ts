@@ -1,4 +1,4 @@
-export type SlotRole = "pillar" | "hook" | "satellite" | "cta" | "recap";
+export type SlotRole = "pillar" | "hook" | "satellite" | "cta" | "recap" | "part";
 export type SlotMediaType = "post" | "article" | "essay" | "script";
 export type SlotChannel =
   | "linkedin"
@@ -8,7 +8,21 @@ export type SlotChannel =
   | "tiktok"
   | "reddit"
   | "corvo-blog";
-export type CampaignPresetKey = "seed" | "standard" | "deep";
+export const ARTICLE_PRESETS = ["seed", "standard", "deep"] as const;
+export type ArticlePresetKey = (typeof ARTICLE_PRESETS)[number];
+export type CampaignPresetKey = ArticlePresetKey | "sequence";
+
+export const SEQUENCE_SETUP_MESSAGE =
+  "This series is drafted and checked from its setup steps, not here.";
+
+export function partLengthError(part: { seq: number; title?: string; angle?: string }) {
+  for (const [field, limit] of [["title", 200], ["angle", 600]] as const) {
+    if (Array.from(part[field] ?? "").length > limit) {
+      return `Part ${part.seq} ${field} must be at most ${limit} characters.`;
+    }
+  }
+  return null;
+}
 
 export type PresetSlotTemplate = {
   role: SlotRole;
@@ -24,6 +38,7 @@ export type CampaignPreset = {
 };
 
 export const ROLE_LEGEND: Record<SlotRole, string> = {
+  part: "One post in the series",
   pillar: "Anchors the thesis — the long-form anchor piece",
   hook: "Grabs attention — the short attention-grabber",
   satellite: "Carries a supporting angle alongside the pillar",
@@ -32,6 +47,7 @@ export const ROLE_LEGEND: Record<SlotRole, string> = {
 };
 
 export const ROLE_TINTS: Record<SlotRole, string> = {
+  part: "bg-[#e2eff1] text-[#0e4a54]",
   pillar: "bg-[#ffefdd] text-[#b25400]",
   hook: "bg-[#fde5ee] text-[#a11441]",
   satellite: "bg-[#e2eff1] text-[#0e4a54]",
@@ -40,7 +56,13 @@ export const ROLE_TINTS: Record<SlotRole, string> = {
 };
 
 /** Corvo default compositions (#63). */
-export const CAMPAIGN_PRESETS: Record<CampaignPresetKey, CampaignPreset> = {
+export const CAMPAIGN_PRESETS = {
+  sequence: {
+    key: "sequence",
+    name: "Series",
+    description: "Posts in order on one channel.",
+    slots: [], // Parts are created from the chosen channel and count.
+  },
   seed: {
     key: "seed",
     name: "Seed",
@@ -80,7 +102,7 @@ export const CAMPAIGN_PRESETS: Record<CampaignPresetKey, CampaignPreset> = {
       { role: "cta", channel: "linkedin", mediaType: "post" },
     ],
   },
-};
+} satisfies Record<CampaignPresetKey, CampaignPreset>;
 
 export type EditableSlot = {
   role: SlotRole;
@@ -98,7 +120,7 @@ export type EditableSlot = {
  */
 export function applyPreset(
   currentSlots: EditableSlot[],
-  presetKey: CampaignPresetKey
+  presetKey: ArticlePresetKey
 ): EditableSlot[] {
   const preset = CAMPAIGN_PRESETS[presetKey];
   const remaining = [...currentSlots];

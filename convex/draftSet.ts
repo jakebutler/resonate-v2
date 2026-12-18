@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { refuseSequence } from "./shapes";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import {
@@ -27,6 +28,7 @@ export const generateDraftSet = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+    await refuseSequence(ctx, campaign._id);
 
     // Fail-closed grounding (D-21): mock generation refuses to run without a
     // server-issued, unexpired acknowledgment token — a client asserting
