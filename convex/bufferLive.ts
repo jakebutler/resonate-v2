@@ -317,23 +317,27 @@ async function refreshDestinationFor(ctx: ActionCtx, target: RefreshTarget): Pro
   const userId = await requireActionUserId(ctx);
   const { route } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
   if (route.kind !== "brand-route") return { verified: false, reason: routeRefusal(route) };
+  if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
+    return { verified: false, reason: "Buffer asked us to wait before checking again." };
+  const args = { ...target, brandId: route.brandId, userId, refreshId: crypto.randomUUID() };
+  await ctx.runMutation(internal.bufferDestinations.record, { ...args, starting: true });
   const context = bufferAdapterContext({ remaining: 22 });
-  if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY)
-    return { verified: false, reason: "Read-only provider validation requires the configured approval gate and credential." };
-  const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if (bufferWaitUntil(control))
-    return { verified: false, reason: "Provider rate limited; wait before checking." };
-  const args = { ...target, brandId: route.brandId, userId };
+  const failure = "The LinkedIn account could not be verified. Check the connection.";
   try {
+    if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim()) {
+      await ctx.runMutation(internal.bufferDestinations.record, { ...args, error: failure });
+      return { verified: false, reason: failure };
+    }
     const result = await resolveBufferLinkedInChannelId(route, context);
-    await ctx.runMutation(internal.bufferDestinations.record, {
-      ...args, ...(result.ok ? { destination: result.destination } : { error: result.reason }),
+    const recorded = await ctx.runMutation(internal.bufferDestinations.record, {
+      ...args, ...(result.ok ? { destination: result.destination } : { error: failure }),
     });
-    return result.ok ? { verified: true } : { verified: false, reason: result.reason };
+    if (!recorded || !result.ok) return { verified: false, reason: failure };
+    const reason = destinationHold(result.destination, false);
+    return reason ? { verified: false, reason } : { verified: true };
   } catch {
-    const reason = "Destination lookup failed; review the connection.";
-    await ctx.runMutation(internal.bufferDestinations.record, { ...args, error: reason });
-    return { verified: false, reason };
+    await ctx.runMutation(internal.bufferDestinations.record, { ...args, error: failure });
+    return { verified: false, reason: failure };
   } finally {
     if (context.requestBudget?.backoffUntil)
       await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: context.requestBudget.backoffUntil });
@@ -345,23 +349,51 @@ async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promis
   const userId = await requireActionUserId(ctx);
   const { route, row } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
   if (route.kind !== "brand-route") return { complete: false, reason: routeRefusal(route) };
-  const hold = destinationHold(row?.destination, false);
-  if (hold) return { complete: false, reason: hold };
+  if (row?.error || !row?.destination || !route.destinationIdentity || destinationHold(row.destination, false))
+    return { complete: false, reason: "Check the LinkedIn account before checking capacity." };
+  if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
+    return { complete: false, reason: "Buffer asked us to wait before checking again." };
   const context = bufferAdapterContext({ remaining: 22 });
-  if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY)
-    return { complete: false, reason: "Read-only provider validation requires the configured approval gate and credential." };
-  const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if (bufferWaitUntil(control))
-    return { complete: false, reason: "Provider rate limited; wait before checking." };
+  const args = { ...target, brandId: route.brandId, userId, refreshId: row.refreshId };
+  const failure = "Capacity could not be verified. Check again.";
+  const pending = {
+    identity: route.destinationIdentity, channelId: row.destination.channelId,
+    organizationId: row.destination.organizationId, checkedAt: Date.now(),
+    complete: false, providerPosts: [], error: failure,
+  };
   try {
+    // Invalidate any still-fresh pass before discovery, even if the action
+    // is interrupted and no failure handler ever runs.
+    const pendingId = await ctx.runMutation(internal.queuePlanning.record, { ...args, observation: pending });
+    if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim())
+      return { complete: false, reason: failure };
     const resolved = await resolveBufferLinkedInChannelId(route, context);
-    if (!resolved.ok || destinationIdentity(resolved.destination) !== route.destinationIdentity)
-      return { complete: false, reason: "Destination changed; refresh Connections before planning." };
+    if (!resolved.ok || !resolved.destination.organizationId) return { complete: false, reason: failure };
+    if (destinationIdentity(resolved.destination) !== route.destinationIdentity) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: pending, identityMismatch: true,
+      });
+      return { complete: false, reason: "The LinkedIn account changed. Check the account again." };
+    }
+    const hold = destinationHold(resolved.destination, false);
+    if (hold) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: pending, blockedAccount: resolved.destination,
+      });
+      return { complete: false, reason: hold };
+    }
     const observation = await readBufferQueue(resolved.destination, context);
-    await ctx.runMutation(internal.queuePlanning.record, { ...target, brandId: route.brandId, userId, observation });
-    return { complete: observation.complete, reason: observation.error };
+    if (!observation.complete) return { complete: false, reason: failure };
+    if (observation.organizationLimit === undefined) {
+      await ctx.runMutation(internal.queuePlanning.record, {
+        ...args, pendingId, observation: { ...observation, complete: false, error: "missing-organization-limit" },
+      });
+      return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
+    }
+    await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
+    return { complete: true };
   } catch {
-    return { complete: false, reason: "Capacity check failed; capacity remains unknown." };
+    return { complete: false, reason: failure };
   } finally {
     if (context.requestBudget?.backoffUntil)
       await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: context.requestBudget.backoffUntil });

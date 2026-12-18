@@ -73,3 +73,25 @@ it("waits for the owned series list before issuing a plan query", () => {
   render(<QueuePlanningPanel initialSeriesId="unresolved" />);
   expect(calls).toEqual(["skip"]);
 });
+
+it("shows an unknown organisation limit until Buffer reports it and keeps the account plan form", () => {
+  vi.mocked(useQuery).mockImplementation(ref => {
+    switch (getFunctionName(ref)) {
+      case "publishing:listBrands": return [{ brandId: "corvo", name: "Corvo" }];
+      case "series:list": return [];
+      case "queuePlanning:plan": return {
+        projection: { unknown: "Verify the organization queue ceiling." },
+        destination: { displayName: "Page", accountType: "Company" },
+        constraint: { organizationLimit: 999, channelLimit: 5, checkedAt: Date.now() },
+        snapshot: { observation: { complete: false }, checkedAt: Date.now() },
+        reservations: [], candidates: [], partial: false,
+      };
+    }
+  });
+  render(<QueuePlanningPanel initialBrandId="corvo" />);
+  expect(screen.getByText(/^Organization:/)).toHaveTextContent("ceiling unknown");
+  expect(screen.queryByLabelText(/Organization ceiling/i)).toBeNull();
+  expect(screen.getByLabelText("Per-channel queue ceiling")).toBeInTheDocument();
+  expect(screen.getByLabelText("Account plan evidence")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Refresh capacity/ })).toBeEnabled();
+});

@@ -55,6 +55,7 @@ export function PublishingDetailDrawer(props: {
     intentType: "cancel" | "unpublish"
   ) => void;
   onRetry: (item: PersistedCalendarItem) => void;
+  onSimulate: (item: PersistedCalendarItem, retry?: boolean) => void;
   onSaveComposer: (values: ComposerValues) => Promise<boolean>;
   onSubmit: (item: PersistedCalendarItem) => void;
 }) {
@@ -349,6 +350,9 @@ export function PublishingDetailDrawer(props: {
               Submit to Buffer
             </button>
           )}
+          {isLinkedIn && hasRoute && props.bufferLiveGateResolved && !props.bufferLiveEnabled && !props.devMode && (
+            <p className="w-full text-xs text-gray-500" role="note">Live sending is turned off.</p>
+          )}
           {showLiveBuffer && !hasRoute ? (
             <p className="w-full text-xs text-gray-500" role="note">
               {item.route?.kind === "account" ? "Publishing accounts are not ready." : "This brand has no LinkedIn account set up."}
@@ -358,7 +362,7 @@ export function PublishingDetailDrawer(props: {
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
               disabled={submitDisabled}
-              onClick={() => props.onSubmit(item)}
+              onClick={() => props.onSimulate(item)}
               title={
                 !approved ? "Approval is required before simulating submission." : undefined
               }
@@ -442,7 +446,7 @@ export function PublishingDetailDrawer(props: {
           {showSimulate && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-3 py-2 text-sm font-medium text-[#15616d] hover:bg-[#15616d]/10"
-              onClick={() => props.onRetry(item)}
+              onClick={() => props.onSimulate(item, true)}
               type="button"
             >
               <RotateCcw size={15} />

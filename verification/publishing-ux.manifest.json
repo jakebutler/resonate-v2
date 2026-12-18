@@ -868,6 +868,39 @@
       "tier": "offline-fixture",
       "target": "convex/__tests__/publishReadiness.test.ts",
       "description": "Checks simultaneous faults, pre-send refusal parity, access, unknown inputs, manual fixes, article and queue evidence, approval and account review, exact preview, attempt changes and a read-only query with no network access."
+    },
+    {
+      "id": "ux-18b-refresh",
+      "name": "Refresh the account before capacity and block sends on incomplete evidence",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/prepareForPublish.test.ts",
+      "dependsOn": [
+        "ux-69-server"
+      ],
+      "description": "Checks call order, access and route refusals, service waits, identity changes, interrupted and overlapping checks, failed and partial reads, refusal and recovery, the fix for each expiring input, both manual confirmations and credential redaction."
+    },
+    {
+      "id": "ux-18b-send",
+      "name": "Show all three live sending refusals and keep test sends on explicit test controls",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "description": "Covers send and retry, including a switch turned off between rendering and clicking."
+    },
+    {
+      "id": "ux-18b-account",
+      "name": "Explain a changed account and keep review blocked until the check succeeds",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/BufferDestinationPanel.test.tsx"
+    },
+    {
+      "id": "ux-18b-limits",
+      "name": "Require a live organisation limit while retaining manual account plan confirmation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/QueuePlanningPanel.test.tsx"
     }
   ]
 }

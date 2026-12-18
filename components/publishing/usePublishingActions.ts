@@ -37,7 +37,7 @@ export function saveErrorCode(error: unknown) {
   return error instanceof ConvexError ? error.data?.code : undefined;
 }
 
-export function usePublishingActions(calendar: CalendarState) {
+export function usePublishingActions(calendar: CalendarState, devMode: boolean) {
   const {
     brands,
     loading,
@@ -224,107 +224,44 @@ export function usePublishingActions(calendar: CalendarState) {
     return true;
   }
 
-  async function handleSubmit(item: PersistedCalendarItem) {
-    if (!hasSubmissionRoute(item)) return;
+  async function handleSubmit(item: PersistedCalendarItem, retry = false) {
     const postId = item.post._id;
-    if (bufferLiveBusyPostId) return;
-    if (item.post.channelId === "linkedin" && bufferLiveEnabled) {
-      setBufferLiveBusyPostId(postId);
-      try {
-        const result = await submitBufferLive({ postId });
-        if (result.liveGateOff) {
-          const simulated = await submitMockProvider({ postId, mode: "success" });
-          setMessage(
-            simulated.submitted
-              ? "Buffer live gate is off — simulated submission recorded. No post was sent to LinkedIn."
-              : (simulated.reason ?? "Simulated submission was skipped.")
-          );
-          return;
-        }
-        setMessage(
-          result.submitted
-            ? "Queued in Buffer for LinkedIn; publication is still pending."
-            : (result.reason ?? "Buffer submission was skipped.")
-        );
-      } catch (error) {
-        setMessage(
-          error instanceof Error
-            ? `Buffer submission failed: ${error.message}`
-            : "Buffer submission failed."
-        );
-      } finally {
-        setBufferLiveBusyPostId(null);
-      }
+    if (bufferLiveBusyPostId || item.post.channelId !== "linkedin" || !hasSubmissionRoute(item)) return;
+    if (!bufferLiveEnabled) {
+      setMessage("Live sending is turned off.");
       return;
     }
-
+    setBufferLiveBusyPostId(postId);
     try {
-      const result = await submitMockProvider({ postId, mode: "success" });
+      const result = await submitBufferLive({ postId, ...(retry ? { retry: true } : {}) });
       setMessage(
         result.submitted
-          ? "Simulated submission recorded. No post was sent to the platform."
-          : (result.reason ?? "Simulated submission was skipped.")
+          ? "Queued in Buffer for LinkedIn; publication is still pending."
+          : (result.reason ?? "Buffer submission was skipped.")
       );
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? `Submission failed: ${error.message}`
-          : "Submission failed."
-      );
+    } catch {
+      setMessage("Buffer did not confirm the send. Check delivery before trying again.");
+    } finally {
+      setBufferLiveBusyPostId(null);
     }
   }
 
-  async function handleRetry(item: PersistedCalendarItem) {
-    if (!hasSubmissionRoute(item)) return;
-    const postId = item.post._id;
-    if (bufferLiveBusyPostId) return;
-    if (item.post.channelId === "linkedin" && bufferLiveEnabled) {
-      setBufferLiveBusyPostId(postId);
-      try {
-        const result = await submitBufferLive({ postId, retry: true });
-        if (result.liveGateOff) {
-          const simulated = await submitMockProvider({
-            postId,
-            mode: "success",
-            retry: true,
-          });
-          setMessage(
-            simulated.submitted
-              ? "Buffer live gate is off — simulated retry recorded."
-              : (simulated.reason ?? "Simulated submission retry was skipped.")
-          );
-          return;
-        }
-        setMessage(
-          result.submitted
-            ? "Buffer submission retry recorded."
-            : (result.reason ?? "Buffer submission retry was skipped.")
-        );
-      } catch (error) {
-        setMessage(
-          error instanceof Error
-            ? `Buffer retry failed: ${error.message}`
-            : "Buffer retry failed."
-        );
-      } finally {
-        setBufferLiveBusyPostId(null);
-      }
-      return;
-    }
+  function handleRetry(item: PersistedCalendarItem) {
+    return handleSubmit(item, true);
+  }
 
+  async function handleSimulate(item: PersistedCalendarItem, retry = false) {
+    if (!devMode || bufferLiveBusyPostId || !hasSubmissionRoute(item)) return;
+    if (item.post.channelId === "linkedin" && (!calendar.bufferLiveGateResolved || bufferLiveEnabled)) return;
     try {
-      const result = await submitMockProvider({ postId, mode: "success", retry: true });
-      setMessage(
-        result.submitted
-          ? "Simulated submission retry recorded."
-          : (result.reason ?? "Simulated submission retry was skipped.")
-      );
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? `Retry failed: ${error.message}`
-          : "Retry failed."
-      );
+      const result = await submitMockProvider({
+        postId: item.post._id, mode: "success", ...(retry ? { retry: true } : {}),
+      });
+      setMessage(result.submitted
+        ? "Test recorded. No post was sent."
+        : (result.reason ?? "The test was skipped."));
+    } catch {
+      setMessage("The test could not be recorded.");
     }
   }
 
@@ -529,6 +466,7 @@ export function usePublishingActions(calendar: CalendarState) {
     handleSaveComposer,
     handleSubmit,
     handleRetry,
+    handleSimulate,
     handleProviderIntent,
     handleCreatePr,
     handleCheckPrStatus

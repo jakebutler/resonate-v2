@@ -47,6 +47,7 @@ import type * as mockAck from "../mockAck.js";
 import type * as opsAudit from "../opsAudit.js";
 import type * as postSave from "../postSave.js";
 import type * as posts from "../posts.js";
+import type * as prepareForPublish from "../prepareForPublish.js";
 import type * as preparedImportActions from "../preparedImportActions.js";
 import type * as preparedImports from "../preparedImports.js";
 import type * as previewSeedData from "../previewSeedData.js";
@@ -140,6 +141,7 @@ declare const fullApi: ApiFromModules<{
   opsAudit: typeof opsAudit;
   postSave: typeof postSave;
   posts: typeof posts;
+  prepareForPublish: typeof prepareForPublish;
   preparedImportActions: typeof preparedImportActions;
   preparedImports: typeof preparedImports;
   previewSeedData: typeof previewSeedData;

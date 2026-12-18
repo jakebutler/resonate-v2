@@ -1,3 +1,4 @@
+import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
@@ -110,17 +111,10 @@ export async function queueCapacity(
         }
       : null;
   const channelLimit = currentChannelLimit(constraint);
+  // The organisation limit expires with the queue count. Only the channel
+  // limit can come from the longer-lived plan confirmation.
   const projection = capacityProjection(
-    observation
-      ? {
-          ...observation,
-          organizationLimit:
-            observation.organizationLimit ??
-            (channelLimit !== undefined
-              ? constraint?.organizationLimit
-              : undefined),
-        }
-      : null,
+    observation,
     channelLimit,
     reservations,
     [...claims, ...legacy],
@@ -182,16 +176,43 @@ export const record = internalMutation({
     brandId: brandIdValidator,
     postId: v.optional(v.id("v2Posts")),
     observation: queueObservationValidator,
+    refreshId: v.optional(v.string()),
+    pendingId: v.optional(v.id("queueObservations")),
+    identityMismatch: v.optional(v.boolean()),
+    blockedAccount: v.optional(destinationValidator),
   },
   returns: v.id("queueObservations"),
   handler: async (ctx, args) => {
     const { route, row } = await refreshContext(ctx, args);
     if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
     const d = row?.destination;
-    if (!d || route.destinationIdentity !== args.observation.identity || d.channelId !== args.observation.channelId || d.organizationId !== args.observation.organizationId)
+    if (!row || !d || route.destinationIdentity !== args.observation.identity || d.channelId !== args.observation.channelId || d.organizationId !== args.observation.organizationId)
       throw new Error("Destination changed during capacity refresh.");
     if (args.observation.providerPosts.length > 1000)
       throw new Error("Queue observation exceeds bounded storage.");
+    if (row.error || row.refreshId !== args.refreshId)
+      throw new Error("Account changed during capacity refresh.");
+    if (args.pendingId) {
+      // Finish in place. Appending the result would let an older lookup
+      // overtake a later failure, even with the same physical account.
+      const latest = await ctx.db.query("queueObservations")
+        .withIndex("by_user_and_brand", q => q.eq("userId", args.userId).eq("brandId", args.brandId))
+        .order("desc").first();
+      if (latest?._id !== args.pendingId || latest.identity !== args.observation.identity || latest.observation.complete)
+        throw new Error("A newer capacity check has started.");
+      if (args.blockedAccount) {
+        if (destinationIdentity(args.blockedAccount) !== args.observation.identity || !destinationHold(args.blockedAccount, false))
+          throw new Error("Account check no longer matches.");
+        await ctx.db.patch(row._id, {
+          destination: { ...args.blockedAccount, firstComment: d.firstComment }, updatedAt: Date.now(),
+        });
+      } else if (args.identityMismatch) {
+        await ctx.db.patch(row._id, { error: "identity-mismatch", updatedAt: Date.now() });
+      } else {
+        await ctx.db.patch(latest._id, { observation: args.observation, checkedAt: args.observation.checkedAt });
+      }
+      return latest._id;
+    }
     return ctx.db.insert("queueObservations", {
       brandId: args.brandId,
       userId: args.userId,

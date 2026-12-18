@@ -69,6 +69,7 @@ registerSyncFixture<BufferFoundationsFixture>("buffer-foundations", async (page)
         if (path === "publishing:listCalendarItems")
           return [
             {
+              route: { kind: "brand-route" },
               post,
               intent: {
                 _id: "fixture-intent",

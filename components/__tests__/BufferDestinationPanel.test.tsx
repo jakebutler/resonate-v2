@@ -54,6 +54,11 @@ it("shows a failed refresh alongside retained destination facts and holds destin
   expect(
     screen.getByRole("button", { name: "Refresh destination" }),
   ).toBeEnabled();
+  vi.mocked(useQuery).mockReturnValue({ destination, error: "identity-mismatch" });
+  rerender(<BufferDestinationPanel brandId="corvo" post={post} />);
+  expect(screen.getByRole("status")).toHaveTextContent("The LinkedIn account changed.");
+  expect(screen.queryByText(/identity-mismatch/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Review this destination and schedule" })).toBeDisabled();
   vi.mocked(useQuery).mockReturnValue({ destination });
   rerender(<BufferDestinationPanel brandId="corvo" post={post} />);
   expect(
