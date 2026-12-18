@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test'
 
 async function expectFocusMark(target: Locator) {
   await expect(target).toBeFocused()
+  await target.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
   const outline = await target.evaluate(element => {
     const style = getComputedStyle(element)
     return { width: style.outlineWidth, style: style.outlineStyle, color: style.outlineColor }
