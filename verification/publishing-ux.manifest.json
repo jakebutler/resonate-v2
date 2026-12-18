@@ -809,6 +809,33 @@
       "runner": "vitest",
       "tier": "offline-fixture",
       "target": "components/__tests__/publishRoute.test.tsx"
+    },
+    {
+      "id": "ux-40-dates",
+      "name": "Calculate local rhythm dates independently of the system clock",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/cadence.test.ts",
+      "description": "Covers one or multiple weekdays, week intervals, daily repeats, year changes, local start dates, elapsed and taken times, and missing or ambiguous times at clock changes."
+    },
+    {
+      "id": "ux-40-placement",
+      "name": "Preview and place unapproved series drafts once per physical channel and local day",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/cadence.test.ts",
+      "dependsOn": [
+        "ux-40-dates",
+        "ux-35b-placement"
+      ],
+      "description": "Checks validation, preview accuracy, preserved manual dates, order notes, retries, atomic refusals, concurrent placement, server overrides, shared identities, disconnected drafts, explicit account refusal and which dated parts count."
+    },
+    {
+      "id": "ux-40-article-plans",
+      "name": "Keep the existing article plan calendar flow unchanged",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/queue.test.ts"
     }
   ]
 }
