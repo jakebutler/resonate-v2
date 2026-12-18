@@ -901,6 +901,14 @@
       "runner": "vitest",
       "tier": "offline-fixture",
       "target": "components/__tests__/QueuePlanningPanel.test.tsx"
+    },
+    {
+      "id": "ux-44-drafts",
+      "name": "Drafts starts explicitly, resumes leased runs, offers guarded recovery and renders ordered parts with notes",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/series/setup/__tests__/DraftsStep.test.tsx",
+      "description": "Invented harbor text. Covers no automatic drafting, cost and duplicate-start controls, progress and lease-expiry refresh, unresolved browser actions, failed and refused starts, exhausted budgets, guarded outline recovery, read-only notes, private-access changes, stable part addresses, guarded saves, stale text retention, inline discard and keyboard focus. Parent owns frame launch ordering and browser verification."
     }
   ]
 }
