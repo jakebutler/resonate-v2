@@ -1,17 +1,9 @@
-// Shared editorial checks for Corvo. Never mutate an author's text silently.
-const hype = /\bgame[\s\p{Pd}]*chang(?:ing|ers?)\b/iu;
-const jargon = /\b(?:leveraging|paradigm shift|unlock(?:ing)? (?:the |your )?(?:full )?potential|move the needle|cutting[\s\p{Pd}]edge|in today['’]s fast[\s\p{Pd}]paced|take (?:it|\w+) to the next level)\b/iu;
+import { brandFindings } from "./humanizer/brandRules";
 
 export function corvoWritingIssue(brand: string, ...fields: (string | undefined)[]) {
-  if (brand !== "corvo") return null;
-  const lines = fields.map(text => (text ?? "").normalize("NFKC").replace(/[\u200b-\u200d\u00ad\ufeff*_]/g, ""));
-  if (lines.some(line => hype.test(line))) return {
-    blocks: true, message: "Replace “game-changing” or “game-changer” with the specific result you observed.",
-  };
-  if (lines.some(line => jargon.test(line))) return {
-    blocks: false, message: "Check for business jargon. Prefer “using” to “leveraging” and name the concrete change.",
-  };
-  return null;
+  const issues = fields.flatMap(text => brandFindings(text ?? "", brand));
+  const issue = issues.find(f => f.severity === "block") ?? issues[0];
+  return issue ? { blocks: issue.severity === "block", message: issue.suggestion } : null;
 }
 
 export const corvoEditorialDirection = [
