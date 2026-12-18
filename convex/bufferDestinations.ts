@@ -1,3 +1,4 @@
+import { accountReviewCurrent } from "./bufferSubmissionChecks";
 import { assertPostTransition } from "./postSave";
 import { socialReleaseVersion, postScheduleVersion } from "../lib/socialPayload";
 import {v} from "convex/values";
@@ -65,8 +66,7 @@ export function destinationSubmissionHold(post: Doc<"v2Posts">, row: Doc<"buffer
   const d = row?.destination;
   const hold = destinationHold(d, Boolean(post.linkedinFirstComment?.trim()));
   if (hold) return hold;
-  if (!post.destinationReview || post.destinationReview.identity !== destinationIdentity(d!) ||
-      post.destinationReview.fingerprint !== releaseVersion(post) || post.destinationReview.schedule !== scheduleVersion(post))
+  if (!accountReviewCurrent(post, d!))
     return "Review the current destination, final payload and schedule before queueing.";
   return null;
 }

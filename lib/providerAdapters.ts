@@ -1,3 +1,4 @@
+import { emptyBufferTextReason } from "./socialPayload";
 import { type LookupFn, BlockedUrlError, validateRemoteUrl } from "./urlGuard";
 import {scheduleToUtcIso} from "./schedules";
 export {scheduleToUtcIso} from "./schedules";
@@ -1050,12 +1051,13 @@ export const bufferProviderAdapter: ProviderAdapter = {
         sanitizedResponse: { providerId, idempotencyKey: submission.idempotencyKey },
       };
     }
-    if (!submission.content.trim()) {
+    const textReason = emptyBufferTextReason(submission.content);
+    if (textReason) {
       return {
         ok: false,
         status: "permanent-failure",
         providerStateStatus: "failed",
-        reason: "Post content is required for Buffer submission.",
+        reason: textReason,
         sanitizedResponse: { providerId, idempotencyKey: submission.idempotencyKey },
       };
     }

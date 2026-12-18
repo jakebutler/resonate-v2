@@ -10,7 +10,11 @@ export function destinationHold(d:BufferDestination|null|undefined,requiresComme
   if(d.disconnected)return "Reconnect the destination in Buffer.";
   if(d.locked)return "Destination is locked in Buffer.";
   if(d.queuePaused)return "Destination queue is paused in Buffer.";
-  if(requiresComment&&(d.firstComment.value!=="supported"||now-d.firstComment.checkedAt>CAPABILITY_MAX_AGE_MS))return `First-comment entitlement is ${d.firstComment.value}; explicitly review a body-link alternative or confirm entitlement.`;
+  return requiresComment ? firstCommentHold(d.firstComment, now) : null;
+}
+export function firstCommentHold(comment: Capability, now=Date.now()) {
+  if(comment.value!=="supported"||now-comment.checkedAt>CAPABILITY_MAX_AGE_MS)
+    return `First-comment entitlement is ${comment.value}; explicitly review a body-link alternative or confirm entitlement.`;
   return null;
 }
 export function safeLinkedInUrl(value:unknown):string|undefined {try{const url=new URL(String(value));if(url.protocol==="https:"&&["linkedin.com","www.linkedin.com"].includes(url.hostname)&&!url.username&&!url.password)return url.href;}catch{/* unknown URL omitted */}return undefined;}

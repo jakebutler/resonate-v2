@@ -1,11 +1,12 @@
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { postSaveVersion } from "../lib/postVersion";
 import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
-import { assertPublishable, findUnpublishable } from "@/lib/publishableText";
+import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
-import {priorDispatchHold, priorBufferAttempts, dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
-import {providerScheduleHold} from "./bufferAttempts";
+import {dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
+import { bufferAccess, bufferChannelHold, bufferSubmissionFacts, bufferTextReason, savedScheduleHold } from "./bufferSubmissionChecks";
+import {activeClaimHold, earlierSend, providerScheduleHold} from "./bufferAttempts";
 import {companionSubmissionHold,latestPublication} from "./articleDependencies";
 import {consumeReservation} from "./queuePlanning";
 import { linkedInPayload } from "../lib/socialPayload";
@@ -2120,57 +2121,24 @@ export const bufferLiveSubmissionEnabled = query({
   },
 });
 
-function bufferTextReason(content: string, firstComment?: string) {
-  const findings = [...findUnpublishable(content), ...findUnpublishable(firstComment ?? "")];
-  if (!findings.length) return null;
-
-  type Kind = (typeof findings)[number]["kind"];
-  const labels: Record<Kind, string> = {
-    "source-marker": "source note",
-    "unfilled-placeholder": "unfinished article link",
-    "local-path": "local path",
-    "private-address": "private address",
-    "internal-link": "internal link",
-  };
-  const counts = new Map<Kind, number>();
-  for (const { kind } of findings) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  const parts = Array.from(counts, ([kind, count]) => {
-    const suffix = count === 1 ? "" : kind === "private-address" ? "es" : "s";
-    return `${count} ${labels[kind]}${suffix}`;
-  });
-  const list = new Intl.ListFormat("en").format(parts);
-  return `This text still has ${list}. Remove ${findings.length === 1 ? "it" : "them"}, then schedule again.`;
-}
-
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
   args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
 ) {
-  const post = await ctx.db.get(args.postId);
-  if (!post || post.userId !== args.userId) {
-    return { eligible: false as const, reason: "Post not found" };
-  }
-  try {
-    const access = await requireBrandAccess(ctx, args.userId, post.brandId);
-    if (access.role === "viewer")
-      return {
-        eligible: false as const,
-        reason: "Editor access required for Buffer dispatch.",
-      };
-  } catch {
-    return { eligible: false as const, reason: "Brand access denied" };
-  }
+  const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
+  if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
   const { route, row } = await readPublishRoute(ctx, post);
   if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
   const intent = await latestIntent(ctx, args.postId);
   if (intent?.placement === "unplaced")
     return { eligible: false as const, brandId: post.brandId, intentId: intent._id, reason: UNPLACED_MESSAGE };
-  if (post.channelId !== "linkedin") {
+  const channelReason = bufferChannelHold(post);
+  if (channelReason) {
     return {
       eligible: false as const,
       brandId: post.brandId,
-      reason: "Buffer live submission is only available for LinkedIn posts.",
+      reason: channelReason,
     };
   }
   if (route.kind === "unassigned") {
@@ -2189,17 +2157,9 @@ export async function bufferSubmissionContext(
     };
   }
 
-  const ineligibleReason = providerSubmissionIneligibilityReason({
-    routable: route.routable,
-    approvalState: intent.approvalState,
-    scheduledDate: intent.scheduledDate,
-    contentFingerprint: intent.contentFingerprint,
-    currentFingerprint: contentFingerprint(
-      post.title,
-      post.content,
-      post.linkedinFirstComment,
-    ),
-  });
+  const ineligibleReason = providerSubmissionIneligibilityReason(
+    bufferSubmissionFacts(post, intent, route.routable),
+  );
 
   if (ineligibleReason) {
     return {
@@ -2210,13 +2170,13 @@ export async function bufferSubmissionContext(
     };
   }
 
-  if (postScheduleVersion(post) !== postScheduleVersion(intent))
+  const scheduleReason = savedScheduleHold(post, intent);
+  if (scheduleReason)
     return {
       eligible: false as const,
       brandId: post.brandId,
       intentId: intent._id,
-      reason:
-        "Saved post and publishing intent schedules differ; review the exact date again.",
+      reason: scheduleReason,
     };
   const articleReason = await companionSubmissionHold(ctx, post);
   if (articleReason)
@@ -2236,7 +2196,8 @@ export async function bufferSubmissionContext(
     };
   const reviewedDestination = row!.destination!;
 
-  const priorReason = await priorDispatchHold(ctx, post._id);
+  const earlier = await earlierSend(ctx, post._id, intent, args.retry);
+  const priorReason = earlier.prior;
   if (priorReason)
     return {
       eligible: false as const,
@@ -2262,51 +2223,21 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: allocation.reason,
     };
-  const previousAttempts = (await priorBufferAttempts(ctx, post._id)).rows;
-  const latestAttempt = [...previousAttempts].sort(
-    (a, b) => b.createdAt - a.createdAt,
-  )[0];
-  const baseIdempotencyKey = `${intent._id}:${intent.contentFingerprint}`;
-  const existingAttempt = await ctx.db
-    .query("v2PublishAttempts")
-    .withIndex("by_idempotency_key", (q) =>
-      q.eq("idempotencyKey", baseIdempotencyKey),
-    )
-    .first();
-
-  if (existingAttempt) {
-    const retryable =
-      args.retry && latestAttempt?.status === "retryable-failure";
-    if (!retryable) {
-      return {
-        eligible: false as const,
-        brandId: post.brandId,
-        intentId: intent._id,
-        reason: args.retry
-          ? "Previous attempt is not retryable."
-          : "Duplicate submission prevented.",
-      };
-    }
-  }
-  if (args.retry && !existingAttempt) {
+  if (earlier.duplicate)
     return {
       eligible: false as const,
       brandId: post.brandId,
       intentId: intent._id,
-      reason: "No previous attempt exists to retry.",
+      reason: earlier.duplicate,
     };
-  }
-
-  const idempotencyKey = args.retry
-    ? `${baseIdempotencyKey}:retry:${previousAttempts.length}`
-    : baseIdempotencyKey;
+  const { idempotencyKey, retryCount } = earlier;
 
   return {
     eligible: true as const,
     route,
     brandId: post.brandId,
     intentId: intent._id,
-    retryCount: previousAttempts.length,
+    retryCount,
     idempotencyKey,
     submission: {
       postId: String(post._id),
@@ -2462,7 +2393,6 @@ export const claimBufferSubmission = internalMutation({
     if (!context.eligible) return context;
     const post = (await ctx.db.get(args.postId))!;
     const intent = (await ctx.db.get(context.intentId))!;
-    const previousAttempts = (await priorBufferAttempts(ctx, post._id)).rows;
     const idempotencyKey = context.idempotencyKey;
     const reviewedDestination = context.submission.expectedDestination;
     const allocation = await dispatchCapacity(ctx, post);
@@ -2506,26 +2436,14 @@ export const claimBufferSubmission = internalMutation({
         };
     }
     // Serialize concurrent claims by patching the intent document.
-    if (
-      intent.activeBufferClaimKey &&
-      intent.activeBufferClaimKey !== idempotencyKey &&
-      !args.retry
-    ) {
+    const active = activeClaimHold(intent, idempotencyKey, args.retry);
+    if (active)
       return {
         eligible: false as const,
         brandId: post.brandId,
         intentId: intent._id,
-        reason: "Duplicate submission prevented.",
+        reason: active,
       };
-    }
-    if (intent.activeBufferClaimKey === idempotencyKey) {
-      return {
-        eligible: false as const,
-        brandId: post.brandId,
-        intentId: intent._id,
-        reason: "Duplicate submission prevented.",
-      };
-    }
 
     const now = Date.now();
     const submissionSnapshot = {
@@ -2552,7 +2470,7 @@ export const claimBufferSubmission = internalMutation({
       providerId: "buffer",
       status: "pending",
       idempotencyKey,
-      retryCount: previousAttempts.length,
+      retryCount: context.retryCount,
       submissionSnapshot,
       sanitizedResponse: { providerId: "buffer", phase: "claimed" },
       createdAt: now,
@@ -2581,7 +2499,7 @@ export const claimBufferSubmission = internalMutation({
       brandId: post.brandId,
       intentId: intent._id,
       attemptId,
-      retryCount: previousAttempts.length,
+      retryCount: context.retryCount,
       idempotencyKey,
       contentFingerprint: intent.contentFingerprint,
       route: context.route,

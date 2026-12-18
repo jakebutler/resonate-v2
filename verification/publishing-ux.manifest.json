@@ -860,6 +860,14 @@
       "tier": "offline-fixture",
       "target": "components/series/setup/__tests__/OutlineStep.test.tsx",
       "description": "Covers each UX-43 proposal refusal, no chosen voice and return link, server configuration, frame restrictions, server budget and draft-input refusal, acceptance refusal, accepted read-only navigation and guarded reopening. Both server-clock subscriptions refresh on lease expiry; retry preserves spend and ignores late responses."
+    },
+    {
+      "id": "ux-18a-readiness",
+      "name": "Review every scheduling check together and compare the exact post and evidence before sending",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishReadiness.test.ts",
+      "description": "Checks simultaneous faults, pre-send refusal parity, access, unknown inputs, manual fixes, article and queue evidence, approval and account review, exact preview, attempt changes and a read-only query with no network access."
     }
   ]
 }
