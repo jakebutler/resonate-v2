@@ -441,3 +441,16 @@ it("rolls back the first article link when the second bridge entry is invalid", 
   await expect(f.run()).rejects.toThrow("Invalid campaign article entry");
   expect(await f.snapshot()).toEqual(before);
 });
+
+it("places new items after an ISO date without rewriting the retained item", async () => {
+  const f = await fixture(1);
+  const scheduledDate = "2099-12-31T13:00:00.000Z";
+  await f.t.run(async ctx => {
+    await ctx.db.patch(f.ids[0], { scheduledDate });
+    await ctx.db.patch(f.intents[0], { scheduledDate });
+  });
+  const before = await f.publications(1);
+  expect(await f.run()).toMatchObject({ materialized: true, scheduledCount: 4 });
+  expect(await f.publications(1)).toEqual(before);
+  expect((await f.publications())[1].post.scheduledDate).toBe("2100-01-01");
+});

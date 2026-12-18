@@ -1,3 +1,4 @@
+import { normalizeScheduledDate } from "../lib/calendarDates";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
@@ -226,10 +227,10 @@ export const materializeDraftSet = mutation({
     const timezone = "America/Los_Angeles";
     // Compare civil days, then advance in UTC to avoid DST shifts.
     const today = formatYmdFromOffset(0, now, timezone);
-    const lastDay = plans.reduce((latest, { intent }) =>
-      intent?.scheduledDate && intent.scheduledDate > latest ? intent.scheduledDate : latest,
-      today
-    );
+    const lastDay = plans.reduce((latest, { intent }) => {
+      const day = normalizeScheduledDate(intent?.scheduledDate);
+      return day && day > latest ? day : latest;
+    }, today);
     const base = Date.parse(lastDay + "T00:00:00Z");
     let index = 0;
     for (const { post, intent, contentFingerprint, decision } of plans) {
