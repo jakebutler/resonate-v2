@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import { refuseSequence } from "./shapes";
 import { mutation, query } from "./_generated/server";
@@ -56,6 +57,7 @@ export const runCohesionGate = mutation({
         .collect();
       const draftInputs: CohesionDraftInput[] = [];
       for (const post of posts) {
+        await requireCitations(ctx, userId, post.sourceExcerptIds);
         const slot = slots.find(
           (candidate) => String(candidate._id) === String(post.sourceSlotId)
         );
@@ -93,6 +95,7 @@ export const runCohesionGate = mutation({
           .filter((join) => join.state === "member")
           .sort((a, b) => a.addedAt - b.addedAt)[0];
         const ctaIdea = memberJoin ? await ctx.db.get(memberJoin.ideaId) : null;
+        await requireCitations(ctx, userId, ctaIdea?.excerptCitations);
         const slotId = await ctx.db.insert("campaignSlots", {
           shapeId: shape._id,
           seq: nextSeq,
@@ -282,6 +285,7 @@ export const getReviewPasses = query({
 
     const draftInputs: CohesionDraftInput[] = [];
     for (const post of posts) {
+      await requireCitations(ctx, userId, post.sourceExcerptIds);
       const slot = slots.find(
         (candidate) => String(candidate._id) === String(post.sourceSlotId)
       );

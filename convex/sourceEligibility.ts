@@ -1,3 +1,5 @@
+import { requireSourceAccess } from "./sourceAccess";
+import { requireUserId } from "./campaignAccess";
 import { buildCorpusCitation, parseCorpusCitation } from "@/lib/campaignGrounding";
 import { passageEligibility } from "@/lib/sourceSafety";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -11,7 +13,7 @@ type EligiblePassage = Doc<"corpusExcerpts"> & { citation: string; brandId: stri
  * passage of a large source again before each model call.
  */
 export async function eligiblePassages(
-  ctx: Pick<QueryCtx, "db">,
+  ctx: QueryCtx,
   corpusIds: readonly Id<"corpora">[],
   citations?: readonly string[],
 ): Promise<EligiblePassage[]> {
@@ -22,6 +24,9 @@ export async function eligiblePassages(
     if (selected && !selected.length) continue;
     const corpus = await ctx.db.get(corpusId);
     if (!corpus) continue;
+    if (corpus.origin === "github-issue") {
+      await requireSourceAccess(ctx, await requireUserId(ctx), corpus);
+    }
     const { brandId } = corpus;
     let rows: Doc<"corpusExcerpts">[] = [];
     if (selected) {

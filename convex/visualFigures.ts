@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -14,6 +15,7 @@ async function ownedPost(ctx: QueryCtx | MutationCtx, userId: string, postId: Id
   const post = await ctx.db.get(postId);
   if (!post || post.userId !== userId) throw new Error("Post not found");
   const member = await requireBrandAccess(ctx, userId, post.brandId);
+  await requireCitations(ctx, userId, post.sourceExcerptIds);
   if (write && member.role !== "owner" && member.role !== "editor") throw new Error("Figure write access denied");
   if (write && publicationTransitionRequired(post)) throw new Error("Separate publishing transition required before figure changes");
   if (post.channelId !== "corvo-blog") throw new Error("Figures require a saved blog post");

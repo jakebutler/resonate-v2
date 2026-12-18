@@ -1,3 +1,4 @@
+import { requireCitations } from "./sourceAccess";
 // Live campaign draft generation (real LLM drafting over the citation
 // plumbing). The mock-gated placeholder path stays in convex/draftSet.ts,
 // still behind its server-issued acknowledgment token; this action activates
@@ -109,6 +110,7 @@ export const loadLiveDraftContext = internalQuery({
       const citations = [...new Set([
         ...(idea?.excerptCitations ?? []), ...(slot.excerptCitations ?? []),
       ])];
+      await requireCitations(ctx, args.userId, citations);
       const passages = await eligiblePassages(ctx, campaign.corpusIds, citations);
       const excerpts = passages
         .filter((passage) => passage.brandId === campaign.brandId)

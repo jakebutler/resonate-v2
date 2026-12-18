@@ -406,6 +406,31 @@
       "target": "components/__tests__/publishingExtraction.test.ts",
       "runner": "vitest",
       "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-36a-reader",
+      "name": "Parse strict issue links and prepare bounded, attributed passages",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/githubIssueSource.test.ts"
+    },
+    {
+      "id": "ux-36a-access",
+      "name": "Protect source lists, previews, reviews, attachments, aggregates and drafting with current repository grants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/sourceAccess.test.ts"
+    },
+    {
+      "id": "ux-36a-import",
+      "name": "Bound issue requests, refuse unsafe responses and recheck access and secrets before storage",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/githubSources.test.ts",
+      "dependsOn": [
+        "ux-36a-reader",
+        "ux-36a-access"
+      ]
     }
   ]
 }

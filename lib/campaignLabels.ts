@@ -29,6 +29,7 @@ export function corpusOriginLabel(origin: string): string {
     upload: "Uploaded",
     cli: "Imported",
     paste: "Pasted",
+    "github-issue": "GitHub issue",
   };
   return labels[origin] ?? origin;
 }

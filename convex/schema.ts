@@ -130,6 +130,7 @@ const v2PlatformSettings = v.union(
 );
 
 const corpusOrigin = v.union(
+  v.literal("github-issue"),
   v.literal("upload"),
   v.literal("cli"),
   v.literal("paste")
@@ -799,6 +800,9 @@ export default defineSchema({
   corpora: defineTable({
     brandId: v2BrandId,
     origin: corpusOrigin,
+    sourceRepo: v.optional(v.string()),
+    sourceIssueNumber: v.optional(v.number()),
+    importedBy: v.optional(v.string()),
     version: v.number(),
     status: v.union(v.literal("active")),
     createdAt: v.number(),
