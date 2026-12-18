@@ -1,6 +1,6 @@
 import { postSaveVersion } from "../lib/postVersion";
 import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
-import { assertPublishable } from "@/lib/publishableText";
+import { assertPublishable, findUnpublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
 import {priorDispatchHold, priorBufferAttempts, dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
@@ -2089,6 +2089,28 @@ export const bufferLiveSubmissionEnabled = query({
   },
 });
 
+function bufferTextReason(content: string, firstComment?: string) {
+  const findings = [...findUnpublishable(content), ...findUnpublishable(firstComment ?? "")];
+  if (!findings.length) return null;
+
+  type Kind = (typeof findings)[number]["kind"];
+  const labels: Record<Kind, string> = {
+    "source-marker": "source note",
+    "unfilled-placeholder": "unfinished article link",
+    "local-path": "local path",
+    "private-address": "private address",
+    "internal-link": "internal link",
+  };
+  const counts = new Map<Kind, number>();
+  for (const { kind } of findings) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  const parts = Array.from(counts, ([kind, count]) => {
+    const suffix = count === 1 ? "" : kind === "private-address" ? "es" : "s";
+    return `${count} ${labels[kind]}${suffix}`;
+  });
+  const list = new Intl.ListFormat("en").format(parts);
+  return `This text still has ${list}. Remove ${findings.length === 1 ? "it" : "them"}, then schedule again.`;
+}
+
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
   args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
@@ -2198,6 +2220,16 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: priorReason,
     };
+  const content = assembleLinkedInSubmissionContent(post.content, post.platformSettings);
+  const firstComment = post.linkedinFirstComment?.trim() || undefined;
+  const textReason = bufferTextReason(content, firstComment);
+  if (textReason)
+    return {
+      eligible: false as const,
+      brandId: post.brandId,
+      intentId: intent._id,
+      reason: textReason,
+    };
   const allocation = await dispatchCapacity(ctx, post, sharedCapacity);
   if (allocation.reason)
     return {
@@ -2256,11 +2288,8 @@ export async function bufferSubmissionContext(
       brandId: post.brandId,
       channelId: post.channelId,
       title: post.title,
-      content: assembleLinkedInSubmissionContent(
-        post.content,
-        post.platformSettings,
-      ),
-      firstComment: post.linkedinFirstComment?.trim() || undefined,
+      content,
+      firstComment,
       scheduledDate: intent.scheduledDate,
       scheduledTime: intent.scheduledTime,
       timezone: intent.timezone,
@@ -2472,11 +2501,8 @@ export const claimBufferSubmission = internalMutation({
       brandId: post.brandId,
       channelId: post.channelId,
       title: post.title,
-      content: assembleLinkedInSubmissionContent(
-        post.content,
-        post.platformSettings,
-      ),
-      firstComment: post.linkedinFirstComment?.trim() || undefined,
+      content: context.submission.content,
+      firstComment: context.submission.firstComment,
       scheduledDate: intent.scheduledDate,
       scheduledTime: intent.scheduledTime,
       timezone: intent.timezone,
