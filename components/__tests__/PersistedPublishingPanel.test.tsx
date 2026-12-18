@@ -1594,7 +1594,7 @@ describe("PersistedPublishingPanel", () => {
     expect(submitBufferLiveMock).not.toHaveBeenCalled();
   });
 
-  it("submits approved LinkedIn posts through Buffer when live gate is on", async () => {
+  it("offers reviewed scheduling for approved LinkedIn posts when live sending is on", async () => {
     bufferLiveEnabledMock = true;
     const approvedLinkedIn = {
       ...unapprovedItem,
@@ -1625,14 +1625,10 @@ describe("PersistedPublishingPanel", () => {
 
     render(<PersistedPublishingPanel />);
     expect(screen.queryByRole("button", { name: /simulate submission/i })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /submit to buffer/i }));
-    await waitFor(() =>
-      expect(submitBufferLiveMock).toHaveBeenCalledWith({ postId: "post_li_live" })
-    );
+    expect(screen.getByRole("button", { name: "Schedule…" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /submit to buffer|retry buffer/i })).toBeNull();
+    expect(submitBufferLiveMock).not.toHaveBeenCalled();
     expect(submitMockProviderMock).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText("Queued in Buffer for LinkedIn; publication is still pending.")
-    ).toBeInTheDocument();
   });
 
   it("cancels LinkedIn posts through Buffer when live gate is on", async () => {
@@ -1677,7 +1673,7 @@ describe("PersistedPublishingPanel", () => {
     expect(recordProviderIntentMock).not.toHaveBeenCalled();
   });
 
-  it("disables Submit to Buffer for unapproved LinkedIn when live gate is on", async () => {
+  it("offers a review for unapproved LinkedIn instead of the old direct send", async () => {
     bufferLiveEnabledMock = true;
     vi.mocked(useQuery).mockImplementation((reference) => {
       if (reference === "publishing:listBrands") {
@@ -1693,8 +1689,8 @@ describe("PersistedPublishingPanel", () => {
     });
 
     render(<PersistedPublishingPanel />);
-    const submit = screen.getByRole("button", { name: /submit to buffer/i });
-    expect(submit).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Schedule…" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /submit to buffer/i })).toBeNull();
     expect(submitBufferLiveMock).not.toHaveBeenCalled();
   });
 

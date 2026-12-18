@@ -1,3 +1,4 @@
+import type { ScheduleEditorState } from "./ScheduleReview";
 import { type ComposerValues, saveErrorCode } from "./usePublishingActions";
 import { EditorialFigurePanel } from "@/components/EditorialFigurePanel";
 import { EditorialVisualPanel } from "@/components/EditorialVisualPanel";
@@ -39,6 +40,7 @@ export function PersistedPostComposer(props: {
   item: PersistedCalendarItem;
   onPublishSnapshotChange?: (snapshot: BlogPublishSnapshot) => void;
   onSave: (values: ComposerValues) => Promise<boolean>;
+  onScheduleEditorChange?: (state: ScheduleEditorState | null) => void;
 }) {
   const { item } = props;
   const post = item.post;
@@ -57,6 +59,7 @@ export function PersistedPostComposer(props: {
   const [externalConflict, setExternalConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [refusal, setRefusal] = useState<"stale" | "sent" | null>(null);
   const editVersion = useRef<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -184,6 +187,17 @@ export function PersistedPostComposer(props: {
   const heroPreviewUrl = heroImageUrl.trim() || resolvedHeroUrl || "";
   const canSave =
     (contentChanged || scheduleChanged || blogMetadataChanged) && title.trim().length > 0;
+
+  const notifyScheduleEditor = props.onScheduleEditorChange;
+  const reportedScheduleEdit = useRef(false);
+  const scheduleSaveAllowed = canSave && !saving && !externalConflict && refusal === null;
+  const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || externalConflict || Boolean(refusal);
+  useEffect(() => {
+    if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
+    reportedScheduleEdit.current = scheduleUnsaved;
+    notifyScheduleEditor?.({ postId: post._id, unsavedChanges: scheduleUnsaved, canSave: scheduleSaveAllowed, save: () => saveButton.current?.click() });
+  }, [notifyScheduleEditor, post._id, scheduleUnsaved, scheduleSaveAllowed]);
+  useEffect(() => () => { notifyScheduleEditor?.(null); }, [notifyScheduleEditor]);
 
   useEffect(() => {
     if (!saving && !refusal && !externalConflict && !contentChanged && !scheduleChanged && !blogMetadataChanged && !heroUploading)
@@ -408,6 +422,7 @@ export function PersistedPostComposer(props: {
         </p>
         <button
           className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#104d56] disabled:opacity-50"
+          ref={saveButton}
           disabled={!canSave || saving || externalConflict || refusal !== null}
           onClick={async () => {
             setSaving(true); setSaveError(null);

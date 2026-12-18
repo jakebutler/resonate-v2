@@ -39,3 +39,6 @@ export type { SeriesSetupFixture } from "./seriesSetup.fixture";
 
 import "./t2FirstSeries.fixture";
 export type { T2FirstSeriesFixture } from "./t2FirstSeries.fixture";
+
+import "./scheduleReview.fixture";
+export type { ScheduleReviewFixture } from "./scheduleReview.fixture";

@@ -42,18 +42,19 @@ function show(kind: string, filtered = false, live = true) {
 
 it.each([true, false])("shows only the server-mapped route even when filtered=%s", async filtered => {
   const refresh = show("brand-route", filtered);
-  expect(screen.getAllByRole("button", { name: "Submit to Buffer" })).toHaveLength(filtered ? 1 : 2);
+  expect(screen.getAllByRole("button", { name: "Schedule…" })).toHaveLength(filtered ? 1 : 2);
   const detail = within(screen.getByLabelText("Publishing item detail"));
-  expect(detail.getByRole("button", { name: "Submit to Buffer" })).toBeEnabled();
+  expect(detail.getByRole("button", { name: "Schedule…" })).toBeEnabled();
   fireEvent.click(detail.getByRole("button", { name: "Refresh destination" }));
   expect(refresh).toHaveBeenCalledWith({ postId: "draft" });
   await detail.findByText(/Saved. Review/);
 });
 
 it.each([["account", true], ["unassigned", true], ["unassigned", false]] as const)(
-  "offers no send or retry for %s (live=%s)", (kind, live) => {
+  "offers no direct send or retry for %s (live=%s)", (kind, live) => {
     show(kind, false, live);
     expect(screen.queryByRole("button", { name: /submit to buffer|retry buffer|simulate submission|retry simulation/i })).toBeNull();
     expect(screen.getByLabelText("Publishing item detail")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Schedule…" })).toHaveLength(live ? 2 : 0);
   },
 );

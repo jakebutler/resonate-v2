@@ -13,12 +13,15 @@ test("composer and Connections show the exact account, held entitlement, deliver
  await expect(detail.getByRole("heading",{name:"Delivery: Queued"})).toBeVisible();
  await detail.getByText("Sanitized receipt history").click();
  await expect(detail.getByText("Sanitized scheduling receipt",{exact:false})).toBeVisible();
- await detail.getByText("Review body-link alternative").click();
+ await detail.getByRole("button",{name:"Schedule…"}).click();
+ const review=detail.getByLabel("Schedule review",{exact:true});
+ await expect(review.getByRole("list",{name:"What needs attention"})).toBeVisible();
+ await review.getByRole("button",{name:"Put the link in the text"}).click();
  await expect(detail.getByText("This exact edit clears approval:")).toBeVisible();
  await page.screenshot({path:"test-results/buffer-reviewed-destination.png",fullPage:true});
  await detail.getByRole("button",{name:"Save alternative and require reapproval"}).click();
  await expect.poll(()=>fx.calls.includes("bufferDestinations:bodyLinkAlternative")).toBe(true);
  await page.reload();
  await expect(detail.getByLabel("First comment")).toHaveValue("");
- expect(fx.calls).toEqual(["bufferDestinations:bodyLinkAlternative"]);
+ expect(fx.calls).toEqual(["prepareForPublish:prepareForPublish","bufferDestinations:bodyLinkAlternative"]);
 });

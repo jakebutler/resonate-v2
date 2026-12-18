@@ -18,7 +18,8 @@ for (const width of [1360, 390]) {
     await page.goto('/design')
     await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible()
     const sections = page.locator('main section[id]')
-    expect(await sections.count()).toBe(13)
+    await expect(sections).toHaveCount(14)
+    await expect(page.locator('#schedule-review').getByRole('button', { name: 'Confirm and schedule' })).toBeVisible()
     for (const section of await sections.all()) {
       const heading = section.getByRole('heading', { level: 2 }).first()
       await heading.scrollIntoViewIfNeeded()

@@ -1,3 +1,4 @@
+import { focusScheduleFix, ScheduleReviewTrigger, type ScheduleEditorState } from "./ScheduleReview";
 import type { ComposerValues } from "./usePublishingActions";
 import { ArticleDependencyPanel } from "../ArticleDependencyPanel";
 import { BufferDestinationPanel } from "../BufferDestinationPanel";
@@ -10,7 +11,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useQuery } from "convex/react";
 import { Ban, CheckCircle2, ExternalLink, FileText, History, RotateCcw, Send, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { type BlogPublishSnapshot, blogPrBlockedReason, blogPrReady } from "./BlogFields";
 import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
@@ -34,6 +35,9 @@ function renderJson(value: unknown) {
 type DetailPanelTab = "compose" | "preview";
 
 export function PublishingDetailDrawer(props: {
+  scheduleEditor?: ScheduleEditorState | null;
+  onScheduleEditorChange?: (state: ScheduleEditorState | null) => void;
+  onScheduleOutcome?: (sentence: string) => void;
   focusContent: boolean;
   onContentFocused: () => void;
   bufferLiveBusy: boolean;
@@ -54,11 +58,10 @@ export function PublishingDetailDrawer(props: {
     item: PersistedCalendarItem,
     intentType: "cancel" | "unpublish"
   ) => void;
-  onRetry: (item: PersistedCalendarItem) => void;
   onSimulate: (item: PersistedCalendarItem, retry?: boolean) => void;
   onSaveComposer: (values: ComposerValues) => Promise<boolean>;
-  onSubmit: (item: PersistedCalendarItem) => void;
 }) {
+  const drawer = useRef<HTMLElement>(null);
   const { item } = props;
   const post = item.post;
   const intent = item.intent;
@@ -108,9 +111,9 @@ export function PublishingDetailDrawer(props: {
       : props.visualPublicationBlockedReason ?? blogPrBlockedReason(post, publishSnapshot, props.approvedVisualHero);
 
   return (
-    <aside
+    <aside ref={drawer}
       aria-label="Publishing item detail"
-      className="flex max-h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-lg border border-black/10 bg-white shadow-sm lg:sticky lg:top-4"
+      className="relative flex max-h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-lg border border-black/10 bg-white shadow-sm lg:sticky lg:top-4"
     >
       <div className="shrink-0 border-b border-black/10 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -193,9 +196,10 @@ export function PublishingDetailDrawer(props: {
             )}
 
             {(isLinkedIn||post.channelId==="corvo-blog")&&<ArticleDependencyPanel postId={post._id}/>}
-            {isLinkedIn && <><BufferDestinationPanel brandId={post.brandId} post={post}/><DeliveryReceiptPanel postId={post._id}/></>}
+            {isLinkedIn && <><BufferDestinationPanel brandId={post.brandId} post={post} hideReview={showLiveBuffer}/><DeliveryReceiptPanel postId={post._id}/></>}
             <PersistedPostComposer
               embedded
+              onScheduleEditorChange={showLiveBuffer ? props.onScheduleEditorChange : undefined}
               focusContent={props.focusContent}
               onContentFocused={props.onContentFocused}
               item={item}
@@ -325,7 +329,7 @@ export function PublishingDetailDrawer(props: {
 
       <div className="shrink-0 border-t border-black/10 bg-white p-4">
         <div className="flex flex-wrap gap-2">
-          <button
+          {!showLiveBuffer && <button
             aria-label={`Approve ${post.title}`}
             className="inline-flex items-center gap-1 rounded-md border border-black/15 px-3 py-2 text-sm font-medium hover:bg-black/5 disabled:opacity-50"
             disabled={approved || Boolean(props.approvalBlockedReason) || Boolean(publishSnapshot?.articleChanged)}
@@ -335,29 +339,11 @@ export function PublishingDetailDrawer(props: {
           >
             <CheckCircle2 size={15} />
             Approve
-          </button>
-          {showLiveBuffer && hasRoute && (
-            <button
-              className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0f4a53] disabled:opacity-50"
-              disabled={submitDisabled}
-              onClick={() => props.onSubmit(item)}
-              title={
-                !approved ? "Approval is required before Buffer submission." : undefined
-              }
-              type="button"
-            >
-              <Send size={15} />
-              Submit to Buffer
-            </button>
-          )}
+          </button>}
+          {showLiveBuffer && <ScheduleReviewTrigger postId={post._id} editor={props.scheduleEditor} embedded={true} onOutcome={props.onScheduleOutcome} onFix={target => focusScheduleFix(drawer.current, target)} />}
           {isLinkedIn && hasRoute && props.bufferLiveGateResolved && !props.bufferLiveEnabled && !props.devMode && (
             <p className="w-full text-xs text-gray-500" role="note">Live sending is turned off.</p>
           )}
-          {showLiveBuffer && !hasRoute ? (
-            <p className="w-full text-xs text-gray-500" role="note">
-              {item.route?.kind === "account" ? "Publishing accounts are not ready." : "This brand has no LinkedIn account set up."}
-            </p>
-          ) : null}
           {showSimulate && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
@@ -431,17 +417,6 @@ export function PublishingDetailDrawer(props: {
                 </>
               )}
             </>
-          )}
-          {showLiveBuffer && hasRoute && retryableAttempt && (
-            <button
-              className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-3 py-2 text-sm font-medium text-[#15616d] hover:bg-[#15616d]/10 disabled:opacity-50"
-              disabled={props.bufferLiveBusy}
-              onClick={() => props.onRetry(item)}
-              type="button"
-            >
-              <RotateCcw size={15} />
-              Retry Buffer submit
-            </button>
           )}
           {showSimulate && hasRoute && retryableAttempt && (
             <button

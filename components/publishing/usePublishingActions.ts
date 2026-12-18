@@ -69,7 +69,6 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
   const updateSettings = useMutation(api.publishing.updatePlatformSettings);
   const submitMockProvider = useMutation(api.publishing.submitMockProvider);
   const recordProviderIntent = useMutation(api.publishing.recordProviderIntent);
-  const submitBufferLive = useAction(api.bufferLive.submit);
   const cancelBufferLive = useAction(api.bufferLive.cancelOrUnpublish);
   const recordGithubPr = useMutation(api.publishing.recordGithubPr);
   const updateBlogMetadata = useMutation(api.publishing.updateBlogMetadata);
@@ -222,32 +221,6 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
       setMessage("No composer changes to save.");
     }
     return true;
-  }
-
-  async function handleSubmit(item: PersistedCalendarItem, retry = false) {
-    const postId = item.post._id;
-    if (bufferLiveBusyPostId || item.post.channelId !== "linkedin" || !hasSubmissionRoute(item)) return;
-    if (!bufferLiveEnabled) {
-      setMessage("Live sending is turned off.");
-      return;
-    }
-    setBufferLiveBusyPostId(postId);
-    try {
-      const result = await submitBufferLive({ postId, ...(retry ? { retry: true } : {}) });
-      setMessage(
-        result.submitted
-          ? "Queued in Buffer for LinkedIn; publication is still pending."
-          : (result.reason ?? "Buffer submission was skipped.")
-      );
-    } catch {
-      setMessage("Buffer did not confirm the send. Check delivery before trying again.");
-    } finally {
-      setBufferLiveBusyPostId(null);
-    }
-  }
-
-  function handleRetry(item: PersistedCalendarItem) {
-    return handleSubmit(item, true);
   }
 
   async function handleSimulate(item: PersistedCalendarItem, retry = false) {
@@ -453,6 +426,7 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
 
   return {
     message,
+    setMessage,
     creating,
     focusPostId,
     setFocusPostId,
@@ -464,8 +438,6 @@ export function usePublishingActions(calendar: CalendarState, devMode: boolean) 
     handleDelete,
     handleApprove,
     handleSaveComposer,
-    handleSubmit,
-    handleRetry,
     handleSimulate,
     handleProviderIntent,
     handleCreatePr,

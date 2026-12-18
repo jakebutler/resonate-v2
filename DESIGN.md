@@ -182,3 +182,5 @@ A dot and a readable status word. Props: `tone="neutral" | "action" | "success" 
 ## FormField (`field`)
 
 A convenience wrapper in the existing Field family; existing exports stay available. Props: required string `label`, one control element as `children`, optional `hint`, `error` and `className`. Preserves a supplied control id or generates one, associates label and descriptions, preserves existing described-by content, and marks errors invalid. The control must forward id and ARIA props to its focusable element. Do not wrap a group of controls; use FieldSet and FieldLegend for a group.
+
+The `schedule-review` gallery example shows the shared scheduling panel, exact post text, first comment, account, date and fixed confirmation actions.

@@ -3,7 +3,7 @@ import { mockSyncFixture } from "./test-support/fixtures/registry";
 import { readPublishingCopy } from "./test-support/publishingWords";
 import { T2_TEXT, type T2FirstSeriesFixture } from "./test-support/fixtures/t2FirstSeries.fixture";
 
-test("T2: issue link to five dated drafts and part 1 open, with an actionable next step throughout", async ({ page }) => {
+test("T2: issue link to five dated drafts and part 1 scheduled, with an actionable next step throughout", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-17T18:00:00Z"));
   const fixture = await mockSyncFixture<T2FirstSeriesFixture>(page, "t2-first-series");
   const setup = page.getByTestId("series-setup");
@@ -115,4 +115,16 @@ test("T2: issue link to five dated drafts and part 1 open, with an actionable ne
   const editor = page.getByRole("complementary", { name: "Publishing item detail" });
   await expect(editor).toBeVisible();
   await expect(editor.getByRole("textbox", { name: "Content", exact: true })).toHaveValue(T2_TEXT.posts[0]);
+  await editor.getByRole("button", { name: "Schedule…", exact: true }).click();
+  const review = editor.getByLabel("Schedule review", { exact: true });
+  await expect(review.getByRole("button", { name: "Confirm and schedule", exact: true })).toBeEnabled();
+  expect(await review.getByTestId("schedule-review-text").textContent()).toBe(T2_TEXT.posts[0]);
+  await expect(review.getByText("Corvo Labs", { exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Confirm and schedule", exact: true }).click();
+  await expect(review.getByText(/^Scheduled for .* on Corvo Labs\.$/)).toBeVisible();
+  await review.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(editor.getByText("Scheduled", { exact: true })).toBeVisible();
+  expect(fixture.posts[0].status).toBe("scheduled");
+  expect(fixture.posts.slice(1).every(post => post.status === "draft" && post.approvalState === "unapproved")).toBe(true);
+  expect(fixture.calls.filter(path => path === "bufferLive:confirmAndSchedule")).toHaveLength(1);
 });
