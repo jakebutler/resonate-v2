@@ -237,6 +237,8 @@ function earlierCheck(earlier: Awaited<ReturnType<typeof earlierSend>>): Readine
   const fix = action("bufferLive.refreshStatus");
   if (earlier.overflow)
     return unknown("earlier-send", "The full sending history could not be checked.", fix);
+  if (earlier.prior?.startsWith("Check the earlier send"))
+    return fail("earlier-send", earlier.prior, { kind: "field", target: "status" });
   if (earlier.prior)
     return fail(
       "earlier-send",

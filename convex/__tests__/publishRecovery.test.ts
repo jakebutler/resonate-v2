@@ -610,3 +610,49 @@ it.each([false, true])(
     expect(await f.state()).toStrictEqual(before);
   },
 );
+
+it("rotates a blocked background poll without changing its receipt or allocation", async () => {
+  const f = await confirmFixture();
+  f.service.create = { message: "Error", post: receipt };
+  await f.confirm();
+  await f.t.run(({ db }) => db.delete(f.membership._id));
+  const before = await f.state();
+  const [state] = before.states;
+  const checkedAt = Date.now() + 1000;
+  const result = await f.t.mutation(internal.publishing.recordBufferStatusRefresh, {
+    postId: f.postId, providerStateId: state._id, expectedAttemptId: state.lastAttemptId,
+    providerPostId: receipt.id, providerStateStatus: "queued", bufferReceipt: receipt,
+    ok: true, poll: true, checkedAt,
+  });
+  expect(result.updated).toBe(false);
+  expect(await f.state()).toStrictEqual({...before, states: [{...state, lastCheckedAt: checkedAt,
+    lastReadError: "Access or send history could not be verified. The receipt was retained."}]});
+});
+
+it("refuses mixed history before approval, account pinning or a new claim", async () => {
+  const f = await confirmFixture();
+  const {postId,userId,intentId} = f;
+  await f.t.run(({db}) => db.insert("v2PublishAttempts", {
+    userId, postId, intentId, providerId:"buffer", status:"permanent-failure", retryCount:0,
+    idempotencyKey: intentId + ":old-version", sanitizedResponse:{}, createdAt:1, updatedAt:1,
+    submissionSnapshot:{postId, brandId:"corvo", channelId:"linkedin", title:"Earlier", content:"Earlier", timezone:"UTC"},
+  }));
+  const before = await f.state();
+  const review = await reload(f);
+  expect(review.ready).toBe(false);
+  expect(review.checks.find(c=>c.id==="earlier-send")).toMatchObject({result:"fail",sentence:expect.stringMatching(/earlier.*details/i)});
+  expect((await f.confirm()).outcome).not.toBe("scheduled");
+  expect(await f.state()).toEqual(before);
+  expect(f.service.creates).toHaveLength(0);
+});
+
+it("saves a safe actionable first-comment refusal across reloads", async () => {
+  const f = await confirmFixture();
+  f.service.create = {message:"First comment not supported by this plan. Private diagnostics."};
+  const result = await f.confirm();
+  expect(result.outcome).toBe("rejected");
+  expect(result.sentence).toMatch(/first comment/i);
+  const recovery = (await reload(f)).recovery;
+  expect(recovery?.sentence).toMatch(/first comment/i);
+  expect(JSON.stringify([result,recovery])).not.toMatch(/private diagnostics/i);
+});

@@ -224,8 +224,8 @@ export function sendRecovery(a: Attempt, evidence: Evidence, canEdit: boolean): 
       nextAction: "review",
       sentence:
         a.outcome === "rejected"
-          ? "Buffer did not accept this post. Review it again."
-          : "Nothing was sent. Review the post again.",
+          ? "Buffer did not accept this post. " + (a.stopGuidance ?? "Review it again.")
+          : "Nothing was sent. " + (a.stopGuidance ?? "Review the post again."),
     };
   if (a.status === "pending" && serverTime < deadline)
     return {

@@ -90,6 +90,10 @@ export async function earlierSend(
       claim: evidence?.claim,
     };
   }
+  // Old sends did not bind their claims to a reviewed payload. Refuse
+  // before pinning an account or approving a new version, even after edits.
+  if (options.reviewed && history.rows.length)
+    prior ??= "Check the earlier send in delivery details. Its result cannot be verified for a new schedule.";
   if (options.current || history.rows.some((a) => a.reviewed || a.claimBinding))
     prior ??= "The earlier submission history could not be verified.";
   const attempt = latest ? { id: latest._id, status: latest.status, updatedAt: latest.updatedAt } : null;

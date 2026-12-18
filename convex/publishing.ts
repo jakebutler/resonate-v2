@@ -1,3 +1,4 @@
+import { stopGuidance } from "../lib/publishRecovery";
 import { claimBinding, originalClaim } from "./sendRecovery";
 import { buildReviewed, changedReviewFields } from "./publishReview";
 import { bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
@@ -2112,7 +2113,7 @@ export const listProviderStatesByStatus = internalQuery({
 });
 
 export const recordBufferStatusRefresh = internalMutation({
-  args: {bufferReceipt:v.optional(bufferReceiptValidator),providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
+  args: {poll:v.optional(v.boolean()),bufferReceipt:v.optional(bufferReceiptValidator),providerStateId:v.id("v2ProviderStates"),postId:v.id("v2Posts"),providerStateStatus:deliveryStatusValidator,providerPostId:v.optional(v.string()),reason:v.optional(v.string()),sanitizedResponse:v.optional(v.any()),checkedAt:v.optional(v.number()),expectedAttemptId:v.optional(v.id("v2PublishAttempts")),ok:v.optional(v.boolean())},
   returns:v.any(),handler:async(ctx,args)=>applyRefresh(ctx,args),
 });
 
@@ -2814,7 +2815,7 @@ export const recordBufferSubmitResult = internalMutation({
     const neverSent = !args.ok && !args.providerPostId && !args.bufferReceipt &&
       (args.status === "permanent-failure" || args.status === "retryable-failure") &&
       (args.sanitizedResponse?.phase === "preflight" || args.sanitizedResponse?.dispatched === false);
-    const effectiveProviderStatus = !intentStillValid
+    const effectiveProviderStatus = !intentStillValid && !neverSent && !result?.dispatchProof
       ? ("needs-review" as const)
       : neverSent ? ("failed" as const) : args.providerStateStatus;
     if (!intentStillValid && allocation?.reviewRowId)
@@ -2836,6 +2837,7 @@ export const recordBufferSubmitResult = internalMutation({
       ...(result ? {
         outcome: result.outcome,
         dispatchProof: result.dispatchProof,
+        stopGuidance: result.dispatchProof ? stopGuidance(args.reason) : undefined,
         bufferReceipt: result.bufferReceipt,
       } : {}),
       status: effectiveStatus,

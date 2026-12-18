@@ -11,7 +11,7 @@ import type {Doc,Id} from "./_generated/dataModel";
 import {audit,requireBrandAccess,requireUserId} from "./campaignAccess";
 import {ACTIVE_BUFFER_STATES,mayApplyDelivery} from "../lib/bufferContracts";
 import {sanitizeProviderResponse} from "../lib/sanitize";
-export async function applyRefresh(ctx:MutationCtx,args:{bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
+export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
  const state=await ctx.db.get(args.providerStateId);const post=await ctx.db.get(args.postId);const checkedAt=args.checkedAt??Date.now();
  if(!state||!post||state.postId!==post._id||state.simulated===true||state.providerId!=="buffer"||args.expectedAttemptId&&args.expectedAttemptId!==state.lastAttemptId||args.providerPostId&&args.providerPostId!==state.providerPostId||(state.lastCheckedAt??0)>checkedAt)return {updated:false};
  const receipt=sanitizeProviderResponse((args.sanitizedResponse??{}) as Record<string,unknown>);const updated=typeof receipt.providerUpdatedAt==="string"?Date.parse(receipt.providerUpdatedAt):undefined;
@@ -20,7 +20,11 @@ export async function applyRefresh(ctx:MutationCtx,args:{bufferReceipt?:BufferRe
    const access = await bufferAccess(ctx,post.userId,post._id);
    const {claim,recovery} = await earlierSend(ctx,post._id,await latestIntent(ctx,post._id));
    if(access.reason || !claim || recovery?.attemptId!==attempt._id ||
-      !["refresh","inspect"].includes(recovery.nextAction)) return {updated:false};
+      !["refresh","inspect"].includes(recovery.nextAction)) {
+     // Only the background poll should advance rotation after a denied read.
+     if (args.poll) await ctx.db.patch(state._id, {lastCheckedAt: checkedAt, lastReadError: "Access or send history could not be verified. The receipt was retained."});
+     return {updated:false};
+   }
    const actual = reviewedDeliveryStatus(args.bufferReceipt?.status);
    if (!args.ok || claim.postId !== state.postId || claim.intentId !== state.intentId ||
        attempt.providerPostId !== state.providerPostId ||
