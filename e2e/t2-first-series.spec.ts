@@ -55,6 +55,8 @@ test("T2: issue link to five dated drafts and part 1 open, with an actionable ne
   await expect(setup.getByText("Wait for drafting to finish before choosing dates.", { exact: true })).toBeVisible();
   await checkWords();
   const acceptance = fixture.calls.indexOf("shapes:acceptShape");
+  expect(fixture.calls.lastIndexOf("shapes:updateSlot")).toBeGreaterThanOrEqual(0);
+  expect(fixture.calls.lastIndexOf("shapes:updateSlot")).toBeLessThan(acceptance);
   expect(fixture.calls.slice(acceptance, acceptance + 3)).toEqual(["shapes:acceptShape", "seriesSetup:setStep", "seriesDrafting:draftParts"]);
   expect(fixture.parts[1].title).toBe(T2_TEXT.revisedTitle);
   fixture.finishDrafting();
