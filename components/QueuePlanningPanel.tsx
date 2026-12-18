@@ -62,7 +62,6 @@ export function QueuePlanningPanel({
   const release = useMutation(api.queuePlanning.release);
   const save = useMutation(api.queuePlanning.saveDryRun);
   const [channelLimit, setChannelLimit] = useState("");
-  const [orgLimit, setOrgLimit] = useState("");
   const [dailyLimit, setDailyLimit] = useState("");
   const [evidence, setEvidence] = useState("");
   const [message, setMessage] = useState("");
@@ -163,9 +162,7 @@ export function QueuePlanningPanel({
               Organization: {p?.organizationUsed} used ·{" "}
               {p?.organizationFree ?? "unknown"} free ·{" "}
               {p?.organizationReserved} reserved · ceiling{" "}
-              {plan.snapshot?.observation.organizationLimit ??
-                plan.constraint?.organizationLimit ??
-                "unknown"}
+              {plan.snapshot?.observation.organizationLimit ?? "unknown"}
             </p>
             <p>
               Daily posting limit: {plan.constraint?.dailyLimit ?? "unknown"}
@@ -224,16 +221,7 @@ export function QueuePlanningPanel({
                     onChange={(e) => setChannelLimit(e.target.value)}
                   />
                 </label>
-                <label className="block">
-                  Organization ceiling if provider value is unknown
-                  <input
-                    type="number"
-                    min={0}
-                    className="ml-2 rounded border p-2"
-                    value={orgLimit}
-                    onChange={(e) => setOrgLimit(e.target.value)}
-                  />
-                </label>
+                <p>Refresh capacity to check the organisation’s queue limit in Buffer.</p>
                 <label className="block">
                   Daily posting limit (optional)
                   <input
@@ -260,9 +248,6 @@ export function QueuePlanningPanel({
                         brandId: brand,
                         identity: destinationIdentity(d),
                         channelLimit: Number(channelLimit),
-                        ...(orgLimit
-                          ? { organizationLimit: Number(orgLimit) }
-                          : {}),
                         ...(dailyLimit
                           ? { dailyLimit: Number(dailyLimit) }
                           : {}),

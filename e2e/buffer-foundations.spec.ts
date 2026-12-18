@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { mockSyncFixture, type BufferFoundationsFixture } from "./test-support/fixtures";
 
-test("composer and Connections show the exact account, held entitlement, delivery receipt and reviewed fallback",async({page})=>{
+test("composer and Connections show the exact account, held entitlement, delivery receipt and reviewed link alternative",async({page})=>{
  const fx = await mockSyncFixture<BufferFoundationsFixture>(page, "buffer-foundations");
  await page.goto("/?postId=fixture-social");
  const detail=page.getByLabel("Publishing item detail");
  await expect(detail).toBeVisible();
+ await expect(detail.getByRole("button",{name:/simulate submission|retry simulation/i})).toHaveCount(0);
  await expect(detail.getByText("Corvo Labs — LinkedIn Page",{exact:true})).toBeVisible();
  await expect(detail.getByRole("link",{name:"View destination profile"})).toHaveAttribute("href","https://www.linkedin.com/company/fixture");
  await expect(detail.getByText(/first comment: unsupported/)).toBeVisible();

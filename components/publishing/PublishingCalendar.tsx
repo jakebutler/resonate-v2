@@ -74,6 +74,7 @@ export function PublishingCalendar({ calendar, actions, devMode }: {
     handleProviderIntent,
     handleDelete,
     handleRetry,
+    handleSimulate,
     handleSubmit,
   } = actions;
   return (
@@ -313,6 +314,7 @@ export function PublishingCalendar({ calendar, actions, devMode }: {
                           onProviderIntent={handleProviderIntent}
                           onDelete={handleDelete}
                           onRetry={handleRetry}
+                          onSimulate={handleSimulate}
                           onSubmit={handleSubmit}
                         />
                       ))}
@@ -437,6 +439,7 @@ function AgendaItem(props: {
     intentType: "cancel" | "unpublish"
   ) => void;
   onRetry: (item: PersistedCalendarItem) => void;
+  onSimulate: (item: PersistedCalendarItem, retry?: boolean) => void;
   onSubmit: (item: PersistedCalendarItem) => void;
 }) {
   const { item } = props;
@@ -528,7 +531,7 @@ function AgendaItem(props: {
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
               disabled={submitDisabled}
-              onClick={() => props.onSubmit(item)}
+              onClick={() => props.onSimulate(item)}
               title={!approved ? "Approval is required before simulating submission." : undefined}
               type="button"
             >
@@ -615,7 +618,7 @@ function AgendaItem(props: {
           {showSimulate && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-2.5 py-1.5 text-xs font-medium text-[#15616d] hover:bg-[#15616d]/10"
-              onClick={() => props.onRetry(item)}
+              onClick={() => props.onSimulate(item, true)}
               type="button"
             >
               <RotateCcw size={14} />

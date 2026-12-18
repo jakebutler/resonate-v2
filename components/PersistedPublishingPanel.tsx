@@ -23,7 +23,7 @@ export function PersistedPublishingPanel({
   devMode?: boolean;
 } = {}) {
   const calendar = useCalendarState({ initialPostId, initialSeriesId });
-  const actions = usePublishingActions(calendar);
+  const actions = usePublishingActions(calendar, devMode);
   const {
     unavailableSeries,
     defaults,
@@ -55,6 +55,7 @@ export function PersistedPublishingPanel({
     handleProviderIntent,
     handleDelete,
     handleRetry,
+    handleSimulate,
     handleSaveComposer,
     handleSubmit,
   } = actions;
@@ -125,6 +126,7 @@ export function PersistedPublishingPanel({
               onProviderIntent={handleProviderIntent}
               onDelete={handleDelete}
               onRetry={handleRetry}
+              onSimulate={handleSimulate}
               onSaveComposer={(values) => handleSaveComposer(selectedItem, values)}
               onSubmit={handleSubmit}
             />

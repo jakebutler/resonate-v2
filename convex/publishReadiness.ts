@@ -400,3 +400,5 @@ export const getPublishReadiness = query({
   args: { postId: v.id("v2Posts"), refreshKey: v.optional(v.number()) },
   handler: (ctx, { postId }) => readPublishReadiness(ctx, postId),
 });
+
+export { prepareForPublish } from "./prepareForPublish";

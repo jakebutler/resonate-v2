@@ -6,7 +6,10 @@ test("failed destination refresh retains account facts and blocks destination re
 }) => {
   await mockSyncFixture(page, "destination-refresh-hold");
   await page.goto("/?postId=fixture-social");
-  const panel = page.getByLabel("Publishing item detail").getByRole("region", { name: "Buffer destination" });
+  const detail = page.getByLabel("Publishing item detail");
+  const panel = detail.getByRole("region", { name: "Buffer destination" });
+  await expect(detail.getByText("Live sending is turned off.")).toBeVisible();
+  await expect(detail.getByRole("button", { name: /simulate submission|retry simulation/i })).toHaveCount(0);
   await expect(panel.getByText(/Fixture Company/)).toBeVisible();
   await expect(
     panel.getByText("Held: Connection lookup failed; refresh Connections."),

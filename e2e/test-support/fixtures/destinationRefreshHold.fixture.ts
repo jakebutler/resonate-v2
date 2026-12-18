@@ -48,6 +48,7 @@ registerSyncFixture<DestinationRefreshHoldFixture>(
           if (path === "publishing:listCalendarItems")
             return [
               {
+                route: { kind: "brand-route" },
                 post,
                 intent: {
                   _id: "fixture-intent",

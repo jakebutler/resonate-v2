@@ -97,15 +97,34 @@ export const authorized = internalQuery({
   handler: (ctx, args) => refreshContext(ctx, args),
 });
 export const record = internalMutation({
-  args: { brandId: brandIdValidator, postId, userId: v.string(), destination: v.optional(destinationValidator), error: v.optional(v.string()) },
-  returns: v.null(),
+  args: {
+    brandId: brandIdValidator, postId, userId: v.string(),
+    destination: v.optional(destinationValidator), error: v.optional(v.string()),
+    refreshId: v.optional(v.string()), starting: v.optional(v.boolean()),
+  },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const { route, row: old } = await refreshContext(ctx, args);
     if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
+    // Keep the old account facts for display, but block sends before the
+    // first request. Only the newest lookup can remove that block.
+    if (!args.starting && args.refreshId && old?.refreshId !== args.refreshId) return false;
     let destination = args.destination;
- if(destination&&old?.destination&&destinationIdentity(destination)===destinationIdentity(old.destination))destination={...destination,firstComment:old.destination.firstComment};
- const patch={...(destination ? {destination} : {}),error:args.error,updatedAt:Date.now()};if(old)await ctx.db.patch(old._id,patch);else await ctx.db.insert("bufferDestinations",{userId:args.userId,brandId:args.brandId,...patch});return null;
-}});
+    if (destination && old?.destination && destinationIdentity(destination) === destinationIdentity(old.destination) &&
+        (destination.firstComment.value === "unknown" || old.destination.firstComment.checkedAt > destination.firstComment.checkedAt)) {
+      destination = { ...destination, firstComment: old.destination.firstComment };
+    }
+    const patch = {
+      ...(destination ? { destination } : {}),
+      error: args.starting ? "The LinkedIn account check has not finished." : args.error,
+      refreshId: args.refreshId,
+      updatedAt: Date.now(),
+    };
+    if (old) await ctx.db.patch(old._id, patch);
+    else await ctx.db.insert("bufferDestinations", { userId: args.userId, brandId: args.brandId, ...patch });
+    return true;
+  },
+});
 export const confirmFirstComment=mutation({args:{brandId:brandIdValidator,postId,channelId:v.string(),value:capabilityValidator.fields.value,evidence:v.string()},returns:v.null(),handler:async(ctx,args)=>{
  const userId=await requireUserId(ctx);const access=await requireBrandAccess(ctx,userId,args.brandId);const {route,row}=await refreshContext(ctx,{...args,userId});
  if(route.kind!=="brand-route")throw new Error(routeRefusal(route));
