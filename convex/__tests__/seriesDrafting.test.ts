@@ -671,3 +671,13 @@ it("cleans the outline title for publication without counting it as a returned d
   expect(state).toMatchObject({ parts: [], notes: [], refusal: { code: "source-access-denied" } });
   expect(JSON.stringify(state)).not.toMatch(/Flying|silver kite|excerpt-/);
 });
+
+it("checks the full drafting budget before acceptance, separately from the outline price", async () => {
+  const f = await fixture();
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "10");
+  expect((await f.cost()).refusal).toBeNull();
+  const preview = await f.user.query(series.getDrafting, { campaignId: f.campaignId });
+  expect(preview.budgetRefusal?.code).toBe("over-limit");
+  expect(preview.refusal?.code).toBe("over-limit");
+  expect(network).not.toHaveBeenCalled();
+});

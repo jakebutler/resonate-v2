@@ -92,6 +92,7 @@ function planHeader(ctx: QueryCtx, campaignId: Campaign["_id"]) {
 // can leave it for the action. Cost previews receive byte counts only.
 export async function buildSeriesDraftInput(
   ctx: QueryCtx, userId: string, campaignId: Campaign["_id"], kind: DraftKind,
+  previewBeforeAcceptance = false,
 ) {
   const access = await editableCampaign(ctx, userId, campaignId);
   if (!access.ok) return access;
@@ -101,7 +102,7 @@ export async function buildSeriesDraftInput(
   if (kind === "outline" && header.status === "accepted") {
     return refuse("outline-accepted", "This outline is already accepted.");
   }
-  if (kind === "drafts" && header.status !== "accepted") {
+  if (kind === "drafts" && header.status !== "accepted" && !previewBeforeAcceptance) {
     return notAccepted;
   }
   if (await hasDrafts(ctx, campaign, header._id)) return drafted;
@@ -179,13 +180,13 @@ export async function runState(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   };
 }
 
-async function draftingPreview(ctx: QueryCtx, campaignId: Campaign["_id"]) {
+async function draftingPreview(ctx: QueryCtx, campaignId: Campaign["_id"], forDrafts = false) {
   const userId = await requireUserId(ctx);
   const access = await editableCampaign(ctx, userId, campaignId);
   if (!access.ok) throw new Error(access.message);
   const header = await planHeader(ctx, campaignId);
-  const kind = header?.status === "accepted" ? "drafts" : "outline";
-  const preview = await buildSeriesDraftInput(ctx, userId, campaignId, kind);
+  const kind = forDrafts || header?.status === "accepted" ? "drafts" : "outline";
+  const preview = await buildSeriesDraftInput(ctx, userId, campaignId, kind, forDrafts);
   const voice = await voiceForBrand(ctx, access.campaign.brandId);
   const count = header?.preset === "sequence" ? (await ctx.db.query("campaignSlots")
     .withIndex("by_shape", q => q.eq("shapeId", header._id)).collect()).length : 0;
@@ -223,7 +224,7 @@ async function reopenBlock(
 export const getDrafting = query({
   args: readArgs,
   handler: async (ctx, { campaignId }) => {
-    const { cost, campaign, header, partCount, budget } = await draftingPreview(ctx, campaignId);
+    const { cost, campaign, header, partCount, budget } = await draftingPreview(ctx, campaignId, true);
     const reopenRefusal = await reopenBlock(ctx, campaign, header, cost.effectiveRunning);
     const hidden = reopenRefusal?.code === "source-access-denied";
     const parts = hidden ? [] : await listPartsForCampaign(ctx, campaign);
