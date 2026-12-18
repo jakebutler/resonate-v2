@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -25,7 +25,7 @@ const control = "min-h-11 h-auto max-w-full whitespace-normal text-left";
 export function safeReturnPath(value?: string) {
   return value?.startsWith("/") && !value.startsWith("//") && !/[\\\u0000-\u0020\u007f]/.test(value) ? value : undefined;
 }
-const date = (value: number) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(value);
+const date = (value: number) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(value);
 type Profile = FunctionReturnType<typeof api.voice.getProfile>;
 type Revision = Profile["versions"][number];
 const staleMessage = "This voice was changed somewhere else. Reload to see the latest version.";
@@ -67,12 +67,15 @@ function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo
   const addStarting = useMutation(api.voice.addStartingChoice);
   const chosen = rows?.find(row => row.chosen);
   const back = safeReturnPath(returnTo);
+  const keepEditing = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (pending) keepEditing.current?.focus(); }, [pending]);
   function leave(action: () => void) { if (dirty || busy) setPending(() => action); else action(); }
   useEffect(() => {
     if (!dirty && !busy) return;
     function intercept(event: MouseEvent) {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) return;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
       event.preventDefault(); event.stopPropagation();
       const href = anchor.getAttribute("href")!;
       setPending(() => () => { if (anchor.origin === window.location.origin) router.push(href); else window.location.assign(anchor.href); });
@@ -88,9 +91,9 @@ function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo
   }
   return <main><PageContainer width="narrow"><div className="space-y-6 [&_a]:min-h-11 [&_a]:inline-flex [&_a]:items-center">
     <PageHeader title="Voice" back={back ? {href:back, label:"Back to series setup"} : undefined} actions={
-      <Select value={brandId} onValueChange={value => leave(() => { setBrandId(value as BrandId); setSelected(null); setDirty(false); setMessage(""); })}><FormField label="Brand"><SelectTrigger className="min-h-11 w-full sm:w-48"><SelectValue /></SelectTrigger></FormField><SelectContent>{BRANDS.map(b => <SelectItem key={b.id} value={b.id} className="min-h-11">{b.name}</SelectItem>)}</SelectContent></Select>
+      <Select value={brandId} onValueChange={value => leave(() => { setBrandId(value as BrandId); setSelected(null); setDirty(false); setMessage(""); })}><FormField label="Brand"><SelectTrigger className="min-h-11 w-full sm:w-48"><SelectValue /></SelectTrigger></FormField><SelectContent onCloseAutoFocus={event => { if (keepEditing.current) { event.preventDefault(); keepEditing.current.focus(); } }}>{BRANDS.map(b => <SelectItem key={b.id} value={b.id} className="min-h-11">{b.name}</SelectItem>)}</SelectContent></Select>
     } />
-    {pending && <Notice tone="attention" title="You have unsaved changes." action={<div className="flex flex-wrap gap-2"><Button className={control} variant="secondary" onClick={() => setPending(null)}>Keep editing</Button><Button className={control} disabled={busy} onClick={() => { const action = pending; setPending(null); setDirty(false); action(); }}>Discard changes</Button></div>}>Keep editing or discard your changes before leaving.</Notice>}
+    {pending && <Notice tone="attention" title="You have unsaved changes." action={<div className="flex flex-wrap gap-2"><Button ref={keepEditing} className={control} variant="secondary" onClick={() => setPending(null)}>Keep editing</Button><Button className={control} disabled={busy} onClick={() => { const action = pending; setPending(null); setDirty(false); action(); }}>Discard changes</Button></div>}>Keep editing or discard your changes before leaving.</Notice>}
     {!rows || !grants ? <LoadingList /> : <>
       {!canEdit && <Notice tone="info">You can see which voice is chosen. Reading or changing a voice needs access that is set on the server.</Notice>}
       {message && <Notice tone="danger">{message}</Notice>}
@@ -122,7 +125,9 @@ function NewVoice({brandId, onDirty, onBusy, onCreated, onCancel}: {brandId: Bra
     catch (e) { setError(errorCopy(e)); }
     finally { setBusy(false); onBusy(false); }
   }
-  return <Panel title="Write a voice"><form className="space-y-4" onSubmit={e => {e.preventDefault(); void save();}}>
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { form.current?.querySelector("input")?.focus(); }, []);
+  return <Panel title="Write a voice"><form ref={form} className="space-y-4" onSubmit={e => {e.preventDefault(); void save();}}>
     <EditorFields name={name} markdown={markdown} readOnly={busy} error={error} onName={v => {setName(v); onDirty(Boolean(v || markdown));}} onMarkdown={v => {setMarkdown(v); onDirty(Boolean(name || v));}} />
     {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger">{error}</Notice>}
     <div className="flex flex-wrap gap-2"><Button className={control} type="submit" disabled={busy || !name.trim() || !markdown.trim()}>Save</Button><Button className={control} type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button></div>
@@ -160,7 +165,14 @@ function VoiceEditor({initial, brandId, brandName, chosen, onDirty, onBusy, onRe
     catch (e) {setError(errorCopy(e));}
     finally {setBusy(false); onBusy(false);}
   }
-  return <Panel title={viewed ? `Version ${viewed.version}` : loaded.name}>
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const target = panel.current?.querySelector<HTMLElement>(editing ? "input" : "h2");
+    if (!target) return;
+    if (!editing) target.tabIndex = -1;
+    target.focus();
+  }, [editing, viewed, loaded.profileId]);
+  return <Panel ref={panel} title={viewed ? `Version ${viewed.version}` : loaded.name}>
     <div className="space-y-4">
       {success && <Notice tone="success">{success}</Notice>}
       {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger" action={error === staleMessage ? <Button className={control} onClick={onReload}>Reload</Button> : undefined}>{error}</Notice>}

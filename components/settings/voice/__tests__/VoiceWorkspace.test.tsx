@@ -68,9 +68,11 @@ describe("Voice workspace", () => {
     render(<VoiceWorkspace initialBrand="corvo" />); await open();
     expect(screen.getByLabelText("Voice text")).toHaveAttribute("readonly");
     fireEvent.click(screen.getByRole("button", {name:"Edit", exact:true}));
+    expect(screen.getByRole("textbox", {name:"Name"})).toHaveFocus();
     expect(screen.getByRole("button", {name:"Save", exact:true})).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Voice text"), {target:{value:"Invented changed text"}});
     fireEvent.click(screen.getByRole("button", {name:"Cancel", exact:true}));
+    expect(document.activeElement?.tagName).toBe("H2");
     expect(screen.getByLabelText("Voice text")).toHaveValue("Invented harbor text 1");
     fireEvent.click(screen.getByRole("button", {name:"Edit", exact:true}));
     fireEvent.change(screen.getByLabelText("Voice text"), {target:{value:"Invented changed text"}});
@@ -131,6 +133,7 @@ describe("Voice workspace", () => {
     await userEvent.click(screen.getByLabelText("Brand"));
     await userEvent.click(screen.getByRole("option", {name:"Personal", exact:true}));
     expect(screen.getByLabelText("Brand")).toHaveTextContent("Corvo Labs");
+    expect(screen.getByRole("button", {name:"Keep editing"})).toHaveFocus();
     fireEvent.click(screen.getByRole("button", {name:"Keep editing"}));
     expect(screen.getByLabelText("Voice text")).toHaveValue("Unsaved invented text");
     fireEvent.click(screen.getByRole("link", {name:"Back to series setup"}));
