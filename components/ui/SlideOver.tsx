@@ -30,18 +30,18 @@ export function SlideOver({
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <SheetContent
         aria-describedby={undefined}
-        className="w-full gap-0 border-l border-border/80 bg-background p-0 sm:max-w-2xl"
+        className="w-full gap-0 border-l border-border/80 bg-rs-surface p-0 sm:max-w-2xl"
         side="right"
       >
         <SheetHeader className="border-b border-border/80 px-6 py-4">
           <div className="flex items-center gap-3 pr-8">
             {icon ? (
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--papaya-whip)] text-[var(--vivid-tangerine)]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rs-action-soft text-rs-action">
                 {icon}
               </div>
             ) : null}
             <div>
-              <SheetTitle className="font-forum text-lg text-[var(--ink-black)]">
+              <SheetTitle className="font-sans text-rs-lg font-semibold text-rs-ink">
                 {title}
               </SheetTitle>
             </div>
