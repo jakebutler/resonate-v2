@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
+import { buildDraftingMessages } from "@/lib/campaignDrafting";
 import schema from "../schema";
 
 const modules = import.meta.glob("../**/*.ts");
@@ -60,6 +61,7 @@ async function setupGroundedShape(t: ReturnType<typeof convexTest>) {
       status: "active",
       createdAt: now,
     });
+    await ctx.db.patch(campaignId, { corpusIds: [createdCorpusId] });
     const documentId = await ctx.db.insert("corpusDocuments", {
       corpusId: createdCorpusId,
       name: "field notes",
@@ -260,6 +262,88 @@ describe("live draft generation", () => {
     expect(serializedMetadata).not.toContain("cortex-test-key");
   });
 
+  it("withholds derived text when only some cited passages are still eligible", async () => {
+    const { campaignId, excerptCitation } = await setupGroundedShape(t);
+    const internalCitation = excerptCitation.replace("excerpt-1", "excerpt-2");
+    await t.run(async (ctx) => {
+      const hidden = (await ctx.db.query("corpusExcerpts").collect())[1];
+      await ctx.db.patch(hidden._id, {
+        text: "HIDDEN passage", provenance: "HIDDEN attribution",
+        sensitivity: "internal-only", reviewState: "accepted",
+      });
+      const slot = (await ctx.db.query("campaignSlots").first())!;
+      await ctx.db.patch(slot._id, { title: "HIDDEN title", angle: "HIDDEN angle" });
+      await ctx.db.patch(slot.ideaId!, {
+        title: "HIDDEN idea title", text: "HIDDEN summary",
+        excerptCitations: [internalCitation, excerptCitation],
+      });
+    });
+    const { slots } = await t.query(internal.draftGeneration.loadLiveDraftContext, {
+      campaignId, userId: JAKE.subject,
+    });
+    expect(slots[0].excerptCitations).toEqual([excerptCitation]);
+    expect(slots[0].excerpts.map((e) => e.citation)).toEqual([excerptCitation]);
+    const messages = JSON.stringify(buildDraftingMessages(slots[0]));
+    expect(messages).not.toContain("HIDDEN");
+    expect(messages).not.toContain(internalCitation);
+    expect(messages).toContain(excerptCitation);
+  });
+
+  it("checks eligibility again before the next call and refuses when no idea or passage remains", async () => {
+    stubLiveCredentials();
+    const { asUser, campaignId } = await setupGroundedShape(t);
+    const row = await t.run((ctx) => ctx.db.query("corpusExcerpts").first());
+    const gateway = stubGroundingGateway();
+    const fetchMock = vi.fn(async (...args: Parameters<typeof gateway>) => {
+      await asUser.mutation(api.corpora.updateExcerptReview, {
+        excerptId: row!._id, sensitivity: "internal-only",
+      });
+      return gateway(...args);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId }))
+      .rejects.toThrow(/passage/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await t.run((ctx) => ctx.db.query("v2Posts").collect())).toEqual([]);
+  });
+
+  it("stores just the two passages cited out of five offered, including a title-only citation", async () => {
+    stubLiveCredentials();
+    const { asUser, campaignId, excerptCitation } = await setupGroundedShape(t);
+    const refs = [1, 3, 4, 5, 6].map((seq) => excerptCitation.replace("excerpt-1", "excerpt-" + seq));
+    await t.run(async (ctx) => {
+      const first = (await ctx.db.query("corpusExcerpts").first())!;
+      for (let seq = 3; seq <= 6; seq++) {
+        await ctx.db.insert("corpusExcerpts", {
+          corpusId: first.corpusId, documentId: first.documentId, seq, text: "Fact " + seq,
+          provenance: "Notes", sensitivity: "public-safe", reviewState: "accepted",
+        });
+      }
+      for (const idea of await ctx.db.query("ideas").collect()) {
+        await ctx.db.patch(idea._id, { excerptCitations: refs });
+      }
+    });
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      for (const ref of refs) expect(init.body).toContain(ref);
+      const answer = { title: "[" + refs[3] + "]", content: "A claim.", firstComment: refs[1], citations: [refs[1]] };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+    }));
+    await asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId });
+    const posts = await t.run((ctx) => ctx.db.query("v2Posts").collect());
+    expect(posts.slice(0, 5).map((p) => p.sourceExcerptIds)).toEqual(Array(5).fill([refs[3], refs[1]]));
+  });
+
+  it("refuses an unoffered title citation before saving any draft", async () => {
+    stubLiveCredentials();
+    const { asUser, campaignId, excerptCitation } = await setupGroundedShape(t);
+    const answer = { title: excerptCitation.replace("excerpt-1", "excerpt-2"), content: "[" + excerptCitation + "]" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] })));
+    await expect(asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId }))
+      .rejects.toThrow(/excerpt-2/);
+    expect(await t.run((ctx) => ctx.db.query("v2Posts").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("materializations").collect())).toEqual([]);
+  });
+
   it("never materializes a partial set when one slot fails composition", async () => {
     stubLiveCredentials();
     const fetchMock = vi.fn().mockImplementation(async (_url: unknown, init?: RequestInit) => {
@@ -284,7 +368,7 @@ describe("live draft generation", () => {
 
     await expect(
       asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId })
-    ).rejects.toThrow(/slot #3/);
+    ).rejects.toThrow(/part #3/);
 
     const view = await asUser.query(api.draftSet.getDraftSet, { campaignId });
     expect(view?.materialization).toBeNull();

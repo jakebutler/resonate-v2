@@ -55,6 +55,7 @@ import type * as series from "../series.js";
 import type * as seriesReview from "../seriesReview.js";
 import type * as settings from "../settings.js";
 import type * as shapes from "../shapes.js";
+import type * as sourceEligibility from "../sourceEligibility.js";
 import type * as v2Migration from "../v2Migration.js";
 import type * as v2Storage from "../v2Storage.js";
 import type * as verificationSeed from "../verificationSeed.js";
@@ -133,6 +134,7 @@ declare const fullApi: ApiFromModules<{
   seriesReview: typeof seriesReview;
   settings: typeof settings;
   shapes: typeof shapes;
+  sourceEligibility: typeof sourceEligibility;
   v2Migration: typeof v2Migration;
   v2Storage: typeof v2Storage;
   verificationSeed: typeof verificationSeed;

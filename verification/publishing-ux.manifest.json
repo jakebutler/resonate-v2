@@ -329,6 +329,55 @@
       "dependsOn": [
         "ux-07a-tokens"
       ]
+    },
+    {
+      "id": "ux-36b-rules",
+      "name": "Recognize local paths, redact secrets and check passage eligibility and returned citations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/sourceSafety.test.ts"
+    },
+    {
+      "id": "ux-36b-extract",
+      "name": "Refuse secrets before showing extracted passages for review",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/api/campaigns/ingest-document/__tests__/route.test.ts"
+    },
+    {
+      "id": "ux-36b-lab-scan",
+      "name": "Preserve the lab scanner’s credential detection and redacted findings",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/labImport.test.ts"
+    },
+    {
+      "id": "ux-36b-lab-storage",
+      "name": "Refuse entire lab uploads with secrets in source text or provenance",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/labImport.test.ts"
+    },
+    {
+      "id": "ux-36b-passages",
+      "name": "Check direct writes, edited and reclassified passages, old data and suggestions",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaigns.test.ts"
+    },
+    {
+      "id": "ux-36b-citations",
+      "name": "Validate raw model citations in titles, content, comments and separate lists",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/campaignDrafting.test.ts"
+    },
+    {
+      "id": "ux-36b-drafting",
+      "name": "Withhold derived text, check each call and store only citations the model returned",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts"
     }
   ]
 }

@@ -99,12 +99,27 @@ describe("lab import (C8)", () => {
           },
         ],
       })
-    ).rejects.toThrow(/Secret scan failed/);
+    ).rejects.toThrow(/This source was not added.*2026-01-01-leak.md.*api key/i);
 
     const corpora = await t.run(async (ctx) =>
       ctx.db.query("corpora").collect()
     );
     expect(corpora).toHaveLength(0);
+  });
+
+  it.each([
+    [{ name: "entry.md", text: labFiles[0].text + " ghp_inventedFixture000000" }, /entry.md.*passage.*github token/i],
+    [{ name: "ghp_inventedFixture000000.txt", text: labFiles[1].text.split("\n\n")[1] }, /provenance.*github token/i],
+    [{ name: "rows.csv", text: "id,value\n1,ghp_inventedFixture000000" }, /rows.csv.*github token/i],
+  ] as const)("refuses secrets in the raw file or generated provenance without echoing values", async (file, place) => {
+    const write = importBundle(t, { brandId: "lower-db", files: [...labFiles, file] });
+    await expect(write).rejects.toThrow(place);
+    await expect(write).rejects.not.toThrow("ghp_inventedFixture000000");
+    await t.run(async (ctx) => {
+      for (const table of ["corpora", "corpusDocuments", "corpusExcerpts"] as const) {
+        expect(await ctx.db.query(table).collect()).toEqual([]);
+      }
+    });
   });
 
   it("refuses unsupported formats server-side", async () => {

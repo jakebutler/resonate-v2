@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
+import { eligiblePassages } from "../sourceEligibility";
 import schema from "../schema";
 
 const modules = import.meta.glob("../**/*.ts");
@@ -351,6 +352,10 @@ describe("suggestIdeas sensitivity filter (D-17)", () => {
               text: "Flagged claim: needs a source before it is quotable.",
               provenance: "p.3",
             },
+            {
+              text: "EXCLUDED the new system reports a doubling of the rate.",
+              provenance: "/Users/example",
+            },
           ],
         },
       ],
@@ -387,6 +392,9 @@ describe("suggestIdeas sensitivity filter (D-17)", () => {
     const quotedText = (session?.suggested ?? [])
       .map((entry) => entry.idea?.text ?? "")
       .join("\n");
+    expect(quotedText).not.toContain("EXCLUDED");
+    expect(new Set(session?.suggested.flatMap(({ idea }) => idea?.excerptCitations)))
+      .toEqual(new Set([`corpus://corvo/${corpus.corpusId}#excerpt-2`]));
     expect(quotedText).not.toContain("INTERNAL ONLY");
     expect(quotedText).not.toContain("unreleased pricing pivot");
     expect(quotedText).not.toContain("needs a source before it is quotable");
@@ -395,6 +403,76 @@ describe("suggestIdeas sensitivity filter (D-17)", () => {
 });
 
 describe("corpora", () => {
+  it.each([
+    ["text", /passage 2/i],
+    ["provenance", /passage 2.*provenance/i],
+    ["source", /notes.md/i],
+    ["metadata", /notes.md/i],
+    ["label", /passage 2/i],
+  ] as const)("refuses direct storage with a secret in %s before writing anything", async (field, place) => {
+    const key = "ghp_inventedFixture000000";
+    const asUser = t.withIdentity(CORVO_ONLY_USER);
+    const documents = [{
+      name: "notes.md",
+      kind: "md" as const,
+      ...(field === "source" ? { text: key } : {}),
+      meta: field === "metadata" ? { fields: [key] } : undefined,
+      excerpts: [
+        { text: "First", provenance: "Notes" },
+        {
+          text: field === "text" ? key : "Second",
+          provenance: field === "provenance" ? key : "Notes",
+          labels: field === "label" ? [key] : [],
+        },
+      ],
+    }];
+    const write = asUser.mutation(api.corpora.createCorpusVersion, { brandId: "corvo", origin: "paste", documents });
+    await expect(write).rejects.toThrow(place);
+    await expect(write).rejects.toThrow(/notes.md.*github token/i);
+    await expect(write).rejects.not.toThrow(key);
+    await t.run(async (ctx) => {
+      for (const table of ["corpora", "corpusDocuments", "corpusExcerpts"] as const) {
+        expect(await ctx.db.query(table).collect()).toEqual([]);
+      }
+    });
+  });
+
+  it("checks original text even when no passage survived extraction", async () => {
+    const asUser = t.withIdentity(CORVO_ONLY_USER);
+    await expect(asUser.mutation(api.corpora.createCorpusVersion, {
+      brandId: "corvo", origin: "upload",
+      documents: [{ name: "rows.csv", kind: "csv", text: "id,key\n1,ghp_inventedFixture000000", excerpts: [] }],
+    })).rejects.toThrow(/rows.csv.*github token/i);
+  });
+
+  it("checks split halves, merged text, old records and reclassified passages at each use", async () => {
+    const asUser = t.withIdentity(CORVO_ONLY_USER);
+    const { corpusId } = await asUser.mutation(api.corpora.createCorpusVersion, {
+      brandId: "corvo", origin: "upload",
+      documents: [{
+        name: "edited.txt", kind: "txt",
+        excerpts: ["clean half", "local half /home/kim", "merged\n/home/kim", "clean"].map(
+          (text) => ({ text, provenance: "Review" })
+        ),
+      }],
+    });
+    const rows = await t.run((ctx) => ctx.db.query("corpusExcerpts").collect());
+    expect(rows.map((row) => row.exclusion)).toEqual([undefined, "local-path", "local-path", undefined]);
+    const read = () => t.run(async (ctx) =>
+      (await eligiblePassages(ctx, [rows[0].corpusId])).map((p) => p.citation)
+    );
+    const cite = (seq: number) => "corpus://corvo/" + corpusId + "#excerpt-" + seq;
+    expect(await read()).toEqual([cite(1), cite(4)]);
+    await asUser.mutation(api.corpora.updateExcerptReview, { excerptId: rows[0]._id, sensitivity: "internal-only" });
+    await asUser.mutation(api.corpora.updateExcerptReview, { excerptId: rows[1]._id, sensitivity: "public-safe" });
+    expect(await read()).toEqual([cite(4)]);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(rows[1]._id, { exclusion: undefined });
+      await ctx.db.patch(rows[3]._id, { provenance: "ghp_inventedFixture000000" });
+    });
+    expect(await read()).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("corpora").collect())).toHaveLength(1);
+  });
   let t: ReturnType<typeof convexTest>;
 
   beforeEach(async () => {
@@ -467,7 +545,7 @@ describe("corpora", () => {
         origin: "upload",
         documents: [{ name: "empty.pdf", kind: "pdf", excerpts: [] }],
       })
-    ).rejects.toThrow(/at least one accepted excerpt/i);
+    ).rejects.toThrow(/at least one accepted passage/i);
 
     await expect(
       asUser.mutation(api.corpora.createCorpusVersion, {
@@ -475,7 +553,7 @@ describe("corpora", () => {
         origin: "upload",
         documents: [],
       })
-    ).rejects.toThrow(/at least one document/i);
+    ).rejects.toThrow(/at least one source/i);
   });
 
   it("denies corpus creation for a brand the user does not belong to", async () => {
