@@ -378,6 +378,34 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/draftGeneration.test.ts"
+    },
+    {
+      "id": "ux-14-structure",
+      "name": "Calendar markup and query invocations match the six pre-extraction states and retain one delivery clock",
+      "target": "components/__tests__/PersistedPublishingPanel.structure.test.tsx",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-behavior",
+      "name": "Publishing behavior and composer state pass the unchanged existing assertions",
+      "target": "components/__tests__/PersistedPublishingPanel.test.tsx",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-dates",
+      "name": "Pure calendar helpers preserve month and year boundaries, leap days and cross-month labels",
+      "target": "components/__tests__/calendarView.test.ts",
+      "runner": "vitest",
+      "tier": "offline-fixture"
+    },
+    {
+      "id": "ux-14-boundaries",
+      "name": "Publishing panel and extracted modules retain size, import and client boundaries",
+      "target": "components/__tests__/publishingExtraction.test.ts",
+      "runner": "vitest",
+      "tier": "offline-fixture"
     }
   ]
 }
