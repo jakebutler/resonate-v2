@@ -317,6 +317,11 @@ it("refuses excessive total bytes across sources before Convex aborts, and keeps
     expect(seen.length).toBeLessThanOrEqual(11);
   }
   expect(seen).toEqual(Array.from({ length: 11 }, (_, i) => i + 1));
+  await f.detach(f.paste);
+  const before = await f.state();
+  await expect(f.attach(f.paste)).rejects.toThrow("Remove a source");
+  expect(await f.state()).toEqual(before);
+  expect(await f.list()).toHaveLength(1);
   vi.stubEnv(setting, "[]");
   await expect(f.list()).rejects.toThrow(denied);
 }, 30000);

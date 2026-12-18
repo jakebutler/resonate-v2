@@ -34,12 +34,15 @@ export const attachSource = mutation({
   args: sourceArgs,
   handler: async (ctx, { campaignId, sourceId }) => {
     const userId = await requireUserId(ctx);
-    const { campaign } = await attachedSources(ctx, userId, campaignId);
+    const { campaign, sources, budget } = await attachedSources(ctx, userId, campaignId);
     if (campaign.corpusIds.includes(sourceId)) return;
-    const source = await ctx.db.get(sourceId);
+    const source = await budget.source(ctx, sourceId);
     if (!source || source.brandId !== campaign.brandId) throw new Error(sourceDenied);
     await requireSourceAccess(ctx, userId, source);
     if (campaign.corpusIds.length >= 10) throw new Error("A series can draw on up to ten sources.");
+    // A new attachment must leave the full Sources screen readable. Use the
+    // same bounded scan as listSources before committing the new membership.
+    await sourceSummaries(ctx, [...sources, source], budget);
     await ctx.db.patch(campaignId, { corpusIds: [...campaign.corpusIds, sourceId], updatedAt: Date.now() });
   },
 });
@@ -94,26 +97,30 @@ export const listSources = query({
   args: campaignArgs,
   handler: async (ctx, { campaignId }) => {
     const { sources, budget } = await attachedSources(ctx, await requireUserId(ctx), campaignId);
-    const result = [];
-    for (const source of sources) {
-      const sourceId = source._id;
-      const document = await ctx.db.query("corpusDocuments")
-        .withIndex("by_corpus", q => q.eq("corpusId", sourceId)).first();
-      if (document) budget.count(document);
-      let passageCount = 0;
-      let eligiblePassageCount = 0;
-      let localPathExcludedCount = 0;
-      for await (const row of sourceRows(ctx, sourceId, budget)) {
-        passageCount++;
-        const eligibility = passageEligibility(row);
-        if (eligibility.eligible) eligiblePassageCount++;
-        else if (eligibility.reason === "local-path") localPathExcludedCount++;
-      }
-      result.push({ sourceId, ...display(source, document), passageCount, eligiblePassageCount, localPathExcludedCount });
-    }
-    return result;
+    return sourceSummaries(ctx, sources, budget);
   },
 });
+
+async function sourceSummaries(ctx: QueryCtx, sources: Doc<"corpora">[], budget: SourceReadBudget) {
+  const result = [];
+  for (const source of sources) {
+    const sourceId = source._id;
+    const document = await ctx.db.query("corpusDocuments")
+      .withIndex("by_corpus", q => q.eq("corpusId", sourceId)).first();
+    if (document) budget.count(document);
+    let passageCount = 0;
+    let eligiblePassageCount = 0;
+    let localPathExcludedCount = 0;
+    for await (const row of sourceRows(ctx, sourceId, budget)) {
+      passageCount++;
+      const eligibility = passageEligibility(row);
+      if (eligibility.eligible) eligiblePassageCount++;
+      else if (eligibility.reason === "local-path") localPathExcludedCount++;
+    }
+    result.push({ sourceId, ...display(source, document), passageCount, eligiblePassageCount, localPathExcludedCount });
+  }
+  return result;
+}
 
 function compareIds(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
