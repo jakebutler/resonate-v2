@@ -46,6 +46,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(setup ? "saved" : "idle");
   const [error, setError] = useState("");
   const pending = useRef<Promise<Id<"postSeries">> | null>(null);
+  const discarded = useRef(false);
   const brandName = BRANDS.find(b => b.id === values.brandId)?.name ?? values.brandId;
   const channels = useQuery(api.publishing.listChannels, authenticated && access ? { brandId: values.brandId } : "skip") as Doc<"v2Channels">[] | undefined;
   const profiles = useQuery(api.voice.listForBrand, authenticated && access ? { brandId: values.brandId } : "skip") as { chosen: boolean; name: string; version: number }[] | undefined;
@@ -56,6 +57,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   const titleError = !values.title.trim() ? "Give the series a title." : values.title.length > 120 ? "Use 120 characters or fewer." : "";
   const partError = !Number.isInteger(values.partCount) || values.partCount < 2 || values.partCount > 12 ? "Choose 2 to 12 parts." : "";
   function update(patch: Partial<Values>) {
+    discarded.current = false;
     latest.current = { ...latest.current, ...patch };
     setValues(latest.current);
     setStatus("idle");
@@ -72,6 +74,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
       do {
         const snapshot = { ...latest.current };
         const id = await save(snapshot);
+        if (discarded.current) return id;
         savedId.current = id; savedValues.current = snapshot;
         if (!active.current) return id;
         if (!allowed.current || !valid()) {
@@ -85,12 +88,12 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
     pending.current = task;
     try { return await task; }
     catch (e) {
-      if (active.current) { setError(saveFailure(e)); setStatus("error"); }
+      if (active.current && !discarded.current) { setError(saveFailure(e)); setStatus("error"); }
       throw e;
     } finally { pending.current = null; }
   }, [save, valid, hasChanges]);
   const flush = useCallback(async () => {
-    if (!hasChanges() && !pending.current) return true;
+    if (!hasChanges() && (!pending.current || discarded.current)) return true;
     if (!allowed.current || !valid()) return false;
     try { await persist(); return active.current && !hasChanges(); }
     catch { return false; }
@@ -131,7 +134,11 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
       {voice.state === "chosen" ? <div className="flex flex-wrap gap-2"><p>Voice: {voice.name}, version {voice.version}</p><Link className="text-rs-action underline" href={link}>View or change</Link></div> : <Notice tone="attention" action={<Link className="underline" href={link}>Set up a voice</Link>}>No voice set up yet for {brandName}. Resonate can&apos;t propose an outline or draft until you choose one.</Notice>}
     </div>
     </>}
-    {accessReason && <Notice tone="attention">{accessReason}</Notice>}
+    {accessReason && <Notice tone="attention" action={!access && hasChanges() && <Button type="button" variant="secondary" onClick={() => {
+      discarded.current = true;
+      latest.current = savedValues.current ?? { title: "", brandId: values.brandId, partCount: 5 };
+      setValues(latest.current); setStatus(savedValues.current ? "saved" : "idle"); setError("");
+    }}>Discard changes</Button>}>{accessReason}</Notice>}
     {navigationError && <Notice tone="danger">{navigationError}</Notice>}
     <div className="space-y-3 border-t border-rs-line pt-4">
       <div aria-live="polite" className="text-rs-sm text-rs-ink-muted">{status === "saving" ? "Saving…" : status === "saved" ? "Saved" : status === "error" ? <div role="alert" className="space-y-2 text-rs-danger"><p>{error}</p><Button type="button" variant="secondary" onClick={() => void persist().catch(() => {})}>Try again</Button></div> : "Changes save when you leave a field."}</div>

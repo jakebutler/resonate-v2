@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { SeriesSetup } from "@/components/series/setup/SeriesSetup";
 import { useQuery, useMutation } from "convex/react";
-const mocks = vi.hoisted(() => ({ replace: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
+const mocks = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.push }) }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQueries: () => ({sources: []}), useAction: vi.fn(), useQuery: vi.fn(), useMutation: vi.fn() }));
 vi.mock("@/convex/_generated/api", () => ({ api: { seriesDrafting: {draftParts: "draftParts"}, githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels", getNewPostDefaults: "defaults" }, voice: { listForBrand: "voice" } } }));
 const data = { series: { _id: "series_1", title: "Lantern", brandId: "corvo", setupStep: "sources" }, campaignId: "campaign_1", step: "sources", basics: { title: "Lantern", brandId: "corvo", partCount: 5, brandLocked: false, partCountLocked: false }, voice: { state: "not-set-up" }, modelActionsDisabled: true, account: null };
@@ -169,4 +169,16 @@ it("stops saving and hides voice/account details when editor access is removed",
   expect(mocks.save).not.toHaveBeenCalled();
   expect(screen.queryByText(/Private voice/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+});
+
+it("offers a way to discard unsavable Basics edits and leave after editor access is lost", async () => {
+  let brands = ["corvo"];
+  vi.mocked(useQuery).mockImplementation(((ref: string, args: unknown) => args === "skip" ? undefined : ref === "get" ? { ...data, step: "basics" } : ref === "defaults" ? { editableBrandIds: brands, lastCreatedBrandId: null } : []) as never);
+  const view = render(<SeriesSetup initialSeriesId="series_1" />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsavable edit" } });
+  brands = []; view.rerender(<SeriesSetup initialSeriesId="series_1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  fireEvent.click(screen.getByRole("link", { name: "Back to Series" }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/series"));
+  expect(mocks.save).not.toHaveBeenCalled();
 });
