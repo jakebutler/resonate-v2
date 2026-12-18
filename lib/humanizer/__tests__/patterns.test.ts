@@ -40,6 +40,28 @@ it.each([
   expect(detect(negative, options).some(f => f.ruleId === id)).toBe(false);
 });
 
+it.each([
+  "This isn't just a speed problem, it's a trust problem.",
+  "Faster builds aren't about hardware — they're about waiting less.",
+  "The point is not only speed but trust.",
+  "It wasn’t merely slow; it was unpredictable.",
+])("flags contrastive reframes: %s", text => {
+  expect(detect(text)).toContainEqual(expect.objectContaining({ ruleId: "negative-parallel", severity: "revise" }));
+});
+
+it.each([
+  "I'm not sure the cache helped, but the builds got faster.",
+  "We did not ship it on Friday, but we shipped it Monday.",
+  "It wasn't the runner. It was the cache key.",
+])("keeps honest hedges and plain contrasts out of the rewrite pass: %s", text => {
+  expect(detect(text).some(f => f.ruleId === "negative-parallel")).toBe(false);
+});
+
+it("treats repeated lists as a pacing note until the voice decides otherwise", () => {
+  const text = "The suite ran lint, unit tests and the build. Then it ran browser tests, screenshots and a deploy check.";
+  expect(detect(text, { brand: "corvo" }).filter(f => f.ruleId === "triads").map(f => f.severity)).toEqual(["note", "note"]);
+});
+
 it("allows editors to tune the dash allowance per hundred words", () => {
   expect(detect("Gold—leaf.", { dashesPerHundred: 0 })).toHaveLength(1);
 });

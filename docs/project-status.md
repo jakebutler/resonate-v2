@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/17/2026 15:08:07 PST
+Last updated: 12/18/2026 11:49:38 PST
 
 ## State
 
@@ -16,72 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 9c118e3 Merge pull request #195 from jakebutler/codex/freshproof-production-verification
+- 3215f53 Cover watcher label setup and multi-page issue lookup
 
 ## Recent Commits
 
-- 9c118e3 Merge pull request #195 from jakebutler/codex/freshproof-production-verification
-- 6c481c8 Keep failed check context visible in verification
-- 46acbb2 Record FreshProof production research verification
-- 340440d Merge pull request #194 from jakebutler/codex/grounded-competitor-evidence
-- ac872fb Deduplicate category queries and strengthen screening tests
+- 3215f53 Cover watcher label setup and multi-page issue lookup
+- 31bffe8 Keep general suggestions out of protected links and scope attribution to the claim
+- 677c1c5 Protect compound rates and unfamiliar measurement units in revisions
+- f414564 Watch pinned humanizer projects and consolidate upstream issues weekly
+- 83e284c Show live writing suggestions, per-part edit progress and worst-case costs
 
 ## Local Working Tree
 
-- A  plans/2026-12-17-publishing-ux-overhaul.md
-- A  plans/issues/publishing-ux/197.md
-- A  plans/issues/publishing-ux/198.md
-- A  plans/issues/publishing-ux/README.md
-- A  plans/issues/publishing-ux/UX-01.md
-- A  plans/issues/publishing-ux/UX-02.md
-- A  plans/issues/publishing-ux/UX-06.md
-- A  plans/issues/publishing-ux/UX-07a.md
-- A  plans/issues/publishing-ux/UX-07b.md
-- A  plans/issues/publishing-ux/UX-14.md
-- A  plans/issues/publishing-ux/UX-17a.md
-- A  plans/issues/publishing-ux/UX-18a.md
-- A  plans/issues/publishing-ux/UX-18b.md
-- A  plans/issues/publishing-ux/UX-19a.md
-- A  plans/issues/publishing-ux/UX-19b.md
-- A  plans/issues/publishing-ux/UX-19c.md
-- A  plans/issues/publishing-ux/UX-34a.md
-- A  plans/issues/publishing-ux/UX-35a.md
-- A  plans/issues/publishing-ux/UX-35b.md
-- A  plans/issues/publishing-ux/UX-35d.md
-- A  plans/issues/publishing-ux/UX-36a.md
-- A  plans/issues/publishing-ux/UX-36b.md
-- A  plans/issues/publishing-ux/UX-36c.md
-- A  plans/issues/publishing-ux/UX-37a.md
-- A  plans/issues/publishing-ux/UX-37b.md
-- A  plans/issues/publishing-ux/UX-38.md
-- A  plans/issues/publishing-ux/UX-39a.md
-- A  plans/issues/publishing-ux/UX-40.md
-- A  plans/issues/publishing-ux/UX-42a.md
-- A  plans/issues/publishing-ux/UX-42b.md
-- A  plans/issues/publishing-ux/UX-43.md
-- A  plans/issues/publishing-ux/UX-44.md
-- A  plans/issues/publishing-ux/UX-45.md
-- A  plans/issues/publishing-ux/UX-60.md
-- A  plans/issues/publishing-ux/UX-61.md
-- A  plans/issues/publishing-ux/UX-62a.md
-- A  plans/issues/publishing-ux/UX-65.md
-- A  plans/issues/publishing-ux/UX-67.md
-- A  plans/issues/publishing-ux/UX-68.md
-- A  plans/issues/publishing-ux/UX-69.md
-- A  prototypes/70-publishing-ux/README.md
-- A  prototypes/70-publishing-ux/index.html
-- A  prototypes/70-publishing-ux/screenshots/01-calendar.png
-- A  prototypes/70-publishing-ux/screenshots/02-editor.png
-- A  prototypes/70-publishing-ux/screenshots/03-review.png
-- A  prototypes/70-publishing-ux/screenshots/04-blocked.png
-- A  prototypes/70-publishing-ux/screenshots/05-series.png
-- A  prototypes/70-publishing-ux/screenshots/06-source.png
-- A  prototypes/70-publishing-ux/screenshots/07-outline.png
-- A  prototypes/70-publishing-ux/screenshots/08-drafts.png
-- A  prototypes/70-publishing-ux/screenshots/09-schedule.png
-- A  prototypes/70-publishing-ux/screenshots/10-detail.png
-- A  prototypes/70-publishing-ux/screenshots/11-connections.png
-- A  prototypes/70-publishing-ux/screenshots/12-manual.png
+- M  components/WritingFindings.tsx
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  lib/humanizer/__tests__/patterns.test.ts
+- M  lib/humanizer/patterns.ts
 
 ## Next Agent Pickup
 
@@ -90,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- plan/publishing-ux-overhaul
+- codex/humanizer-pass

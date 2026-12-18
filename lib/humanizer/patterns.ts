@@ -30,9 +30,12 @@ export const patterns = [
     /\b(?:revolutionary|revolutioni[sz]e|cutting[\s\p{Pd}]edge|world[\s\p{Pd}]class|groundbreaking)\b/giu),
   rule("ing-tail", "commentary", "revise", "Cut the commentary or explain the connection directly.",
     /,[ \t]+(?:highlighting|underscoring|ensuring|reflecting|showcasing|emphasizing)\b/gi),
+  // Only the reframing move ("not just X, it's Y"). A plain "not sure, but"
+  // is honest hedging the voice asks for and must never cost a rewrite.
   rule("negative-parallel", "parallelism", "revise", "State the main point directly.",
-    /\bnot (?:just |only )?[^.!?\n,]{1,100}(?:,\s*|\s+)(?:but\b|it(?:['’]s| is)\b|they['’]re\b)/gi),
-  rule("triads", "parallelism", "revise", "Keep the most useful examples and vary the list structure.", text => {
+    /\b(?:not|(?:is|are|was|were)(?: not|n['’]t))\s+(?:just|only|merely|simply|about)\b[^.!?\n]{1,100}?(?:[,;:]|\s[—–]|\s-{1,2})?\s*(?:but|it['’]s|it (?:is|was)|they['’]re|they (?:are|were)|this is)\b/gi),
+  // A note until the Corvo voice interview decides how lists of three should be treated.
+  rule("triads", "parallelism", "note", "Keep the most useful examples and vary the list structure.", text => {
     const lists = Array.from(text.matchAll(/\b[\w-]+, (?:[\w-]+ ){0,3}[\w-]+,? (?:and|or) [\w-]+/gi));
     return lists.length > 1 ? lists : [];
   }),

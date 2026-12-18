@@ -1166,6 +1166,16 @@ describe("PersistedPublishingPanel", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("keeps optional style notes folded below the fixes", () => {
+    render(<PersistedPublishingPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Inspect Approved Reddit validation item" }));
+    const detail = within(screen.getByLabelText("Publishing item detail"));
+    fireEvent.change(detail.getByLabelText("Content"), { target: { value: "A robust, world-class paper boat." } });
+    expect(detail.getByRole("list", { name: "Writing suggestions" })).toHaveTextContent("world-class");
+    expect(detail.getByText("Show 1 style note")).toBeVisible();
+    expect(detail.getByRole("list", { name: "Style notes", hidden: true })).not.toBeVisible();
+  });
+
   it("stops at a stale first call, keeps the text and explicitly reloads all fields", async () => {
     updateContentMock.mockRejectedValueOnce(new ConvexError({code:"SAVE_REFUSED_STALE"}));
     render(<PersistedPublishingPanel />);
