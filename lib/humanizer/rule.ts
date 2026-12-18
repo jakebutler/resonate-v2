@@ -7,6 +7,8 @@ export type Finding = {
   end: number;
   excerpt: string;
   suggestion: string;
+  /** Generated copy must not keep this phrase. Author text only sees a strong warning. */
+  strict?: boolean;
 };
 
 export function rule(id: string, family: string, severity: Severity, description: string,
@@ -20,4 +22,8 @@ export function rule(id: string, family: string, severity: Severity, description
       }));
     },
   };
+}
+
+export function strict<T extends { find(text: string): Finding[] }>(r: T): T {
+  return { ...r, find: (text: string) => r.find(text).map(f => ({ ...f, strict: true })) };
 }

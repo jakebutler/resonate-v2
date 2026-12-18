@@ -27,8 +27,8 @@ export function WritingFindings({ text, brand, field }: {
         <mark className="rounded-sm bg-amber-100 text-amber-950">{f.excerpt}</mark>
         {text.slice(f.end, f.end + 32)}{f.end + 32 < text.length && "…"}
       </button>
-      <p className={f.severity === "block" ? "text-rs-attention" : "text-rs-ink-muted"}>
-        {f.severity === "block" && "Fix before publishing. "}{f.suggestion}
+      <p className={f.severity === "block" || f.strict ? "text-rs-attention" : "text-rs-ink-muted"}>
+        {f.severity === "block" ? "Fix before publishing. " : f.strict ? "Avoid in this brand's writing. " : ""}{f.suggestion}
       </p>
     </li>)}
   </ul>;

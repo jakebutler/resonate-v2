@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/18/2026 11:49:38 PST
+Last updated: 12/18/2026 13:08:31 PST
 
 ## State
 
@@ -16,22 +16,26 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3215f53 Cover watcher label setup and multi-page issue lookup
+- 43ab051 Merge pull request #358 from jakebutler/codex/humanizer-pass
 
 ## Recent Commits
 
+- 43ab051 Merge pull request #358 from jakebutler/codex/humanizer-pass
+- e4e4248 Keep honest hedges out of the rewrite pass and fold style notes
 - 3215f53 Cover watcher label setup and multi-page issue lookup
 - 31bffe8 Keep general suggestions out of protected links and scope attribution to the claim
 - 677c1c5 Protect compound rates and unfamiliar measurement units in revisions
-- f414564 Watch pinned humanizer projects and consolidate upstream issues weekly
-- 83e284c Show live writing suggestions, per-part edit progress and worst-case costs
 
 ## Local Working Tree
 
 - M  components/WritingFindings.tsx
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- A  lib/humanizer/__tests__/corvoOverlay.test.ts
 - M  lib/humanizer/__tests__/patterns.test.ts
+- M  lib/humanizer/brandRules.ts
+- M  lib/humanizer/guard.ts
 - M  lib/humanizer/patterns.ts
+- M  lib/humanizer/revision.ts
+- M  lib/humanizer/rule.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +44,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- codex/humanizer-pass
+- codex/corvo-voice-overlay
