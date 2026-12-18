@@ -1,3 +1,4 @@
+import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
 import { ConvexError, v } from "convex/values";
 import {
@@ -70,8 +71,10 @@ async function membership(
   userId: string,
   series: Doc<"postSeries">,
   id: Id<"v2Posts">,
+  requirePlacement = false,
 ) {
   const post = await seriesPost(ctx, userId, series.brandId, id);
+  if (requirePlacement) refuseUnplaced(await latestIntent(ctx, id));
   if (
     !(await ctx.db
       .query("seriesPostLinks")
@@ -335,7 +338,9 @@ export const select = mutation({
       new Set(args.postIds).size !== args.postIds.length
     )
       throw new Error("Select at most 50 distinct series posts.");
-    for (const id of args.postIds) await membership(ctx, userId, series, id);
+    for (const id of args.postIds) {
+      await membership(ctx, userId, series, id, true);
+    }
     const data = {
       userId,
       seriesId: series._id,
@@ -364,7 +369,7 @@ export const prepare = mutation({
     const rows = [];
     let bytes = 0;
     for (const id of selection.postIds) {
-      const post = await membership(ctx, userId, series, id);
+      const post = await membership(ctx, userId, series, id, true);
       const row = await reviewRow(ctx, post, capacity);
       const signatures = await reviewSignatures(ctx, post);
       const size = new TextEncoder().encode(JSON.stringify(row)).length;
@@ -504,6 +509,10 @@ export const approve = mutation({
     for (const row of rows) {
       try {
         const post = await membership(ctx, userId, series, row.postId);
+        if ((await latestIntent(ctx, post._id))?.placement === "unplaced") {
+          errors.push({ postId: row.postId, reason: UNPLACED_MESSAGE });
+          continue;
+        }
         const fresh = await reviewRow(ctx, post, capacity);
         const reason =
           fresh.editorialVersion !== row.editorialVersion

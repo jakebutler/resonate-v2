@@ -1,3 +1,4 @@
+import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
 import { v } from "convex/values";
@@ -272,6 +273,7 @@ export const reserve = mutation({
     const userId = await requireUserId(ctx);
     const series = await ownedSeries(ctx, userId, args.seriesId, true);
     const post = await seriesPost(ctx, userId, series.brandId, args.postId);
+    refuseUnplaced(await latestIntent(ctx, post._id));
     if (
       post.channelId !== "linkedin" ||
       !(await ctx.db
@@ -398,11 +400,7 @@ export async function buildQueuePlan(
         .first())
     )
       continue;
-    const intent = await ctx.db
-      .query("v2PublishingIntents")
-      .withIndex("by_post_and_updated_at", (q) => q.eq("postId", post._id))
-      .order("desc")
-      .first();
+    const intent = await latestIntent(ctx, post._id);
     const state = await ctx.db
       .query("v2ProviderStates")
       .withIndex("by_post", (q) => q.eq("postId", post._id))
@@ -414,7 +412,8 @@ export async function buildQueuePlan(
     );
     let dueAt: string | null = null;
     let reason: string | null = null;
-    if (
+    if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;
+    else if (
       post.approvalState !== "approved" ||
       intent?.approvalState !== "approved" ||
       intent.contentFingerprint !==

@@ -693,6 +693,14 @@
       "runner": "vitest",
       "tier": "offline-fixture",
       "target": "lib/__tests__/bufferSubmitBoundary.test.ts"
+    },
+    {
+      "id": "ux-35b-placement",
+      "name": "Edit unplaced parts privately and place the complete series once",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesPlacement.test.ts",
+      "description": "Checks ownership, editor access, guarded saves, calendar and picker visibility, the latest schedule record, approval and dispatch refusals, mixed memberships, sequence checks, local dates, partial placement, retries and concurrent calls."
     }
   ]
 }
