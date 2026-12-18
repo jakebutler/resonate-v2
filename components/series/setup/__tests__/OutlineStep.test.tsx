@@ -41,6 +41,18 @@ beforeEach(() => {
 });
 
 describe("Outline setup", () => {
+  it("retains the drafting connection warning on resume without retrying or hiding the plan", () => {
+    const message = "Ask a workspace owner to check the connection before trying again.";
+    state.cost = cost({ latestRun: { kind: "outline", status: "failed", reason: "drafting-auth-failed", message } });
+    const view = render(<OutlineStep {...props()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByLabelText("Part 1 title")).toHaveValue("Harbor 1");
+    expect(screen.getByRole("button", { name: "Propose again" })).toBeEnabled();
+    expect(state.propose).not.toHaveBeenCalled();
+    state.cost = cost({ latestRun: { kind: "outline", status: "stored" } });
+    view.rerender(<OutlineStep {...props()} />);
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
   it("proposes once, shows writing, and displays only server-stored parts", async () => {
     state.plan = plan([part(1, ""), part(2, "")]); const pending = deferred<{ ok: true; runId: string }>();
     state.propose.mockReturnValue(pending.promise); const p = props(); const view = render(<OutlineStep {...p} />);

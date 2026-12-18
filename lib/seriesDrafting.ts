@@ -124,6 +124,8 @@ export function parseDraft(value: unknown, offered: string[]): PartDraft | null 
   return content && checked.ok ? { content, citations: checked.citations } : null;
 }
 
+export class DraftingAuthError extends Error {}
+
 // Only the body returned by authorization crosses this boundary. Never forward
 // provider diagnostics, request text or credentials into a run's failure reason.
 export async function callSeriesGateway(body: string): Promise<unknown> {
@@ -135,6 +137,7 @@ export async function callSeriesGateway(body: string): Promise<unknown> {
     body,
     signal: AbortSignal.timeout(60_000),
   });
+  if (response.status === 401 || response.status === 403) throw new DraftingAuthError();
   if (!response.ok) return null;
   const data = await response.json() as { choices?: { message?: { content?: unknown } }[] };
   const answer = data?.choices?.[0]?.message?.content;
