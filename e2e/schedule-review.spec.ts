@@ -106,6 +106,23 @@ test("UX-19b row keyboard review keeps focus inside and restores it on close", a
   await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Confirm and schedule" })).toBeFocused();
   await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await page.keyboard.press("Tab"); await expect(dialog.getByRole("button", { name: "Confirm and schedule" })).toBeFocused();
-  await page.keyboard.press("Enter"); await expect(dialog.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-  await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await expect(trigger).toBeFocused();
+  // Check focus as soon as the updated controls enter the DOM. Waiting for a
+  // later effect can hide a lost Tab between confirmation and the outcome.
+  await dialog.evaluate(root => {
+    const observer = new MutationObserver(() => {
+      if (![...root.querySelectorAll("button")].some(button => button.textContent === "Done")) return;
+      root.setAttribute("data-outcome-focus", String(root.contains(document.activeElement)));
+      observer.disconnect();
+    });
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+  });
+  await page.keyboard.press("Enter");
+  const done = dialog.getByRole("button", { name: "Done", exact: true });
+  await expect(done).toBeVisible();
+  expect(await dialog.getAttribute("data-outcome-focus")).toBe("true");
+  await page.keyboard.press("Tab");
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
