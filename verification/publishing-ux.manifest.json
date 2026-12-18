@@ -1,0 +1,23 @@
+{
+  "featureId": "publishing-ux",
+  "name": "Publishing UX",
+  "description": "Offline checks for the publishing flow. Live account and delivery evidence is collected separately in UX-65.",
+  "fixtures": [],
+  "criteria": [
+    {
+      "id": "ux-67-scopes",
+      "name": "Grant configuration rejects malformed entries and matches exact scopes",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/accessGrants.test.ts"
+    },
+    {
+      "id": "ux-67-access",
+      "name": "Grants require current membership, isolate users and honor revocation",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/accessGrants.test.ts",
+      "dependsOn": ["ux-67-scopes"]
+    }
+  ]
+}

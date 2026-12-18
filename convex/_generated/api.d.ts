@@ -10,6 +10,7 @@
 
 import type * as __tests___helpers_campaignFixture from "../__tests__/helpers/campaignFixture.js";
 import type * as __tests___helpers_mockMutationCtx from "../__tests__/helpers/mockMutationCtx.js";
+import type * as accessGrants from "../accessGrants.js";
 import type * as aeoCrawl from "../aeoCrawl.js";
 import type * as aeoIntel from "../aeoIntel.js";
 import type * as aeoTables from "../aeoTables.js";
@@ -86,6 +87,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   "__tests__/helpers/campaignFixture": typeof __tests___helpers_campaignFixture;
   "__tests__/helpers/mockMutationCtx": typeof __tests___helpers_mockMutationCtx;
+  accessGrants: typeof accessGrants;
   aeoCrawl: typeof aeoCrawl;
   aeoIntel: typeof aeoIntel;
   aeoTables: typeof aeoTables;
