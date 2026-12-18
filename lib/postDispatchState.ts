@@ -125,7 +125,8 @@ export function dispatchClass(e: DispatchEvidence) {
     return "simulated";
   if (
     attempts.length &&
-    attempts.every((a) => failures.has(a.status) && !a.providerPostId)
+    attempts.every((a) => (a.providerId === "mock" && a.status === "success") ||
+      (failures.has(a.status) && !a.providerPostId))
   )
     return "failed";
   if (!["draft", "approved", "scheduled"].includes(post.status))

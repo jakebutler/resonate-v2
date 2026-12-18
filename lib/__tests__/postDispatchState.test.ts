@@ -249,3 +249,12 @@ it("limits the article date exception to the original PR on the latest intent", 
     ).toBe(false);
   }
 });
+
+it("a previous simulation does not lock a definitively failed real send", () => {
+  const attempts = [
+    { providerId: "mock", status: "success", providerPostId: "mock-id" },
+    { providerId: "buffer", status: "permanent-failure" },
+  ];
+  expect(dispatchClass(evidence({attempts, post:{status:"failed",channelId:"linkedin"}}))).toBe("failed");
+  expect(dispatchClass(evidence({attempts:[...attempts,pending]}))).toBe("unknown");
+});
