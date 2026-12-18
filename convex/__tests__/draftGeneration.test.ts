@@ -235,12 +235,14 @@ describe("live draft generation", () => {
       // The evidence-link model survives live drafting: each draft links the
       // idea's corpus citation, and no placeholder tokens mask unreviewed copy.
       expect(entry.post.sourceExcerptIds).toContain(excerptCitation);
-      expect(entry.post.content).toContain(excerptCitation);
+      expect(entry.post.content).not.toContain("corpus://");
+      expect(entry.post.content).toMatch(/^Opener \d+: a grounded claim worth making\.$/);
       expect(entry.post.content).not.toMatch(/\[[A-Z]+:/);
     }
     // The auto-fixed CTA is the gate's own placeholder composition (D-7/D-11,
     // shared with the mock path) — still visibly unapproved for human review.
     expect(ordered[5].post.content).toMatch(/\[CTA:/);
+    expect(ordered[5].post.content).not.toContain("corpus://");
     expect(ordered[5].post.approvalState).toBe("unapproved");
 
     // The cohesion gate ran on the new set as part of the generation action.
@@ -307,7 +309,7 @@ describe("live draft generation", () => {
     expect(await t.run((ctx) => ctx.db.query("v2Posts").collect())).toEqual([]);
   });
 
-  it("stores just the two passages cited out of five offered, including a title-only citation", async () => {
+  it.each(["comment", "body"])("stores just the two passages cited out of five offered, including a title-only citation and a %s citation", async field => {
     stubLiveCredentials();
     const { asUser, campaignId, excerptCitation } = await setupGroundedShape(t);
     const refs = [1, 3, 4, 5, 6].map((seq) => excerptCitation.replace("excerpt-1", "excerpt-" + seq));
@@ -325,11 +327,17 @@ describe("live draft generation", () => {
     });
     vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
       for (const ref of refs) expect(init.body).toContain(ref);
-      const answer = { title: "[" + refs[3] + "]", content: "A claim.", firstComment: refs[1], citations: [refs[1]] };
+      const answer = field === "comment"
+        ? { title: "[" + refs[3] + "]", content: "A claim.", firstComment: refs[1], citations: [refs[1]] }
+        : { title: "Ink [" + refs[3] + "]", content: "A claim [" + refs[1] + "]." };
       return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
     }));
     await asUser.action(api.draftGeneration.generateLiveDraftSet, { campaignId });
     const posts = await t.run((ctx) => ctx.db.query("v2Posts").collect());
+    for (const post of posts) {
+      expect(post.title + post.content).not.toContain("corpus://");
+      expect(post.contentFingerprint).toBe(post.title.trim() + "\n" + post.content.trim());
+    }
     expect(posts.slice(0, 5).map((p) => p.sourceExcerptIds)).toEqual(Array(5).fill([refs[3], refs[1]]));
   });
 

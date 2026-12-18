@@ -59,6 +59,8 @@ describe("campaignFixture harness (verification deliverable C1)", () => {
     expect(fixture.queue.allApproved).toBe(false);
     expect(fixture.queue.nextSeq).toBe(1);
 
+    const drafts = await t.run(({ db }) => db.query("v2Posts").collect());
+    expect(drafts.every(post => !/corpus:\/\//i.test(post.title + post.content))).toBe(true);
     const queue = await driveCampaignToApproval(fixture);
 
     expect(queue.allApproved).toBe(true);

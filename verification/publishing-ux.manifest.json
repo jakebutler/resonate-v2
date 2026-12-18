@@ -431,6 +431,80 @@
         "ux-36a-reader",
         "ux-36a-access"
       ]
+    },
+    {
+      "id": "cb-01-text",
+      "name": "Remove only standalone source groups and redact all five kinds of findings",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/publishableText.test.ts",
+      "dependsOn": [
+        "ux-36b-rules"
+      ]
+    },
+    {
+      "id": "cb-01-live-drafts",
+      "name": "Validate raw titles, bodies and comments before storing clean text and the citations actually used",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/draftGeneration.test.ts",
+      "dependsOn": [
+        "cb-01-text",
+        "ux-36b-citations"
+      ]
+    },
+    {
+      "id": "cb-01-calendar",
+      "name": "Clean eligible drafts before checks, protect approved and claimed posts and refuse markers before any calendar or series write",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishableDrafts.test.ts",
+      "dependsOn": [
+        "cb-01-text",
+        "cb-02-materialization"
+      ]
+    },
+    {
+      "id": "cb-01-approval",
+      "name": "Refuse findings in individual, series and variant approvals without writes and allow approval removal before dispatch",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishableApproval.test.ts",
+      "dependsOn": [
+        "cb-01-text"
+      ]
+    },
+    {
+      "id": "cb-01-confirmation",
+      "name": "Keep per-row confirmation for evidence prompts without references",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesReview.test.ts",
+      "dependsOn": [
+        "cb-01-approval"
+      ]
+    },
+    {
+      "id": "cb-01-campaign",
+      "name": "Approve clean invented campaign drafts in order after checking and scheduling",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignVerification.test.ts",
+      "dependsOn": [
+        "cb-01-calendar",
+        "cb-01-approval"
+      ]
+    },
+    {
+      "id": "cb-01-series",
+      "name": "Approve a clean campaign through series review without dispatching it",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/campaignSeriesBridge.test.ts",
+      "dependsOn": [
+        "cb-01-calendar",
+        "cb-01-approval"
+      ]
     }
   ]
 }

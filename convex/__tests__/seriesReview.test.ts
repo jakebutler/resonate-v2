@@ -599,7 +599,7 @@ describe("evidence-marker hold", () => {
     await f.t.run(async (ctx) => {
       await ctx.db.patch(f.one, {
         content:
-          "Draft copy with a live placeholder [EVIDENCE: corpus://corvo/c1#excerpt-1].",
+          "Draft copy with a live placeholder [EVIDENCE: one number or receipt only].",
       });
     });
     const id = await packet(f);

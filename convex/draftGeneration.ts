@@ -19,6 +19,7 @@ import {
   getOwnedCampaign,
   requireUserId,
 } from "./campaignAccess";
+import { extractSourceMarkers } from "@/lib/publishableText";
 import { assertGroundingAllowed } from "@/lib/campaignGrounding";
 import { eligiblePassages } from "./sourceEligibility";
 import {
@@ -209,21 +210,25 @@ export const recordLiveDraftSet = internalMutation({
     });
 
     for (const draft of args.drafts) {
+      // Keep the validated citations from the entire raw answer, even if a
+      // reference appeared only in another output field.
+      const title = extractSourceMarkers(draft.title).cleanText;
+      const content = extractSourceMarkers(draft.content).cleanText;
       // L8: every draft lands unapproved; approval stays human-gated.
       await ctx.db.insert("v2Posts", {
         userId: args.userId,
         brandId: campaign.brandId,
         channelId: draft.slotChannel,
         platformId: draft.slotChannel,
-        title: draft.title,
-        content: draft.content,
+        title,
+        content,
         status: "draft",
         approvalState: "unapproved",
         timezone: "America/Los_Angeles",
         sourceCampaignId: campaign._id,
         sourceSlotId: draft.slotId,
         sourceExcerptIds: draft.excerptCitations,
-        contentFingerprint: `${draft.title.trim()}\n${draft.content.trim()}`,
+        contentFingerprint: `${title.trim()}\n${content.trim()}`,
         createdAt: now,
         updatedAt: now,
       });
