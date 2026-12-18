@@ -1,24 +1,28 @@
-// Adapted from blader/humanizer and harshaneel/humanize (MIT, see NOTICE).
+// Adapted from blader/humanizer, harshaneel/humanize and
+// Jakeschincariol/linkedin-agent-skill (MIT, see NOTICE).
+import { contractions, specificity } from "./signals";
 import { brandFindings, hype } from "./brandRules";
 import { linkOrTag } from "./protected";
 import { rule, type Finding } from "./rule";
 export type { Finding } from "./rule";
 
-export const HUMANIZER_RULES_VERSION = "2";
+export const HUMANIZER_RULES_VERSION = "3";
 const genericHype = rule("hype", "promotion", "revise", "Describe the result instead of praising it.", hype);
 
-function rhythm(units: RegExp) {
+function rhythm(units: RegExp, uniform: (cv: number) => boolean) {
   return (text: string) => {
     const chunks = Array.from(text.matchAll(units));
     if (chunks.length < 4) return [];
     const lengths = chunks.map(m => m[0].trim().split(/\s+/).length);
     const mean = lengths.reduce((sum, n) => sum + n, 0) / lengths.length;
     const variance = lengths.reduce((sum, n) => sum + (n - mean) ** 2, 0) / lengths.length;
-    return variance <= (mean * 0.15) ** 2 ? [chunks[0]] : [];
+    const cv = Math.sqrt(variance) / mean;
+    return uniform(cv) ? [chunks[0]] : [];
   };
 }
 
 export const patterns = [
+  specificity, contractions,
   rule("vocabulary", "vocabulary", "revise", "Use a specific verb or describe what changed.",
     /\b(?:delv(?:e|es|ing)|seamless(?:ly)?|unleash(?:ing)?|unlock the power|ever-evolving|multifaceted)\b/gi),
   // Literal uses are common enough that these words alone never trigger a model call.
@@ -65,9 +69,9 @@ export const patterns = [
   rule("heading", "formatting", "note", "Consider sentence case for the heading.",
     /^#{1,6} +[A-Z][a-z]+(?: +(?:[A-Z][\w-]+|of|and|the|in|for)){2,}[ \t]*$/gm),
   rule("sentence-rhythm", "rhythm", "note", "Sentence lengths are similar. Try varying the pace.",
-    rhythm(/[^\s.!?][^.!?\n]*[.!?]?/g)),
+    rhythm(/[^\s.!?][^.!?\n]*[.!?]?/g, cv => cv < 0.35)),
   rule("paragraph-rhythm", "rhythm", "note", "Paragraphs have similar lengths. Check the pacing.",
-    rhythm(/\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*/g)),
+    rhythm(/\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*/g, cv => cv <= 0.15)),
 ];
 
 // Corvo voice v3 overlay for the general catalog.
