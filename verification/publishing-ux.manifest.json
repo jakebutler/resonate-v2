@@ -175,6 +175,36 @@
       "runner": "playwright",
       "tier": "offline-fixture",
       "target": "e2e/new-post.spec.ts"
+    },
+    {
+      "id": "ux-06-foundations",
+      "name": "Design tokens, utilities, shadcn mappings, contrast and role-only product records",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/__tests__/designFoundations.test.ts",
+      "description": "Checks every token and utility, all 15 contrast pairs, shell API preservation, local font setup, token documentation parity and role-only product tasks."
+    },
+    {
+      "id": "ux-06-layout",
+      "name": "Root layout preserves auth behavior after replacing unused Inter with Forum",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "app/layout.test.tsx",
+      "dependsOn": [
+        "ux-06-foundations"
+      ]
+    },
+    {
+      "id": "ux-06-fonts-browser",
+      "name": "Geist canvas and preserved Forum heading load without Google font requests",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/design-foundations.spec.ts",
+      "dependsOn": [
+        "ux-06-foundations",
+        "ux-06-layout"
+      ],
+      "description": "Uses the existing new-post sync fixture on /, then checks /ideas; requires the parent production build and auth-bypass E2E environment."
     }
   ]
 }
