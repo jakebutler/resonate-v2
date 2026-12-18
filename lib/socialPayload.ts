@@ -6,7 +6,3 @@ export function linkedInPayload(content:string,settings:unknown){
 }
 export function socialReleaseVersion(post:{title:string;content:string;linkedinFirstComment?:string;platformSettings?:unknown;companionLink?:unknown}){return JSON.stringify([post.title,post.content,post.linkedinFirstComment??null,post.platformSettings??null,post.companionLink??null]);}
 export function postScheduleVersion(post:{scheduledDate?:string;scheduledTime?:string;timezone?:string}){return JSON.stringify([post.scheduledDate??null,post.scheduledTime??null,post.timezone??null]);}
-
-export function emptyBufferTextReason(content: string) {
-  return content.trim() ? null : "Post content is required for Buffer submission.";
-}

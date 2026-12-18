@@ -38,14 +38,8 @@ export async function companionSubmissionHold(
   ctx: QueryCtx | MutationCtx,
   post: Doc<"v2Posts">,
 ) {
-  return exactScheduleHold(post) ?? companionArticleHold(ctx, post);
-}
-
-// Readiness must still inspect the article when a separate time check fails.
-export async function companionArticleHold(
-  ctx: QueryCtx | MutationCtx,
-  post: Doc<"v2Posts">,
-) {
+  const schedule = exactScheduleHold(post);
+  if (schedule) return schedule;
   if (!post.companionLink) {
     const repair = "This post's place in its series could not be confirmed. Open the series to repair it.";
     // The extra row only detects overflow. Batch reviews call this repeatedly,

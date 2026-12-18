@@ -1,7 +1,7 @@
 import {reconcileAllocation} from "./queueDispatch";
 import { linkedInPayload } from "../lib/socialPayload";
 import {v} from "convex/values";
-import {internalMutation,internalQuery,type MutationCtx,type QueryCtx,query} from "./_generated/server";
+import {internalMutation,internalQuery,type MutationCtx,query} from "./_generated/server";
 import type {Doc,Id} from "./_generated/dataModel";
 import {audit,requireBrandAccess,requireUserId} from "./campaignAccess";
 import {ACTIVE_BUFFER_STATES,mayApplyDelivery} from "../lib/bufferContracts";
@@ -43,10 +43,7 @@ export const oldestActive=internalQuery({args:{limit:v.number()},returns:v.any()
  }
  return rows.sort((a,b)=>(a.lastCheckedAt??0)-(b.lastCheckedAt??0)||a._creationTime-b._creationTime).slice(0,limit);
 }});
-export function readBufferControl(ctx: QueryCtx) {
-  return ctx.db.query("bufferPollControl").withIndex("by_key", q => q.eq("key", "buffer")).first();
-}
-export const control=internalQuery({args:{},returns:v.any(),handler:readBufferControl});
+export const control=internalQuery({args:{},returns:v.any(),handler:async(ctx)=>ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first()});
 export const claimPoll=internalMutation({args:{},returns:v.boolean(),handler:async(ctx)=>{
  const row=await ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first();const now=Date.now();if((row?.backoffUntil??0)>now||(row?.claimedUntil??0)>now)return false;if(row)await ctx.db.patch(row._id,{claimedUntil:now+600000});else await ctx.db.insert("bufferPollControl",{key:"buffer",claimedUntil:now+600000});return true;
 }});
