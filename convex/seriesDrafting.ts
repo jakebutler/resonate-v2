@@ -1,8 +1,12 @@
+import { detect, HUMANIZER_RULES_VERSION } from "../lib/humanizer/patterns";
+import { reviewRevision, type ReviewedDraft } from "../lib/humanizer/guard";
+import { humanizerStatus, revisionBody } from "../lib/humanizer/revision";
+import { humanizerValidator } from "../lib/humanizer/validator";
 import { v } from "convex/values";
 import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
 import {
   buildSeriesRequests, callSeriesGateway, inputBudget, parseDraft, parseOutline, requestVersion,
-  type DraftKind, type PartDraft,
+  type DraftKind,
 } from "../lib/seriesDrafting";
 import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
 import { containsPlaceholderTokens } from "../lib/campaignDrafts";
@@ -57,6 +61,10 @@ function stale(kind: DraftKind) {
   return refuse("stale", kind === "outline"
     ? "The outline changed while this was being written, so the result was not used."
     : "The series changed while the drafts were being written, so they were not used.");
+}
+
+function maxCalls(kind: DraftKind, parts: number) {
+  return kind === "drafts" ? 2 * parts : 1;
 }
 
 function budgetRefusal(estimate: number, spent: number, limit: number) {
@@ -159,12 +167,13 @@ export async function buildSeriesDraftInput(
       seriesId: campaign.seriesId, seriesTitle: series?.title, seriesBrand: series?.brandId,
       shapeId: shape._id, revision: shape.revision, state: shape.status, hasDrafts: false,
       parts: parts.map(p => [p._id, p.partId, p.seq, p.channel, p.mediaType, p.role, p.ideaId, p.title, p.angle, p.excerptCitations]),
+      humanizer: kind === "drafts" ? HUMANIZER_RULES_VERSION : undefined, provider: config.baseUrl,
       sources, voice: [voice.profileId, voice.version, voice.markdown],
       requests: requests.map(r => r.numbered ? [r.body, r.offered] : r.body),
     }));
     return {
       ok: true as const, snapshot: requestVersion + ":" + digest, requests, input,
-      campaign, shape, revision: plan.shape.revision, parts, voice,
+      campaign, shape, revision: plan.shape.revision, parts, voice, model: config.model,
     };
   } catch (error) {
     if (error instanceof SourceReadLimitError) return large;
@@ -181,10 +190,10 @@ function runSummary(run: Run | undefined, serverNow: number) {
   let message: string | null = null;
   if (reason === "expired" || (status === "running" && leaseUntil <= serverNow)) message = interrupted(kind).message;
   else if (reason === "stale") message = stale(kind).message;
-  else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? callsMade).message;
+  else if (reason === "invalid-draft") message = invalidDraft(run.failedPart ?? run.partsStarted ?? callsMade).message;
   else if (reason === "invalid-outline") message = invalid.message;
   else if (reason === authFailed.code) message = authFailed.message;
-  return { runId: _id, kind, status, callsMade, reason, leaseUntil, message, failureCategory: run.failureCategory };
+  return { runId: _id, kind, status, callsMade, partsStarted: run.partsStarted ?? callsMade, reason, leaseUntil, message, failureCategory: run.failureCategory };
 }
 
 export async function runState(ctx: QueryCtx, campaignId: Campaign["_id"]) {
@@ -212,7 +221,7 @@ async function draftingPreview(ctx: QueryCtx, campaignId: Campaign["_id"], forDr
     .withIndex("by_shape", q => q.eq("shapeId", header._id)).collect()).length : 0;
   const { latestRun, activeRun, serverNow, effectiveRunning, spentCents, leaseUntil } = await runState(ctx, campaignId);
   const { costPerDraftCents, runCeilingCents: limitCents } = campaignDraftingRunLimits(process.env);
-  const draftingEstimateCents = count * costPerDraftCents;
+  const draftingEstimateCents = maxCalls("drafts", count) * costPerDraftCents;
   const budget = budgetRefusal(kind === "outline" ? costPerDraftCents : draftingEstimateCents, spentCents, limitCents);
   const refusal = preview.ok
     ? budget ?? (effectiveRunning ? busy : null)
@@ -254,7 +263,8 @@ export const getDrafting = query({
     const progress = run && run.userId === campaign.userId && preview.ok && preview.snapshot === run.snapshot
       ? await previewFor(ctx, run._id) : null;
     return {
-      ...cost, partCount, previews: progress?.lines ?? [], budgetRefusal: budget, refusal: hidden ? reopenRefusal : cost.refusal,
+      ...cost, partCount, previews: progress?.lines ?? [], previewStatuses: progress?.statuses ?? [],
+      budgetRefusal: budget, refusal: hidden ? reopenRefusal : cost.refusal,
       planStatus: header?.preset === "sequence" ? header.status : null,
       canReopenUndraftedOutline: !reopenRefusal, reopenRefusal, parts,
       ...checkSequence(parts.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0, brandId: campaign.brandId }),
@@ -309,7 +319,7 @@ export const claimDraftRun = internalMutation({
     const state = await runState(ctx, campaignId);
     for (const run of state.expired) await endRun(ctx, run, "failed", interrupted(run.kind));
     const { costPerDraftCents, runCeilingCents } = campaignDraftingRunLimits(process.env);
-    const estimateCents = built.requests.length * costPerDraftCents;
+    const estimateCents = maxCalls(kind, built.requests.length) * costPerDraftCents;
     const refusal = budgetRefusal(estimateCents, state.spentCents, runCeilingCents);
     if (refusal) return refusal;
     if (state.effectiveRunning) return busy;
@@ -337,36 +347,69 @@ export async function currentInput(ctx: MutationCtx, runId: Run["_id"], kind: Dr
   return { ...built, run };
 }
 
+async function previewPart(ctx: MutationCtx, run: Run, index: number, text: string, status: string) {
+  const row = await previewFor(ctx, run._id);
+  const lines = row?.lines ?? [];
+  const statuses = row?.statuses ?? [];
+  lines[index] = Array.from(text).slice(0, 240).join("");
+  statuses[index] = status;
+  if (row) await ctx.db.patch(row._id, { lines, statuses });
+  else {
+    await ctx.db.insert("seriesDraftPreviews", { runId: run._id, lines, statuses });
+    await ctx.scheduler.runAt(run.leaseUntil, internal.seriesDrafting.expirePreview, { runId: run._id });
+  }
+}
+
 export const authorizeDraftCall = internalMutation({
-  args: { runId: runIdArg, callIndex: v.number(), previousLine: v.optional(v.string()) },
-  handler: async (ctx, { runId, callIndex, previousLine }) => {
+  args: {
+    runId: runIdArg, callIndex: v.number(),
+    previous: v.optional(v.object({ line: v.string(), status: v.string() })),
+    revision: v.optional(v.object({ content: v.string(), citations: v.array(v.string()) })),
+  },
+  handler: async (ctx, { runId, callIndex, previous, revision }) => {
     const run = await ctx.db.get(runId);
     if (!run) return missing;
     const current = await currentInput(ctx, runId, run.kind);
     if (!current.ok) return current;
-    if (run.callsMade !== callIndex || !current.requests[callIndex]) {
-      return refuse("invalid-call", "This call cannot be made again.");
+    // Part position and paid calls diverge as soon as an edit is attempted.
+    // Only the most recently reserved part can receive its single revision.
+    const started = run.partsStarted ?? run.callsMade;
+    const request = current.requests[callIndex];
+    const invalidCall = refuse("invalid-call", "This call cannot be made again.");
+    if (!request || (revision
+      ? run.kind !== "drafts" || callIndex !== started - 1 || run.lastRevisionPart === started
+      : callIndex !== started)) return invalidCall;
+
+    const brand = current.campaign.brandId;
+    let body = request.body;
+    let revisionBytes = run.revisionBytes ?? 0;
+    if (revision) {
+      const checked = parseDraft(revision, request.offered);
+      if (!checked || checked.content !== revision.content) return invalidCall;
+      const findings = detect(checked.content, { brand });
+      if (!findings.some(f => f.severity !== "note")) return invalidCall;
+      body = revisionBody(current.model, current.voice.markdown, checked.content, findings);
+      const bytes = inputBudget([{ body }]);
+      revisionBytes += bytes.totalBytes;
+      if (bytes.tooLarge || current.input.totalBytes + revisionBytes > current.input.runLimitBytes) {
+        return endRun(ctx, run, "failed", large);
+      }
     }
     const { costPerDraftCents, runCeilingCents } = campaignDraftingRunLimits(process.env);
     const { spentCents } = await runState(ctx, run.campaignId);
-    const refusal = budgetRefusal((current.requests.length - callIndex) * costPerDraftCents, spentCents, runCeilingCents);
+    const remaining = maxCalls(run.kind, current.requests.length - callIndex) - (revision ? 1 : 0);
+    const refusal = budgetRefusal(remaining * costPerDraftCents, spentCents, runCeilingCents);
     if (refusal) return endRun(ctx, run, "failed", refusal);
-    // The previous reply passed the same content and citation checks as final storage.
-    // Commit its snippet with the next call reservation, after rechecking the snapshot.
-    if (run.kind === "drafts" && callIndex > 0 && previousLine) {
-      const row = await previewFor(ctx, runId);
-      const lines = row?.lines ?? [];
-      if (lines.length === callIndex - 1) {
-        lines.push(Array.from(previousLine).slice(0, 240).join(""));
-        if (row) await ctx.db.patch(row._id, { lines });
-        else {
-          await ctx.db.insert("seriesDraftPreviews", { runId, lines });
-          await ctx.scheduler.runAt(run.leaseUntil, internal.seriesDrafting.expirePreview, { runId });
-        }
-      }
+    if (revision) await previewPart(ctx, run, callIndex, revision.content, "Drafted");
+    else if (run.kind === "drafts" && callIndex > 0 && previous) {
+      await previewPart(ctx, run, callIndex - 1, previous.line, previous.status);
     }
-    await ctx.db.patch(runId, { callsMade: callIndex + 1, spentCents: run.spentCents + costPerDraftCents });
-    return { ok: true as const, ...current.requests[callIndex] };
+    await ctx.db.patch(runId, {
+      callsMade: run.callsMade + 1, spentCents: run.spentCents + costPerDraftCents,
+      partsStarted: callIndex + 1,
+      ...(revision ? { lastRevisionPart: started, revisionBytes } : {}),
+    });
+    return { ok: true as const, ...request, body, brand };
   },
 });
 
@@ -378,7 +421,7 @@ export const failDraftRun = internalMutation({
     if (!run || run.userId !== await requireUserId(ctx)) return missing;
     if (run.status !== "running") return run.reason === "expired" ? interrupted(run.kind) : stale(run.kind);
     const failure = reason === authFailed.code ? authFailed
-      : run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.callsMade));
+      : run.kind === "outline" ? invalid : invalidDraft(Math.max(1, run.partsStarted ?? run.callsMade));
     if (run.leaseUntil <= Date.now()) return endRun(ctx, run, "failed", interrupted(run.kind));
     return endRun(ctx, run, "failed", failure, undefined, failureCategory);
   },
@@ -426,31 +469,34 @@ export const proposeOutline = action({
 });
 
 export const storeDrafts = internalMutation({
-  args: { runId: runIdArg, drafts: v.array(v.object({ content: v.string(), citations: v.array(v.string()) })) },
+  args: { runId: runIdArg, drafts: v.array(v.object({
+    content: v.string(), citations: v.array(v.string()), humanizer: humanizerValidator,
+  })) },
   handler: async (ctx, { runId, drafts }) => {
     const current = await currentInput(ctx, runId, "drafts");
     if (!current.ok) return current;
     const { campaign, parts, requests, run, shape } = current;
-    if (run.callsMade !== parts.length || drafts.length !== parts.length) {
-      return endRun(ctx, run, "failed", invalidDraft(Math.min(parts.length, run.callsMade + 1)));
+    if (run.partsStarted !== parts.length || drafts.length !== parts.length) {
+      return endRun(ctx, run, "failed", invalidDraft(Math.min(parts.length, (run.partsStarted ?? 0) + 1)));
     }
     // Validate the entire set before the first write. Any exception from the
     // placement helper rolls back this mutation, including all previous parts.
     const checked = [];
     for (const [i, draft] of drafts.entries()) {
-      const result = parseDraft(draft, requests[i].offered);
+      const { humanizer, ...copy } = draft;
+      const result = parseDraft(copy, requests[i].offered);
       // The post inherits the accepted title. Its outline markers are not
       // citations returned by this draft and must not enter sourceExcerptIds.
       const { cleanText: title } = extractSourceMarkers(requests[i].includeTitle ? parts[i].title ?? "" : "Part " + (i + 1));
       if (!result || containsPlaceholderTokens(title) || findUnpublishable(title).length) {
         return endRun(ctx, run, "failed", invalidDraft(i + 1), i + 1);
       }
-      checked.push({ part: { ...parts[i], title }, ...result });
+      checked.push({ part: { ...parts[i], title }, ...result, humanizer });
     }
     await clearPreview(ctx, runId);
     const postIds = [];
-    for (const { part, content, citations } of checked) {
-      postIds.push(await createUnplacedPart(ctx, campaign, part, content, citations));
+    for (const { part, content, citations, humanizer } of checked) {
+      postIds.push(await createUnplacedPart(ctx, campaign, part, content, citations, humanizer));
     }
     const materializationId = await ctx.db.insert("materializations", {
       campaignId: campaign._id, shapeId: shape._id, mode: "live", createdAt: Date.now(),
@@ -473,17 +519,33 @@ export const draftParts = action({
     const claim = await ctx.runMutation(api.claimDraftRun, { campaignId, kind: "drafts" });
     if (!claim.ok) return claim;
     const { runId, callCount } = claim;
-    const drafts: PartDraft[] = [];
+    const drafts: ReviewedDraft[] = [];
     let failureCategory: DraftFailureCategory = "validation";
     try {
       for (let callIndex = 0; callIndex < callCount; callIndex++) {
+        const previous = drafts[callIndex - 1];
         const call = await ctx.runMutation(api.authorizeDraftCall, {
-          runId, callIndex, ...(callIndex ? { previousLine: Array.from(drafts[callIndex - 1].content).slice(0, 240).join("") } : {}),
+          runId, callIndex, ...(previous ? { previous: {
+            line: Array.from(previous.content).slice(0, 240).join(""), status: humanizerStatus(previous.humanizer),
+          } } : {}),
         });
         if (!call.ok) return call;
         const draft = parseDraft(await callSeriesGateway(call, "drafts"), call.offered);
         if (!draft) break;
-        drafts.push(draft);
+        let candidate: unknown;
+        if (detect(draft.content, { brand: call.brand }).some(f => f.severity !== "note")) {
+          const revision = await ctx.runMutation(api.authorizeDraftCall, { runId, callIndex, revision: draft });
+          if (!revision.ok) return revision;
+          try {
+            candidate = await callSeriesGateway(revision, "revision");
+          } catch (error) {
+            // An unusable edit cannot invalidate a checked draft. Authentication
+            // and transport failures still halt the run as in primary drafting.
+            if (!(error instanceof SeriesDraftFailure) ||
+                !["invalid-json", "refusal", "truncated"].includes(error.category)) throw error;
+          }
+        }
+        drafts.push(reviewRevision(draft, candidate, call.brand, call.offered));
       }
       if (drafts.length === callCount) return await ctx.runMutation(api.storeDrafts, { runId, drafts });
     } catch (error) {

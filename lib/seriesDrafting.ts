@@ -183,7 +183,7 @@ function restoreCitations(value: unknown, offered: string[]): unknown {
 
 // Only the body returned by authorization crosses this boundary. Never forward
 // provider diagnostics, request text or credentials into a run's failure reason.
-export async function callSeriesGateway(call: { body: string; offered: string[]; numbered: boolean }, kind: DraftKind): Promise<unknown> {
+export async function callSeriesGateway(call: { body: string; offered: string[]; numbered: boolean }, kind: DraftKind | "revision"): Promise<unknown> {
   const config = campaignDraftingCredential(process.env);
   if (!config) throw new SeriesDraftFailure("auth");
   let response: Response;
@@ -208,7 +208,7 @@ export async function callSeriesGateway(call: { body: string; offered: string[];
   if (typeof answer !== "string") throw new SeriesDraftFailure("invalid-json");
   let value: unknown;
   try { value = JSON.parse(answer); } catch { throw new SeriesDraftFailure("invalid-json"); }
-  if (!call.numbered) return value;
+  if (!call.numbered || kind === "revision") return value;
   if (kind === "drafts") return restoreCitations(value, call.offered);
   if (!value || typeof value !== "object" || !("parts" in value) || !Array.isArray(value.parts)) {
     throw new SeriesDraftFailure("validation");

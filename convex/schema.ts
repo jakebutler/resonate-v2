@@ -1,3 +1,4 @@
+import { humanizerValidator } from "../lib/humanizer/validator";
 import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator } from "./reviewedDispatch";
 import {companionLinkValidator,publicationEvidenceValidator} from "./articleValidators";
 import {queueObservationValidator} from "./queueValidators";
@@ -325,6 +326,7 @@ export default defineSchema({
     sourceCampaignId: v.optional(v.id("campaigns")),
     sourceSlotId: v.optional(v.id("campaignSlots")),
     sourceExcerptIds: v.optional(v.array(v.string())),
+    humanizer: v.optional(humanizerValidator),
     contentFingerprint: v.string(),
     platformSettings: v.optional(v2PlatformSettings),
     createdAt: v.number(),
@@ -915,6 +917,7 @@ export default defineSchema({
   seriesDraftPreviews: defineTable({
     runId: v.id("seriesDraftRuns"),
     lines: v.array(v.string()),
+    statuses: v.optional(v.array(v.string())),
   }).index("by_run", ["runId"]),
 
   seriesDraftRuns: defineTable({
@@ -928,6 +931,9 @@ export default defineSchema({
     estimateCents: v.number(),
     spentCents: v.number(),
     callsMade: v.number(),
+    partsStarted: v.optional(v.number()),
+    lastRevisionPart: v.optional(v.number()),
+    revisionBytes: v.optional(v.number()),
     failedPart: v.optional(v.number()),
     failureCategory: v.optional(draftFailureCategory),
     claimedAt: v.number(),

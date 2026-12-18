@@ -94,7 +94,7 @@ it("stores in place, replaces on retry, counts before dispatch and reports live 
   const before = await f.plan();
   const cost = await f.cost();
   expect(cost).toMatchObject({
-    spentCents: 0, outlineEstimateCents: 4, draftingEstimateCents: 20, limitCents: 100,
+    spentCents: 0, outlineEstimateCents: 4, draftingEstimateCents: 40, limitCents: 100,
     voice: { name: "Writer", version: 3 }, draftingSetUp: true, effectiveRunning: false,
   });
   expect(network).not.toHaveBeenCalled();
@@ -443,7 +443,7 @@ it("counts repeated safe context for every part when previewing accepted plans",
     await ctx.db.patch(f.excerpt, { text: "🌿".repeat(43_000) });
   });
   const cost = await f.cost();
-  expect(cost.draftingEstimateCents).toBe(24);
+  expect(cost.draftingEstimateCents).toBe(48);
   expect(cost.input.requestBytes).toHaveLength(6);
   expect(Math.max(...cost.input.requestBytes)).toBeLessThan(200_000);
   expect(cost.input.totalBytes).toBeGreaterThan(1_000_000);
@@ -772,7 +772,7 @@ it("ignores the refresh key in lease and budget calculations and reports an olde
     for (const state of [await f.user.query(series.getDrafting, args), await f.user.query(series.getDraftingCost, args)]) {
       expect(state).toMatchObject({
         effectiveRunning: true, latestRun: { runId: latest }, activeRun: { runId: active._id },
-        leaseUntil: active.leaseUntil, spentCents: 4, draftingEstimateCents: 20,
+        leaseUntil: active.leaseUntil, spentCents: 4, draftingEstimateCents: 40,
       });
     }
   }
@@ -854,4 +854,117 @@ it("shows validated previews only while the same authorized inputs are current",
   expect(network).toHaveBeenCalledTimes(2);
   expect((await f.output()).posts).toEqual([]);
   expect(await f.t.run(ctx => ctx.db.query("seriesDraftPreviews").collect())).toEqual([]);
+});
+
+it("admits the worst case but charges clean drafts only once", async () => {
+  const f = await accepted();
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "39");
+  expect(await f.read()).toMatchObject({ draftingEstimateCents: 40, budgetRefusal: { code: "over-limit" } });
+  expect(await f.draft()).toMatchObject({ code: "over-limit" });
+  expect(network).not.toHaveBeenCalled();
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "40");
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(5);
+  expect(await f.history()).toMatchObject([{ estimateCents: 40, spentCents: 20, callsMade: 5 }]);
+});
+
+const flagged = "The revolutionary kite climbed 12 meters before the wind died.";
+const edited = "The silver kite climbed 12 meters before the wind died.";
+const editList = [{ ruleId: "promotion", before: "revolutionary", after: "silver" }];
+function editResponse(text = edited) {
+  return Response.json({ choices: [{ message: { content: JSON.stringify({ text, changes: editList }) } }] });
+}
+
+it.each(["gateway", "direct"])("authorizes one structured %s edit with the same voice and keeps original passages", async route => {
+  const f = await accepted();
+  if (route === "direct") useDirectDrafting();
+  const during: unknown[] = [];
+  network.mockResolvedValueOnce(draftResponse(flagged, { citations: route === "direct" ? [1] : [f.citation] }))
+    .mockImplementationOnce(async () => {
+      const state = await f.read();
+      during.push(state.previews, state.previewStatuses, state.parts, state.activeRun?.partsStarted);
+      return editResponse();
+    }).mockImplementationOnce(async () => {
+      const state = await f.read();
+      during.push(state.previews, state.previewStatuses, state.parts, state.activeRun?.partsStarted);
+      return draftResponse();
+    }).mockImplementation(async () => draftResponse());
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(during).toEqual([[flagged], ["Drafted"], [], 1, [edited], ["Edited for AI patterns"], [], 2]);
+  expect(network).toHaveBeenCalledTimes(6);
+  const [[url, init], [endpoint, options]] = network.mock.calls;
+  const wire = JSON.parse(String(options?.body));
+  expect(endpoint).toBe(url);
+  expect(wire.model).toBe(JSON.parse(String(init?.body)).model);
+  expect(wire.response_format.json_schema).toMatchObject({ strict: true, schema: { required: ["text", "changes"] } });
+  expect(JSON.parse(wire.messages[1].content)).toMatchObject({
+    voice, draft: flagged, findings: [{ ruleId: "promotion", excerpt: "revolutionary" }],
+  });
+  expect(String(options?.body)).not.toMatch(/corpus:\/\/|Excluded|Never borrow/);
+  const { posts } = await f.output();
+  expect(posts[0]).toMatchObject({ content: edited, sourceExcerptIds: [f.citation],
+    humanizer: { applied: true, changes: editList, rulesVersion: expect.any(String), after: { score: 0 } } });
+  expect(posts[1]).toMatchObject({ humanizer: { applied: false, changes: [] } });
+  expect(await f.history()).toMatchObject([{ callsMade: 6, spentCents: 24, status: "stored" }]);
+});
+
+it.each(["changed fact", "bad JSON", "unpublishable", "blocked"])("retains each original after one rejected edit for %s", async issue => {
+  const f = await accepted();
+  network.mockImplementation(async () => {
+    if (network.mock.calls.length % 2) return draftResponse(flagged);
+    if (issue === "bad JSON") return Response.json({ choices: [{ message: { content: "untrusted response" } }] });
+    return editResponse(issue === "changed fact" ? edited.replace("12", "13") :
+      issue === "blocked" ? edited.replace("silver", "game-changing") : edited.replace("wind", "{{wind}}"));
+  });
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(10);
+  expect(await f.history()).toMatchObject([{ callsMade: 10, spentCents: 40 }]);
+  const { posts } = await f.output();
+  expect(posts).toHaveLength(5);
+  for (const post of posts) expect(post).toMatchObject({ content: flagged,
+    humanizer: { applied: false, rejectedReason: expect.any(String), changes: [] } });
+  expect(JSON.stringify(posts)).not.toContain("untrusted response");
+});
+
+it.each(["budget", "grant", "voice", "editor", "during final edit"])("stops the whole run on %s changes around an edit", async step => {
+  const f = await accepted();
+  const before = await f.output();
+  network.mockImplementation(async () => {
+    if (step === "during final edit" && network.mock.calls.length < 5) return draftResponse();
+    if (step === "budget") vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "39");
+    if (step === "grant") vi.stubEnv(grantSetting, "[]");
+    if (step === "editor") await f.t.run(ctx => ctx.db.patch(f.membership, { role: "viewer" }));
+    if (step === "voice" || network.mock.calls.length === 6) await f.t.run(ctx => ctx.db.patch(f.voiceId, { version: 4 }));
+    return network.mock.calls.length === 6 ? editResponse() : draftResponse(flagged);
+  });
+  expect(await f.draft()).toMatchObject({ code: step === "budget" ? "over-limit" : "stale" });
+  const calls = step === "during final edit" ? 6 : 1;
+  expect(network).toHaveBeenCalledTimes(calls);
+  expect(await f.history()).toMatchObject([{ callsMade: calls, spentCents: calls * 4 }]);
+  expect(await f.output()).toEqual(before);
+  expect(await f.t.run(ctx => ctx.db.query("seriesDraftPreviews").collect())).toEqual([]);
+});
+
+it("rejects a duplicate edit reservation, then reports failure by part rather than call number", async () => {
+  const f = await accepted();
+  let duplicate;
+  network.mockResolvedValueOnce(draftResponse(flagged)).mockImplementationOnce(async () => {
+    const [run] = await f.history();
+    duplicate = await f.user.mutation(runs.authorizeDraftCall, {
+      runId: run._id, callIndex: 0, revision: { content: flagged, citations: [] },
+    });
+    return editResponse();
+  }).mockResolvedValueOnce(draftResponse(""));
+  expect(await f.draft()).toMatchObject({ code: "invalid-draft", message: expect.stringContaining("Part 2") });
+  expect(duplicate).toMatchObject({ code: "invalid-call" });
+  expect(await f.read()).toMatchObject({ spentCents: 12, latestRun: { message: expect.stringContaining("Part 2") }, parts: [] });
+});
+
+it("includes revision schema and findings in the input ceiling before charging", async () => {
+  const f = await accepted();
+  network.mockResolvedValueOnce(draftResponse("revolutionary ".repeat(4000)));
+  expect(await f.draft()).toMatchObject({ code: "input-too-large" });
+  expect(network).toHaveBeenCalledTimes(1);
+  expect(await f.history()).toMatchObject([{ callsMade: 1, spentCents: 4, status: "failed" }]);
+  expect((await f.output()).posts).toEqual([]);
 });

@@ -39,10 +39,11 @@ async function acceptedPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
 // same mutation. They each record a single audit event for the entire set.
 export async function createUnplacedPart(
   ctx: MutationCtx, campaign: Campaign, part: Part, content: string, sourceExcerptIds: string[] = [],
+  humanizer?: Post["humanizer"],
 ) {
   const { postId } = await createCanonicalPost(ctx, campaign.userId, {
     brandId: campaign.brandId, channelId: part.channel, title: part.title ?? "", content,
-  }, { sourceCampaignId: campaign._id, sourceSlotId: part._id, sourceExcerptIds });
+  }, { sourceCampaignId: campaign._id, sourceSlotId: part._id, sourceExcerptIds, humanizer });
   return postId;
 }
 

@@ -895,6 +895,7 @@ export async function createCanonicalPost(
     sourceCampaignId: Id<"campaigns">;
     sourceSlotId: Id<"campaignSlots">;
     sourceExcerptIds: string[];
+    humanizer?: Doc<"v2Posts">["humanizer"];
   }
 ) {
     if (unplaced && (args.scheduledDate !== undefined || args.scheduledTime !== undefined))
