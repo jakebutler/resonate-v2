@@ -39,6 +39,13 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const access = !!defaults?.editableBrandIds.includes(values.brandId) && (!setup || defaults.editableBrandIds.includes(setup.basics.brandId));
+  const titleInput = useRef<HTMLInputElement>(null);
+  const initiallyFocused = useRef(false);
+  useEffect(() => {
+    if (!access || initiallyFocused.current) return;
+    initiallyFocused.current = true;
+    if (document.activeElement === document.body) titleInput.current?.focus();
+  }, [access]);
   const allowed = useRef(access); allowed.current = access;
   const accessReason = !authenticated ? "Sign in to set up a series." : !defaults ? "Loading brands…" : !brands.length
     ? "You don't have access to edit a brand. Ask a brand owner for access." : !access ? "You no longer have access to edit this brand. Ask a brand owner for access." : "";
@@ -115,7 +122,7 @@ export function BasicsStep({ setup, seriesId, authenticated, save, onContinue, r
   const link = voiceHref(values.brandId, seriesId);
   return <Panel title="Basics"><form className="space-y-5" onSubmit={e => { e.preventDefault(); void proceed(); }}>
     <FormField label="Title" error={titleError}>
-      <Input disabled={!access} autoFocus name="title" value={values.title} onChange={e => update({ title: e.target.value })} onBlur={blur} />
+      <Input disabled={!access} ref={titleInput} name="title" value={values.title} onChange={e => update({ title: e.target.value })} onBlur={blur} />
     </FormField>
     <FormField label="Brand" hint={setup?.basics.brandLocked ? "The brand cannot change after a source has been added." : undefined}>
       <select className="h-10 rounded-control border border-rs-line bg-rs-surface px-3 text-rs-ink focus-visible:outline-2 focus-visible:outline-rs-action" value={values.brandId} disabled={!defaults || !brands.length || setup?.basics.brandLocked || (!!setup && !access)} onChange={e => update({ brandId: e.target.value as Values["brandId"] })} onBlur={blur}>
