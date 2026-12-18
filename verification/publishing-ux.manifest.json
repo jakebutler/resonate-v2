@@ -4,6 +4,11 @@
   "description": "Offline checks for the publishing flow. Live account and delivery evidence is collected separately in UX-65.",
   "fixtures": [
     {
+      "name": "blog-export",
+      "module": "e2e/test-support/fixtures/blogExport.fixture.ts",
+      "description": "Offline editor saves, stale versions and approval resets."
+    },
+    {
       "name": "voice",
       "module": "e2e/test-support/fixtures/voice.fixture.ts",
       "description": "Invented offline voices with empty, none-chosen, chosen, no-grant, refused-save and error modes."
