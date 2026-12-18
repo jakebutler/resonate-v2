@@ -1,0 +1,17 @@
+{
+  "upstream": [
+    {
+      "repo": "blader/humanizer",
+      "sha": "a7d8ee075f06e624024beac0d4485b179a5e16ab",
+      "reviewedAt": "2026-12-18",
+      "notes": "Editorial patterns, factual fidelity and attribution."
+    },
+    {
+      "repo": "harshaneel/humanize",
+      "sha": "9c3dec34dc8e0ed9d26de14a869900a714da8f9e",
+      "reviewedAt": "2026-12-18",
+      "notes": "Hedges, rhythmic variation, punctuation density and single-pass review."
+    }
+  ],
+  "ignored": []
+}

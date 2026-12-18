@@ -1,8 +1,8 @@
 import { Panel } from "@/components/ui/panel";
 import { List } from "@/components/ui/list";
 
-export function DraftProgress({ total, current, previews }: {
-  total: number; current: number; previews: string[];
+export function DraftProgress({ total, current, previews, statuses }: {
+  total: number; current: number; previews: string[]; statuses?: string[];
 }) {
   const received = previews.length;
   return <Panel title={`${received} of ${total} drafts received`}>
@@ -17,7 +17,7 @@ export function DraftProgress({ total, current, previews }: {
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-medium">Part {i + 1}</h3>
           <span className={writing ? "text-rs-sm font-semibold text-rs-action" : "text-rs-sm text-rs-ink-muted"}>
-            {line ? "Preview" : writing ? "Writing…" : i < current ? "Checking…" : "Waiting"}
+            {line ? statuses?.[i] ?? "Drafted" : writing ? "Writing…" : i < current ? "Checking…" : "Waiting"}
           </span>
         </div>
         {line ? <p className="line-clamp-3 whitespace-pre-wrap break-words">{line}</p> :

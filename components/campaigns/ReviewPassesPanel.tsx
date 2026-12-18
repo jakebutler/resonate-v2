@@ -1,5 +1,6 @@
 "use client";
 
+import type { BotLikelihoodEntry } from "@/lib/cohesion";
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
@@ -29,13 +30,6 @@ type SeoAeoEntry = {
   title: string;
   questions: string[];
   extractableAnswer: string;
-};
-
-type BotLikelihoodEntry = {
-  postId: string;
-  title: string;
-  score: number;
-  band: string;
 };
 
 type ReviewPassesData = {
@@ -97,9 +91,8 @@ export function ReviewPassesPanel({
       <div className="flex flex-wrap items-baseline gap-3">
         <h2 className="text-lg font-semibold">Review passes</h2>
         <p className={cn("text-sm", tokens.textMuted)}>
-          Set-level checks run across the whole batch — the cohesion gate can
-          block the batch from reaching the calendar; the SEO/AEO and
-          humanizer surfaces are placeholders for upcoming automated passes.
+          The cohesion gate checks the whole batch before it reaches the calendar.
+          Review the writing suggestions for each draft below.
         </p>
       </div>
 
@@ -229,35 +222,21 @@ export function ReviewPassesPanel({
         <div className={cn(tokens.panel, "p-4")} data-testid="humanizer-panel">
           <h3 className="text-sm font-semibold">Humanizer pass</h3>
           <p className={cn("mt-0.5 text-xs", tokens.textMuted)}>
-            Placeholder bot-likelihood meter — the real loop is a bounded
-            editor pass.
+            These checks flag phrases to review. Your text stays unchanged.
           </p>
-          <ul className="mt-2 space-y-2">
-            {review.botLikelihood.map((entry) => (
-              <li key={entry.postId} className="flex items-center gap-2 text-sm">
-                <b className="text-[13px]">{entry.title.slice(0, 42)}…</b>
-                <span className="flex flex-1 items-center gap-2">
-                  <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e2eff1]">
-                    <span
-                      className={cn(
-                        "block h-full rounded-full",
-                        entry.band === "elevated" ? "bg-[#d81e5b]" : "bg-[#1d7a3e]"
-                      )}
-                      style={{ width: `${entry.score}%` }}
-                    />
-                  </span>
-                  <span className={cn("text-xs", tokens.textMuted)}>
-                    {entry.score}% bot-likelihood (
-                    <span
-                      className={cn(
-                        entry.band === "elevated" ? "text-[#a11441]" : "text-[#1d5c31]"
-                      )}
-                    >
-                      {entry.band}
-                    </span>
-                    )
-                  </span>
-                </span>
+          <ul className="mt-2 space-y-3">
+            {review.botLikelihood.map(entry => (
+              <li key={entry.postId} className="break-words text-sm">
+                <b>{entry.title}</b>
+                {!entry.findings?.length ? <p className={tokens.textMuted}>No patterns found.</p> :
+                  <ul className="mt-1 space-y-2">
+                    {entry.findings.map(f => (
+                      <li key={f.field + f.ruleId + f.start}>
+                        <span className={tokens.textMuted}>{f.field} · {f.severity === "block" ? "Fix before publishing" : f.severity === "note" ? "Note" : "Review"}</span>
+                        <p><mark>{f.excerpt}</mark> {f.suggestion}</p>
+                      </li>
+                    ))}
+                  </ul>}
               </li>
             ))}
           </ul>

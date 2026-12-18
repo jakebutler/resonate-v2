@@ -1,3 +1,4 @@
+import { WritingFindings } from "@/components/WritingFindings";
 import type { ScheduleEditorState } from "./ScheduleReview";
 import { type ComposerValues, saveErrorCode } from "./usePublishingActions";
 import { EditorialFigurePanel } from "@/components/EditorialFigurePanel";
@@ -86,6 +87,9 @@ export function PersistedPostComposer(props: {
   const [externalConflict, setExternalConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const [refusal, setRefusal] = useState<"stale" | "sent" | null>(null);
   const editVersion = useRef<string | null>(null);
@@ -307,9 +311,10 @@ export function PersistedPostComposer(props: {
       {seriesReview ? (
         <div className="space-y-4">
           <FormField label="Post text">
-            <Textarea className="min-h-56 max-h-[50dvh] resize-y px-3 py-3 leading-relaxed"
+            <Textarea ref={bodyRef} className="min-h-56 max-h-[50dvh] resize-y px-3 py-3 leading-relaxed"
               value={content} onChange={event => setContent(event.target.value)} />
           </FormField>
+          <WritingFindings field={bodyRef} brand={post.brandId} text={content} />
           <div className="grid min-w-0 gap-3 sm:grid-cols-[1fr_0.8fr_1.35fr]">
             <FormField label="Date">
               <Input className="min-h-11" type="date" value={scheduledDate}
@@ -329,19 +334,21 @@ export function PersistedPostComposer(props: {
               {post.linkedinFirstComment?.trim() ? "First comment and title" : "Edit title or add a first comment"}
             </summary>
             <FormField label="Title" hint="The title helps you find this part in Resonate." error={!title.trim() ? "Enter a title to save this post." : undefined}>
-              <Input className="min-h-11" data-schedule-fix="title" value={title} onChange={event => setTitle(event.target.value)} />
+              <Input ref={titleRef} className="min-h-11" data-schedule-fix="title" value={title} onChange={event => setTitle(event.target.value)} />
             </FormField>
+            <WritingFindings field={titleRef} brand={post.brandId} text={title} />
             <FormField label="First comment" hint="Leave this blank unless your Buffer plan supports first comments.">
-              <Textarea aria-label="First comment" value={linkedinFirstComment}
+              <Textarea ref={commentRef} aria-label="First comment" value={linkedinFirstComment}
                 onChange={event => setLinkedinFirstComment(event.target.value)} />
             </FormField>
+            <WritingFindings field={commentRef} brand={post.brandId} text={linkedinFirstComment} />
           </details>
         </div>
       ) : <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-gray-600">
             Title
-            <input
+            <input ref={titleRef}
               className="mt-1 w-full rounded-md border border-black/15 px-3 py-2 text-sm outline-none focus:border-[#15616d] focus:ring-2 focus:ring-[#15616d]/15"
               onChange={(event) => {
                 const nextTitle = event.target.value;
@@ -353,9 +360,10 @@ export function PersistedPostComposer(props: {
               value={title}
             />
           </label>
+          <WritingFindings field={titleRef} brand={post.brandId} text={title} />
           <label className="block text-xs font-semibold text-gray-600">
             Content
-            <textarea
+            <textarea ref={bodyRef}
               autoFocus={props.focusContent}
               onFocus={props.focusContent ? props.onContentFocused : undefined}
               className="mt-1 min-h-40 w-full rounded-md border border-black/15 px-3 py-2 text-sm outline-none focus:border-[#15616d] focus:ring-2 focus:ring-[#15616d]/15"
@@ -363,11 +371,12 @@ export function PersistedPostComposer(props: {
               value={content}
             />
           </label>
+          <WritingFindings field={bodyRef} brand={post.brandId} text={content} />
           {post.channelId === "linkedin-article" && <CopyArticle title={title} body={content} brand={post.brandId} />}
           {post.channelId === "linkedin" && (
             <label className="block text-xs font-semibold text-gray-600">
               First comment
-              <textarea
+              <textarea ref={commentRef}
                 aria-label="First comment"
                 className="mt-1 min-h-20 w-full rounded-md border border-black/15 px-3 py-2 text-sm outline-none focus:border-[#15616d] focus:ring-2 focus:ring-[#15616d]/15"
                 onChange={(event) => setLinkedinFirstComment(event.target.value)}
@@ -378,6 +387,7 @@ export function PersistedPostComposer(props: {
               </span>
             </label>
           )}
+          {post.channelId === "linkedin" && <WritingFindings field={commentRef} brand={post.brandId} text={linkedinFirstComment} />}
         </div>
 
         <div className="space-y-3">

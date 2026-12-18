@@ -386,7 +386,7 @@ function OutlineWorkspace({ setup, modelActionsDisabled, onNext, onBack, onReope
         <Button variant="secondary" className={control} onClick={() => setReplace(false)}>Keep mine</Button>
       </>}>This replaces the outline, including your changes.</Notice>}
     </Panel>
-    <p className="text-rs-ink-muted">Drafting {parts.length} parts will cost about {money(pricing.draftingEstimateCents)}. This series has used {money(pricing.spentCents)} of its {money(pricing.limitCents)} limit.</p>
+    <p className="text-rs-ink-muted">Drafting {parts.length} parts costs up to {money(pricing.draftingEstimateCents)}, including one possible edit per part. This series has used {money(pricing.spentCents)} of its {money(pricing.limitCents)} limit.</p>
     <div className="flex flex-wrap items-center gap-3">
       <Button variant="secondary" className={control} disabled={busy || saving} onMouseDown={preserveFocus} onClick={() => void back()}>Back</Button>
       {!accepted && <Button className={control} disabled={!!draftReason || busy} aria-describedby={reasonId} onMouseDown={preserveFocus} onClick={() => void perform(async () => {

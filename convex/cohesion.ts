@@ -326,6 +326,7 @@ export const getReviewPasses = query({
         seq: slot.seq,
         role: slot.role,
         title: post.title,
+        firstComment: post.linkedinFirstComment,
         content: post.content,
         excerptCitations: post.sourceExcerptIds,
       });
@@ -346,7 +347,7 @@ export const getReviewPasses = query({
       materialization,
       latestRun: latestRun ?? null,
       seoAeo: computeSeoAeo(draftInputs),
-      botLikelihood: computeBotLikelihood(draftInputs),
+      botLikelihood: computeBotLikelihood(draftInputs, campaign.brandId),
       draftCount: draftInputs.length,
     };
   },

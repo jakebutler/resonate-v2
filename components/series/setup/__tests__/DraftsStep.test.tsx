@@ -334,3 +334,34 @@ it("lets an author correct a title without regenerating a draft", async () => {
   expect(state.save).toHaveBeenCalledWith(expect.objectContaining({ title: "Taking the short route", content: row(2).post.content, expectedSaveVersion: "version-2" }));
   expect(state.draft).not.toHaveBeenCalled();
 });
+
+it("distinguishes a draft awaiting an edit from completed parts without counting calls as parts", () => {
+  state.data = data({ effectiveRunning: true, activeRun: run({ status: "running", callsMade: 6, partsStarted: 3 }),
+    previews: ["A", "B", "C"], previewStatuses: ["Edited for AI patterns", "Kept original: A number changed.", "Drafted"] });
+  render(<DraftsStep {...props()} />);
+  expect(screen.getByText("Drafting part 3 of 5…")).toBeVisible();
+  const rows = within(screen.getByRole("list", { name: "Draft progress" })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Edited for AI patterns");
+  expect(rows[1]).toHaveTextContent("Kept original: A number changed.");
+  expect(rows[2]).toHaveTextContent("Drafted");
+  expect(rows[3]).toHaveTextContent("Waiting");
+});
+
+it("highlights unsaved copy and selects the flagged phrase without sending or editing the author's text", () => {
+  fiveParts();
+  render(<DraftsStep {...props()} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]);
+  const area = screen.getByLabelText("Post text") as HTMLTextAreaElement;
+  const text = "A revolutionary buoy.";
+  fireEvent.change(area, { target: { value: text } });
+  const mark = screen.getByText("revolutionary", { selector: "mark" });
+  expect(mark).toBeVisible();
+  expect(screen.getByText(/Replace praise with an observable result/)).toBeVisible();
+  fireEvent.click(mark);
+  expect(area).toHaveValue(text);
+  expect(text.slice(area.selectionStart, area.selectionEnd)).toBe("revolutionary");
+  fireEvent.change(area, { target: { value: "A copper buoy." } });
+  expect(screen.queryByText("revolutionary")).toBeNull();
+  expect(state.draft).not.toHaveBeenCalled();
+  expect(state.save).not.toHaveBeenCalled();
+});

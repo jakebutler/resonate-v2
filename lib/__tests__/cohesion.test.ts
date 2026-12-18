@@ -159,12 +159,12 @@ describe("placeholder surfaces (D-14)", () => {
     expect(entries[0]!.extractableAnswer.length).toBeGreaterThan(0);
   });
 
-  it("computes a bounded bot-likelihood score with bands", () => {
-    const entries = computeBotLikelihood(healthySet.slice(0, 3));
-    for (const entry of entries) {
-      expect(entry.score).toBeGreaterThanOrEqual(0);
-      expect(entry.score).toBeLessThanOrEqual(95);
-      expect(["low", "elevated"]).toContain(entry.band);
-    }
+  it("returns current editorial findings and a bounded ranking for campaign drafts", () => {
+    const [entry] = computeBotLikelihood([{ ...healthySet[0], content: "Our game-changer sank." }], "corvo");
+    expect(entry.findings).toContainEqual(expect.objectContaining({
+      ruleId: "corvo-hype", severity: "block", excerpt: "game-changer",
+    }));
+    expect(entry.score).toBeGreaterThan(0);
+    expect(entry.score).toBeLessThanOrEqual(100);
   });
 });
