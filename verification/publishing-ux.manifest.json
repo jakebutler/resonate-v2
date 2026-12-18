@@ -612,6 +612,20 @@
         "ux-37b-workspace"
       ],
       "description": "Named sync fixture uses invented text only. Covers initial setup without choice, creation, version 2 and 3 saves, moving the chosen pill, restore to version 4, restricted view, refused saves, navigation and keyboard layouts at 1360px and 390px. Parent runs browser checks and captures."
+    },
+    {
+      "id": "ux-38-requests",
+      "name": "Count complete UTF-8 requests, suppress unsafe derived text and validate outline fields and citations",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/seriesDrafting.test.ts"
+    },
+    {
+      "id": "ux-38-outline",
+      "name": "Propose a series outline in the chosen voice and enforce live access, leases, spend, stale results and atomic storage",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/seriesDrafting.test.ts"
     }
   ]
 }
