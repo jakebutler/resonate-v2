@@ -387,6 +387,8 @@ export default defineSchema({
 
   v2PublishAttempts: defineTable({
     reviewed: v.optional(v.string()),
+    claimBinding: v.optional(v.string()),
+    manualCheck: v.optional(v.object({userId:v.string(),checkedAt:v.number()})),
     outcome: v.optional(reviewedOutcomeValidator),
     dispatchProof: v.optional(dispatchProofValidator),
     bufferReceipt: v.optional(bufferReceiptValidator),

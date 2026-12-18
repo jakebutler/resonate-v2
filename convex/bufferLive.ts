@@ -348,7 +348,7 @@ export const refreshSubmittedStatuses = internalAction({
     return {refreshed};
   },
 });
-export const refreshStatus = action({args:{postId:v.id("v2Posts")},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
+export const refreshStatus = action({args:{postId:v.id("v2Posts"),attemptId:v.optional(v.id("v2PublishAttempts"))},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
   const userId=await requireActionUserId(ctx);const state: import("./_generated/dataModel").Doc<"v2ProviderStates"> = await ctx.runQuery(internal.bufferDelivery.refreshContext,{...args,userId});
   if(!isBufferLiveGateOn())return {updated:false,reason:"Live provider gate is off."};
   if(!await ctx.runMutation(internal.bufferDelivery.claimPoll,{}))return {updated:false,reason:"Provider check is already running or rate limited; wait before checking again."};

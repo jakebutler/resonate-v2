@@ -1,3 +1,4 @@
+import type { PublishRecovery } from "../lib/publishRecovery";
 import { v } from "convex/values";
 import { submissionChecks } from "../lib/approvalGate";
 import { exactScheduleHold } from "../lib/articleContracts";
@@ -58,6 +59,7 @@ export type ReadinessCheck = {
   fix?: Fix;
 };
 export type PublishReadiness = {
+  recovery?: PublishRecovery;
   ready: boolean;
   route: PublishRoute;
   checks: ReadinessCheck[];
@@ -280,7 +282,8 @@ export async function readPublishReadiness(
   const allocation = await dispatchCapacity(ctx, post);
   const { capacity } = allocation;
   const article = await companionArticleHold(ctx, post);
-  const earlier = await earlierSend(ctx, postId, intent, retry);
+  const earlier = await earlierSend(ctx, postId, intent, retry, { reviewed: !retry, viewer: !!access });
+  const recovery = earlier.recovery;
   const until = bufferWaitUntil(await readBufferControl(ctx));
   const checks: ReadinessCheck[] = [
     ...liveChecks(),
@@ -379,9 +382,10 @@ export async function readPublishReadiness(
           },
   ];
   if (checks.some((c) => c.result === "fail" || c.result === "unknown"))
-    return { ready: false, route, checks };
+    return { ready: false, route, checks, recovery };
   return {
     ready: true,
+    recovery,
     route,
     checks,
     preview: {
