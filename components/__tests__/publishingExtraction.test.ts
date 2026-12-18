@@ -58,5 +58,5 @@ describe("publishing extraction boundaries", () => {
       }
     }
     expect(violations).toEqual([]);
-  });
+  }, 15_000); // Parsing every source file under CI coverage can exceed five seconds.
 });

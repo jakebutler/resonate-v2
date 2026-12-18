@@ -155,7 +155,7 @@ describe("Sources setup", () => {
     expect(state.queries.mock.lastCall?.[0]).toEqual(expect.objectContaining({ sources: expect.objectContaining({ args: { campaignId: "series-campaign" } }) }));
     const pageArgs = Object.values(state.queries.mock.lastCall?.[0] ?? {}).map(q => (q as { args: unknown }).args);
     expect(pageArgs).toContainEqual({ campaignId: "series-campaign", sourceId: "source-one", cursor: "cursor-21" });
-  });
+  }, 15_000); // Render all 22 pages under CI coverage.
   it("keeps size refusals distinct from access loss without exposing diagnostic text", async () => {
     const error = "Private detail. These sources are too large to read together. Remove a source or use a shorter one, then try again.";
     state.attachSource.mockRejectedValueOnce(new Error(error));
