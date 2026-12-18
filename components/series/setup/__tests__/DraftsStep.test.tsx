@@ -265,3 +265,40 @@ describe("Drafts saved checks and vocabulary", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]); expect(view.container.textContent).not.toMatch(barred);
   });
 });
+
+
+it("shows starting state over a previous drafts failure while the new claim is pending", () => {
+  state.data = data({ latestRun: run() });
+  render(<DraftsStep {...props()} launching />);
+  expect(screen.getByText("Starting drafts…")).toBeInTheDocument();
+  expect(screen.queryByText("The drafting answer was incomplete.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+});
+it("clears a dirty editor on access loss so Sources remains reachable", async () => {
+  fiveParts(); const p = props(); const view = render(<DraftsStep {...p} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]);
+  fireEvent.change(screen.getByLabelText("Post text"), { target: { value: "Private changes" } });
+  state.data = data({ refusal: { code: "source-access-denied", message: "Source access was removed." } });
+  view.rerender(<DraftsStep {...p} />);
+  expect(p.onDirtyChange).toHaveBeenLastCalledWith(false);
+  await click("Sources"); expect(p.onSources).toHaveBeenCalledTimes(1);
+  state.data = data({ parts: [row(2)] }); view.rerender(<DraftsStep {...p} />);
+  expect(screen.queryByLabelText("Post text")).not.toBeInTheDocument();
+});
+
+it("uses the launch's prior run after remount so an expired claimed run can be retried", () => {
+  state.data = data({ latestRun: run({ reason: "expired", message: "Drafting was interrupted. Nothing was saved." }), serverNow: 1101, leaseUntil: 1100 });
+  render(<DraftsStep {...props()} launching launchPriorRun="older-outline-run" />);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(screen.queryByText("Starting drafts…")).not.toBeInTheDocument();
+});
+it("hides an old access failure while launching, while keeping current access refusals authoritative", () => {
+  state.data = data({ latestRun: run({ reason: "source-access-denied", message: "Old source refusal." }) });
+  const p = props(); const view = render(<DraftsStep {...p} launching />);
+  expect(screen.getByText("Starting drafts…")).toBeInTheDocument();
+  expect(screen.queryByText("Old source refusal.")).not.toBeInTheDocument();
+  state.data = data({ refusal: { code: "source-access-denied", message: "Current source refusal." } });
+  view.rerender(<DraftsStep {...p} launching />);
+  expect(screen.getByText("Current source refusal.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sources" })).toBeEnabled();
+});

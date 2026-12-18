@@ -15,6 +15,7 @@ import { voiceHref, type SetupStepProps } from "./types";
 export type DraftsStepProps = SetupStepProps & {
   launchError?: DraftingRefusal | null;
   launching?: boolean;
+  launchPriorRun?: string | null;
   onSources?: () => void | Promise<void>;
   onClearLaunchError?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -23,7 +24,7 @@ const control = "min-h-11 h-auto max-w-full whitespace-normal";
 export function DraftsStep(props: DraftsStepProps) {
   return <DraftsWorkspace key={props.setup.campaignId} {...props} />;
 }
-function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchError, launching = false, onSources, onClearLaunchError, onDirtyChange }: DraftsStepProps) {
+function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchError, launching = false, launchPriorRun, onSources, onClearLaunchError, onDirtyChange }: DraftsStepProps) {
   const campaignId = setup.campaignId;
   const startDrafts = useAction(api.seriesDrafting.draftParts);
   const reopen = useMutation(api.seriesDrafting.reopenUndraftedOutline);
@@ -52,7 +53,7 @@ function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchEr
     return () => window.clearTimeout(timer);
   }, [data?.effectiveRunning, data?.leaseUntil, data?.serverNow]);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
+
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     const pop = () => { if (!editorDirty) setSelected(new URLSearchParams(window.location.search).get("part")); };
@@ -62,11 +63,29 @@ function DraftsWorkspace({ setup, onNext, onBack, modelActionsDisabled, launchEr
     if (selected === null && restoreFocus.current) { opens.current.get(restoreFocus.current)?.focus(); restoreFocus.current = null; }
   }, [selected]);
   const awaitingClaim = pending !== null && (data?.latestRun?.runId ?? null) === pending.priorRun;
-  const launchPending = launching && data?.latestRun?.kind !== "drafts";
+  const launch = useRef<{ priorRun: string | null; claimed: boolean } | null>(null);
+  if (!launching) launch.current = null;
+  else if (data) {
+    launch.current ??= { priorRun: launchPriorRun === undefined ? data.latestRun?.runId ?? null : launchPriorRun, claimed: false };
+    if ((data.effectiveRunning && data.activeRun?.kind === "drafts") || (data.latestRun?.runId ?? null) !== launch.current.priorRun) launch.current.claimed = true;
+  }
+  const launchPending = launching && !launch.current?.claimed;
   const starting = awaitingClaim || launchPending;
   const running = data?.effectiveRunning ?? false;
-  const refusal = data ? draftingRefusal(data, error ?? launchError) : null;
+  const refusal = data ? starting && !isAccessRefusal(data.refusal?.code) ? null : draftingRefusal(data, error ?? launchError) : null;
   const accessRefused = drafting instanceof Error || isAccessRefusal(refusal?.code);
+  const wasAccessRefused = useRef(false);
+  if (accessRefused && !wasAccessRefused.current) {
+    operation.current++; startInFlight.current = null;
+    setSelected(null); setEditorDirty(false); setPending(null); setError(null);
+  }
+  wasAccessRefused.current = accessRefused;
+  useEffect(() => { onDirtyChange?.(editorDirty && !accessRefused); }, [editorDirty, accessRefused, onDirtyChange]);
+  useEffect(() => {
+    if (!accessRefused) return;
+    const url = new URL(window.location.href); url.searchParams.delete("part");
+    window.history.replaceState(window.history.state, "", url);
+  }, [accessRefused]);
   const recovery = refusal && recoveryFor(refusal.code);
   const parts = accessRefused ? [] : data?.parts ?? [];
   const openPart = parts.find(row => row.partId === selected);

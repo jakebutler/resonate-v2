@@ -1,0 +1,118 @@
+import { expect, test } from "@playwright/test";
+import { mockSyncFixture } from "./test-support/fixtures/registry";
+import { readPublishingCopy } from "./test-support/publishingWords";
+import { T2_TEXT, type T2FirstSeriesFixture } from "./test-support/fixtures/t2FirstSeries.fixture";
+
+test("T2: issue link to five dated drafts and part 1 open, with an actionable next step throughout", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-17T18:00:00Z"));
+  const fixture = await mockSyncFixture<T2FirstSeriesFixture>(page, "t2-first-series");
+  const setup = page.getByTestId("series-setup");
+  const userAndSourceContent = [T2_TEXT.series, T2_TEXT.sourceTitle, T2_TEXT.voice, T2_TEXT.revisedTitle, T2_TEXT.revisedPost,
+    T2_TEXT.passage, ...T2_TEXT.posts, ...Array.from({ length: 5 }, (_, i) => `Harbor note ${i + 1}`),
+    ...Array.from({ length: 5 }, (_, i) => `A useful observation for trip ${i + 1}.`)];
+  const checkWords = async () => expect(await readPublishingCopy(setup, userAndSourceContent)).toEqual([]);
+
+  await page.goto("/series");
+  await page.getByRole("link", { name: "New series", exact: true }).click();
+  await expect(setup.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await expect(setup.locator("#setup-continue-reason")).toHaveText("Give the series a title.");
+  await checkWords();
+  await setup.getByRole("textbox", { name: "Title", exact: true }).fill(T2_TEXT.series);
+  await expect(setup.getByRole("spinbutton", { name: "Number of parts" })).toHaveValue("5");
+  await expect(setup.getByText("Voice: Corvo Labs, version 1", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Continue", exact: true }).click();
+
+  await expect(setup.locator('[aria-current="step"]')).toHaveText(/Sources/);
+  await expect(setup.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await expect(setup.getByText("Add a source to continue.", { exact: true })).toBeVisible();
+  await checkWords();
+  await setup.getByRole("textbox", { name: "GitHub issue link" }).fill("https://github.com/example/field-notes/issues/42");
+  await expect(setup.getByRole("button", { name: "Add source", exact: true })).toBeEnabled();
+  await setup.getByRole("button", { name: "Add source", exact: true }).click();
+  await expect(setup.getByText("Issue and 3 comments · 8 passages found", { exact: true })).toBeVisible();
+  await expect(setup.getByText("1 passage mentions file paths on your computer. It is not sent to the drafting model.", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Continue", exact: true }).click();
+
+  await expect(setup.locator('[aria-current="step"]')).toHaveText(/Outline/);
+  await expect(setup.getByRole("button", { name: "Draft all 5 parts", exact: true })).toBeDisabled();
+  await expect(setup.getByText("Part 1 needs a title.", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Propose an outline", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Propose an outline", exact: true }).click();
+  await expect(setup.getByRole("list", { name: "Outline parts" }).getByRole("listitem")).toHaveCount(5);
+  await setup.getByRole("textbox", { name: "Part 2 title", exact: true }).fill(T2_TEXT.revisedTitle);
+  await expect(setup.getByRole("button", { name: "Draft all 5 parts", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Draft all 5 parts", exact: true }).click();
+
+  await expect(setup.locator('[aria-current="step"]')).toHaveText(/Drafts/);
+  await expect(setup.getByText("Drafting part 3 of 5…", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Choose dates", exact: true })).toBeDisabled();
+  await expect(setup.getByText("Wait for drafting to finish before choosing dates.", { exact: true })).toBeVisible();
+  await checkWords();
+  const acceptance = fixture.calls.indexOf("shapes:acceptShape");
+  expect(fixture.calls.lastIndexOf("shapes:updateSlot")).toBeGreaterThanOrEqual(0);
+  expect(fixture.calls.lastIndexOf("shapes:updateSlot")).toBeLessThan(acceptance);
+  expect(fixture.calls.slice(acceptance, acceptance + 3)).toEqual(["shapes:acceptShape", "seriesSetup:setStep", "seriesDrafting:draftParts"]);
+  expect(fixture.parts[1].title).toBe(T2_TEXT.revisedTitle);
+  fixture.finishDrafting();
+  await page.reload();
+  await expect(setup.getByRole("heading", { name: "5 of 5 drafted", exact: true })).toBeVisible();
+  const draftRows = setup.getByRole("list", { name: "Drafts", exact: true }).getByRole("listitem");
+  await expect(draftRows).toHaveCount(5);
+  await expect(setup.getByRole("button", { name: "Choose dates", exact: true })).toBeEnabled();
+  await checkWords();
+  await draftRows.nth(1).getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page).toHaveURL(/&part=t2-part-2/);
+  const postText = setup.getByRole("textbox", { name: "Post text", exact: true });
+  await expect(postText).toHaveValue(T2_TEXT.posts[1]);
+  await expect(setup.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await postText.fill(T2_TEXT.revisedPost);
+  await expect(setup.getByRole("button", { name: "Choose dates", exact: true })).toBeDisabled();
+  await expect(setup.getByText("Save your changes or close the part before continuing.", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(setup.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(fixture.posts[1].content).toBe(T2_TEXT.revisedPost);
+  expect(fixture.posts.every(post => !post.scheduledDate && post.approvalState === "unapproved")).toBe(true);
+  await setup.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(setup.getByRole("button", { name: "Choose dates", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Choose dates", exact: true }).click();
+
+  await expect(setup.locator('[aria-current="step"]')).toHaveText(/Schedule/);
+  await expect(setup.getByLabel("Every", { exact: true })).toHaveValue("1");
+  await expect(setup.getByRole("button", { name: "Tuesday", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(setup.getByLabel("At", { exact: true })).toHaveValue("09:00");
+  await expect(setup.getByLabel("Starting", { exact: true })).toHaveValue("2026-12-22");
+  await expect(setup.getByText("One part every week on Tuesday at 9:00 AM starting Dec 22", { exact: true })).toBeVisible();
+  const dates = setup.getByRole("list", { name: "Dates for each part", exact: true });
+  await expect(dates.getByRole("listitem")).toHaveCount(5);
+  await expect(dates).toContainText("Part 1 · Tue, Dec 22 · 9:00 AM");
+  await expect(dates).toContainText("Part 5 · Tue, Jan 19 · 9:00 AM");
+  await expect(setup.getByRole("button", { name: "Add 5 drafts to the calendar", exact: true })).toBeEnabled();
+  await checkWords();
+  await setup.getByRole("button", { name: "Add 5 drafts to the calendar", exact: true }).click();
+
+  await expect(setup.getByRole("heading", { name: "5 drafts are on the calendar", exact: true })).toBeFocused();
+  const open = setup.getByRole("link", { name: "Open part 1", exact: true });
+  await expect(open).toHaveAttribute("href", "/?postId=t2-post-1");
+  await expect(open).toBeEnabled();
+  await expect(setup.getByRole("link", { name: "View series", exact: true })).toHaveAttribute("href", "/series?seriesId=t2-series");
+  await checkWords();
+  expect(fixture.rows[0].setupStep).toBe("done");
+  expect(fixture.posts.map(post => post.scheduledDate)).toEqual(["2026-12-22", "2026-12-29", "2027-01-05", "2027-01-12", "2027-01-19"]);
+  expect(fixture.posts.every(post => post.status === "draft" && post.approvalState === "unapproved")).toBe(true);
+  expect(fixture.calls.filter(path => path === "seriesPlacement:placeByCadence")).toHaveLength(1);
+  expect(fixture.calls.some(path => /approve|reserve|submit|publishNow|prepareForPublish/i.test(path))).toBe(false);
+  await open.click();
+  await expect(page).toHaveURL(/\/\?postId=t2-post-1$/);
+  const editor = page.getByRole("complementary", { name: "Publishing item detail" });
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Content", exact: true })).toHaveValue(T2_TEXT.posts[0]);
+});

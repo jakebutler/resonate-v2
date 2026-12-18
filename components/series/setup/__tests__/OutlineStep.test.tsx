@@ -289,3 +289,49 @@ describe("Outline setup", () => {
     expect(screen.queryByText("private server diagnostic")).not.toBeInTheDocument(); view.unmount(); expect(p.registerBeforeNavigate).toHaveBeenLastCalledWith(null);
   });
 });
+
+
+describe("Outline navigation lifecycle", () => {
+  it.each(["loading", "inaccessible"])("allows leaving a clean %s outline and offers Back to Sources", async mode => {
+    if (mode === "loading") { state.plan = undefined; state.cost = undefined; }
+    else state.cost = cost({ refusal: { code: "source-access-denied", message: "Source access was removed." } });
+    const p = props(); render(<OutlineStep {...p} />);
+    const guard = vi.mocked(p.registerBeforeNavigate!).mock.calls.at(-1)?.[0];
+    expect(await guard?.()).toBe(true);
+    await click("Back to Sources"); expect(p.onBack).toHaveBeenCalledTimes(1);
+  });
+  it("keeps fields editable during blur saves and flushes newer edits before navigation", async () => {
+    const save = deferred<{ updated: boolean }>(); state.mutations.updateSlot.mockReturnValueOnce(save.promise);
+    const p = props(); render(<OutlineStep {...p} />);
+    edit("Part 1 title", "First revision"); fireEvent.blur(screen.getByLabelText("Part 1 title"));
+    expect(screen.getByLabelText("Part 1 title")).toBeEnabled();
+    edit("Part 1 title", "Second revision");
+    let leaving!: Promise<boolean>;
+    await act(async () => { const guard = vi.mocked(p.registerBeforeNavigate!).mock.calls.at(-1)?.[0]; leaving = guard!(); });
+    await act(async () => { save.resolve({ updated: true }); expect(await leaving).toBe(true); });
+    expect(state.mutations.updateSlot).toHaveBeenLastCalledWith({ shapeId: "outline-one", slotId: "row-1", title: "Second revision" });
+    expect(screen.getByLabelText("Part 1 title")).toHaveValue("Second revision");
+  });
+  it("drops private edits after access loss and does not restore them when access returns", () => {
+    const p = props(); const view = render(<OutlineStep {...p} />); edit("Part 1 title", "Private unsaved wording");
+    state.cost = cost({ refusal: { code: "source-access-denied", message: "Source access was removed." } });
+    view.rerender(<OutlineStep {...p} />);
+    state.cost = cost(); view.rerender(<OutlineStep {...p} />);
+    expect(screen.getByLabelText("Part 1 title")).toHaveValue("Harbor 1");
+  });
+  it("reports navigation separately after successful outline acceptance", async () => {
+    const p = props(); vi.mocked(p.onNext).mockRejectedValue(new Error("step failed"));
+    render(<OutlineStep {...p} />); await click("Draft all 3 parts");
+    expect(state.mutations.acceptShape).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("This step could not be saved. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText("The outline could not be saved. Try again.")).not.toBeInTheDocument();
+  });
+});
+
+it("ignores an accepted response if the step unmounts before acceptance completes", async () => {
+  const accepted = deferred<{ ok: true }>(); state.mutations.acceptShape.mockReturnValue(accepted.promise);
+  const p = props(); const view = render(<OutlineStep {...p} />);
+  await click("Draft all 3 parts"); view.unmount();
+  await act(async () => { accepted.resolve({ ok: true }); });
+  expect(p.onNext).not.toHaveBeenCalled();
+});

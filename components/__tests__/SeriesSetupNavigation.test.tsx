@@ -17,7 +17,7 @@ vi.mock("@/components/series/setup/OutlineStep", async () => {
   return {OutlineStep: function Outline(props: SetupStepProps & {onAccepted: () => Promise<void>; registerBeforeNavigate: (flush: typeof f.flush | null) => void}) {
     const register = props.registerBeforeNavigate;
     useEffect(() => { register(f.flush); return () => register(null); }, [register]);
-    return <><p>Outline ready</p><button onClick={props.onAccepted}>Start drafts</button><button onClick={props.onNext}>Go to Drafts</button></>;
+    return <><p>Outline ready</p><button onClick={() => void props.onAccepted()}>Start drafts</button><button onClick={props.onNext}>Go to Drafts</button></>;
   }};
 });
 beforeEach(() => {
@@ -48,4 +48,23 @@ it.each(["Start drafts", "Go to Drafts"])("opens Drafts without waiting and only
   expect(f.step).toHaveBeenCalledWith({seriesId: "my-series", step: "drafts"});
   expect(f.draft).toHaveBeenCalledTimes(label === "Start drafts" ? 1 : 0);
   if (label === "Start drafts") expect(f.step.mock.invocationCallOrder[0]).toBeLessThan(f.draft.mock.invocationCallOrder[0]);
+});
+
+
+it("flushes setup edits before following a sidebar link outside the setup container", async () => {
+  f.flush.mockResolvedValue(true);
+  render(<><a href="/calendar">Calendar sidebar</a><SeriesSetup initialSeriesId="my-series" /></>);
+  fireEvent.click(screen.getByRole("link", { name: "Calendar sidebar" }));
+  await waitFor(() => expect(f.push).toHaveBeenCalledWith("/calendar"));
+  expect(f.flush).toHaveBeenCalledTimes(1);
+});
+it("keeps Drafts reachable in the stepper when navigating backwards", async () => {
+  f.flush.mockResolvedValue(true); f.data.step = "drafts";
+  const view = render(<SeriesSetup initialSeriesId="my-series" />);
+  fireEvent.click(screen.getByRole("button", { name: /Completed: *Outline/ }));
+  await screen.findByText("Outline ready");
+  f.data.step = "outline"; view.rerender(<SeriesSetup initialSeriesId="my-series" />);
+  fireEvent.click(screen.getByRole("button", { name: /Completed: *Drafts/ }));
+  await screen.findByText("Drafts open");
+  expect(f.step).toHaveBeenLastCalledWith({ seriesId: "my-series", step: "drafts" });
 });
