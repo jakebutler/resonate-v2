@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import type { ScheduleEditorState } from "./publishing/ScheduleReview";
 import { Notice } from "@/components/shell/Notice";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { WorkspaceLayout } from "@/components/shell/WorkspaceLayout";
@@ -22,6 +24,7 @@ export function PersistedPublishingPanel({
   initialSeriesId?: string;
   devMode?: boolean;
 } = {}) {
+  const [scheduleEditor, setScheduleEditor] = useState<ScheduleEditorState | null>(null);
   const calendar = useCalendarState({ initialPostId, initialSeriesId });
   const actions = usePublishingActions(calendar, devMode);
   const {
@@ -54,10 +57,8 @@ export function PersistedPublishingPanel({
     handleCreatePr,
     handleProviderIntent,
     handleDelete,
-    handleRetry,
     handleSimulate,
     handleSaveComposer,
-    handleSubmit,
   } = actions;
 
   return (
@@ -102,11 +103,14 @@ export function PersistedPublishingPanel({
             : undefined
         }
       >
-        <PublishingCalendar calendar={calendar} actions={actions} devMode={devMode} />
+        <PublishingCalendar calendar={calendar} actions={actions} devMode={devMode} scheduleEditor={scheduleEditor} />
         {selectedItem && (
           <div className="order-1 min-w-0 lg:order-2">
             {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
+              scheduleEditor={scheduleEditor}
+              onScheduleEditorChange={setScheduleEditor}
+              onScheduleOutcome={actions.setMessage}
               focusContent={focusPostId === selectedItem.post._id}
               onContentFocused={() => setFocusPostId(null)}
               key={selectedItem.post._id}
@@ -125,10 +129,8 @@ export function PersistedPublishingPanel({
               onCreatePr={(snapshot) => void handleCreatePr(selectedItem, snapshot)}
               onProviderIntent={handleProviderIntent}
               onDelete={handleDelete}
-              onRetry={handleRetry}
               onSimulate={handleSimulate}
               onSaveComposer={(values) => handleSaveComposer(selectedItem, values)}
-              onSubmit={handleSubmit}
             />
           </div>
         )}

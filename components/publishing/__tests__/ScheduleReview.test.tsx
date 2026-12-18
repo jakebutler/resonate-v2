@@ -1,0 +1,173 @@
+import { StrictMode } from "react";
+import { useQueries } from "convex/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { PublishRecovery } from "@/lib/publishRecovery";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { barredPublishingCopy } from "../../../e2e/test-support/publishingWords";
+import { ScheduleReview, ScheduleReviewTrigger } from "../ScheduleReview";
+
+const fx = vi.hoisted(() => ({ query: vi.fn(), prepare: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), settle: vi.fn(), readiness: undefined as unknown }));
+vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: fx.query }),
+  useQueries: vi.fn(() => ({ readiness: fx.readiness })),
+  useAction: (ref: Parameters<typeof getFunctionName>[0]) => ({
+    "prepareForPublish:prepareForPublish": fx.prepare,
+    "bufferLive:confirmAndSchedule": fx.confirm,
+    "bufferLive:refreshStatus": fx.refresh,
+  })[getFunctionName(ref)],
+  useMutation: () => fx.settle,
+}));
+const postId = "post-1" as Id<"v2Posts">;
+const preview = { text: "A line 🌱\n\nAnother line\n#Together #Harbor", firstComment: "A first comment", accountLabel: "Harbor team", date: "2035-01-23", time: "09:00", timezone: "America/Los_Angeles" };
+const ready = { ready: true, checks: [], preview, reviewed: 'unchanged-review-value', route: { kind: "brand-route" } };
+const blocked = { ...ready, ready: false, reviewed: undefined, checks: [
+  { id: "access", result: "fail", sentence: "You need edit access to schedule this post.", fix: { kind: "connections", target: "Connections" } },
+  { id: "account", result: "unknown", sentence: "The account is disconnected.", fix: { kind: "action", target: "bufferLive.refreshPostDestination" } },
+  { id: "first-comment", result: "unknown", sentence: "First-comment support is unknown.", fix: { kind: "action", target: "bufferDestinations.confirmFirstComment", alternatives: ["bufferDestinations.bodyLinkAlternative"] } },
+] };
+function recovery(values: Partial<PublishRecovery> = {}): PublishRecovery {
+  return { attemptId: "attempt-1" as Id<"v2PublishAttempts">, outcome: "unknown", nextAction: "settle", serverTime: 1000, accountLabel: "Original account", organizationId: "original-org", channelId: "original-account", date: "2030-10-07", time: "09:00", timezone: "UTC", sentence: "We could not confirm this went out. Check the account before trying again.", ...values };
+}
+function show() { return render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />); }
+beforeEach(() => {
+  vi.clearAllMocks(); fx.readiness = ready; fx.query.mockResolvedValue(ready); fx.prepare.mockResolvedValue(ready);
+  fx.confirm.mockResolvedValue({ outcome: "scheduled", sentence: "Confirmed." }); fx.refresh.mockResolvedValue({ updated: false }); fx.settle.mockResolvedValue(null);
+});
+afterEach(() => vi.useRealTimers());
+it("makes no server call while unsaved and proceeds after saving", async () => {
+  const save = vi.fn(); const ui = render(<ScheduleReview postId={postId} unsavedChanges onSave={save} onClose={vi.fn()} />);
+  expect(screen.getByText("Save your changes before scheduling.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save", exact: true })); expect(save).toHaveBeenCalledOnce();
+  expect(fx.prepare).not.toHaveBeenCalled(); expect(fx.confirm).not.toHaveBeenCalled(); expect(fx.query).not.toHaveBeenCalled();
+  ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce();
+});
+it("shows checking then exact preview text, first comment, account and time", async () => {
+  let finish!: (value: typeof ready) => void; fx.prepare.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  show(); await screen.findByText("Checking the account and its free slots…");
+  await act(async () => finish(ready));
+  expect(screen.getByTestId("schedule-review-text").textContent).toBe(preview.text);
+  expect(screen.getByText(preview.firstComment)).toBeVisible(); expect(screen.getByText(preview.accountLabel)).toBeVisible();
+  expect(screen.getByText(/2035-01-23.*09:00.*America\/Los_Angeles/)).toBeVisible();
+});
+it("lists every blocker, qualifies unknown causes and reaches first-comment and link choices", async () => {
+  fx.readiness = blocked; fx.prepare.mockResolvedValue(blocked); const fix = vi.fn();
+  render(<ScheduleReview postId={postId} unsavedChanges={false} onFix={fix} onClose={vi.fn()} />);
+  const list = await screen.findByRole("list", { name: "What needs attention" }); expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(list).getByText(/We could not check the account/)).toBeVisible();
+  expect(within(list).queryByText("The account is disconnected.")).toBeNull();
+  fireEvent.click(within(list).getByRole("button", { name: "Check first comment" })); expect(fix).toHaveBeenCalledWith("bufferDestinations.confirmFirstComment");
+  fireEvent.click(within(list).getByRole("button", { name: "Put the link in the text" })); expect(fix).toHaveBeenCalledWith("bufferDestinations.bodyLinkAlternative");
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});
+it("sends the unchanged review once, even on a double press", async () => {
+  fx.confirm.mockImplementation(() => new Promise(() => {})); show();
+  const confirm = await screen.findByRole("button", { name: "Confirm and schedule" }); fireEvent.click(confirm); fireEvent.click(confirm);
+  expect(fx.confirm).toHaveBeenCalledExactlyOnceWith({ postId, reviewed: ready.reviewed }); expect(confirm).toBeDisabled();
+});
+it.each(["scheduled", "stale-review", "refused", "cancelled-before-send", "rejected", "held-as-draft", "unknown"] as const)("reports %s without claiming an unconfirmed schedule", async outcome => {
+  fx.confirm.mockResolvedValue({ outcome, sentence: "The service answered.", changed: ["text", "time"] });
+  fx.query.mockResolvedValue(outcome === "refused" ? blocked : { ...ready, recovery: outcome === "unknown" ? recovery() : undefined });
+  if (outcome === "refused") fx.prepare.mockResolvedValueOnce(ready).mockResolvedValue(blocked);
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
+  if (outcome === "refused") await screen.findByRole("list", { name: "What needs attention" });
+  else if (outcome === "scheduled") await screen.findByText(/^Scheduled for .* on Harbor team\.$/);
+  else if (outcome === "stale-review") await screen.findByText(/This post changed after you reviewed it: text, time/);
+  else if (outcome === "cancelled-before-send") await screen.findByText(/^Nothing was sent\./);
+  else if (outcome === "rejected") await screen.findByText(/^Buffer did not accept this post:/);
+  else if (outcome === "held-as-draft") await screen.findByText("Buffer holds this as a draft. It is not scheduled.");
+  else await screen.findByText("We could not confirm this went out. Check the account before trying again.");
+  if (outcome !== "scheduled") expect(screen.queryByText(/\bScheduled\b/)).toBeNull();
+  if (["held-as-draft", "unknown"].includes(outcome)) expect(screen.queryByRole("button", { name: /Review again|Retry/ })).toBeNull();
+});
+it.each([true, false])("restores pending, rechecks at the server deadline, unknown with id=%s", async withId => {
+  vi.useFakeTimers(); fx.readiness = { ...ready, recovery: recovery({ outcome: "pending", nextAction: "wait", serverTime: 5000, deadline: 7000 }) };
+  fx.query.mockResolvedValue({ ...ready, recovery: recovery(withId ? { providerPostId: "buffer-1", nextAction: "refresh" } : {}) });
+  show(); expect(screen.getByText("Checking whether Buffer accepted this post")).toBeVisible();
+  expect(fx.prepare).not.toHaveBeenCalled(); await act(async () => { await vi.advanceTimersByTimeAsync(1999); }); expect(fx.query).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); }); expect(fx.query).toHaveBeenCalledOnce();
+  expect(screen.getByText("Original account")).toBeVisible(); expect(screen.getByText(/2030-10-07.*09:00.*UTC/)).toBeVisible();
+  expect(screen.getByRole("button", { name: withId ? "Refresh status" : "I checked: it is not there" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /retry|Confirm and schedule/i })).toBeNull(); expect(fx.confirm).not.toHaveBeenCalled();
+});
+it("requires a second confirmation, passes exact ids, then shows the remaining original-account restriction", async () => {
+  fx.readiness = { ...ready, recovery: recovery() }; const ui = show();
+  fireEvent.click(screen.getByRole("button", { name: "I checked: it is not there" })); expect(fx.settle).not.toHaveBeenCalled();
+  expect(screen.getByText(/drafts, scheduled and published posts/)).toBeVisible();
+  fx.query.mockResolvedValue({ ...blocked, recovery: recovery({ nextAction: "hold", sentence: "The account still needs attention." }) });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm it is not there" }));
+  await waitFor(() => expect(fx.settle).toHaveBeenCalledExactlyOnceWith({ postId, attemptId: "attempt-1" }));
+  await screen.findByText("The account still needs attention.");
+  expect(screen.getByRole("link", { name: "Open original account" })).toHaveAttribute("href", expect.stringContaining("original-account"));
+  expect(screen.getByText("attempt-1")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Review again" })).toBeNull(); ui.unmount();
+});
+it("with a known id only refreshes status, never manually settles", async () => {
+  fx.readiness = { ...ready, recovery: recovery({ providerPostId: "buffer-1", nextAction: "refresh" }) }; fx.query.mockResolvedValue(fx.readiness); show();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() => expect(fx.refresh).toHaveBeenCalledExactlyOnceWith({ postId, attemptId: "attempt-1" }));
+  expect(fx.settle).not.toHaveBeenCalled(); expect(screen.queryByRole("button", { name: /it is not there/ })).toBeNull();
+});
+it("reads recovery after a lost response without preparing or sending again", async () => {
+  fx.confirm.mockRejectedValue(new Error("lost")); fx.query.mockResolvedValue({ ...ready, recovery: recovery() }); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
+  await screen.findByRole("button", { name: "I checked: it is not there" }); expect(fx.prepare).toHaveBeenCalledOnce(); expect(fx.confirm).toHaveBeenCalledOnce();
+});
+it("keeps confirmation disabled if live readiness changes or becomes unavailable", async () => {
+  const ui = show(); await screen.findByRole("button", { name: "Confirm and schedule" });
+  fx.readiness = new Error("unavailable"); ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull(); expect(fx.confirm).not.toHaveBeenCalled();
+});
+it("shows server setting names only in How to fix", async () => {
+  const settings = { ...blocked, checks: [{ id: "credentials", result: "fail", sentence: "BUFFER_API_KEY is missing.", fix: { kind: "setting", target: "BUFFER_API_KEY" } }] };
+  fx.readiness = settings; fx.prepare.mockResolvedValue(settings); show();
+  await screen.findByText("The Buffer connection needs to be set up.");
+  expect(screen.getByText(/Open Settings and check BUFFER_API_KEY/).closest("details")?.querySelector("summary")?.textContent).toBe("How to fix");
+});
+it("supports keyboard open, close and focus return", async () => {
+  render(<ScheduleReviewTrigger postId={postId} />);
+  const trigger = screen.getByRole("button", { name: "Schedule…" }); trigger.focus(); fireEvent.click(trigger);
+  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); expect(screen.queryByRole("dialog")).toBeNull(); expect(trigger).toHaveFocus();
+});
+it("uses the shared plain publishing vocabulary in review, blockers and runtime errors", async () => {
+  const ui = show(); await screen.findByRole("button", { name: "Confirm and schedule" });
+  expect(barredPublishingCopy([screen.getByLabelText("Schedule review").textContent ?? ""], [preview.text, preview.firstComment])).toEqual([]);
+  fx.prepare.mockRejectedValue(new Error("provider payload fingerprint BUFFER_API_KEY"));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true })); ui.unmount(); show();
+  await screen.findByText("We could not check this post. Check again before scheduling.");
+  expect(barredPublishingCopy([screen.getByLabelText("Schedule review").textContent ?? ""])).toEqual([]);
+});
+it("requires an explicit fresh review when the server permits another attempt", async () => {
+  fx.readiness = { ...ready, recovery: recovery({ outcome: "rejected", nextAction: "review", sentence: "Nothing was sent. Review the post again." }) };
+  fx.query.mockResolvedValue(fx.readiness); fx.prepare.mockResolvedValue(fx.readiness); show();
+  expect(fx.prepare).not.toHaveBeenCalled(); expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review again" }));
+  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce(); expect(fx.confirm).not.toHaveBeenCalled();
+});
+it("does not grant a second send after settlement is refused", async () => {
+  fx.readiness = { ...ready, recovery: recovery() }; fx.settle.mockRejectedValue(new Error("refused")); show();
+  fireEvent.click(screen.getByRole("button", { name: "I checked: it is not there" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm it is not there" }));
+  await screen.findByText("We could not check this post. Check again before scheduling.");
+  expect(screen.queryByRole("button", { name: /Review again|Confirm and schedule|Retry/ })).toBeNull(); expect(fx.confirm).not.toHaveBeenCalled();
+});
+
+it("memoizes the subscription and refreshes its time key without refreshing the service or sending", async () => {
+  vi.useFakeTimers(); const ui = show();
+  await act(async () => { await Promise.resolve(); });
+  const maps = vi.mocked(useQueries).mock.calls.map(call => call[0]);
+  expect(maps.every(map => map === maps[0])).toBe(true);
+  expect(maps[0].readiness.args).toEqual({ postId, refreshKey: 0 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(vi.mocked(useQueries).mock.lastCall?.[0].readiness.args).toEqual({ postId, refreshKey: 1 });
+  expect(fx.prepare).toHaveBeenCalledOnce(); expect(fx.confirm).not.toHaveBeenCalled(); expect(fx.refresh).not.toHaveBeenCalled();
+  ui.unmount(); const calls = vi.mocked(useQueries).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(vi.mocked(useQueries).mock.calls).toHaveLength(calls);
+});
+it("finishes one preparation under StrictMode's repeated mount effects", async () => {
+  render(<StrictMode><ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} /></StrictMode>);
+  await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce();
+});

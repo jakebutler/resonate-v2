@@ -53,6 +53,10 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
         ...(post.scheduledDate ? { scheduledDate: post.scheduledDate, scheduledTime: post.scheduledTime, timezone: post.timezone } : {}) } };
   };
   const item = (post: Post) => ({ route: { kind: "brand-route" }, saveVersion: partRow(post).saveVersion, post, intent: partRow(post).intent, providerState: null, articlePublication: null, attemptCount: 0, lastAttempt: null });
+  const readiness = (postId: unknown) => {
+    const post = fixture.posts.find(post => post._id === postId)!;
+    return { ready: true, checks: [], route: { kind: "brand-route" }, reviewed: `t2-review-${post._id}-${post.updatedAt}`, preview: { text: post.content, accountLabel: "Corvo Labs", date: post.scheduledDate, time: post.scheduledTime, timezone: post.timezone } };
+  };
   const proposal = (cadence: Cadence) => {
     const existing = new Set(fixture.posts.flatMap(post => post.scheduledDate ? [post.scheduledDate] : []));
     const dates = cadenceDates(cadence, fixture.posts.filter(post => !post.scheduledDate).length, { now: NOW, taken: existing });
@@ -63,6 +67,7 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
   };
   return { fixture, handlers: {
     value(path, args) {
+      if (path === "publishReadiness:getPublishReadiness") return readiness(args.postId);
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Corvo Labs" }];
       if (path === "voice:listForBrand") return [{ name: T2_TEXT.voice, version: 1, chosen: true }];
       if (path === "publishing:listChannels") return [{ channelId: "linkedin", routable: true, label: "LinkedIn", socialAccountLabel: "Corvo Labs" }];
@@ -90,7 +95,7 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
       if (path === "publishing:listCalendarItems") return fixture.posts.filter(post => post.scheduledDate).map(item);
       if (path === "publishing:getCalendarItem") { const post = fixture.posts.find(post => post._id === args.postId && post.scheduledDate); return post ? item(post) : null; }
       if (path === "publishing:getNewPostDefaults") return { editableBrandIds: ["corvo"], lastCreatedBrandId: "corvo" };
-      if (path === "publishing:bufferLiveSubmissionEnabled") return { enabled: false };
+      if (path === "publishing:bufferLiveSubmissionEnabled") return { enabled: true };
       if (path === "publishing:getPostAuditTrail") return { attempts: [], auditEvents: [] };
       return null;
     },
@@ -130,8 +135,15 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
       }
       throw new Error(`Unexpected T2 mutation: ${path}`);
     },
-    action(path) {
+    action(path, args) {
       fixture.calls.push(path);
+      if (path === "prepareForPublish:prepareForPublish") return readiness(args.postId);
+      if (path === "bufferLive:confirmAndSchedule") {
+        const post = fixture.posts.find(post => post._id === args.postId)!;
+        if (args.reviewed !== readiness(post._id).reviewed) throw new Error("Changed review");
+        post.status = "scheduled"; post.approvalState = "approved";
+        return { outcome: "scheduled", sentence: "Buffer confirmed the reviewed time and account." };
+      }
       if (path === "githubSources:importIssue") return { ok: true, sourceId: source.sourceId, repo: source.repo, issueNumber: source.issueNumber,
         title: source.title, commentCount: source.commentCount, commentsKept: source.commentsKept, passageCount: source.passageCount, cut: null };
       if (path === "seriesDrafting:proposeOutline") {

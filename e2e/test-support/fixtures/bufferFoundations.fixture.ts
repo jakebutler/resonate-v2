@@ -59,6 +59,7 @@ registerSyncFixture<BufferFoundationsFixture>("buffer-foundations", async (page)
       json: { platforms: [], checkedAt: new Date().toISOString() },
     }),
   );
+  const readiness = () => ({ ready: false, route: { kind: "brand-route" }, checks: [{ id: "first-comment", result: "fail", sentence: "This account does not support first comments. Put the link in the text.", fix: { kind: "action", target: "bufferDestinations.confirmFirstComment", alternatives: ["bufferDestinations.bodyLinkAlternative"] } }] });
   return {
     fixture: { calls },
     handlers: {
@@ -66,6 +67,7 @@ registerSyncFixture<BufferFoundationsFixture>("buffer-foundations", async (page)
         if (path === "publishing:listBrands")
           return [{ brandId: "corvo", name: "Corvo Labs" }];
         if (path === "publishing:getPostById") return post;
+        if (path === "publishReadiness:getPublishReadiness") return readiness();
         if (path === "publishing:listCalendarItems")
           return [
             {
@@ -82,7 +84,7 @@ registerSyncFixture<BufferFoundationsFixture>("buffer-foundations", async (page)
             },
           ];
         if (path === "publishing:bufferLiveSubmissionEnabled")
-          return { enabled: false };
+          return { enabled: true };
         if (path === "series:list") return [];
         if (path === "bufferDestinations:get")
           return (args as { brandId: string }).brandId === "corvo"
@@ -103,6 +105,7 @@ registerSyncFixture<BufferFoundationsFixture>("buffer-foundations", async (page)
           };
         return null;
       },
+      action: (path) => { calls.push(path); if (path === "prepareForPublish:prepareForPublish") return readiness(); throw new Error(`Unexpected foundation action: ${path}`); },
       mutation: (path) => {
         calls.push(path);
         if (path === "bufferDestinations:bodyLinkAlternative")

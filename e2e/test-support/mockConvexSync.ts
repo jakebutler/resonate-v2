@@ -123,18 +123,14 @@ export async function mockConvexSync(page: Page, handlers: SyncHandlers) {
       if (m.type === "Action") {
         if (!handlers.action)
           throw new Error(`Unexpected fixture action: ${m.udfPath}`);
-        const result = handlers.action(m.udfPath, m.args[0] ?? {});
-        // Action responses carry no ts field — matches the inline mocks this
-        // harness replaced (e.g. queue-release, prepared-import).
-        socket.send(
-          JSON.stringify({
-            type: "ActionResponse",
-            requestId: m.requestId,
-            success: true,
-            result,
-            logLines: [],
-          }),
-        );
+        try {
+          const result = await handlers.action(m.udfPath, m.args[0] ?? {});
+          socket.send(JSON.stringify({ type: "ActionResponse", requestId: m.requestId, success: true, result, logLines: [] }));
+        } catch (e) {
+          socket.send(JSON.stringify({ type: "ActionResponse", requestId: m.requestId, success: false,
+            result: e instanceof Error ? e.message : String(e),
+            errorData: e instanceof SyncMutationFailure ? e.errorData : undefined, logLines: [] }));
+        }
         send();
       }
     };

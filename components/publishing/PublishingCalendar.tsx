@@ -1,3 +1,4 @@
+import { focusScheduleFix, ScheduleReviewTrigger, type ScheduleEditorState } from "./ScheduleReview";
 import { MainCard } from "@/components/shell/MainCard";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
@@ -32,8 +33,8 @@ import { Badge, KeyValue, Metric, OpenPrButton, PrStatusBadge } from "./PostDeta
 import type { CalendarState } from "./useCalendarState";
 import type { PublishingActions } from "./usePublishingActions";
 
-export function PublishingCalendar({ calendar, actions, devMode }: {
-  calendar: CalendarState; actions: PublishingActions; devMode: boolean;
+export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor }: {
+  calendar: CalendarState; actions: PublishingActions; devMode: boolean; scheduleEditor?: ScheduleEditorState | null;
 }) {
   const {
     selectedItem,
@@ -73,9 +74,7 @@ export function PublishingCalendar({ calendar, actions, devMode }: {
     handleCreatePr,
     handleProviderIntent,
     handleDelete,
-    handleRetry,
     handleSimulate,
-    handleSubmit,
   } = actions;
   return (
         <MainCard className={selectedItem ? "order-2 min-w-0 lg:order-1" : undefined}>
@@ -299,6 +298,12 @@ export function PublishingCalendar({ calendar, actions, devMode }: {
                     <div className="mt-3 divide-y divide-black/10">
                       {rangeItems.map((item) => (
                         <AgendaItem
+                          scheduleEditor={scheduleEditor}
+                          onScheduleOutcome={actions.setMessage}
+                          onScheduleFix={target => {
+                            setManualSelectedPostId(item.post._id);
+                            window.setTimeout(() => focusScheduleFix(document.querySelector('[aria-label="Publishing item detail"]'), target), 0);
+                          }}
                           bufferLiveBusy={bufferLiveBusyPostId === item.post._id}
                           bufferLiveEnabled={bufferLiveEnabled}
                           bufferLiveGateResolved={bufferLiveGateResolved}
@@ -313,9 +318,7 @@ export function PublishingCalendar({ calendar, actions, devMode }: {
                           onInspect={() => setManualSelectedPostId(item.post._id)}
                           onProviderIntent={handleProviderIntent}
                           onDelete={handleDelete}
-                          onRetry={handleRetry}
                           onSimulate={handleSimulate}
-                          onSubmit={handleSubmit}
                         />
                       ))}
                     </div>
@@ -422,6 +425,9 @@ function CalendarItemChip({
 }
 
 function AgendaItem(props: {
+  scheduleEditor?: ScheduleEditorState | null;
+  onScheduleOutcome?: (sentence: string) => void;
+  onScheduleFix: (target: string) => void;
   bufferLiveBusy: boolean;
   bufferLiveEnabled: boolean;
   bufferLiveGateResolved: boolean;
@@ -438,9 +444,7 @@ function AgendaItem(props: {
     item: PersistedCalendarItem,
     intentType: "cancel" | "unpublish"
   ) => void;
-  onRetry: (item: PersistedCalendarItem) => void;
   onSimulate: (item: PersistedCalendarItem, retry?: boolean) => void;
-  onSubmit: (item: PersistedCalendarItem) => void;
 }) {
   const { item } = props;
   const post = item.post;
@@ -505,7 +509,7 @@ function AgendaItem(props: {
             <Eye size={14} />
             Details
           </button>
-          <button
+          {!showLiveBuffer && <button
             aria-label={`Approve ${post.title}`}
             className="inline-flex items-center gap-1 rounded-md border border-black/15 px-2.5 py-1.5 text-xs font-medium hover:bg-black/5 disabled:opacity-50"
             disabled={approved}
@@ -514,19 +518,8 @@ function AgendaItem(props: {
           >
             <CheckCircle2 size={14} />
             Approve
-          </button>
-          {showLiveBuffer && hasRoute && (
-            <button
-              className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0f4a53] disabled:opacity-50"
-              disabled={submitDisabled}
-              onClick={() => props.onSubmit(item)}
-              title={!approved ? "Approval is required before Buffer submission." : undefined}
-              type="button"
-            >
-              <Send size={14} />
-              Submit to Buffer
-            </button>
-          )}
+          </button>}
+          {showLiveBuffer && <ScheduleReviewTrigger postId={post._id} editor={props.scheduleEditor} embedded={false} onOutcome={props.onScheduleOutcome} onFix={target => props.onScheduleFix(target)} />}
           {showSimulate && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
@@ -603,17 +596,6 @@ function AgendaItem(props: {
                 </>
               )}
             </>
-          )}
-          {showLiveBuffer && hasRoute && retryableAttempt && (
-            <button
-              className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-2.5 py-1.5 text-xs font-medium text-[#15616d] hover:bg-[#15616d]/10 disabled:opacity-50"
-              disabled={props.bufferLiveBusy}
-              onClick={() => props.onRetry(item)}
-              type="button"
-            >
-              <RotateCcw size={14} />
-              Retry Buffer submit
-            </button>
           )}
           {showSimulate && hasRoute && retryableAttempt && (
             <button

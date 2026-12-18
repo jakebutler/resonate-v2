@@ -22,6 +22,21 @@
       "name": "t2-first-series",
       "module": "e2e/test-support/fixtures/t2FirstSeries.fixture.ts",
       "description": "Invented offline issue-to-calendar journey; chosen Corvo Labs voice, five-part outline, controllable persisted drafting run, editable unplaced drafts and cadence placement. Registered directly through registry.ts; no live service calls."
+    },
+    {
+      "name": "schedule-review",
+      "module": "e2e/test-support/fixtures/scheduleReview.fixture.ts",
+      "description": "Offline account checks, exact text, recovery, all outcomes and deferred action states at desktop and phone widths."
+    },
+    {
+      "name": "buffer-foundations",
+      "module": "e2e/test-support/fixtures/bufferFoundations.fixture.ts",
+      "description": "Existing first-comment checks and reviewed link alternative through Schedule."
+    },
+    {
+      "name": "destination-refresh-hold",
+      "module": "e2e/test-support/fixtures/destinationRefreshHold.fixture.ts",
+      "description": "Failed account refresh remains uncertain in the shared review and leads back to the existing refresh control."
     }
   ],
   "criteria": [
@@ -971,6 +986,133 @@
       "tier": "offline-fixture",
       "target": "convex/__tests__/publishRecovery.test.ts",
       "description": "Checks reload before and after the deadline, fresh review after proven non-dispatch, original account and time verification on status reads, settlement refusals without writes, racing checks, late results, replay protection and allocation ownership."
+    },
+    {
+      "id": "ux-19b-unsaved",
+      "name": "Unsaved changes call no scheduling function and Save proceeds through the safe editor flow",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-blockers",
+      "name": "Every blocker is visible; unknown checks state uncertainty; viewer has no confirmation",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-preview",
+      "name": "Exact server text, hashtags, line breaks, emoji and first comment are preserved",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-entry-points",
+      "name": "Row and drawer pass the same exact reviewed identity; articles and test controls remain",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishSend.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-outcomes",
+      "name": "All seven outcomes are distinct and only a confirmed schedule says Scheduled",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-recovery",
+      "name": "Pending deadline, original account, known-id refresh, missing-id settlement, refusal and lost response never resend",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-words",
+      "name": "Static and runtime review copy use the publishing vocabulary and hide setting names in How to fix",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/publishing/__tests__/ScheduleReview.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-keyboard",
+      "name": "Keyboard open, confirm, close, focus containment and focus return",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/schedule-review.spec.ts",
+      "fixtures": [
+        "schedule-review"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-states",
+      "name": "Every review state and outcome has offline captures at 1360 and 390 pixels",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/schedule-review.spec.ts",
+      "fixtures": [
+        "schedule-review"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-buffer-foundations",
+      "name": "First-comment blocker reaches the existing reviewed link alternative offline",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/buffer-foundations.spec.ts",
+      "fixtures": [
+        "buffer-foundations"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-destination-refresh",
+      "name": "Failed account refresh stays uncertain and leads to Refresh destination",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/destination-refresh-hold.spec.ts",
+      "fixtures": [
+        "destination-refresh-hold"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-t2",
+      "name": "T2 completes part one through Schedule, exact review, confirm and Scheduled",
+      "runner": "playwright",
+      "tier": "offline-fixture",
+      "target": "e2e/t2-first-series.spec.ts",
+      "fixtures": [
+        "t2-first-series"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ux-19b-gallery",
+      "name": "Schedule review is shown on the design page without data queries",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/design/__tests__/DesignGallery.test.tsx",
+      "fixtures": [],
+      "dependsOn": []
     }
   ]
 }

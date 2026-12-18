@@ -1,34 +1,31 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { PersistedPublishingPanel } from "../PersistedPublishingPanel";
 
+const query = vi.hoisted(() => vi.fn());
 vi.mock("convex/react", () => ({
-  useQuery: vi.fn(), useAction: vi.fn(), useMutation: vi.fn(),
-  useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
+  useQuery: vi.fn(), useQueries: vi.fn(), useAction: vi.fn(), useMutation: vi.fn(),
+  useConvex: () => ({ query }), useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
 }));
 vi.mock("../SocialConnectionsPanel", () => ({ SocialConnectionsPanel: () => null }));
 afterEach(() => vi.useRealTimers());
 
-function panel(enabled: boolean, devMode: boolean, reason?: string) {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2035, 0, 22, 12));
+function panel(enabled: boolean, devMode = false, channelId = "linkedin") {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2035, 0, 22, 12));
   const schedule = { scheduledDate: "2035-01-22", scheduledTime: "15:30", timezone: "UTC" };
-  const row = {
-    route: { kind: "brand-route" },
-    post: {
-      ...schedule, _id: "draft", updatedAt: 1, title: "Test", content: "Copy",
-      brandId: "corvo", channelId: "linkedin", platformId: "linkedin",
-      status: "scheduled", approvalState: "approved",
-    },
-    intent: schedule, providerState: { status: "not-submitted" }, attemptCount: 1,
-    lastAttempt: { status: "retryable-failure" },
+  const row = { route: { kind: "brand-route" }, saveVersion: "version-1",
+    post: { ...schedule, _id: "draft", updatedAt: 1, title: "Test", content: "Copy 🌱\n\nWith breaks", brandId: "corvo", channelId, platformId: channelId, status: "draft", approvalState: "unapproved" },
+    intent: schedule, providerState: { status: "not-submitted" }, attemptCount: 1, lastAttempt: { status: "retryable-failure" },
   };
-  const live = vi.fn().mockResolvedValue({ submitted: false, liveGateOff: true, reason });
-  const simulated = vi.fn().mockResolvedValue({ submitted: true });
-  vi.mocked(useAction).mockImplementation(ref => getFunctionName(ref) === "bufferLive:submit" ? live : vi.fn());
-  vi.mocked(useMutation).mockImplementation(ref => getFunctionName(ref) === "publishing:submitMockProvider" ? simulated : vi.fn());
+  const readiness = { ready: true, checks: [], preview: { text: `${row.post.content}\n#Harbor`, firstComment: "A first comment", accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone }, reviewed: "same-exact-reviewed-value" };
+  const confirm = vi.fn().mockResolvedValue({ outcome: "scheduled", sentence: "Confirmed." });
+  const prepare = vi.fn().mockResolvedValue(readiness); const live = vi.fn(); const simulated = vi.fn().mockResolvedValue({ submitted: true });
+  const save = vi.fn().mockImplementation(args => { Object.assign(row.post, args); return Promise.resolve({ changed: true, saveVersion: "version-2" }); });
+  query.mockResolvedValue(readiness); vi.mocked(useQueries).mockReturnValue({ readiness });
+  vi.mocked(useAction).mockImplementation(ref => ({ "bufferLive:submit": live, "prepareForPublish:prepareForPublish": prepare, "bufferLive:confirmAndSchedule": confirm })[getFunctionName(ref)] ?? vi.fn());
+  vi.mocked(useMutation).mockImplementation(ref => ({ "publishing:submitMockProvider": simulated, "publishing:updateContent": save })[getFunctionName(ref)] ?? vi.fn());
   vi.mocked(useQuery).mockImplementation((ref, args) => {
     if (args === "skip") return;
     switch (getFunctionName(ref)) {
@@ -39,33 +36,42 @@ function panel(enabled: boolean, devMode: boolean, reason?: string) {
     }
   });
   render(<PersistedPublishingPanel initialPostId="draft" devMode={devMode} />);
-  return { live, simulated, detail: within(screen.getByLabelText("Publishing item detail")) };
+  return { live, simulated, prepare, confirm, save, readiness, detail: within(screen.getByLabelText("Publishing item detail")) };
 }
 
-for (const retry of [false, true]) {
-  const name = retry ? "Retry Buffer submit" : "Submit to Buffer";
-  const args = { postId: "draft", ...(retry ? { retry: true } : {}) };
-  it.each(["Live sending is turned off.", "Live sending has not been approved.", "The Buffer key is missing."])(
-    name + " reports %s without falling back, even in test mode",
-    async reason => {
-      const { live, simulated, detail } = panel(true, true, reason);
-      fireEvent.click(detail.getByRole("button", { name }));
-      await screen.findByText(reason);
-      expect(live).toHaveBeenCalledExactlyOnceWith(args);
-      expect(simulated).not.toHaveBeenCalled();
-    },
-  );
-
-  it(name + " has a separate explicit test control", async () => {
-    const { live, simulated, detail } = panel(false, true);
-    fireEvent.click(detail.getByRole("button", { name: retry ? "Retry simulation" : "Simulate submission" }));
-    await waitFor(() => expect(simulated).toHaveBeenCalledExactlyOnceWith({ ...args, mode: "success" }));
-    expect(live).not.toHaveBeenCalled();
-  });
-}
-
-it("shows the disabled live switch without offering a test send outside test mode", () => {
-  panel(false, false);
-  expect(screen.queryByRole("button", { name: /simulate submission|retry simulation/i })).toBeNull();
-  expect(screen.getAllByText("Live sending is turned off.").length).toBeGreaterThan(0);
+it.each(["row", "drawer"])("%s schedules the same post with the same unchanged review", async source => {
+  const fx = panel(true);
+  const trigger = source === "drawer" ? fx.detail.getByRole("button", { name: "Schedule…" }) : within(screen.getAllByRole("article")[0]).getByRole("button", { name: "Schedule…" });
+  expect(screen.queryByRole("button", { name: /Approve Test|Submit to Buffer|Retry Buffer/ })).toBeNull();
+  trigger.focus(); fireEvent.click(trigger);
+  const review = within(await screen.findByLabelText("Schedule review"));
+  const confirm = await review.findByRole("button", { name: "Confirm and schedule" });
+  expect(review.getByTestId("schedule-review-text").textContent).toBe(fx.readiness.preview.text);
+  fireEvent.click(confirm); await review.findByText(/^Scheduled for/);
+  expect(fx.confirm).toHaveBeenCalledExactlyOnceWith({ postId: "draft", reviewed: fx.readiness.reviewed }); expect(fx.live).not.toHaveBeenCalled(); expect(fx.simulated).not.toHaveBeenCalled();
+  fireEvent.click(review.getByRole("button", { name: "Done" })); expect(trigger).toHaveFocus();
+});
+it("blocks both row and drawer for unsaved changes and uses the existing safe save", async () => {
+  const fx = panel(true); fireEvent.change(fx.detail.getByLabelText("Content"), { target: { value: "Changed copy" } });
+  const row = within(screen.getAllByRole("article")[0]); fireEvent.click(row.getByRole("button", { name: "Schedule…" }));
+  await screen.findByText("Save your changes before scheduling."); expect(fx.prepare).not.toHaveBeenCalled(); expect(fx.confirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true })); fireEvent.click(fx.detail.getByRole("button", { name: "Schedule…" }));
+  await screen.findByText("Save your changes before scheduling.");
+  fireEvent.click(fx.detail.getByRole("button", { name: "Save", exact: true }));
+  await waitFor(() => expect(fx.save).toHaveBeenCalledOnce()); await screen.findByRole("button", { name: "Confirm and schedule" }); expect(fx.prepare).toHaveBeenCalledOnce();
+});
+it.each([false, true])("test mode keeps its explicit simulation control (retry=%s)", async retry => {
+  const fx = panel(false, true); fireEvent.click(fx.detail.getByRole("button", { name: retry ? "Retry simulation" : "Simulate submission" }));
+  // The unapproved post retains the existing disabled submission rule.
+  if (!retry) expect(fx.simulated).not.toHaveBeenCalled();
+  else await waitFor(() => expect(fx.simulated).toHaveBeenCalledExactlyOnceWith({ postId: "draft", mode: "success", retry: true }));
+  expect(fx.confirm).not.toHaveBeenCalled(); expect(fx.live).not.toHaveBeenCalled();
+  expect(fx.detail.getByRole("button", { name: "Approve Test" })).toBeEnabled(); expect(screen.queryByRole("button", { name: "Schedule…" })).toBeNull();
+});
+it("keeps article approval and Open pull request", () => {
+  const fx = panel(true, false, "corvo-blog"); expect(fx.detail.getByRole("button", { name: "Approve Test" })).toBeEnabled();
+  expect(fx.detail.getByRole("button", { name: /Open PR/ })).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Schedule…" })).toBeNull();
+});
+it("shows the disabled live switch without offering test sends outside test mode", () => {
+  panel(false); expect(screen.queryByRole("button", { name: /simulate submission|retry simulation/i })).toBeNull(); expect(screen.getAllByText("Live sending is turned off.").length).toBeGreaterThan(0);
 });

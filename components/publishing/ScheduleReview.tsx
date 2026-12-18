@@ -1,0 +1,311 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAction, useConvex, useMutation, useQueries, type RequestForQueries } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { PublishReadiness, ReadinessCheck } from "@/convex/publishReadiness";
+import type { PublishRecovery } from "@/lib/publishRecovery";
+import { Button } from "@/components/ui/button";
+import { Panel } from "@/components/ui/panel";
+import { List } from "@/components/ui/list";
+import { Notice } from "@/components/ui/notice";
+import { Field, FieldTitle } from "@/components/ui/field";
+import { StatusPill } from "@/components/ui/status-pill";
+
+// Keep the optional recovery contract shared with UX-19c as it lands.
+type Readiness = PublishReadiness & { recovery?: PublishRecovery };
+type Preview = NonNullable<Readiness["preview"]>;
+type Confirmation = { outcome: "scheduled" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown"; sentence: string; changed?: string[]; attemptId?: string; providerPostId?: string };
+export type ScheduleEditorState = { postId: Id<"v2Posts">; unsavedChanges: boolean; save: () => void };
+export type ScheduleReviewProps = {
+  postId: Id<"v2Posts">;
+  unsavedChanges: boolean;
+  onSave?: () => void;
+  onClose: () => void;
+  onFix?: (target: string) => void;
+  onOutcome?: (sentence: string) => void;
+};
+
+const unknownSentence = "We could not confirm this went out. Check the account before trying again.";
+const unavailableSentence = "We could not check this post. Check again before scheduling.";
+const changeNames: Record<string, string> = { post: "post", text: "text", hashtags: "hashtags", firstComment: "first comment", time: "time", timezone: "timezone", account: "account", evidence: "checks", attempt: "earlier send" };
+const unknownChecks: Record<string, string> = { account: "the account", capacity: "the account’s free spaces", "first-comment": "first-comment support", "earlier-send": "the earlier send", "service-wait": "when Buffer can be checked again", article: "the article", access: "your access" };
+const fixNames: Record<string, string> = {
+  "bufferLive.refreshPostDestination": "Check account",
+  "bufferLive.refreshPostCapacity": "Check free spaces",
+  "bufferDestinations.confirmFirstComment": "Check first comment",
+  "bufferDestinations.bodyLinkAlternative": "Put the link in the text",
+  "bufferDestinations.pin": "Review account",
+  "bufferLive.refreshStatus": "Check sending status",
+  "articlePublication.refresh": "Check article",
+  "publishing.reschedule": "Edit date and time",
+  "seriesPlacement.placeSequence": "Open series",
+};
+function checkSentence(check: ReadinessCheck) {
+  if (check.result === "unknown") return `We could not check ${unknownChecks[check.id] ?? "this requirement"}. Check it before scheduling.`;
+  if (check.fix?.kind === "setting") return "The Buffer connection needs to be set up.";
+  return check.sentence;
+}
+function fixName(check: ReadinessCheck, target: string) {
+  return fixNames[target] ?? (check.fix?.kind === "connections" ? "Open Connections" : check.fix?.kind === "field" ? "Edit post" : check.fix?.kind === "wait" ? "Check again" : "How to fix");
+}
+function accountUrl(channelId?: string) {
+  return channelId ? `https://publish.buffer.com/channels/${encodeURIComponent(channelId)}` : "https://publish.buffer.com/";
+}
+function outcomeSentence(result: Confirmation, preview?: Preview) {
+  switch (result.outcome) {
+    case "scheduled": {
+      if (!preview) return result.sentence;
+      // Dates are calendar dates in the reviewed timezone, not browser instants.
+      const day = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${preview.date}T12:00:00Z`));
+      return `Scheduled for ${day}, ${preview.time} ${preview.timezone} on ${preview.accountLabel}.`;
+    }
+    case "stale-review": return `This post changed after you reviewed it: ${(result.changed ?? ["post"]).map(field => changeNames[field] ?? "post").join(", ")}. Review it again.`;
+    case "cancelled-before-send": return `Nothing was sent. ${result.sentence}`;
+    case "rejected": return `Buffer did not accept this post: ${result.sentence} Nothing was sent.`;
+    case "held-as-draft": return "Buffer holds this as a draft. It is not scheduled.";
+    case "unknown": return unknownSentence;
+    case "refused": return "Check what needs attention before scheduling.";
+  }
+}
+
+export function ScheduleReview({ postId, unsavedChanges, onSave, onClose, onFix, onOutcome }: ScheduleReviewProps) {
+  const client = useConvex();
+  const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(() => {
+    if (unsavedChanges) return;
+    const timer = window.setInterval(() => setRefreshKey(key => key + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [unsavedChanges]);
+  // useQueries returns query errors as values so stale or unavailable status can
+  // close the confirmation path without leaving an older review actionable.
+  const queries = useMemo(() => {
+    const map: RequestForQueries = {};
+    if (!unsavedChanges) map.readiness = { query: api.publishReadiness.getPublishReadiness, args: { postId, refreshKey } };
+    return map;
+  }, [postId, unsavedChanges, refreshKey]);
+  const live = useQueries(queries).readiness as Readiness | Error | undefined;
+  const prepare = useAction(api.prepareForPublish.prepareForPublish);
+  const confirm = useAction(api.bufferLive.confirmAndSchedule);
+  const refresh = useAction(api.bufferLive.refreshStatus);
+  const settle = useMutation(api.publishing.settleUnknownSend);
+  const [read, setRead] = useState<{ base: typeof live; result: Readiness }>();
+  const current = read && read.base === live ? read.result : live;
+  const [prepared, setPrepared] = useState<Readiness>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [result, setResult] = useState<Confirmation>();
+  const [settlement, setSettlement] = useState<PublishRecovery>();
+  const [reviewedAttempt, setReviewedAttempt] = useState<string>();
+  const preparing = useRef(false);
+  const preparedOnce = useRef(false);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  async function readStatus(): Promise<Readiness> {
+    const value = await client.query(api.publishReadiness.getPublishReadiness, { postId }) as Readiness;
+    if (!value) throw new Error("Status unavailable");
+    if (mounted.current) { setRead({ base: liveRef.current, result: value }); setError(false); }
+    return value;
+  }
+  async function reviewAgain() {
+    if (unsavedChanges || preparing.current || inFlight.current) return;
+    preparing.current = true; preparedOnce.current = true;
+    setBusy(true); setError(false); setPrepared(undefined); setResult(undefined); setSettlement(undefined);
+    try {
+      // Explicit fresh review still reads recovery first. Never prepare a send
+      // while the server says the earlier attempt needs reconciliation.
+      const status = await readStatus();
+      if (status.recovery && status.recovery.nextAction !== "review") return;
+      const next = await prepare({ postId }) as Readiness;
+      setReviewedAttempt(status.recovery?.attemptId);
+      if (mounted.current) { setPrepared(next); setRead({ base: liveRef.current, result: next }); }
+    } catch { if (mounted.current) setError(true); }
+    finally { preparing.current = false; if (mounted.current) setBusy(false); }
+  }
+  useEffect(() => {
+    if (unsavedChanges) { preparedOnce.current = false; return; }
+    if (!current || current instanceof Error || current.recovery || preparedOnce.current) return;
+    preparedOnce.current = true; preparing.current = true; setBusy(true);
+    void prepare({ postId }).then(value => {
+      if (mounted.current) { setPrepared(value as Readiness); setRead({ base: liveRef.current, result: value as Readiness }); }
+    }).catch(() => { if (mounted.current) setError(true); }).finally(() => {
+      preparing.current = false; if (mounted.current) setBusy(false);
+    });
+    // Preparation is once per open/fresh review. Reactive checks never send.
+  }, [current, postId, prepare, unsavedChanges]);
+
+  const originalRecovery = current && !(current instanceof Error) ? current.recovery : undefined;
+  const recovery = originalRecovery?.nextAction === "review" && originalRecovery.attemptId === reviewedAttempt ? undefined : originalRecovery;
+  useEffect(() => {
+    if (unsavedChanges || recovery?.outcome !== "pending" || recovery.deadline === undefined) return;
+    // Account for clock skew by measuring from the server's reported time.
+    const remaining = Math.max(0, recovery.deadline - recovery.serverTime);
+    const timer = window.setTimeout(() => { void readStatus().catch(() => setError(true)); }, Math.min(remaining, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+    // A new pending snapshot resets the server-relative deadline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recovery, unsavedChanges, postId]);
+
+  const currentAvailable = current && !(current instanceof Error);
+  const reviewCurrent = Boolean(currentAvailable && current.ready && current.reviewed && prepared?.reviewed === current.reviewed && !recovery);
+  async function confirmReview() {
+    if (unsavedChanges || !reviewCurrent || !prepared?.reviewed || inFlight.current || busy || error) return;
+    inFlight.current = true; setBusy(true); setSettlement(undefined);
+    let received: Confirmation | undefined;
+    try {
+      const answer = await confirm({ postId, reviewed: prepared.reviewed }) as Confirmation;
+      if (!mounted.current) return;
+      received = answer;
+      setResult(answer);
+      onOutcome?.(outcomeSentence(answer, prepared.preview));
+      if (answer.outcome === "refused") {
+        const status = await readStatus();
+        if (!status.recovery) { const next = await prepare({ postId }) as Readiness; setPrepared(next); setRead({ base: liveRef.current, result: next }); }
+      } else if (answer.outcome !== "stale-review") await readStatus();
+    } catch {
+      if (received) { if (!["scheduled", "held-as-draft"].includes(received.outcome)) setError(true); return; }
+      // The action may have completed after the connection was lost. Never
+      // convert a rejected promise into permission to send another attempt.
+      setResult({ outcome: "unknown", sentence: unknownSentence });
+      onOutcome?.(unknownSentence);
+      try { await readStatus(); } catch { setError(true); }
+    } finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+  async function checkStatus() {
+    if (inFlight.current) return;
+    inFlight.current = true; setBusy(true); setError(false); setSettlement(undefined);
+    try {
+      if (recovery?.providerPostId && recovery.nextAction === "refresh") await refresh({ postId, attemptId: recovery.attemptId });
+      await readStatus();
+    } catch { setError(true); }
+    finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+  async function confirmSettlement() {
+    const target = settlement;
+    if (!target || inFlight.current || error || !currentAvailable || recovery?.nextAction !== "settle" || recovery.providerPostId || recovery.attemptId !== target.attemptId) return;
+    inFlight.current = true; setBusy(true); setSettlement(undefined);
+    try { await settle({ postId, attemptId: target.attemptId }); await readStatus(); }
+    catch { setError(true); }
+    finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+
+  let body: ReactNode;
+  let controls: ReactNode;
+  const cancel = <Button variant="secondary" onClick={onClose} disabled={inFlight.current}>Cancel</Button>;
+  if (unsavedChanges) {
+    body = <Notice>Save your changes before scheduling.</Notice>;
+    controls = <><Button onClick={onSave} disabled={!onSave}>Save</Button>{cancel}</>;
+  } else if (error || current instanceof Error) {
+    body = <Notice tone="danger">{unavailableSentence}</Notice>;
+    controls = <><Button onClick={() => void checkStatus()} disabled={busy}>Check status</Button>{cancel}</>;
+  } else if (busy && !prepared && !recovery) {
+    body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;
+  } else if (inFlight.current && prepared && !recovery) {
+    body = <ReviewText preview={prepared.preview} />;
+    controls = <><Button disabled>Confirm and schedule</Button>{cancel}</>;
+  } else if (recovery) {
+    const sentence = recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.nextAction === "hold" ? recovery.sentence : recovery.outcome === "unknown" ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" ? "success" : "attention"}>{sentence}</Notice>
+      <ReviewAccount preview={{ ...recovery, text: "" }} />
+      <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">Open original account</a>
+      <details><summary>Send details</summary><dl className="space-y-2"><dt>Send reference</dt><dd>{recovery.attemptId}</dd><dt>Account reference</dt><dd>{recovery.channelId}</dd><dt>Organization reference</dt><dd>{recovery.organizationId}</dd>{recovery.checkedAt && <><dt>Last checked</dt><dd>{new Date(recovery.checkedAt).toLocaleString()}</dd></>}</dl></details>
+      {settlement && recovery.nextAction === "settle" && recovery.attemptId === settlement.attemptId && !recovery.providerPostId && <Notice tone="attention"><p>Check drafts, scheduled and published posts in {settlement.accountLabel} for {settlement.date} at {settlement.time} {settlement.timezone}. Confirm only if this post is not in any of them.</p><div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy} onClick={() => void confirmSettlement()}>Confirm it is not there</Button><Button variant="secondary" onClick={() => setSettlement(undefined)}>Go back</Button></div></Notice>}
+    </div>;
+    controls = <>
+      {recovery.outcome === "scheduled" ? <Button onClick={onClose}>Done</Button> : <>
+        {recovery.providerPostId && recovery.nextAction === "refresh" && <Button disabled={busy} onClick={() => void checkStatus()}>Refresh status</Button>}
+        {!recovery.providerPostId && recovery.nextAction === "settle" && !settlement && <Button disabled={busy} onClick={() => setSettlement(recovery)}>I checked: it is not there</Button>}
+        {recovery.nextAction === "review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+        {cancel}
+      </>}
+    </>;
+  } else if (result && result.outcome !== "refused") {
+    body = <Notice tone={result.outcome === "scheduled" ? "success" : "attention"}>{outcomeSentence(result, prepared?.preview)}</Notice>;
+    controls = result.outcome === "scheduled" ? <Button onClick={onClose}>Done</Button> : <>
+      {result.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
+      {result.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {(["cancelled-before-send", "rejected"].includes(result.outcome)) && currentAvailable && current.ready && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {result.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
+    </>;
+  } else if (prepared && (!prepared.ready || !reviewCurrent)) {
+    const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter(check => check.result === "fail" || check.result === "unknown");
+    body = checks.length ? <ReadinessBlockers checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
+    controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
+  } else if (prepared && reviewCurrent) {
+    body = <ReviewText preview={prepared.preview} />;
+    controls = <><Button disabled={busy || !prepared.preview} onClick={() => void confirmReview()}>Confirm and schedule</Button>{cancel}</>;
+  } else {
+    body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;
+  }
+  return <ScheduleReviewPanel footer={controls}>{body}</ScheduleReviewPanel>;
+}
+
+export function ScheduleReviewPanel({ children, footer, autoFocus = true }: { children: ReactNode; footer: ReactNode; autoFocus?: boolean }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (autoFocus) panel.current?.focus(); }, [autoFocus]);
+  return <div ref={panel} tabIndex={-1} aria-label="Schedule review" className="w-full min-w-0 outline-none">
+    <Panel title="Schedule review" className="w-full" footer={<div className="flex flex-wrap gap-2">{footer}</div>}>
+      <div className="max-h-[55dvh] min-w-0 space-y-4 overflow-y-auto overscroll-contain" aria-live="polite" aria-atomic="false">{children}</div>
+    </Panel>
+  </div>;
+}
+function ReviewAccount({ preview }: { preview: Preview }) {
+  return <div className="space-y-3"><Field><FieldTitle>Account</FieldTitle><p>{preview.accountLabel}</p></Field><Field><FieldTitle>Date and time</FieldTitle><p>{preview.date} · {preview.time} · {preview.timezone}</p></Field></div>;
+}
+export function ReviewText({ preview }: { preview?: Preview }) {
+  if (!preview) return <Notice tone="attention">The review is unavailable. Check again before scheduling.</Notice>;
+  return <div className="space-y-4"><StatusPill tone="action">Ready to review</StatusPill><Field><FieldTitle>Text to send</FieldTitle><p data-testid="schedule-review-text" className="whitespace-pre-wrap break-words">{preview.text}</p></Field>{preview.firstComment && <Field><FieldTitle>First comment</FieldTitle><p className="whitespace-pre-wrap break-words">{preview.firstComment}</p></Field>}<ReviewAccount preview={preview} /></div>;
+}
+function ReadinessBlockers({ checks, onFix, onRecheck }: { checks: ReadinessCheck[]; onFix: (target: string) => void; onRecheck: () => void }) {
+  return <List aria-label="What needs attention">{checks.map(check => <li key={check.id} className="space-y-3 p-3"><p>{checkSentence(check)}</p>{check.fix?.kind === "setting" ? <details><summary>How to fix</summary><p>Open Settings and check {check.fix.target}{check.fix.alternatives?.map(target => `, ${target}`)}.</p><Button variant="secondary" onClick={() => onFix("Settings")}>Open Settings</Button></details> : <div className="flex flex-wrap gap-2">{[check.fix?.target ?? "review", ...(check.fix?.alternatives ?? [])].map(target => <Button key={target} variant="secondary" onClick={() => check.fix?.kind === "wait" || target === "review" || (target === "bufferDestinations.pin" || target === "bufferLive.refreshPostCapacity") ? onRecheck() : onFix(target)}>{fixName(check, target)}</Button>)}</div>}</li>)}</List>;
+}
+
+// Both entry points route a blocker to the same existing account/editor control.
+export function focusScheduleFix(root: ParentNode | null, target: string) {
+  if (target === "Connections" || target === "Settings") { window.location.assign("/#connections"); return; }
+  if (target === "seriesPlacement.placeSequence") { window.location.assign("/series"); return; }
+  if (!root) return;
+  let control = [...root.querySelectorAll<HTMLElement>("[data-schedule-fix]")].find(element => element.dataset.scheduleFix === target);
+  if (!control && target === "bufferLive.refreshStatus") control = root.querySelector<HTMLElement>('[aria-label="Delivery receipt"] button') ?? undefined;
+  if (!control && target === "articlePublication.refresh") control = [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Article publication dependency"] button')].find(button => button.textContent?.includes("Check article publication"));
+  if (!control && target === "series") control = root.querySelector<HTMLElement>('[aria-label="Article publication dependency"] select') ?? undefined;
+  const fields: Record<string, string> = { scheduledDate: 'input[type="date"]', scheduledTime: 'input[type="time"]', "publishing.reschedule": 'input[type="date"]', linkedinFirstComment: 'textarea[aria-label="First comment"]' };
+  if (!control && fields[target]) control = root.querySelector<HTMLElement>(fields[target]) ?? undefined;
+  if (!control && (target === "title" || target === "timezone")) {
+    const label = [...root.querySelectorAll("label")].find(label => label.textContent?.trim().toLowerCase().startsWith(target));
+    control = label?.querySelector<HTMLElement>("input, select") ?? undefined;
+  }
+  control ??= root.querySelector<HTMLElement>("textarea") ?? undefined;
+  if (!control) return;
+  for (let parent = control.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true;
+  control.scrollIntoView?.({ block: "center" }); control.focus();
+}
+
+export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome }: { postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const dirty = editor?.postId === postId && editor.unsavedChanges;
+  function close() { setOpen(false); trigger.current?.focus(); }
+  return <div className={embedded && open ? "w-full" : undefined}>
+    <Button ref={trigger} onClick={() => setOpen(true)} aria-expanded={open}>Schedule…</Button>
+    {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
+      data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
+      onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); if (!dialog.current?.querySelector('button:disabled')?.textContent?.includes("Confirm and schedule")) close(); }
+        if (event.key === "Tab") {
+          const buttons = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], summary, [tabindex="0"]') ?? [])].filter(element => element.getClientRects().length > 0);
+          const first = buttons[0], last = buttons.at(-1);
+          if (event.shiftKey && (document.activeElement === first || !buttons.includes(document.activeElement as HTMLElement))) { event.preventDefault(); last?.focus(); }
+          else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        }
+      }}>
+      <div className={embedded ? undefined : "w-full max-w-2xl"}><ScheduleReview postId={postId} unsavedChanges={Boolean(dirty)} onSave={editor?.postId === postId ? editor.save : undefined} onClose={close} onFix={target => { close(); onFix?.(target); }} onOutcome={onOutcome} /></div>
+    </div>}
+  </div>;
+}

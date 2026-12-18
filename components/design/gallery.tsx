@@ -13,6 +13,7 @@ import { Stepper, type Step } from '@/components/ui/stepper'
 import { StatusPill } from '@/components/ui/status-pill'
 import { FormField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { ReviewText, ScheduleReviewPanel } from "@/components/publishing/ScheduleReview";
 import { PreviewFrame } from './preview-frame'
 
 export const colorTokens = [
@@ -95,6 +96,7 @@ export const gallery: GallerySection[] = [
     <p className="text-rs-sm text-rs-ink-muted">390px example · long title and actions below it.</p>
     <PreviewFrame title="390px page header" phone height={430}><PageContainer><PageHeader title={longText} description="A longer description wraps within the page." actions={<><Button>Continue</Button><Button variant="secondary">Save and leave</Button></>} /></PageContainer></PreviewFrame>
   </div> },
+  { id: 'schedule-review', title: 'Scheduling', render: () => <ScheduleReviewPanel autoFocus={false} footer={<><Button>Confirm and schedule</Button><Button variant="secondary">Cancel</Button></>}><ReviewText preview={{ text: 'One shared note makes the next trip easier. 🌱\n\n#Together', firstComment: 'A little more about our work together.', accountLabel: 'Willow team', date: '2035-01-23', time: '09:00', timezone: 'America/Los_Angeles' }} /></ScheduleReviewPanel> },
   { id: 'panel', title: 'Panel', render: () => <div className="space-y-4"><Panel title="Surface panel" actions={<Button variant="ghost">Edit</Button>} footer="Saved just now">A panel with a title, an action and a footer.</Panel><Panel tone="sunken" title={longText}>A sunken panel for supporting details.</Panel><Panel>A panel without a title or footer.</Panel></div> },
   { id: 'notice', title: 'Notice', render: () => <div className="space-y-4">
     <Notice>Your outline is ready to review.</Notice>
