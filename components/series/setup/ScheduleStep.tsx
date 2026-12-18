@@ -27,8 +27,9 @@ function ScheduleWorkspace({ setup, onNext, onBack }: SetupStepProps) {
     const timer = setTimeout(() => setCheckedCadence(cadence), 250);
     return () => clearTimeout(timer);
   }, [cadence]);
+  const [refreshKey, setRefreshKey] = useState<string>();
   const queries = useMemo(() => ({ preview: { query: api.seriesPlacement.previewCadence,
-    args: { campaignId: setup.campaignId, cadence: checkedCadence } } }), [setup.campaignId, checkedCadence]);
+    args: { campaignId: setup.campaignId, cadence: checkedCadence, ...(refreshKey ? { refreshKey } : {}) } } }), [setup.campaignId, checkedCadence, refreshKey]);
   const results = useQueries(queries);
   const previewResult = results.preview as CadencePreview | Error | undefined;
   const stale = cadence !== checkedCadence;
@@ -49,8 +50,9 @@ function ScheduleWorkspace({ setup, onNext, onBack }: SetupStepProps) {
   const remaining = parts.filter(part => part.status !== "already-placed").length;
   const alreadyPlaced = parts.filter(part => part.status === "already-placed").length;
   const problem = failure ?? previewError;
-  const datesPreview = problem?.code === "invalid-cadence" ? undefined : preview;
-  const reason = placing ? "Adding drafts to the calendar…" : navigating ? "Saving this step…" : (failure?.code === "invalid-cadence" ? failure.message : undefined) ?? previewError?.message ??
+  const needsRefresh = failure?.code === "cadence-blocked" && failure.field === "preview";
+  const datesPreview = problem?.code === "invalid-cadence" || needsRefresh ? undefined : preview;
+  const reason = placing ? "Adding drafts to the calendar…" : navigating ? "Saving this step…" : (failure?.code === "invalid-cadence" || needsRefresh ? failure?.message : undefined) ?? previewError?.message ??
     (!preview ? "Checking dates…" : !parts.length ? "Return to Drafts and finish the parts before choosing dates." :
       !preview.canPlace ? preview.reason ?? parts.find(part => part.clash)?.clash?.message ?? "Check the dates before adding the drafts." : "");
   const blocked = !!reason;
@@ -65,7 +67,8 @@ function ScheduleWorkspace({ setup, onNext, onBack }: SetupStepProps) {
     if (inFlight.current || placed.current || blocked || !preview?.canPlace) return;
     inFlight.current = true; setPlacing(true); setFailure(undefined);
     try {
-      if (remaining > 0) await place({ campaignId: setup.campaignId, cadence });
+      if (remaining > 0) await place({ campaignId: setup.campaignId, cadence,
+        expectedDates: parts.map(({ partId, scheduledDate, scheduledTime, timezone }) => ({ partId, scheduledDate, scheduledTime, timezone })) });
       placed.current = true;
       setDone(parts.map(part => ({ ...part, status: "already-placed" })));
       await saveProgress();
@@ -120,7 +123,8 @@ function ScheduleWorkspace({ setup, onNext, onBack }: SetupStepProps) {
       {setup.account ? <p>Publishing from {setup.account.name}</p> : <Notice tone="attention" action={<Link href="/#connections" className="text-rs-action underline">Connections</Link>}>No LinkedIn account is connected that can send. You can add drafts to the calendar now and connect one before scheduling.</Notice>}
     </div></Panel>
     {problem && !(problem.code === "invalid-cadence" && problem.field && ["everyWeeks", "weekdays", "time", "startDate"].includes(problem.field)) &&
-      <Notice tone="danger" action={problem.code === "cadence-blocked" ? <Button variant="secondary" className={control} disabled={placing || navigating} onClick={() => void back()}>Back to Drafts</Button> : undefined}>{problem.message}</Notice>}
+      <Notice tone="danger" action={needsRefresh ? <Button variant="secondary" className={control} disabled={placing || navigating}
+        onClick={() => { setRefreshKey(crypto.randomUUID()); setFailure(undefined); }}>Refresh dates</Button> : problem.code === "cadence-blocked" ? <Button variant="secondary" className={control} disabled={placing || navigating} onClick={() => void back()}>Back to Drafts</Button> : undefined}>{problem.message}</Notice>}
     {datesPreview?.outOfOrder && datesPreview.note && <p className="text-rs-sm text-rs-ink-muted">{datesPreview.note}</p>}
     {datesPreview && parts.length > 0 ? <PartDates parts={parts} /> : datesPreview && <EmptyState title="No drafts to date" body="Return to Drafts to finish the parts." action={<Button className={control} onClick={() => void back()}>Back to Drafts</Button>} />}
     <div className="sticky bottom-0 z-10 space-y-3 border-t border-rs-line bg-rs-surface py-3">

@@ -85,7 +85,8 @@ describe("Schedule setup", () => {
     let finish!: (value: { placed: number; alreadyPlaced: number }) => void;
     state.place.mockImplementation(() => new Promise(resolve => { finish = resolve; })); const p = props(cadence);
     render(<ScheduleStep {...p} />); fireEvent.click(add()); fireEvent.click(add());
-    expect(state.place).toHaveBeenCalledTimes(1); expect(state.place).toHaveBeenCalledWith({ campaignId: "campaign-one", cadence }); expect(add()).toBeDisabled();
+    expect(state.place).toHaveBeenCalledTimes(1); expect(state.place).toHaveBeenCalledWith({ campaignId: "campaign-one", cadence,
+      expectedDates: parts.map(({ partId, scheduledDate, scheduledTime, timezone }) => ({ partId, scheduledDate, scheduledTime, timezone })) }); expect(add()).toBeDisabled();
     await act(async () => { finish({ placed: 5, alreadyPlaced: 0 }); });
     expect(p.onNext).toHaveBeenCalledTimes(1); expect(screen.getByRole("heading", { name: "5 drafts are on the calendar" })).toHaveFocus();
     expect(screen.getByRole("link", { name: "Open part 1" })).toHaveAttribute("href", "/?postId=post-1");
@@ -143,4 +144,30 @@ describe("Schedule setup", () => {
     expect(document.body.textContent).not.toMatch(/private payload/); add().focus(); await user.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { name: "5 drafts are on the calendar" })).toHaveFocus(); await user.tab(); expect(screen.getByRole("link", { name: "Open part 1" })).toHaveFocus();
   });
+});
+
+it("requires an explicit fresh preview after dates expire and never retries placement automatically", async () => {
+  state.place.mockRejectedValueOnce(new ConvexError({ code: "cadence-blocked", field: "preview",
+    message: "The preview dates have changed. Refresh dates and check them before adding the drafts." }));
+  const p = props(); const view = render(<ScheduleStep {...p} />);
+  fireEvent.click(add());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refresh dates");
+  expect(add()).toBeDisabled();
+  expect(screen.queryByRole("list", { name: "Dates for each part" })).not.toBeInTheDocument();
+  expect(p.onNext).not.toHaveBeenCalled(); expect(state.place).toHaveBeenCalledTimes(1);
+  const initialQuery = state.queries.mock.calls.at(-1)![0];
+  state.preview = undefined;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh dates" }));
+  const refreshedQuery = state.queries.mock.calls.at(-1)![0];
+  expect(refreshedQuery.preview.args).toMatchObject({ cadence: initialQuery.preview.args.cadence, refreshKey: expect.any(String) });
+  expect(refreshedQuery.preview.args.refreshKey).not.toBe(initialQuery.preview.args.refreshKey);
+  expect(add()).toBeDisabled(); expect(state.place).toHaveBeenCalledTimes(1);
+  state.preview = preview({ parts: parts.map(part => ({ ...part, scheduledDate: "2031-03-01" })) });
+  view.rerender(<ScheduleStep {...p} />);
+  expect(add()).toBeEnabled(); expect(state.place).toHaveBeenCalledTimes(1);
+  fireEvent.click(add());
+  expect(await screen.findByRole("heading", { name: "5 drafts are on the calendar" })).toBeInTheDocument();
+  expect(state.place).toHaveBeenCalledTimes(2);
+  expect(state.place.mock.calls[1][0].expectedDates).toEqual(parts.map(({ partId, scheduledTime, timezone }) =>
+    ({ partId, scheduledDate: "2031-03-01", scheduledTime, timezone })));
 });
