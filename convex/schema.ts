@@ -183,6 +183,28 @@ const ideaFlavor = v.union(
 );
 
 export default defineSchema({
+  voiceProfiles: defineTable({
+    brandId: v2BrandId,
+    name: v.string(),
+    version: v.number(),
+    markdown: v.string(),
+    chosen: v.boolean(),
+    startingKey: v.optional(v.string()),
+    savedAt: v.number(),
+    savedBy: v.string(),
+    versions: v.array(v.object({
+      version: v.number(),
+      name: v.string(),
+      markdown: v.string(),
+      savedAt: v.number(),
+      savedBy: v.string(),
+    })),
+  })
+    .index("by_brand", ["brandId"])
+    .index("by_brand_chosen", ["brandId", "chosen"])
+    .index("by_brand_name", ["brandId", "name"])
+    .index("by_brand_starting_key", ["brandId", "startingKey"]),
+
   ...visualWorkflowTables,
   ...visualProfileTables,
   ...visualFigureTables,

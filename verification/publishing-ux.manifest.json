@@ -205,6 +205,26 @@
         "ux-06-layout"
       ],
       "description": "Uses the existing new-post sync fixture on /, then checks /ideas; requires the parent production build and auth-bypass E2E environment."
+    },
+    {
+      "id": "ux-37a-voice",
+      "name": "Voice setup, brand isolation, retained versions and private text require explicit grants",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/voice.test.ts",
+      "dependsOn": [
+        "ux-67-scopes",
+        "ux-67-access",
+        "ux-34a-membership"
+      ],
+      "description": "Checks empty read-only resolution, explicit starting choice and selection, table-only resolution, cross-brand refusals, six retained versions, stale saves, trimmed unique names and text limits, and the shared grant contract on every write including revoked, malformed and wrong-brand grants. Reads with no grant return metadata without text. Test voices are invented."
+    },
+    {
+      "id": "ux-37a-research",
+      "name": "Research keeps its existing voice behavior until UX-37c",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/ResearchApp.test.tsx"
     }
   ]
 }
