@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { OutlineStep } from "./OutlineStep";
 import { SourcesStep } from "./SourcesStep";
 import { BasicsStep } from "./BasicsStep";
 import { SETUP_STEPS, SETUP_LABELS, voiceHref, type SetupStep, type SeriesSetupData, type SetupBasics } from "./types";
@@ -32,6 +33,16 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   const [error, setError] = useState("");
   const currentStep = setup && navigation?.from === setup.step ? navigation.to : setup?.step ?? "basics";
   useEffect(() => { if (setup?.step === "done" && id) router.replace(`/series?seriesId=${id}`); }, [setup?.step, id, router]);
+  const flushRef = useRef<(() => Promise<boolean>) | null>(null);
+  const registerBeforeNavigate = useCallback((flush: typeof flushRef.current) => {
+    flushRef.current = flush;
+  }, []);
+  async function canLeave() {
+    return !flushRef.current || await flushRef.current();
+  }
+  async function goBack(step: SetupStep) {
+    if (await canLeave()) await move(step);
+  }
   async function save(values: Pick<SetupBasics, "title" | "brandId" | "partCount">) {
     const existingId = initialSeriesId ?? idRef.current;
     if (!existingId) {
@@ -58,15 +69,25 @@ export function SeriesSetup({ initialSeriesId }: { initialSeriesId?: string }) {
   if (setup?.step === "done") return <PageContainer width="narrow"><p role="status">Opening series…</p></PageContainer>;
   const index = SETUP_STEPS.indexOf(currentStep as typeof SETUP_STEPS[number]);
   const brandName = setup && BRANDS.find(brand => brand.id === setup.basics.brandId)?.name;
-  return <PageContainer width="narrow" data-testid="series-setup" data-model-actions-disabled={setup?.modelActionsDisabled ?? true}>
+  return <PageContainer width="narrow" onClickCapture={event => {
+      const link = (event.target as Element).closest("a[href]");
+      if (!link || !flushRef.current || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const href = link.getAttribute("href");
+      if (!href?.startsWith("/") || href.startsWith("//")) return;
+      event.preventDefault();
+      void canLeave().then(ok => { if (ok) router.push(href); });
+    }} data-testid="series-setup" data-model-actions-disabled={setup?.modelActionsDisabled ?? true}>
     <PageHeader title={setup?.series.title ?? "New series"} back={{ href: "/series", label: "Series" }} description={currentStep !== "basics" && setup ? <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
       <span>{brandName} · {setup.basics.partCount} LinkedIn posts · {setup.voice.state === "chosen" ? `${setup.voice.name} voice` : "No voice yet"} ·</span>
       {setup.voice.state === "not-set-up" && <><Link href={voiceHref(setup.basics.brandId, id)} className="text-rs-action underline">Set up a voice</Link><span>·</span></>}
-      <button className="text-rs-action underline" onClick={() => void move("basics").catch(() => {})}>Change</button>
+      <button className="text-rs-action underline" onClick={() => void goBack("basics").catch(() => {})}>Change</button>
     </div> : undefined} />
-    <Stepper steps={SETUP_STEPS.map((step, i) => ({ id: step, label: SETUP_LABELS[step], state: i === index ? "current" : i < index ? "done" : "upcoming" }))} onSelect={step => void move(step as SetupStep).catch(() => {})} />
+    <Stepper steps={SETUP_STEPS.map((step, i) => ({ id: step, label: SETUP_LABELS[step], state: i === index ? "current" : i < index ? "done" : "upcoming" }))} onSelect={step => void goBack(step as SetupStep).catch(() => {})} />
     {currentStep === "basics" ? <BasicsStep key={initialSeriesId && initialSeriesId !== createdId ? initialSeriesId : "new"} setup={setup ?? undefined} seriesId={id} authenticated={isAuthenticated} save={save} onContinue={seriesId => move("sources", seriesId)} /> :
       currentStep === "sources" && setup ? <SourcesStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled} onNext={() => move("outline")} onBack={() => move("basics")} /> :
+      currentStep === "outline" && setup ? <OutlineStep setup={setup} modelActionsDisabled={setup.modelActionsDisabled}
+        registerBeforeNavigate={registerBeforeNavigate} onReopen={() => move("outline")}
+        onNext={() => move("drafts")} onBack={() => move("sources")} /> :
       <Panel><p>This step is not available yet.</p><Button className="mt-4" variant="secondary" onClick={() => void move(SETUP_STEPS[Math.max(0, index - 1)]).catch(() => {})}>Back</Button></Panel>}
     {error && <p role="alert" className="text-rs-danger">{error}</p>}
   </PageContainer>;
