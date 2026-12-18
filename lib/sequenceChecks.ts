@@ -1,3 +1,4 @@
+import { corvoWritingIssue } from "./corvoWriting";
 import { containsPlaceholderTokens, PLACEHOLDER_TOKEN_PATTERN } from "./campaignDrafts";
 import { framingOpener } from "./cohesion";
 import { findUnpublishable } from "./publishableText";
@@ -12,8 +13,9 @@ export type SequencePart = {
   citations: readonly string[];
 };
 
-export type SequenceCheckContext = { sourced: boolean };
+export type SequenceCheckContext = { sourced: boolean; brandId?: string };
 export type SequenceCheckCode =
+  | "brand-language"
   | "empty-text"
   | "source-marker"
   | "placeholder-text"
@@ -66,6 +68,8 @@ export function checkSequence(
       add("placeholder-text", `${label} still contains placeholder text.`);
     }
 
+    const language = corvoWritingIssue(context.brandId ?? "", part.title, ...fields);
+    if (language) notes.push({ partId: part.partId, code: "brand-language", ...language });
     const opener = framingOpener(part.content);
     if (opener) {
       const earlier = openers.get(opener);

@@ -90,7 +90,7 @@ it("offers only editable brands and uses an accessible last-created brand", () =
   vi.mocked(useQuery).mockImplementation(((ref: string, args: unknown) => args === "skip" ? undefined : ref === "defaults" ? { editableBrandIds: ["freshproof"], lastCreatedBrandId: "freshproof" } : []) as never);
   render(<SeriesSetup />);
   expect(screen.getByRole("combobox", { name: "Brand" })).toHaveValue("freshproof");
-  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("combobox", { name: "Brand" }).querySelectorAll("option")).toHaveLength(1);
 });
 it("shows a no-access explanation and cannot create without an editable brand", () => {
   vi.mocked(useQuery).mockImplementation(((ref: string, args: unknown) => args === "skip" ? undefined : ref === "defaults" ? { editableBrandIds: [], lastCreatedBrandId: "corvo" } : []) as never);
@@ -181,4 +181,16 @@ it("offers a way to discard unsavable Basics edits and leave after editor access
   fireEvent.click(screen.getByRole("link", { name: "Back to Series" }));
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/series"));
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("offers the three formats and saves the selected article format", async () => {
+  render(<SeriesSetup />);
+  const format = screen.getByRole("combobox", { name: "Format" });
+  expect(format).toHaveValue("linkedin");
+  expect(screen.getByRole("option", { name: "Blog posts" })).toBeEnabled();
+  expect(screen.getByRole("option", { name: "LinkedIn articles" })).toBeEnabled();
+  fireEvent.change(format, { target: { value: "linkedin-article" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Lantern" } });
+  fireEvent.blur(screen.getByRole("textbox", { name: "Title" }));
+  await waitFor(() => expect(mocks.start).toHaveBeenCalledWith({ title: "Lantern", brandId: "corvo", partCount: 5, format: "linkedin-article" }));
 });

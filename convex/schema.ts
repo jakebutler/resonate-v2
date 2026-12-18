@@ -24,6 +24,7 @@ const v2BrandId = v.union(
 
 const v2ChannelId = v.union(
   v.literal("linkedin"),
+  v.literal("linkedin-article"),
   v.literal("x"),
   v.literal("youtube"),
   v.literal("instagram"),
@@ -272,6 +273,7 @@ export default defineSchema({
     .index("by_provider", ["providerId"]),
 
   v2Posts: defineTable({
+    editedAt: v.optional(v.number()),
     userId: v.string(),
     brandId: v2BrandId,
     channelId: v2ChannelId,
@@ -908,6 +910,12 @@ export default defineSchema({
   })
     .index("by_shape", ["shapeId"])
     .index("by_shape_and_seq", ["shapeId", "seq"]),
+
+  // Read-only first lines while a single authorized run is active. Never published.
+  seriesDraftPreviews: defineTable({
+    runId: v.id("seriesDraftRuns"),
+    lines: v.array(v.string()),
+  }).index("by_run", ["runId"]),
 
   seriesDraftRuns: defineTable({
     campaignId: v.id("campaigns"),

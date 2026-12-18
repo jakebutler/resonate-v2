@@ -6,6 +6,7 @@ export type BrandId = "personal" | "corvo" | "lower-db" | "freshproof";
 
 export type ChannelId =
   | "linkedin"
+  | "linkedin-article"
   | "x"
   | "youtube"
   | "instagram"
@@ -212,6 +213,7 @@ export const BRANDS: Brand[] = [
 
 export const CHANNEL_LABELS: Record<ChannelId, string> = {
   linkedin: "LinkedIn",
+  "linkedin-article": "LinkedIn article",
   x: "X",
   youtube: "YouTube",
   instagram: "Instagram",

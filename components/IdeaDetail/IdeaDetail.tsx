@@ -12,6 +12,7 @@ type IdeaStatus = "inbox" | "reviewing" | "ready" | "used" | "archived";
 type BrandId = "personal" | "corvo" | "lower-db" | "freshproof";
 type AnyChannelId =
   | "linkedin"
+  | "linkedin-article"
   | "x"
   | "youtube"
   | "instagram"

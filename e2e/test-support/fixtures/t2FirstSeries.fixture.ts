@@ -52,9 +52,17 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
       intent: { _id: `t2-date-${post._id}`, placement: post.scheduledDate ? "placed" : "unplaced", channelId: "linkedin", approvalState: "unapproved",
         ...(post.scheduledDate ? { scheduledDate: post.scheduledDate, scheduledTime: post.scheduledTime, timezone: post.timezone } : {}) } };
   };
-  const item = (post: Post) => ({ route: { kind: "brand-route" }, saveVersion: partRow(post).saveVersion, post, intent: partRow(post).intent, providerState: null, articlePublication: null, attemptCount: 0, lastAttempt: null });
+  const confirmed = new Set<string>();
+  const item = (post: Post) => ({ route: { kind: "brand-route" }, saveVersion: partRow(post).saveVersion, post, intent: partRow(post).intent,
+    providerState: confirmed.has(post._id) ? { providerId: "buffer", status: "queued", providerPostId: "fixture-buffer" } : null,
+    articlePublication: null, attemptCount: confirmed.has(post._id) ? 1 : 0, lastAttempt: null });
   const readiness = (postId: unknown) => {
     const post = fixture.posts.find(post => post._id === postId)!;
+    if (confirmed.has(post._id)) return { ready: false, checks: [], recovery: {
+      outcome: "scheduled", nextAction: "inspect", accountLabel: "Corvo Labs", date: post.scheduledDate,
+      time: post.scheduledTime, timezone: post.timezone, attemptId: "fixture-attempt", channelId: "fixture-page",
+      organizationId: "fixture-team", providerPostId: "fixture-buffer", serverTime: NOW, sentence: "Check the existing post in Buffer.",
+    } };
     return { ready: true, checks: [], route: { kind: "brand-route" }, reviewed: `t2-review-${post._id}-${post.updatedAt}`, preview: { text: post.content, accountLabel: "Corvo Labs", date: post.scheduledDate, time: post.scheduledTime, timezone: post.timezone } };
   };
   const proposal = (cadence: Cadence) => {
@@ -74,7 +82,9 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
       if (path === "series:list") return fixture.rows.filter(row => row.setupStep === "done");
       if (path === "seriesSetup:listInSetup") return fixture.rows.filter(row => row.setupStep !== "done");
       if (path === "series:get") return fixture.rows[0] ?? null;
-      if (path === "series:entries") return { page: [], isDone: true, continueCursor: "" };
+      if (path === "series:entries") return { page: fixture.posts.filter(post => post.scheduledDate).map(post => ({
+        kind: "sequence", sequence: partRow(post).part.seq, posts: [item(post)],
+      })), isDone: true, continueCursor: "" };
       if (path === "seriesSetup:get") {
         const row = fixture.rows.find(row => row._id === args.seriesId);
         return row ? { series: row, campaignId: row.campaignId, step: row.setupStep,
@@ -141,6 +151,7 @@ registerSyncFixture<T2FirstSeriesFixture>("t2-first-series", () => {
       if (path === "bufferLive:confirmAndSchedule") {
         const post = fixture.posts.find(post => post._id === args.postId)!;
         if (args.reviewed !== readiness(post._id).reviewed) throw new Error("Changed review");
+        confirmed.add(post._id);
         post.status = "scheduled"; post.approvalState = "approved";
         return { outcome: "scheduled", sentence: "Buffer confirmed the reviewed time and account." };
       }

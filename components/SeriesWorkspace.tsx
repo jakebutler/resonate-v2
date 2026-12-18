@@ -107,8 +107,7 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-2xl font-semibold">Publication series</h1>
         <p className={cn("mt-1 text-sm", tokens.textMuted)}>
-          Organize existing articles and companions. Edit each post in its
-          canonical composer.
+          Plan a sequence of posts or group articles with the posts that share them.
         </p></div>
         <Button asChild><Link href="/series/new">New series</Link></Button>
       </div>
@@ -257,10 +256,14 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
     }
   }
   const moreEntriesAvailable = entries.status === "CanLoadMore";
+  const first = sequence && series.setupStep && valid.find(row => row.sequence === 1)?.posts[0]?.post;
+  const focusedReview = first && first.channelId === "linkedin";
+  const bulkReview = <SeriesReviewPanel seriesId={seriesId} posts={linked.map(x => x.post)} />;
   return (
     <section aria-label="Series detail" className="space-y-4">
       <h2 className="text-xl font-semibold">{series?.title}</h2>
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {focusedReview && <Button asChild><Link href={`/series/review?seriesId=${encodeURIComponent(seriesId)}&postId=${encodeURIComponent(first._id)}`}>Review part 1</Link></Button>}
         <Link className="underline" href={`/?seriesId=${seriesId}`}>
           View series in calendar
         </Link>
@@ -323,7 +326,10 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
           </p>
         </div>
       ) : null}
-      <SeriesReviewPanel seriesId={seriesId} posts={linked.map((x) => x.post)} />
+      {focusedReview ? <details className="space-y-3">
+        <summary className="cursor-pointer text-rs-md font-medium text-rs-action">Review multiple posts</summary>
+        {bulkReview}
+      </details> : bulkReview}
       {series && !sequence ? <fieldset className={cn(tokens.panel, "space-y-3 p-4")}>
         <legend className="px-1 text-sm font-semibold">Attach existing posts</legend>
         <div className="flex min-w-72 flex-col gap-1.5">
@@ -447,7 +453,9 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
             <ul>
               {entry.posts.map(({ post, providerState, articlePublication }) => (
                 <li key={post._id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                  <Link className="underline" href={`/?postId=${post._id}`}>
+                  <Link className="underline" href={sequence && series.setupStep && post.channelId === "linkedin"
+                    ? `/series/review?seriesId=${encodeURIComponent(seriesId)}&postId=${encodeURIComponent(post._id)}`
+                    : `/?postId=${post._id}`}>
                     {post.title}
                   </Link>
                   <span className={cn(tokens.textMuted)}>

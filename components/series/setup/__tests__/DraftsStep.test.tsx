@@ -302,3 +302,35 @@ it("hides an old access failure while launching, while keeping current access re
   expect(screen.getByText("Current source refusal.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sources" })).toBeEnabled();
 });
+
+it("fills previews only for received parts, then marks the editor and saved changes", async () => {
+  state.data = data({ effectiveRunning: true, activeRun: run({ status: "running", callsMade: 2 }), previews: ["First verified preview"] });
+  const p = props(); const view = render(<DraftsStep {...p} />);
+  const rows = within(screen.getByRole("list", { name: "Draft progress" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toHaveTextContent("First verified preview");
+  expect(rows[1]).toHaveTextContent("Writing…");
+  expect(rows[2]).toHaveTextContent("Waiting");
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  fiveParts(); view.rerender(<DraftsStep {...p} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]);
+  expect(screen.getByRole("button", { name: "Editing" }).closest("li")).toHaveAttribute("aria-current", "true");
+  fireEvent.change(screen.getByLabelText("Post text"), { target: { value: "A revision" } });
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await click("Save");
+  const revised = row(2, "A revision");
+  state.data = data({ parts: [{ ...revised, post: { ...revised.post, editedAt: 123 } }] });
+  view.rerender(<DraftsStep {...p} />);
+  expect(screen.getByText("Edited")).toBeVisible();
+  expect(screen.queryByText("First verified preview")).toBeNull();
+});
+
+it("lets an author correct a title without regenerating a draft", async () => {
+  fiveParts();
+  window.history.replaceState(null, "", "/series/new?id=series-one&part=part-2");
+  render(<DraftsStep {...props()} />);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Taking the short route" } });
+  await click("Save");
+  expect(state.save).toHaveBeenCalledWith(expect.objectContaining({ title: "Taking the short route", content: row(2).post.content, expectedSaveVersion: "version-2" }));
+  expect(state.draft).not.toHaveBeenCalled();
+});

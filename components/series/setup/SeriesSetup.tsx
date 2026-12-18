@@ -1,4 +1,5 @@
 "use client";
+import { seriesFormats } from "@/lib/seriesFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -114,7 +115,7 @@ function SetupWorkspace({ initialSeriesId, onCreated }: { initialSeriesId?: stri
     try { if (await canLeave()) await move(step); }
     catch { if (active.current) setError("This step could not be saved. Try again."); }
   }
-  async function save(values: Pick<SetupBasics, "title" | "brandId" | "partCount">) {
+  async function save(values: Pick<SetupBasics, "title" | "brandId" | "partCount" | "format">) {
     const existingId = initialSeriesId ?? idRef.current;
     if (!existingId) {
       creating.current ??= start(values);
@@ -146,7 +147,7 @@ function SetupWorkspace({ initialSeriesId, onCreated }: { initialSeriesId?: stri
   const brandName = setup && BRANDS.find(brand => brand.id === setup.basics.brandId)?.name;
   return <PageContainer width="narrow" data-testid="series-setup" data-model-actions-disabled={setup?.modelActionsDisabled ?? true}>
     <PageHeader title={setup?.series.title ?? "New series"} back={{ href: "/series", label: "Series" }} description={currentStep !== "basics" && !showingReceipt && setup ? <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-      <span>{brandName} · {setup.basics.partCount} LinkedIn posts · {setup.voice.state === "chosen" ? `${setup.voice.name} voice` : "No voice yet"} ·</span>
+      <span>{brandName} · {setup.basics.partCount} {seriesFormats[setup.basics.format ?? "linkedin"]} · {setup.voice.state === "chosen" ? `${setup.voice.name} voice` : "No voice yet"} ·</span>
       {setup.voice.state === "not-set-up" && <><Link href={voiceHref(setup.basics.brandId, id)} className="text-rs-action underline">Set up a voice</Link><span>·</span></>}
       <button className="text-rs-action underline" onClick={() => void goBack("basics").catch(() => {})}>Change</button>
     </div> : undefined} />

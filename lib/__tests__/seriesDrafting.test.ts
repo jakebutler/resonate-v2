@@ -94,3 +94,10 @@ it("lifts markers from every returned field, deduplicates citations and keeps on
   expect(parseDraft({ content: "Fly." }, [])).toBeNull();
   expect(parseDraft(null, [])).toBeNull();
 });
+
+it.each([["linkedin", "LinkedIn feed post"], ["linkedin-article", "long-form LinkedIn article"], ["corvo-blog", "blog article"]])("instructs the model about %s and scopes editorial rules to the brand", (channel, expected) => {
+  const prompt = (brandId: string) => JSON.parse(buildSeriesRequests({ ...context, structured: true, channel, brandId }, "drafts")[0].body).messages[0].content;
+  expect(prompt("corvo")).toContain(expected);
+  expect(prompt("corvo")).toContain("Never write game-changing");
+  expect(prompt("personal")).not.toContain("Never write game-changing");
+});

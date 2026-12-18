@@ -184,6 +184,16 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
                     class="sr-only"
                     type="checkbox"
                   />
+                  LinkedIn article
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
                   Reddit
                 </label>
                 <label
@@ -2438,6 +2448,7 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -2521,6 +2532,7 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -2763,6 +2775,16 @@ exports[`publishing page structure before extraction > records an open blog post
                     type="checkbox"
                   />
                   LinkedIn
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
+                  LinkedIn article
                 </label>
                 <label
                   class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
@@ -5328,6 +5350,7 @@ exports[`publishing page structure before extraction > records an open blog post
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -5418,6 +5441,7 @@ exports[`publishing page structure before extraction > records an open blog post
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -5661,6 +5685,16 @@ exports[`publishing page structure before extraction > records an open post hidd
                     type="checkbox"
                   />
                   LinkedIn
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
+                  LinkedIn article
                 </label>
                 <label
                   class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
@@ -7316,6 +7350,7 @@ exports[`publishing page structure before extraction > records an open post hidd
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -7397,6 +7432,7 @@ exports[`publishing page structure before extraction > records an open post hidd
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -7477,6 +7513,7 @@ exports[`publishing page structure before extraction > records an open post hidd
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -7549,6 +7586,7 @@ exports[`publishing page structure before extraction > records an open post hidd
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -7763,6 +7801,16 @@ exports[`publishing page structure before extraction > records the empty calenda
                     type="checkbox"
                   />
                   LinkedIn
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
+                  LinkedIn article
                 </label>
                 <label
                   class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
@@ -9155,6 +9203,7 @@ exports[`publishing page structure before extraction > records the empty calenda
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -9367,6 +9416,16 @@ exports[`publishing page structure before extraction > records the month view wi
                     type="checkbox"
                   />
                   LinkedIn
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
+                  LinkedIn article
                 </label>
                 <label
                   class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
@@ -11208,6 +11267,7 @@ exports[`publishing page structure before extraction > records the month view wi
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -11430,6 +11490,16 @@ exports[`publishing page structure before extraction > records the week view > p
                     type="checkbox"
                   />
                   LinkedIn
+                </label>
+                <label
+                  class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
+                >
+                  <input
+                    checked=""
+                    class="sr-only"
+                    type="checkbox"
+                  />
+                  LinkedIn article
                 </label>
                 <label
                   class="cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium border-rs-action bg-rs-action-soft text-rs-action"
@@ -12613,6 +12683,7 @@ exports[`publishing page structure before extraction > records the week view > u
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -12682,6 +12753,7 @@ exports[`publishing page structure before extraction > records the week view > u
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",
@@ -12751,6 +12823,7 @@ exports[`publishing page structure before extraction > records the week view > u
       ],
       "platformIds": [
         "linkedin",
+        "linkedin-article",
         "reddit",
         "corvo-blog",
         "x",

@@ -2,6 +2,7 @@ export type SlotRole = "pillar" | "hook" | "satellite" | "cta" | "recap" | "part
 export type SlotMediaType = "post" | "article" | "essay" | "script";
 export type SlotChannel =
   | "linkedin"
+  | "linkedin-article"
   | "x"
   | "youtube"
   | "instagram"

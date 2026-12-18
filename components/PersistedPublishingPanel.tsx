@@ -1,6 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useConvexAuth, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { PageContainer } from "@/components/ui/page-container";
+import { EmptyState } from "@/components/ui/empty-state";
+import type { PersistedCalendarItem } from "./publishing/calendarItem";
 import type { ScheduleEditorState } from "./publishing/ScheduleReview";
 import { Notice } from "@/components/shell/Notice";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -9,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Calendar } from "lucide-react";
 
 import { visualPublicationReviewReason } from "./publishing/BlogFields";
-import { PublishingDetailDrawer } from "./publishing/PostDetail";
+import { PublishingDetailDrawer, SeriesPostEditor } from "./publishing/PostDetail";
 import { PublishingCalendar } from "./publishing/PublishingCalendar";
 import { PublishingFilters } from "./publishing/PublishingFilters";
 import { useCalendarState } from "./publishing/useCalendarState";
@@ -137,4 +143,33 @@ export function PersistedPublishingPanel({
       </div>
     </WorkspaceLayout>
   );
+}
+
+// Opening a dated series part is read-only until the writer chooses to edit or
+// review it. Do not start the calendar's workspace setup, filters or seed flow.
+export function SeriesPostReview({ seriesId, postId }: { seriesId?: string; postId?: string }) {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const requested = Boolean(isAuthenticated && seriesId && postId);
+  const setup = useQuery(api.seriesSetup.get, requested && seriesId ? { seriesId } : "skip");
+  // A post the writer owns can belong to a different series. Require a real
+  // sequence entry as well as the campaign, brand and post before showing it.
+  // Setup series contain 2–12 parts, so one page covers the whole sequence.
+  const entries = useQuery(api.series.entries, setup ? {
+    seriesId: setup.series._id, paginationOpts: { cursor: null, numItems: 12 },
+  } : "skip") as { page: { kind: string; sequence: number; posts: { post: { _id: string } }[] }[] } | undefined;
+  const entry = entries?.page.find(row => row.kind === "sequence" && row.posts.length === 1 && row.posts[0].post._id === postId);
+  const item = useQuery(api.publishing.getCalendarItem, requested && postId ? { postId } : "skip") as PersistedCalendarItem | null | undefined;
+  const live = useQuery(api.publishing.bufferLiveSubmissionEnabled, requested ? {} : "skip");
+
+  if (isLoading || (requested && (setup === undefined || item === undefined || (setup && !entries)))) {
+    return <PageContainer width="narrow"><p role="status">Loading post…</p></PageContainer>;
+  }
+  if (!setup || !entry || !item || item.post._id !== postId || item.post.channelId !== "linkedin" ||
+    item.post.sourceCampaignId !== setup.campaignId || item.post.brandId !== setup.basics.brandId) {
+    return <PageContainer width="narrow"><EmptyState title="This post is unavailable"
+      body="Open the series to find its current posts."
+      action={<Link className="text-rs-action underline" href="/series">Back to Series</Link>} /></PageContainer>;
+  }
+  return <SeriesPostEditor key={item.post._id} item={item} series={setup.series}
+    position={entry.sequence} count={setup.basics.partCount} live={live?.enabled} />;
 }

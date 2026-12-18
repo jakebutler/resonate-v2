@@ -836,3 +836,22 @@ it("refuses paid use of private voice text without a deployment grant even with 
   expect(network).not.toHaveBeenCalled();
   expect(await f.history()).toEqual([]);
 });
+
+it("shows validated previews only while the same authorized inputs are current", async () => {
+  const f = await accepted();
+  const observations: unknown[] = [];
+  network.mockImplementation(async () => {
+    if (network.mock.calls.length === 2) {
+      const before = await f.read();
+      observations.push(before.previews, before.parts);
+      await f.t.run(ctx => ctx.db.patch(f.voiceId, { version: 4 }));
+      observations.push((await f.read()).previews);
+    }
+    return draftResponse("Preview " + network.mock.calls.length);
+  });
+  expect(await f.draft()).toMatchObject({ code: "stale" });
+  expect(observations).toEqual([["Preview 1"], [], []]);
+  expect(network).toHaveBeenCalledTimes(2);
+  expect((await f.output()).posts).toEqual([]);
+  expect(await f.t.run(ctx => ctx.db.query("seriesDraftPreviews").collect())).toEqual([]);
+});

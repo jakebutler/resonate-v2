@@ -73,7 +73,7 @@ export async function attachSequencePart(
   if (!partId.trim()) throw new Error("A part ID is required.");
   const post = await seriesPost(ctx, userId, series.brandId, postId);
   refuseUnplaced(await latestIntent(ctx, postId));
-  if (post.channelId === "corvo-blog")
+  if (post.channelId === "corvo-blog" && !(placement && series.setupStep && series.campaignId && series.campaignId === post.sourceCampaignId))
     throw new Error("A sequence part cannot be a blog article.");
   if (
     await ctx.db
@@ -311,7 +311,8 @@ export const entries = query({
           !post ||
           post.userId !== userId ||
           post.brandId !== series.brandId ||
-          (parsed.kind === "sequence" && post.channelId === "corvo-blog")
+          (parsed.kind === "sequence" && post.channelId === "corvo-blog" &&
+            !(series.setupStep && series.campaignId && series.campaignId === post.sourceCampaignId))
         )
           break;
         const providerState = await ctx.db

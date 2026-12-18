@@ -7,6 +7,7 @@ import {
 import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
 import { containsPlaceholderTokens } from "../lib/campaignDrafts";
 import { extractSourceMarkers, findUnpublishable } from "../lib/publishableText";
+import { corvoWritingIssue } from "../lib/corvoWriting";
 import { checkSequence } from "../lib/sequenceChecks";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -133,13 +134,15 @@ export async function buildSeriesDraftInput(
     if (!passages.length) return refuse("no-usable-passages",
       "None of this series' sources has a passage that can be used. Add a source, or write the outline yourself.");
     const requests = buildSeriesRequests({
-      title: series?.title ?? campaign.title, channel: parts[0].channel, model: config.model,
+      brandId: campaign.brandId, title: series?.title ?? campaign.title, channel: parts[0].channel, model: config.model,
       structured: config.baseUrl === "https://api.openai.com" && config.model === "gpt-4o",
       voice: voice.markdown, parts, passages,
     }, kind);
     if (kind === "drafts") {
       for (const [i, part] of parts.entries()) {
         const { cleanText } = extractSourceMarkers(part.title ?? "");
+        const issue = corvoWritingIssue(campaign.brandId, cleanText);
+        if (issue?.blocks) return refuse("invalid-title", "Part " + (i + 1) + " title. " + issue.message);
         if ((!!part.title && !cleanText.trim()) || containsPlaceholderTokens(cleanText) || findUnpublishable(cleanText).length) {
           return refuse("invalid-title", "Part " + (i + 1) + " needs a finished title. Edit it in the outline before drafting.");
         }
@@ -221,7 +224,7 @@ async function draftingPreview(ctx: QueryCtx, campaignId: Campaign["_id"], forDr
     voice: voice.state === "chosen" ? { name: voice.name, version: voice.version } : null,
     input: "input" in preview ? preview.input : inputBudget([]), refusal,
   };
-  return { cost, campaign: access.campaign, header, partCount: count, budget };
+  return { cost, campaign: access.campaign, header, partCount: count, budget, preview };
 }
 
 export const getDraftingCost = query({
@@ -241,15 +244,20 @@ async function reopenBlock(
 export const getDrafting = query({
   args: readArgs,
   handler: async (ctx, { campaignId }) => {
-    const { cost, campaign, header, partCount, budget } = await draftingPreview(ctx, campaignId, true);
+    const { cost, campaign, header, partCount, budget, preview } = await draftingPreview(ctx, campaignId, true);
     const reopenRefusal = await reopenBlock(ctx, campaign, header, cost.effectiveRunning);
     const hidden = reopenRefusal?.code === "source-access-denied";
     const parts = hidden ? [] : await listPartsForCampaign(ctx, campaign);
+    // Never disclose a preview after a grant, source, voice or outline change.
+    const run = !hidden && preview.ok && cost.activeRun?.kind === "drafts"
+      ? await ctx.db.get(cost.activeRun.runId) : null;
+    const progress = run && run.userId === campaign.userId && preview.ok && preview.snapshot === run.snapshot
+      ? await previewFor(ctx, run._id) : null;
     return {
-      ...cost, partCount, budgetRefusal: budget, refusal: hidden ? reopenRefusal : cost.refusal,
+      ...cost, partCount, previews: progress?.lines ?? [], budgetRefusal: budget, refusal: hidden ? reopenRefusal : cost.refusal,
       planStatus: header?.preset === "sequence" ? header.status : null,
       canReopenUndraftedOutline: !reopenRefusal, reopenRefusal, parts,
-      ...checkSequence(parts.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0 }),
+      ...checkSequence(parts.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0, brandId: campaign.brandId }),
     };
   },
 });
@@ -270,8 +278,24 @@ export const reopenUndraftedOutline = mutation({
   },
 });
 
+function previewFor(ctx: QueryCtx, runId: Run["_id"]) {
+  return ctx.db.query("seriesDraftPreviews").withIndex("by_run", q => q.eq("runId", runId)).unique();
+}
+
+async function clearPreview(ctx: MutationCtx, runId: Run["_id"]) {
+  const row = await previewFor(ctx, runId);
+  if (row) await ctx.db.delete(row._id);
+}
+
+// Clean up even when the action itself was interrupted and cannot run finally.
+export const expirePreview = internalMutation({
+  args: { runId: runIdArg },
+  handler: async (ctx, { runId }) => { await clearPreview(ctx, runId); },
+});
+
 async function endRun(ctx: MutationCtx, run: Run, status: "failed" | "discarded", refusal: Refusal, failedPart?: number,
   failureCategory?: DraftFailureCategory) {
+  if (run.kind === "drafts") await clearPreview(ctx, run._id);
   await ctx.db.patch(run._id, { status, reason: refusal.code, failedPart, failureCategory, finishedAt: Date.now() });
   return refusal;
 }
@@ -314,8 +338,8 @@ export async function currentInput(ctx: MutationCtx, runId: Run["_id"], kind: Dr
 }
 
 export const authorizeDraftCall = internalMutation({
-  args: { runId: runIdArg, callIndex: v.number() },
-  handler: async (ctx, { runId, callIndex }) => {
+  args: { runId: runIdArg, callIndex: v.number(), previousLine: v.optional(v.string()) },
+  handler: async (ctx, { runId, callIndex, previousLine }) => {
     const run = await ctx.db.get(runId);
     if (!run) return missing;
     const current = await currentInput(ctx, runId, run.kind);
@@ -327,6 +351,20 @@ export const authorizeDraftCall = internalMutation({
     const { spentCents } = await runState(ctx, run.campaignId);
     const refusal = budgetRefusal((current.requests.length - callIndex) * costPerDraftCents, spentCents, runCeilingCents);
     if (refusal) return endRun(ctx, run, "failed", refusal);
+    // The previous reply passed the same content and citation checks as final storage.
+    // Commit its snippet with the next call reservation, after rechecking the snapshot.
+    if (run.kind === "drafts" && callIndex > 0 && previousLine) {
+      const row = await previewFor(ctx, runId);
+      const lines = row?.lines ?? [];
+      if (lines.length === callIndex - 1) {
+        lines.push(Array.from(previousLine).slice(0, 240).join(""));
+        if (row) await ctx.db.patch(row._id, { lines });
+        else {
+          await ctx.db.insert("seriesDraftPreviews", { runId, lines });
+          await ctx.scheduler.runAt(run.leaseUntil, internal.seriesDrafting.expirePreview, { runId });
+        }
+      }
+    }
     await ctx.db.patch(runId, { callsMade: callIndex + 1, spentCents: run.spentCents + costPerDraftCents });
     return { ok: true as const, ...current.requests[callIndex] };
   },
@@ -409,6 +447,7 @@ export const storeDrafts = internalMutation({
       }
       checked.push({ part: { ...parts[i], title }, ...result });
     }
+    await clearPreview(ctx, runId);
     const postIds = [];
     for (const { part, content, citations } of checked) {
       postIds.push(await createUnplacedPart(ctx, campaign, part, content, citations));
@@ -438,7 +477,9 @@ export const draftParts = action({
     let failureCategory: DraftFailureCategory = "validation";
     try {
       for (let callIndex = 0; callIndex < callCount; callIndex++) {
-        const call = await ctx.runMutation(api.authorizeDraftCall, { runId, callIndex });
+        const call = await ctx.runMutation(api.authorizeDraftCall, {
+          runId, callIndex, ...(callIndex ? { previousLine: Array.from(drafts[callIndex - 1].content).slice(0, 240).join("") } : {}),
+        });
         if (!call.ok) return call;
         const draft = parseDraft(await callSeriesGateway(call, "drafts"), call.offered);
         if (!draft) break;

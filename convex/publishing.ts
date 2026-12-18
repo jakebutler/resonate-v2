@@ -1,3 +1,4 @@
+import { corvoWritingIssue } from "../lib/corvoWriting";
 import { stopGuidance } from "../lib/publishRecovery";
 import { claimBinding, originalClaim } from "./sendRecovery";
 import { buildReviewed, changedReviewFields } from "./publishReview";
@@ -55,6 +56,7 @@ import { assertCurrentLinkedEvidence } from "./visualLinkedEvidence";
 type BrandId = "personal" | "corvo" | "lower-db" | "freshproof";
 type ChannelId =
   | "linkedin"
+  | "linkedin-article"
   | "x"
   | "youtube"
   | "instagram"
@@ -71,6 +73,7 @@ const brandIdValidator = v.union(
 
 const channelIdValidator = v.union(
   v.literal("linkedin"),
+  v.literal("linkedin-article"),
   v.literal("x"),
   v.literal("youtube"),
   v.literal("instagram"),
@@ -221,7 +224,7 @@ async function ensureBrandChannel(
   now: number
 ) {
   const brand = brandConfigFor(brandId);
-  if (!(brand.channels as readonly ChannelId[]).includes(channelId)) {
+  if (channelId !== "linkedin-article" && !(brand.channels as readonly ChannelId[]).includes(channelId)) {
     throw new Error(`Channel ${channelId} is not enabled for ${brand.name}`);
   }
 
@@ -238,7 +241,7 @@ async function ensureBrandChannel(
     brandId,
     channelId,
     platformId: channelId,
-    label: channelId === "corvo-blog" ? "Corvo Labs Blog" : channelId,
+    label: channelId === "corvo-blog" ? "Corvo Labs Blog" : channelId === "linkedin-article" ? "LinkedIn article" : channelId,
     providerId,
     routable: providerId !== undefined,
     socialAccountLabel:
@@ -1079,6 +1082,13 @@ export async function assertPostPublishable(ctx: MutationCtx, post: Doc<"v2Posts
     post.blogTags?.forEach((tag, index) => { fields["blogTags[" + index + "]"] = tag; });
   }
   assertPublishable(fields);
+  for (const [field, value] of Object.entries(fields)) {
+    const issue = corvoWritingIssue(post.brandId, value);
+    if (issue?.blocks) throw new ConvexError({
+      code: "UNPUBLISHABLE_TEXT", message: issue.message,
+      findings: [{ field, kind: "brand-language", preview: "[redacted]" }],
+    });
+  }
 }
 
 export async function applyEditorialApproval(ctx: MutationCtx, userId: string, post: Doc<"v2Posts">, approvalState: Doc<"v2Posts">["approvalState"], review?: { expectedArticleSignature?: string; expectedVisualSignature?: string }) {
@@ -1377,6 +1387,7 @@ export const updateContent = mutation({
       title,
       content,
       linkedinFirstComment,
+      ...(post.sourceSlotId ? { editedAt: now } : {}),
       approvalState: "unapproved",
       status: "draft",
       contentFingerprint: contentFingerprint(title, content, linkedinFirstComment),
@@ -2220,7 +2231,8 @@ export async function bufferSubmissionContext(
     };
   const content = assembleLinkedInSubmissionContent(post.content, post.platformSettings);
   const firstComment = post.linkedinFirstComment?.trim() || undefined;
-  const textReason = bufferTextReason(content, firstComment);
+  const language = corvoWritingIssue(post.brandId, content, firstComment);
+  const textReason = bufferTextReason(content, firstComment) ?? (language?.blocks ? language.message : null);
   if (textReason)
     return {
       eligible: false as const,

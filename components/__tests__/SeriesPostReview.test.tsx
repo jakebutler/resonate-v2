@@ -1,0 +1,150 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useAction, useMutation, useQueries, useQuery } from "convex/react";
+import { getFunctionName } from "convex/server";
+import { expect, it, vi } from "vitest";
+import { SeriesPostReview } from "../PersistedPublishingPanel";
+
+const query = vi.hoisted(() => vi.fn());
+vi.mock("convex/react", () => ({
+  useQuery: vi.fn(), useQueries: vi.fn(), useMutation: vi.fn(), useAction: vi.fn(),
+  useConvex: () => ({ query }), useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+}));
+
+function show(options: {
+  detached?: boolean; otherCampaign?: boolean; channel?: string; disabled?: boolean;
+  prior?: "unknown" | "scheduled"; blocked?: boolean | "account"; noSetup?: boolean;
+} = {}) {
+  const schedule = { scheduledDate: "2035-01-22", scheduledTime: "15:30", timezone: "UTC" };
+  const post = {
+    _id: "part-post", brandId: "corvo", channelId: options.channel ?? "linkedin",
+    title: "Morning checklist", content: "Read the tide table before leaving.",
+    status: "scheduled", approvalState: "unapproved", updatedAt: 1,
+    sourceCampaignId: options.otherCampaign ? "unrelated" : "series-plan", ...schedule,
+  };
+  const row = {
+    post, intent: schedule, attemptCount: options.prior ? 1 : 0, saveVersion: "saved-v1",
+    providerState: { status: options.prior ? "queued" : "not-submitted" },
+  };
+  const setup = { series: { _id: "series-one", title: "Notes from the harbor" }, campaignId: "series-plan",
+    basics: { brandId: "corvo", partCount: 5 } };
+  const readiness = {
+    ready: !options.prior && !options.blocked, reviewed: "reviewed-v1",
+    checks: options.blocked === "account"
+      ? [{ result: "fail", id: "account", sentence: "Check the account.", fix: { kind: "action", target: "bufferLive.refreshPostDestination" } }]
+      : options.blocked ? [{ result: "fail", id: "time", sentence: "Change the time.", fix: { kind: "field", target: "scheduledTime" } }] : [],
+    preview: { text: post.content, accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone },
+    recovery: options.prior ? { outcome: options.prior, nextAction: "inspect", sentence: "Check the earlier post.", accountLabel: "Harbor team",
+      date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } : undefined,
+  };
+  const save = vi.fn().mockImplementation(async args => {
+    Object.assign(post, { content: args.content });
+    readiness.preview.text = post.content;
+    return { changed: true, saveVersion: "saved-v2" };
+  });
+  const prepare = vi.fn().mockResolvedValue(readiness);
+  const confirm = vi.fn().mockResolvedValue({ outcome: "scheduled", sentence: "Confirmed." });
+  const other = vi.fn();
+  vi.mocked(useMutation).mockImplementation(ref => getFunctionName(ref) === "publishing:updateContent" ? save : other);
+  vi.mocked(useAction).mockImplementation(ref => ({
+    "prepareForPublish:prepareForPublish": prepare,
+    "bufferLive:confirmAndSchedule": confirm,
+  })[getFunctionName(ref)] ?? other);
+  vi.mocked(useQuery).mockImplementation((ref, args) => {
+    if (args === "skip") return;
+    switch (getFunctionName(ref)) {
+      case "seriesSetup:get": return options.noSetup ? null : setup;
+      case "series:entries": return { page: options.detached ? [] : [{ kind: "sequence", sequence: 1, posts: [row] }] };
+      case "publishing:getCalendarItem": return row;
+      case "publishing:bufferLiveSubmissionEnabled": return { enabled: !options.disabled };
+      case "publishReadiness:getPublishReadiness": return readiness;
+      case "articleDependencies:details": return { post, hold: null, article: null };
+    }
+  });
+  vi.mocked(useQueries).mockReturnValue({ readiness });
+  query.mockResolvedValue(readiness);
+  render(<SeriesPostReview seriesId="series-one" postId="part-post" />);
+  return { prepare, save, confirm, other, post };
+}
+
+it("lands directly on the draft with no automatic side effects, unrelated panels or inferred scheduling", () => {
+  const fx = show();
+  expect(screen.getByRole("link", { name: "Back to series" })).toHaveAttribute("href", "/series?seriesId=series-one");
+  expect(screen.getByText("Part 1 of 5 · Corvo Labs · LinkedIn")).toBeVisible();
+  expect(screen.getByText("Draft")).toBeVisible();
+  expect(screen.getByLabelText("Post text")).toHaveValue(fx.post.content);
+  expect(screen.getByLabelText("Date")).toHaveValue("2035-01-22");
+  expect(screen.queryByText("Parent article and final link")).toBeNull();
+  expect(screen.queryByText("Production deployment")).toBeNull();
+  expect(screen.queryByText("Social connections")).toBeNull();
+  expect(screen.queryByText("Refresh destination")).toBeNull();
+  expect(screen.queryByRole("button", { name: /approve|submit|delete|confirm and schedule/i })).toBeNull();
+  expect(fx.prepare).not.toHaveBeenCalled();
+  expect(fx.confirm).not.toHaveBeenCalled();
+  expect(fx.save).not.toHaveBeenCalled();
+  expect(fx.other).not.toHaveBeenCalled();
+});
+
+it("guards dirty edits and reuses the saved version for the separate, explicit confirmation", async () => {
+  const fx = show();
+  fireEvent.change(screen.getByLabelText("Post text"), { target: { value: "Check the tide at dawn." } });
+  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Schedule post" }));
+  expect(dialog.getByText("Save your changes before scheduling.")).toBeVisible();
+  expect(fx.prepare).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  const submit = await screen.findByRole("button", { name: "Confirm and schedule" });
+  expect(fx.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ postId: "part-post", expectedSaveVersion: "saved-v1", content: "Check the tide at dawn." }));
+  expect(screen.getByTestId("schedule-review-text")).toHaveTextContent("Check the tide at dawn.");
+  expect(fx.prepare).toHaveBeenCalledOnce();
+  expect(fx.confirm).not.toHaveBeenCalled();
+  fireEvent.click(submit);
+  await screen.findByText(/^Scheduled for .* on Harbor team\.$/, { selector: '[data-tone="success"] *' });
+  expect(fx.confirm).toHaveBeenCalledExactlyOnceWith({ postId: "part-post", reviewed: "reviewed-v1" });
+  expect(fx.other).not.toHaveBeenCalled();
+});
+
+it.each([{ detached: true }, { otherCampaign: true }, { noSetup: true }, { channel: "corvo-blog" }, { channel: "linkedin-article" }])(
+  "never exposes review for a mismatched link %o", options => {
+    const fx = show(options);
+    expect(screen.getByText("This post is unavailable")).toBeVisible();
+    expect(screen.queryByLabelText("Post text")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Schedule…" })).toBeNull();
+    expect(fx.prepare).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps scheduling unavailable when the live switch is off", () => {
+  show({ disabled: true });
+  expect(screen.getByText(/Live sending is turned off/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /schedule|simulate|approve/i })).toBeNull();
+});
+
+it("returns a blocked review to the affected field without leaving the series", async () => {
+  const fx = show({ blocked: true });
+  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit post" }));
+  expect(screen.getByLabelText("Time")).toHaveFocus();
+  expect(fx.confirm).not.toHaveBeenCalled();
+});
+
+it.each(["scheduled", "unknown"] as const)("shows the verified recovery state for a prior %s result and never resends", async prior => {
+  const fx = show({ prior });
+  expect(screen.getByText(prior === "scheduled" ? "Scheduled" : "Check status")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "View status" }));
+  expect(await screen.findByText(prior === "scheduled" ? /^Scheduled for/ : "Check the earlier post.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+  expect(fx.prepare).not.toHaveBeenCalled();
+  expect(fx.confirm).not.toHaveBeenCalled();
+});
+
+it("opens the optional account controls only when a blocked review needs them", async () => {
+  const fx = show({ blocked: "account" });
+  expect(screen.queryByText("Refresh destination")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check account" }));
+  const refresh = await screen.findByRole("button", { name: "Refresh destination" });
+  expect(refresh).toBeVisible();
+  expect(refresh).toHaveFocus();
+  expect(fx.confirm).not.toHaveBeenCalled();
+  expect(fx.other).not.toHaveBeenCalled();
+});

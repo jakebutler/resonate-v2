@@ -7,6 +7,7 @@ export const brandOptions = BRANDS.map((brand) => ({
 
 export const platformOptions: Array<{ id: ChannelId; label: string }> = [
   { id: "linkedin", label: "LinkedIn" },
+  { id: "linkedin-article", label: "LinkedIn article" },
   { id: "reddit", label: "Reddit" },
   { id: "corvo-blog", label: "Corvo Blog" },
   { id: "x", label: "X" },

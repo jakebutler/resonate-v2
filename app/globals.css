@@ -211,3 +211,21 @@
     @apply font-sans;
   }
 }
+
+.series-brand,
+.series-brand option {
+  background-position: 0.75rem center;
+  background-repeat: no-repeat;
+  background-size: 1.25rem 1.25rem;
+}
+/* Keep the native picker on browsers without customizable select support. */
+@supports (appearance: base-select) {
+  .series-brand, .series-brand::picker(select) { appearance: base-select; }
+  .series-brand::picker(select) {
+    border: 1px solid var(--color-rs-line);
+    border-radius: 0.5rem;
+    background-color: var(--color-rs-surface);
+  }
+  .series-brand option { padding: 0.625rem 1rem 0.625rem 2.5rem; }
+  .series-brand option::checkmark { order: 1; margin-left: auto; }
+}

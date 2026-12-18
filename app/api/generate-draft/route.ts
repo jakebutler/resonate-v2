@@ -1,3 +1,4 @@
+import { corvoEditorialDirection } from "@/lib/corvoWriting";
 import { NextRequest, NextResponse } from "next/server";
 import {
   buildClarifyingContext,
@@ -25,6 +26,7 @@ function fallbackDraft(body: RequestBody) {
 }
 
 const CHANNEL_INSTRUCTIONS: Record<ChannelId, string> = {
+  "linkedin-article": "Write a LinkedIn article with a clear thesis, descriptive headings and a concrete example. Return the article body only.",
   "corvo-blog": [
     "Write a high-signal Corvo Labs blog post in markdown body only (no frontmatter).",
     "Structure: practical problem → architecture/workflow split → why the naive approach breaks → review or measurement loop → reader takeaway.",
@@ -118,7 +120,8 @@ export async function POST(req: NextRequest) {
           {
             role: "system",
             content:
-              "You are a careful editorial drafting assistant for Corvo Labs. Produce useful drafts, preserve caveats, and never claim publication or scheduling has happened.",
+              "Preserve caveats and never claim publication or scheduling has happened." +
+              (body.idea.brandId === "corvo" ? " " + corvoEditorialDirection : ""),
           },
           { role: "user", content: prompt },
         ],
