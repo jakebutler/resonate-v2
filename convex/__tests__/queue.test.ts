@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { api } from "../_generated/api";
 import schema from "../schema";
+import { writeFixtureCopy } from "./helpers/campaignFixture";
 
 const modules = import.meta.glob("../**/*.ts");
 
@@ -111,6 +112,7 @@ async function setupGatedDraftSet(t: ReturnType<typeof convexTest>) {
     campaignId,
     mockAckToken: await acknowledgeMock(asUser, campaignId),
   });
+  await writeFixtureCopy(t, campaignId);
   await asUser.mutation(api.cohesion.runCohesionGate, { campaignId });
 
   return { asUser, campaignId };
@@ -319,6 +321,7 @@ describe("materialize + approval queue", () => {
       campaignId,
       mockAckToken: await acknowledgeMock(asUser, campaignId),
     });
+    await writeFixtureCopy(t, campaignId);
     await asUser.mutation(api.cohesion.runCohesionGate, { campaignId });
 
     const result = await asUser.mutation(api.queue.materializeDraftSet, {

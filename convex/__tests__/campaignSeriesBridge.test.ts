@@ -98,11 +98,10 @@ async function batchApprove(
     seriesId: seriesId as never,
     expectedRevision: 1,
   });
-  // Mock drafts ground their copy in evidence markers; batch approval now
-  // holds marker rows closed until each is explicitly confirmed.
   return fixture.asUser.mutation(api.seriesReview.approve, {
     packetId,
     expectedSelectionRevision: 1,
+    // The automatically added CTA can still carry a reference-free prompt.
     markerConfirmations: postIds as never[],
   });
 }
@@ -195,6 +194,8 @@ describe("campaign → series bridge (C2)", () => {
     expect(blog).toBeDefined();
     await reviewBlogMetadataOffline(t, blog!.postId);
 
+    const reviewed = await t.run(({ db }) => db.query("v2Posts").collect());
+    expect(reviewed.every(post => !/corpus:\/\//i.test(post.title + post.content))).toBe(true);
     const result = await batchApprove(fixture, seriesId, postIds);
     expect(result.approved).toBe(true);
     expect(new Set(result.postIds.map(String))).toEqual(new Set(postIds));

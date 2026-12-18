@@ -1,5 +1,5 @@
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   query,
   mutation,
@@ -9,7 +9,7 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import { audit, requireUserId } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
-import { latestIntent, applyEditorialApproval, currentVisualApprovalSignature } from "./publishing";
+import { latestIntent, applyEditorialApproval, assertPostPublishable, currentVisualApprovalSignature } from "./publishing";
 import { approvalArticleSignature } from "../lib/publicationReview";
 import { readDestination } from "./bufferDestinations";
 import { destinationHold } from "../lib/bufferContracts";
@@ -521,11 +521,14 @@ export const approve = mutation({
             reason:
               "Evidence markers remain in the final copy; confirm this row explicitly to approve it.",
           });
+        else await assertPostPublishable(ctx, post);
         posts.push(post);
-      } catch {
+      } catch (error) {
         errors.push({
           postId: row.postId,
-          reason: "Post is inaccessible or no longer selected.",
+          reason: error instanceof ConvexError && error.data?.code === "UNPUBLISHABLE_TEXT"
+            ? error.data.message
+            : "Post is inaccessible or no longer selected.",
         });
       }
     }

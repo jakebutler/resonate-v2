@@ -8,6 +8,7 @@ import {
   getOwnedCampaign,
   requireUserId,
 } from "./campaignAccess";
+import { findUnpublishable } from "@/lib/publishableText";
 import { parseCorpusCitation } from "@/lib/campaignGrounding";
 import { ensureCampaignSeries } from "./campaignSeries";
 import {
@@ -194,6 +195,14 @@ export const materializeDraftSet = mutation({
         ? [`${post.title} (${post._id}) — ${refusalMessages[decision.reason]}`]
         : []
     );
+    for (const { post, decision } of plans) {
+      if (decision.action !== "schedule" && decision.action !== "refresh") continue;
+      if ([post.title, post.content, post.linkedinFirstComment].some(text =>
+        text && findUnpublishable(text).some(finding => finding.kind === "source-marker")
+      )) {
+        refusals.push("Post " + post._id + " still has a source marker. Review the text and run the checks again.");
+      }
+    }
     const totals = {
       draftCount: drafts.length,
       unreviewedExcerptCount: await countUnreviewedCitations(ctx, drafts),

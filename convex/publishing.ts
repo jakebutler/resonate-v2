@@ -1,3 +1,4 @@
+import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
 import {priorDispatchHold, priorBufferAttempts, dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
@@ -1019,11 +1020,38 @@ export const deletePost = mutation({
   },
 });
 
+/** Validate the reviewed copy, including the actual cover text used for article export. */
+export async function assertPostPublishable(ctx: MutationCtx, post: Doc<"v2Posts">) {
+  const fields: Record<string, string | undefined> = {
+    title: post.title,
+    content: post.content,
+    linkedinFirstComment: post.linkedinFirstComment,
+  };
+  if (post.channelId === "corvo-blog") {
+    const visuals = await buildPublicationVisuals(ctx, post);
+    Object.assign(fields, {
+      blogExcerpt: post.blogExcerpt,
+      blogAuthor: post.blogAuthor,
+      blogCategory: post.blogCategory,
+      blogSlug: post.blogSlug,
+      coverImageAlt: visuals?.hero.alt ?? post.coverImageAlt,
+      scheduledDate: post.scheduledDate,
+      scheduledTime: post.scheduledTime,
+      timezone: post.timezone,
+    });
+    post.blogTags?.forEach((tag, index) => { fields["blogTags[" + index + "]"] = tag; });
+  }
+  assertPublishable(fields);
+}
+
 export async function applyEditorialApproval(ctx: MutationCtx, userId: string, post: Doc<"v2Posts">, approvalState: Doc<"v2Posts">["approvalState"], review?: { expectedArticleSignature?: string; expectedVisualSignature?: string }) {
     const role = await requireBrandAccess(ctx,userId,post.brandId);
     if(post.userId!==userId || role.role === "viewer") throw new Error("Editor access required");
     if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
-    if (approvalState === "approved") await assertReviewedApproval(ctx, post, review?.expectedArticleSignature, review?.expectedVisualSignature);
+    if (approvalState === "approved") {
+      await assertReviewedApproval(ctx, post, review?.expectedArticleSignature, review?.expectedVisualSignature);
+      await assertPostPublishable(ctx, post);
+    }
     const intent = await latestIntent(ctx, post._id);
     if (!intent) throw new Error("Publishing intent not found");
     if (approvalState === "approved" && post.channelId === "corvo-blog") {
@@ -1827,6 +1855,7 @@ export const acceptVariantPost = mutation({
     const timezone = args.timezone ?? post.timezone ?? "America/Los_Angeles";
     const nextStatus = "scheduled";
 
+    await assertPostPublishable(ctx, { ...post, scheduledDate, scheduledTime, timezone });
     await ctx.db.patch(args.postId, {
       variantReviewStatus: "accepted",
       approvalState: "approved",
