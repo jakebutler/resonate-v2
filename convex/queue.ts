@@ -192,15 +192,16 @@ export const materializeDraftSet = mutation({
     const plans = await Promise.all(drafts.map(({ post }) => calendarPlan(ctx, post)));
     const refusals = plans.flatMap(({ post, decision }) =>
       decision.action === "refuse"
-        ? [`${post.title} (${post._id}) — ${refusalMessages[decision.reason]}`]
+        ? [`${findUnpublishable(post.title).length ? "Post" : post.title} (${post._id}) — ${refusalMessages[decision.reason]}`]
         : []
     );
     for (const { post, decision } of plans) {
       if (decision.action !== "schedule" && decision.action !== "refresh") continue;
-      if ([post.title, post.content, post.linkedinFirstComment].some(text =>
-        text && findUnpublishable(text).some(finding => finding.kind === "source-marker")
-      )) {
-        refusals.push("Post " + post._id + " still has a source marker. Review the text and run the checks again.");
+      const fields = [post.title, post.content, post.linkedinFirstComment];
+      const field = fields.findIndex(text => text && findUnpublishable(text).some(finding => finding.kind === "source-marker"));
+      if (field >= 0) {
+        refusals.push("Post " + post._id + " still has a source marker in its " +
+          ["title", "text", "first comment"][field] + ". Remove it by hand and run the checks again.");
       }
     }
     const totals = {

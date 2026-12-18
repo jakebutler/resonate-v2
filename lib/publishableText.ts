@@ -5,9 +5,9 @@ import { findLocalPaths } from "./localPath";
 /** Only standalone groups qualify. In particular, never edit a nested prompt. */
 export function extractSourceMarkers(text: string) {
   const citations = new Set<string>();
-  let depth = 0;
   const lines: string[] = [];
   for (const line of text.split(/\r?\n/)) {
+    let depth = 0;
     let start = -1;
     let cursor = 0;
     let clean = "";

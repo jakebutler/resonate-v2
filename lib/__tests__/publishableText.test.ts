@@ -93,3 +93,9 @@ describe("findUnpublishable", () => {
     expect(() => assertPublishable({ title: "Ink", content: "Dry." })).not.toThrow();
   });
 });
+
+it("does not let an unfinished bracket swallow a later standalone marker", () => {
+  expect(extractSourceMarkers("Part [1 of 3\nInk [" + a + "].")).toEqual({
+    cleanText: "Part [1 of 3\nInk.", citations: [a],
+  });
+});
