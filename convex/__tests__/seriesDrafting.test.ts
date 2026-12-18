@@ -968,3 +968,31 @@ it("includes revision schema and findings in the input ceiling before charging",
   expect(await f.history()).toMatchObject([{ callsMade: 1, spentCents: 4, status: "failed" }]);
   expect((await f.output()).posts).toEqual([]);
 });
+
+it("cleans hidden marks before deciding on edits and keeps specificity advisory", async () => {
+  const f = await accepted();
+  const copy = "“We’ll try again”—that was the only answer we got when we asked the crew how they planned to get the boat back before dark.";
+  network.mockImplementation(async () => draftResponse(copy.replace("again", "ag\u200bain").replace("the boat", "the\u202fboat")));
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(5);
+  for (const post of (await f.output()).posts) {
+    expect(post).toMatchObject({ content: copy, humanizer: {
+      applied: false, rulesVersion: "3", before: { bySeverity: { revise: 0 }, byFamily: { specificity: 1 } },
+    } });
+  }
+});
+
+it("cleans hidden marks in edits before checking protected numbers, including the fallback", async () => {
+  const f = await accepted();
+  const original = flagged.replace("revolutionary", "revo\u2060lutionary").replace("12 meters", "12\u00a0meters");
+  network.mockResolvedValueOnce(draftResponse(original))
+    .mockResolvedValueOnce(editResponse(edited.replace("12 meters", "1\u200b2\u2009meters")))
+    .mockResolvedValueOnce(draftResponse(original))
+    .mockResolvedValueOnce(editResponse(edited.replace("12", "1\u200b3")))
+    .mockImplementation(async () => draftResponse());
+  expect(await f.draft()).toMatchObject({ ok: true });
+  expect(network).toHaveBeenCalledTimes(7);
+  const { posts } = await f.output();
+  expect(posts[0]).toMatchObject({ content: edited, humanizer: { applied: true } });
+  expect(posts[1]).toMatchObject({ content: flagged, humanizer: { applied: false, rejectedReason: expect.stringMatching(/measurement/) } });
+});

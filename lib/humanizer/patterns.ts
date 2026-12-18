@@ -1,5 +1,6 @@
 // Adapted from blader/humanizer, harshaneel/humanize and
 // Jakeschincariol/linkedin-agent-skill (MIT, see NOTICE).
+import { invisible } from "./invisible";
 import { contractions, specificity } from "./signals";
 import { brandFindings, hype } from "./brandRules";
 import { linkOrTag } from "./protected";
@@ -22,7 +23,7 @@ function rhythm(units: RegExp, uniform: (cv: number) => boolean) {
 }
 
 export const patterns = [
-  specificity, contractions,
+  specificity, contractions, invisible,
   rule("vocabulary", "vocabulary", "revise", "Use a specific verb or describe what changed.",
     /\b(?:delv(?:e|es|ing)|seamless(?:ly)?|unleash(?:ing)?|unlock the power|ever-evolving|multifaceted)\b/gi),
   // Literal uses are common enough that these words alone never trigger a model call.
@@ -103,6 +104,9 @@ export function detect(text: string, { brand, dashesPerHundred = brand === "corv
     while (links[i] && links[i].index + links[i][0].length <= f.start) i++;
     const link = links[i];
     const protectedSpan = link && link.index <= f.start && f.end <= link.index + link[0].length;
+    // Hidden characters are flagged even inside protected tokens. Generated
+    // copy is cleaned before the guard establishes its token baseline.
+    if (f.ruleId === invisible.id) return true;
     return !protectedSpan && !occupied.has(f.start + ":" + f.end);
   });
   const adjusted = brand === "corvo" ? editable.map(f => corvoOverlay(text, f)) : editable;
