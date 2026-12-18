@@ -58,3 +58,25 @@ it.each([true, false])("consolidates unreviewed candidates only, existing=%s", a
   expect(writes[0].body.body).toContain("invented/new");
   expect(writes[0].body.body).not.toMatch(/other\/ignored|invented\/reviewer/i);
 });
+
+it("creates a missing label once and finds an existing issue beyond the first page", async () => {
+  const writes: string[] = [];
+  const fetchImpl = async (url: string, init: RequestInit) => {
+    const { pathname, searchParams } = new URL(url);
+    if (init.method !== "GET") {
+      writes.push(init.method + " " + pathname);
+      return Response.json({});
+    }
+    if (pathname.endsWith("/issues")) return Response.json(searchParams.get("page") === "1"
+      ? Array.from({ length: 100 }, (_, index) => ({ number: index + 1, title: "Other " + index }))
+      : [{ number: 101, title }]);
+    if (pathname.endsWith("/labels/" + label)) return new Response(null, { status: 404 });
+    if (pathname === "/repos/" + repo) return Response.json({ default_branch: "next/trunk" });
+    if (pathname.endsWith("/commits/next%2Ftrunk")) return Response.json({ sha: head });
+    if (pathname.includes("/compare/")) return Response.json({ files: [] });
+    if (pathname === "/search/repositories") return Response.json({ items: [{ full_name: "new/candidate" }] });
+    throw new Error(url);
+  };
+  await watchUpstream({ config, repository: "test/project", token: "mock", fetchImpl });
+  expect(writes).toEqual(["PATCH /repos/test/project/issues/101", "POST /repos/test/project/labels", "POST /repos/test/project/issues"]);
+});
