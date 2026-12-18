@@ -1,5 +1,6 @@
 // Adapted from blader/humanizer and harshaneel/humanize (MIT, see NOTICE).
 import { brandFindings, hype } from "./brandRules";
+import { linkOrTag } from "./protected";
 import { rule } from "./rule";
 export type { Finding } from "./rule";
 
@@ -40,12 +41,19 @@ export const patterns = [
     /\b(?:here['’]s the thing|let['’]s dive in|in today['’]s|it(?:['’]s| is) worth (?:noting|mentioning)|the key insight:)/gi),
   rule("hedge", "signposting", "revise", "Keep factual uncertainty and cut the lead-in.",
     /\b(?:it can be argued that|generally speaking|it is important to note that)\b/gi),
-  rule("attribution", "attribution", "revise", "Name the source of this claim.", text =>
-    Array.from(text.matchAll(/\b(?:experts (?:say|agree)|studies (?:show|suggest)|research shows)\b/gi))
-      .filter(m => !/(?:https?:\/\/|\[\d+\]|\([^)\n]*\d{4}\)|corpus:\/\/)/i.test(
-        text.slice(text.lastIndexOf("\n", m.index) + 1, text.indexOf("\n", m.index) < 0 ? undefined : text.indexOf("\n", m.index))))),
+  rule("attribution", "attribution", "revise", "Name the source of this claim.", text => {
+    const hits: RegExpMatchArray[] = [];
+    for (const sentence of text.matchAll(/[^\n]+?(?:[.!?](?=\s|$)|$)/gm)) {
+      if (/(?:https?:\/\/|\[\d+\]|\([^)\n]*\d{4}\)|corpus:\/\/)/i.test(sentence[0])) continue;
+      for (const match of sentence[0].matchAll(/\b(?:experts (?:say|agree)|studies (?:show|suggest)|research shows)\b/gi)) {
+        match.index += sentence.index;
+        hits.push(match);
+      }
+    }
+    return hits;
+  }),
   rule("chat", "chatbot", "revise", "Remove the conversational preamble or sign-off.",
-    /(?:^|\n)[ \t]*(?:great question\b|i hope this helps\b|certainly!|as an ai\b)/gi),
+    /(?:(?<=^|[.!?]\s|\n)[ \t]*(?:great question\b|certainly!|as an ai\b)|\bi hope this helps\b)/gi),
   rule("closing", "conclusion", "revise", "End on a concrete consequence or next step.",
     /\b(?:the future looks bright|only time will tell|in conclusion)\b/gi),
   rule("emoji-bullet", "formatting", "note", "Consider a plain bullet.", /^[ \t]*\p{Extended_Pictographic}\uFE0F?[ \t]+/gmu),
@@ -63,8 +71,19 @@ export function detect(text: string, { brand, dashesPerHundred = 1 }: { brand?: 
   const allowance = Math.ceil((text.match(/\S+/g)?.length ?? 0) / 100 * dashesPerHundred);
   const dashes = rule("dash-density", "punctuation", "revise", "Try a sentence break here.",
     s => Array.from(s.matchAll(/—/g)).slice(allowance));
-  const overlay = brand === "corvo" ? brandFindings(text, brand) : genericHype.find(text);
-  const general = [...patterns, dashes].flatMap(r => r.find(text));
-  return [...overlay, ...general.filter(f => !overlay.some(o => o.start === f.start && o.end === f.end))]
-    .sort((a, b) => a.start - b.start);
+  // Keep existing brand policy even inside links. General rules should never
+  // ask the editor to change a URL or a hashtag the guard must preserve.
+  const overlay = brandFindings(text, brand);
+  const occupied = new Set(overlay.map(f => f.start + ":" + f.end));
+  const links = Array.from(text.matchAll(new RegExp(linkOrTag.source, "giu")));
+  const rules = brand === "corvo" ? patterns : [...patterns, genericHype];
+  const general = [...rules, dashes].flatMap(r => r.find(text)).sort((a, b) => a.start - b.start);
+  let i = 0;
+  const editable = general.filter(f => {
+    while (links[i] && links[i].index + links[i][0].length <= f.start) i++;
+    const link = links[i];
+    const protectedSpan = link && link.index <= f.start && f.end <= link.index + link[0].length;
+    return !protectedSpan && !occupied.has(f.start + ":" + f.end);
+  });
+  return [...overlay, ...editable].sort((a, b) => a.start - b.start);
 }

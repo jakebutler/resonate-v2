@@ -11,6 +11,7 @@ it("maps Corvo variants back to exact author offsets and leaves other brands adv
 
 it.each([
   ["vocabulary", "We delve into a robust tapestry.", "We cut the lining."],
+  ["ambiguous-word", "A robust hinge.", "A steel hinge."],
   ["significance", "It marks a turning point.", "It marks a bench."],
   ["promotion", "A world-class spool.", "A spool of cotton."],
   ["hype", "A game changer!", "The game changed hands."],
@@ -60,4 +61,19 @@ it("counts families and severity independently and caps the editing rank", async
   });
   expect(summarize(detect("Delve ".repeat(50))).score).toBe(100);
   expect(summarize([]).score).toBe(0);
+});
+
+it("does not trigger revisions for URL paths or hashtags that happen to contain jargon", () => {
+  expect(detect("See https://boats.example/world-class and #revolutionary.", { brand: "corvo" })).toEqual([]);
+  expect(detect("Our game-changing boat.", { brand: "corvo" })[0].severity).toBe("block");
+});
+
+it("checks attribution in the sentence containing the claim", () => {
+  const text = "We used the kit [4]. Experts say it floats. Read https://boat.example for directions.";
+  expect(detect(text)).toContainEqual(expect.objectContaining({ ruleId: "attribution", excerpt: "Experts say" }));
+  expect(detect("Experts say it floats (Harbor, 2026).")).toEqual([]);
+});
+
+it("recognizes a chatbot sign-off even after other text", () => {
+  expect(detect("Try the blue spool. I hope this helps!")).toContainEqual(expect.objectContaining({ ruleId: "chat" }));
 });
