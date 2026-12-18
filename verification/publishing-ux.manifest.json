@@ -788,6 +788,27 @@
       "runner": "convex-test",
       "tier": "offline-fixture",
       "target": "convex/__tests__/draftGeneration.test.ts"
+    },
+    {
+      "id": "ux-69-route",
+      "name": "Authoritative mapping, account precedence, channel routability and claimed identity checks",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "lib/__tests__/publishRoute.test.ts"
+    },
+    {
+      "id": "ux-69-server",
+      "name": "Calendar and draft routing, send and re-check, post and brand refreshes, queue holds and write protection",
+      "runner": "convex-test",
+      "tier": "offline-fixture",
+      "target": "convex/__tests__/publishRoute.test.ts"
+    },
+    {
+      "id": "ux-69-calendar",
+      "name": "The agenda and filtered drawer use the server route and omit unavailable sends and retries",
+      "runner": "vitest",
+      "tier": "offline-fixture",
+      "target": "components/__tests__/publishRoute.test.tsx"
     }
   ]
 }

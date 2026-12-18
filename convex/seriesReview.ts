@@ -12,7 +12,8 @@ import { audit, requireUserId } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
 import { latestIntent, applyEditorialApproval, assertPostPublishable, currentVisualApprovalSignature } from "./publishing";
 import { approvalArticleSignature } from "../lib/publicationReview";
-import { readDestination } from "./bufferDestinations";
+import { routeRefusal } from "../lib/publishRoute";
+import { brandTarget, readPublishRoute } from "./bufferDestinations";
 import { destinationHold } from "../lib/bufferContracts";
 import {
   blogEditorialFingerprint,
@@ -170,11 +171,8 @@ export async function reviewRow(
     if (missing.length)
       approvalError = `Review blog metadata: ${missing.join(", ")}`;
   }
-  const destination =
-    post.channelId === "linkedin"
-      ? ((await readDestination(ctx, post.userId, post.brandId))?.destination ??
-        null)
-      : null;
+  const { route, row } = await readPublishRoute(ctx, post);
+  const destination = row?.destination ?? null;
   let articleReceipt: Doc<"articlePublications"> | null = null;
   if (post.companionLink)
     articleReceipt = await latestPublication(
@@ -184,14 +182,14 @@ export async function reviewRow(
   if (post.channelId === "linkedin") {
     const dependency = await companionSubmissionHold(ctx, post);
     if (dependency) holds.push(dependency);
-    const d = destinationHold(
+    const d = route.kind !== "brand-route" ? routeRefusal(route) : destinationHold(
       destination,
       Boolean(post.linkedinFirstComment?.trim()),
     );
     if (d) holds.push(d);
-    const c = capacity ?? (await queueCapacity(ctx, post.userId, post.brandId));
-    if (c.projection.unknown) holds.push(c.projection.unknown);
-    else if ((c.projection.availableForBacklog ?? 0) <= 0)
+    const c = route.kind === "brand-route" ? capacity ?? await queueCapacity(ctx, post) : null;
+    if (c?.projection.unknown) holds.push(c.projection.unknown);
+    else if (c && (c.projection.availableForBacklog ?? 0) <= 0)
       holds.push(
         "Queue capacity is full or reserved; editorial approval does not dispatch this post.",
       );
@@ -365,7 +363,7 @@ export const prepare = mutation({
       selection.revision !== args.expectedRevision
     )
       throw new Error("Select and review the current posts first.");
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const rows = [];
     let bytes = 0;
     for (const id of selection.postIds) {
@@ -436,7 +434,7 @@ export const packet = query({
     let stale =
       selection?.revision !== packet.selectionRevision ||
       series.revision !== packet.seriesRevision;
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const current = [];
     for (const row of rows) {
       let reason: string | null = null;
@@ -504,7 +502,7 @@ export const approve = mutation({
         ],
       };
     const errors: { postId: Id<"v2Posts">; reason: string }[] = [];
-    const capacity = await queueCapacity(ctx, userId, series.brandId);
+    const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const posts = [];
     for (const row of rows) {
       try {

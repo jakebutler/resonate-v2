@@ -2,6 +2,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { CHANNEL_LABELS, STATUS_LABELS, type BrandId, type ChannelId, type PostStatus } from "@/lib/domain";
 
 export type PersistedCalendarItem = {
+  route: { kind: import("@/lib/publishRoute").PublishRoute["kind"]; destinationIdentity?: string };
   saveVersion: string;
   post: {
     _id: Id<"v2Posts">;
@@ -76,6 +77,11 @@ export type PersistedCalendarItem = {
     createdAt?: number;
   }>;
 };
+
+export function hasSubmissionRoute(item: PersistedCalendarItem) {
+  return item.route?.kind !== "account" &&
+    (item.post.channelId !== "linkedin" || item.route?.kind === "brand-route");
+}
 
 export function hasLiveBufferProviderPost(providerState: PersistedCalendarItem["providerState"]) {
   if (!providerState) return false;

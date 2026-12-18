@@ -9,7 +9,7 @@ import type {
   ProviderId,
   ProviderStateStatus,
 } from "./domain";
-import { brandHasBufferLinkedInMapping, bufferLinkedInChannelForBrand } from "./domain";
+import { routeRefusal, type PublishRoute } from "./publishRoute";
 
 export type ProviderSubmission = {
   postId: string;
@@ -30,6 +30,7 @@ export type ProviderSubmission = {
 export type ProviderIntentType = "cancel" | "unpublish";
 
 export type ProviderAdapterContext = {
+  route?: PublishRoute;
   env: Record<string, string | undefined>;
   liveProviderValidationApproved?: boolean;
   fetchImpl?: typeof fetch;
@@ -244,7 +245,6 @@ function sanitizeBufferChannel(channel: Record<string, unknown>) {
   };
 }
 
-export { brandHasBufferLinkedInMapping };
 
 
 function isBufferLiveSubmissionApproved(context: ProviderAdapterContext): boolean {
@@ -403,27 +403,20 @@ export async function listBufferLinkedInChannels(context: ProviderAdapterContext
 }
 
 export async function resolveBufferLinkedInChannelId(
-  brandId: BrandId,
+  route: PublishRoute,
   context: ProviderAdapterContext
 ): Promise<
   | { ok: true; channelId: string; channelName: string; destination: BufferDestination }
   | { ok: false; reason: string; sanitizedResponse: Record<string, unknown> }
 > {
-  if (!brandHasBufferLinkedInMapping(brandId)) {
+  if (route.kind !== "brand-route") {
     return {
       ok: false,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${brandId}.`,
-      sanitizedResponse: { brandId, mapped: false },
+      reason: routeRefusal(route),
+      sanitizedResponse: { brandId: route.brandId, mapped: false },
     };
   }
-  const expectedName = bufferLinkedInChannelForBrand(brandId);
-  if (!expectedName) {
-    return {
-      ok: false,
-      reason: `No Buffer LinkedIn channel mapping exists for brand ${brandId}.`,
-      sanitizedResponse: { brandId, mapped: false },
-    };
-  }
+  const { brandId, channelName: expectedName } = route;
 
   const channelsResult = await listBufferLinkedInChannels(context);
   if (!channelsResult.ok) {
@@ -1067,7 +1060,15 @@ export const bufferProviderAdapter: ProviderAdapter = {
       };
     }
 
-    const channel = await resolveBufferLinkedInChannelId(submission.brandId, context);
+    const { route } = context;
+    const { expectedDestination } = submission;
+    if (!route || route.brandId !== submission.brandId)
+      return unavailable(providerId, "A matching publish route is required.");
+    if (route.kind !== "brand-route") return unavailable(providerId, routeRefusal(route));
+    if (!route.routable) return unavailable(providerId, "Channel is not routable.");
+    if (expectedDestination && route.destinationIdentity !== destinationIdentity(expectedDestination))
+      return unavailable(providerId, "Reviewed destination changed; review again.");
+    const channel = await resolveBufferLinkedInChannelId(route, context);
     if (!channel.ok) {
       return {
         ok: false,

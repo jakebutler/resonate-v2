@@ -7,14 +7,13 @@ import { MarkdownPreview } from "@/components/shell/MarkdownPreview";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { brandHasBufferLinkedInMapping } from "@/lib/domain";
 import { useQuery } from "convex/react";
 import { Ban, CheckCircle2, ExternalLink, FileText, History, RotateCcw, Send, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
 import { type BlogPublishSnapshot, blogPrBlockedReason, blogPrReady } from "./BlogFields";
-import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, statusLabel } from "./calendarItem";
+import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
 import { formatDateTime, formatTimestamp } from "./calendarView";
 import { PersistedPostComposer } from "./PostComposer";
 
@@ -83,6 +82,7 @@ export function PublishingDetailDrawer(props: {
     item.lastAttempt?.status === "retryable-failure" ||
     item.lastAttempt?.status === "ambiguous";
   const isLinkedIn = post.channelId === "linkedin";
+  const hasRoute = hasSubmissionRoute(item);
   const showLiveBuffer = isLinkedIn && props.bufferLiveEnabled;
   const showSimulate =
     props.devMode &&
@@ -93,8 +93,7 @@ export function PublishingDetailDrawer(props: {
     !intent?.scheduledDate ||
     ["submitted","queued","publishing","published","cancel-requested","cancelled","removed"].includes(providerState?.status ?? "") ||
     providerIntentRecorded ||
-    props.bufferLiveBusy ||
-    (showLiveBuffer && !brandHasBufferLinkedInMapping(post.brandId));
+    props.bufferLiveBusy;
   const [activeTab, setActiveTab] = useState<DetailPanelTab>("compose");
   const [publishSnapshot, setPublishSnapshot] = useState<BlogPublishSnapshot | null>(
     null
@@ -336,7 +335,7 @@ export function PublishingDetailDrawer(props: {
             <CheckCircle2 size={15} />
             Approve
           </button>
-          {showLiveBuffer && (
+          {showLiveBuffer && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#15616d] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0f4a53] disabled:opacity-50"
               disabled={submitDisabled}
@@ -350,13 +349,12 @@ export function PublishingDetailDrawer(props: {
               Submit to Buffer
             </button>
           )}
-          {showLiveBuffer && !brandHasBufferLinkedInMapping(post.brandId) ? (
+          {showLiveBuffer && !hasRoute ? (
             <p className="w-full text-xs text-gray-500" role="note">
-              No Buffer LinkedIn channel mapping for this brand — live submission is
-              unavailable here; use the simulated path.
+              {item.route?.kind === "account" ? "Publishing accounts are not ready." : "This brand has no LinkedIn account set up."}
             </p>
           ) : null}
-          {showSimulate && (
+          {showSimulate && hasRoute && (
             <button
               className="inline-flex items-center gap-1 rounded-md bg-[#ff7d00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#dd6d00] disabled:opacity-50"
               disabled={submitDisabled}
@@ -430,7 +428,7 @@ export function PublishingDetailDrawer(props: {
               )}
             </>
           )}
-          {showLiveBuffer && retryableAttempt && (
+          {showLiveBuffer && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-3 py-2 text-sm font-medium text-[#15616d] hover:bg-[#15616d]/10 disabled:opacity-50"
               disabled={props.bufferLiveBusy}
@@ -441,7 +439,7 @@ export function PublishingDetailDrawer(props: {
               Retry Buffer submit
             </button>
           )}
-          {showSimulate && retryableAttempt && (
+          {showSimulate && hasRoute && retryableAttempt && (
             <button
               className="inline-flex items-center gap-1 rounded-md border border-[#15616d]/25 px-3 py-2 text-sm font-medium text-[#15616d] hover:bg-[#15616d]/10"
               onClick={() => props.onRetry(item)}

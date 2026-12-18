@@ -1,6 +1,7 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { scheduleToUtcIso } from "../lib/schedules";
+import { serverRoute } from "./bufferDestinations";
 import { queueCapacity } from "./queuePlanning";
 import { destinationIdentity } from "../lib/bufferContracts";
 import {
@@ -26,8 +27,8 @@ export async function dispatchCapacity(
   post: Doc<"v2Posts">,
   sharedCapacity?: Awaited<ReturnType<typeof queueCapacity>>,
 ) {
-  const capacity =
-    sharedCapacity ?? (await queueCapacity(ctx, post.userId, post.brandId));
+  const capacity = sharedCapacity && serverRoute(post).kind === "brand-route"
+    ? sharedCapacity : await queueCapacity(ctx, post);
   const own = capacity.reservations.find(
     (r) =>
       r.postId === post._id &&
