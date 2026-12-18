@@ -1,3 +1,4 @@
+import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { postSaveVersion } from "../lib/postVersion";
 import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
 import { assertPublishable, findUnpublishable } from "@/lib/publishableText";
@@ -272,14 +273,7 @@ async function getOwnedPost(
   return post;
 }
 
-export async function latestIntent(
-  ctx: QueryCtx | MutationCtx,
-  postId: Id<"v2Posts">
-) {
-  return await ctx.db.query("v2PublishingIntents")
-    .withIndex("by_post_and_updated_at", q => q.eq("postId", postId))
-    .order("desc").first();
-}
+export { latestIntent };
 
 async function accessibleBrandIds(ctx: QueryCtx | MutationCtx, userId: string) {
   const memberships = await ctx.db
@@ -583,7 +577,12 @@ export const listPosts = query({
       )
       .filter((post) => !args.statuses?.length || args.statuses.includes(post.status))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    return Promise.all(visible.map(async post => ({ ...post, saveVersion: await latestSaveVersion(ctx, post) })));
+    const rows = await Promise.all(visible.map(async post => {
+      const intent = await latestIntent(ctx, post._id);
+      if (intent?.placement === "unplaced") return null;
+      return { ...post, saveVersion: postSaveVersion({ post, intent }) };
+    }));
+    return rows.filter(row => row !== null);
   },
 });
 
@@ -593,6 +592,7 @@ function isCalendarPost(post: Doc<"v2Posts">) {
 
 async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">) {
   const intent = await latestIntent(ctx, post._id);
+  if (intent?.placement === "unplaced") return null;
   const providerState = intent
     ? await ctx.db
         .query("v2ProviderStates")
@@ -707,7 +707,7 @@ export const listCalendarItems = query({
       );
 
     const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post)));
-    return hydrated.sort((a, b) => b.post.updatedAt - a.post.updatedAt);
+    return hydrated.filter(row => row !== null).sort((a, b) => b.post.updatedAt - a.post.updatedAt);
   },
 });
 
@@ -872,8 +872,16 @@ export async function createCanonicalPost(
     timezone?: string;
     sourceIdeaId?: string;
     sourceResearchBriefId?: string;
+  },
+  // The series operation owns its single audit event and supplies no date.
+  unplaced?: {
+    sourceCampaignId: Id<"campaigns">;
+    sourceSlotId: Id<"campaignSlots">;
+    sourceExcerptIds: string[];
   }
 ) {
+    if (unplaced && (args.scheduledDate !== undefined || args.scheduledTime !== undefined))
+      throw new Error("A new series part cannot have a date.");
     const channel = await ensureWorkspaceChannel(
       ctx,
       userId,
@@ -884,6 +892,7 @@ export async function createCanonicalPost(
     const now = Date.now();
     const fingerprint = contentFingerprint(args.title, args.content);
     const postId = await ctx.db.insert("v2Posts", {
+      ...unplaced,
       userId,
       brandId: args.brandId,
       channelId: args.channelId,
@@ -904,6 +913,7 @@ export async function createCanonicalPost(
     });
 
     const intentId = await ctx.db.insert("v2PublishingIntents", {
+      ...(unplaced ? { placement: "unplaced" as const } : {}),
       postId,
       userId,
       brandId: args.brandId,
@@ -929,7 +939,7 @@ export async function createCanonicalPost(
       updatedAt: now,
     });
 
-    await audit(ctx, {
+    if (!unplaced) await audit(ctx, {
       userId,
       brandId: args.brandId,
       postId,
@@ -964,6 +974,7 @@ export const deletePost = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
+    refuseUnplaced(await latestIntent(ctx, post._id));
     if (await ctx.db.query("seriesPostLinks").withIndex("by_post", q => q.eq("postId", post._id)).first()) throw new Error("Detach the post from its series before deleting it.");
     if(post.prUrl||post.blogArtifact||post.blogExportClaimKey)throw new Error("Publication receipts and pending exports must be retained; this post cannot be deleted.");
     const receipt=await ctx.db.query("v2PublishAttempts").withIndex("by_post",q=>q.eq("postId",post._id)).take(101);
@@ -1052,12 +1063,13 @@ export async function assertPostPublishable(ctx: MutationCtx, post: Doc<"v2Posts
 export async function applyEditorialApproval(ctx: MutationCtx, userId: string, post: Doc<"v2Posts">, approvalState: Doc<"v2Posts">["approvalState"], review?: { expectedArticleSignature?: string; expectedVisualSignature?: string }) {
     const role = await requireBrandAccess(ctx,userId,post.brandId);
     if(post.userId!==userId || role.role === "viewer") throw new Error("Editor access required");
+    const intent = await latestIntent(ctx, post._id);
+    if (approvalState === "approved") refuseUnplaced(intent);
     if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
     if (approvalState === "approved") {
       await assertReviewedApproval(ctx, post, review?.expectedArticleSignature, review?.expectedVisualSignature);
       await assertPostPublishable(ctx, post);
     }
-    const intent = await latestIntent(ctx, post._id);
     if (!intent) throw new Error("Publishing intent not found");
     if (approvalState === "approved" && post.channelId === "corvo-blog") {
       const missing = await missingPublicationEditorialFields(ctx, post);
@@ -1132,6 +1144,7 @@ export const reschedule = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
     const schedule = { scheduledDate: args.scheduledDate, scheduledTime: args.scheduledTime };
     if (postScheduleVersion({ ...schedule, timezone: args.timezone ?? post.timezone }) === postScheduleVersion(post) &&
@@ -1395,6 +1408,7 @@ export const submitMockProvider = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
     const channel = await ctx.db
       .query("v2Channels")
@@ -1554,6 +1568,7 @@ export const recordProviderIntent = mutation({
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, args.postId, true);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
     const now = Date.now();
     const summary =
@@ -1863,6 +1878,7 @@ export const acceptVariantPost = mutation({
     await assertPostTransition(ctx, post, "change-date");
     await assertReviewedApproval(ctx, post, args.expectedArticleSignature, args.expectedVisualSignature);
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
 
     const now = Date.now();
@@ -1913,6 +1929,7 @@ export const rejectVariantPost = mutation({
       throw new Error("Only pending variants can be rejected.");
     }
     const intent = await latestIntent(ctx, args.postId);
+    refuseUnplaced(intent);
     const now = Date.now();
 
     await ctx.db.patch(args.postId, {
@@ -2130,6 +2147,9 @@ export async function bufferSubmissionContext(
   } catch {
     return { eligible: false as const, reason: "Brand access denied" };
   }
+  const intent = await latestIntent(ctx, args.postId);
+  if (intent?.placement === "unplaced")
+    return { eligible: false as const, brandId: post.brandId, intentId: intent._id, reason: UNPLACED_MESSAGE };
   if (post.channelId !== "linkedin") {
     return {
       eligible: false as const,
@@ -2145,7 +2165,6 @@ export async function bufferSubmissionContext(
     };
   }
 
-  const intent = await latestIntent(ctx, args.postId);
   if (!intent) {
     return {
       eligible: false as const,
@@ -3052,6 +3071,7 @@ export const revalidateBufferClaim = internalMutation({
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
     const intent = await latestIntent(ctx, post._id);
+    if (intent?.placement === "unplaced") return UNPLACED_MESSAGE;
     if (
       !intent ||
       intent._id !== attempt.intentId ||

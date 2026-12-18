@@ -336,6 +336,7 @@ export default defineSchema({
     .index("by_user_and_status", ["userId", "status"]),
 
   v2PublishingIntents: defineTable({
+    placement: v.optional(v.literal("unplaced")),
     postId: v.id("v2Posts"),
     userId: v.string(),
     brandId: v2BrandId,

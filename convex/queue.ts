@@ -1,4 +1,5 @@
 import { normalizeScheduledDate } from "../lib/calendarDates";
+import { UNPLACED_MESSAGE } from "./intentPlacement";
 import { requireSourceAccess } from "./sourceAccess";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
@@ -111,7 +112,7 @@ async function calendarPlan(
 }
 
 const refusalMessages = {
-  unplaced: "Place this series from the series screen.",
+  unplaced: UNPLACED_MESSAGE,
   unknown: "We can’t tell whether this post was sent.",
   inconsistent: "The sending records disagree about this post’s status.",
   "dates-disagree": "The post and calendar dates, times or time zones don’t match.",
@@ -122,6 +123,11 @@ export const materializeDraftSet = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+
+    const plan = await ctx.db.query("campaignShapes")
+      .withIndex("by_campaign", q => q.eq("campaignId", campaign._id))
+      .filter(q => q.eq(q.field("preset"), "sequence")).first();
+    if (plan) throw new Error(UNPLACED_MESSAGE);
 
     const materialization = (
       await ctx.db

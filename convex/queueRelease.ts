@@ -1,3 +1,4 @@
+import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { queueCapacity } from "./queuePlanning";
 import { v } from "convex/values";
 import {
@@ -61,6 +62,7 @@ export const prepare = mutation({
       | null = null;
     for (const id of args.postIds) {
       const post = await seriesPost(ctx, userId, args.brandId, id);
+      refuseUnplaced(await latestIntent(ctx, id));
       if (post.channelId !== "linkedin")
         throw new Error("Queue review accepts LinkedIn posts only.");
       if (

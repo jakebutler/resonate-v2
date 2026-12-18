@@ -1,3 +1,4 @@
+import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import {
@@ -64,11 +65,14 @@ export async function attachSequencePart(
   seriesId: Id<"postSeries">,
   partId: string,
   postId: Id<"v2Posts">,
+  // Placement writes the one audit event for all parts in this transaction.
+  placement?: { sequence: number },
 ) {
   const series = await ownedSeries(ctx, userId, seriesId, true);
   if (series.kind !== "sequence") throw new Error("A sequence is required.");
   if (!partId.trim()) throw new Error("A part ID is required.");
   const post = await seriesPost(ctx, userId, series.brandId, postId);
+  refuseUnplaced(await latestIntent(ctx, postId));
   if (post.channelId === "corvo-blog")
     throw new Error("A sequence part cannot be a blog article.");
   if (
@@ -89,7 +93,7 @@ export async function attachSequencePart(
       .first()
   )
     throw new Error("Duplicate series membership");
-  const last = await ctx.db
+  const last = placement ? null : await ctx.db
     .query("seriesEntries")
     .withIndex("by_series_and_sequence", (q) => q.eq("seriesId", seriesId))
     .order("desc")
@@ -99,7 +103,7 @@ export async function attachSequencePart(
     kind: "sequence",
     partId,
     key: partId,
-    sequence: (last?.sequence ?? 0) + 1,
+    sequence: placement?.sequence ?? (last?.sequence ?? 0) + 1,
     companionPostIds: [postId],
   });
   await ctx.db.insert("seriesPostLinks", { seriesId, entryId, postId });
@@ -107,7 +111,7 @@ export async function attachSequencePart(
     revision: series.revision + 1,
     updatedAt: Date.now(),
   });
-  await audit(ctx, {
+  if (!placement) await audit(ctx, {
     userId,
     brandId: series.brandId,
     action: "series.attach",
@@ -166,6 +170,7 @@ export async function attachEntry(
   if (existing) throw new Error("Entry key already exists");
   for (const id of ids) {
     const post = await seriesPost(ctx, userId, series.brandId, id);
+    refuseUnplaced(await latestIntent(ctx, id));
     if ((id === articlePostId) !== (post.channelId === "corvo-blog"))
       throw new Error(
         "Article must be a blog; companions must use social channels",
@@ -364,7 +369,7 @@ export const picker = query({
           q.eq("seriesId", args.seriesId).eq("postId", post._id),
         )
         .first();
-      if (!linked) page.push(post);
+      if (!linked && (await latestIntent(ctx, post._id))?.placement !== "unplaced") page.push(post);
     }
     return { ...result, page };
   },
@@ -505,6 +510,7 @@ export const addCompanions = mutation({
       throw new Error("Invalid companion selection");
     for (const postId of args.postIds) {
       const post = await seriesPost(ctx, userId, series.brandId, postId);
+      refuseUnplaced(await latestIntent(ctx, postId));
       if (
         post.channelId === "corvo-blog" ||
         (await ctx.db
@@ -515,6 +521,8 @@ export const addCompanions = mutation({
           .first())
       )
         throw new Error("Duplicate membership or invalid companion channel");
+    }
+    for (const postId of args.postIds) {
       await ctx.db.insert("seriesPostLinks", {
         seriesId: series._id,
         entryId: entry._id,
