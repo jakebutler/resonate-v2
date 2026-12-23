@@ -5893,3 +5893,49 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - codex/humanizer-li-port
+
+## 12/23/2026 15:39:35 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/postMedia.test.ts
+- M	convex/_generated/api.d.ts
+- A	convex/http.ts
+- M	convex/ownedPost.ts
+- M	convex/postMedia.ts
+- M	convex/postMediaActions.ts
+- M	convex/postMediaOwnership.ts
+- M	convex/postSave.ts
+- M	convex/schema.ts
+- M	convex/v2Storage.ts
+- M	convex/visualStorageAccess.ts
+- M	docs/post-media-storage.md
+- A	lib/uploadPostMedia.test.ts
+- A	lib/uploadPostMedia.ts
+- A	scripts/measure-post-image.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/http.ts
+- M  convex/ownedPost.ts
+- M  convex/postMedia.ts
+- M  convex/postMediaActions.ts
+- M  convex/postMediaOwnership.ts
+- M  convex/postSave.ts
+- M  convex/schema.ts
+- M  convex/v2Storage.ts
+- M  convex/visualStorageAccess.ts
+- M  docs/post-media-storage.md
+- A  lib/uploadPostMedia.test.ts
+- A  lib/uploadPostMedia.ts
+- A  scripts/measure-post-image.ts
+
+### Branch
+
+- feat/linkedin-media-storage

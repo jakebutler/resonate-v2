@@ -1,3 +1,4 @@
+import { requireMediaUserId } from "./ownedPost";
 import { ConvexError, v } from "convex/values";
 import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
@@ -64,7 +65,7 @@ export const getFileUrl = query({
   args: { fileId: v.id("_storage"), postId: v.optional(v.id("v2Posts")) },
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireMediaUserId(ctx);
     await assertEditorialStorageAccess(ctx, userId, args.fileId, args.postId === undefined ? { allowOwnedHistoricalLookup: true, allowPostMediaRead: true } : { postId: args.postId, allowPostMediaRead: true });
     return await ctx.storage.getUrl(args.fileId);
   },

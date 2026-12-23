@@ -41,6 +41,7 @@ import type * as draftSet from "../draftSet.js";
 import type * as githubPrSync from "../githubPrSync.js";
 import type * as githubSources from "../githubSources.js";
 import type * as ideas from "../ideas.js";
+import type * as http from "../http.js";
 import type * as intentPlacement from "../intentPlacement.js";
 import type * as keywordResearch from "../keywordResearch.js";
 import type * as mockAck from "../mockAck.js";
@@ -139,6 +140,7 @@ declare const fullApi: ApiFromModules<{
   githubPrSync: typeof githubPrSync;
   githubSources: typeof githubSources;
   ideas: typeof ideas;
+  http: typeof http;
   intentPlacement: typeof intentPlacement;
   keywordResearch: typeof keywordResearch;
   mockAck: typeof mockAck;

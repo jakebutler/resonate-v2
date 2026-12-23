@@ -6,7 +6,7 @@ import { api, internal } from "../_generated/api";
 import { socialReleaseVersion } from "../../lib/socialPayload";
 import { postMediaVersion } from "../../lib/postMedia";
 const modules = import.meta.glob("../**/*.ts");
-async function fixture(channelId: "linkedin" | "corvo-blog" = "linkedin") {
+async function fixture(channelId: "linkedin" | "corvo-blog" = "linkedin", scheduled = false) {
   const t = convexTest(schema, modules),
     user = t.withIdentity({ subject: "media-editor" });
   await user.mutation(api.publishing.seedMvpWorkspace, {});
@@ -17,6 +17,7 @@ async function fixture(channelId: "linkedin" | "corvo-blog" = "linkedin") {
       channelId,
       title: "Garden",
       content: "Invented garden notes.",
+      ...(scheduled ? { scheduledDate: "2030-10-07", scheduledTime: "09:00", timezone: "UTC" } : {}),
     },
   );
   const version = async () =>
@@ -26,27 +27,18 @@ async function fixture(channelId: "linkedin" | "corvo-blog" = "linkedin") {
   })
     .png()
     .toBuffer();
-  const upload = async (bytes: Uint8Array = image) => {
-    const ticket = await user.mutation(api.postMedia.generateUploadUrl, {
-      postId,
-    });
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(new Blob([new Uint8Array(bytes)])),
-    );
-    return { ...ticket, storageId };
+  const request = (bytes: Uint8Array = image, headers: Record<string, string> = {}) => ({
+    method: "POST", headers: { Authorization: "Bearer invented", "Content-Type": "image/png", ...headers },
+    body: new Uint8Array(bytes),
+  });
+  const path = (acknowledge = true) => `/post-media?${new URLSearchParams({ postId, fileName: "garden.png", acknowledgeApprovalReset: String(acknowledge) })}`;
+  const add = async (bytes?: Uint8Array, contentType = "image/png") => {
+    const response = await user.fetch(path(), request(bytes, { "Content-Type": contentType }));
+    const result = await response.json();
+    if (!response.ok) throw new Error(`${result.code}: ${result.message}`);
+    return result;
   };
-  const add = async (bytes?: Uint8Array) => {
-    const { uploadId, storageId } = await upload(bytes);
-    return user.action(api.postMediaActions.add, {
-      postId,
-      uploadId,
-      storageId,
-      fileName: "garden.png",
-      expectedSaveVersion: await version(),
-      acknowledgeApprovalReset: true,
-    });
-  };
-  return { t, user, postId, intentId, version, image, upload, add };
+  return { t, user, postId, intentId, version, image, request, path, add };
 }
 it("preserves the golden text-only approval and derives ordered media identity", () => {
   expect(socialReleaseVersion({ title: "Garden", content: "Notes" })).toBe(
@@ -135,71 +127,32 @@ it("stores, lists, reorders, describes and removes files, clearing approvals and
     expect((await ctx.db.get(f.postId))!.mediaVersion).toBeUndefined();
   });
 });
-it.each(["anonymous", "other", "viewer"])(
-  "denies %s every media operation and file access",
-  async (actor) => {
+it.each(["anonymous", "other", "viewer"].flatMap(actor => ["list", "open", "remove", "reorder", "alt", "decorative", "http"].map(operation => [actor, operation])))(
+  "access denial: %s %s",
+  async (actor, operation) => {
     const f = await fixture();
     await f.add();
-    const pending = await f.upload();
-    const row = (
-      await f.user.query(api.postMedia.list, { postId: f.postId })
-    )[0];
-    if (actor === "viewer")
-      await f.t.run(async (ctx) => {
-        const member = await ctx.db
-          .query("v2BrandMemberships")
-          .withIndex("by_user", (q) => q.eq("userId", "media-editor"))
-          .filter((q) => q.eq(q.field("brandId"), "corvo"))
-          .first();
-        await ctx.db.patch(member!._id, { role: "viewer" });
-      });
-    const user =
-      actor === "anonymous"
-        ? f.t
-        : actor === "other"
-          ? f.t.withIdentity({ subject: "stranger" })
-          : f.user;
-    const save = { postId: f.postId, expectedSaveVersion: "stale" };
-    await expect(
-      user.query(api.postMedia.list, { postId: f.postId }),
-    ).rejects.toThrow();
-    await expect(
-      user.query(api.v2Storage.getFileUrl, {
-        fileId: row.storageId,
-        postId: f.postId,
-      }),
-    ).rejects.toThrow();
-    await expect(
-      user.mutation(api.postMedia.generateUploadUrl, { postId: f.postId }),
-    ).rejects.toThrow();
-    await expect(
-      user.mutation(api.postMedia.remove, { ...save, mediaId: row._id }),
-    ).rejects.toThrow();
-    await expect(
-      user.mutation(api.postMedia.reorder, { ...save, mediaIds: [row._id] }),
-    ).rejects.toThrow();
-    await expect(
-      user.mutation(api.postMedia.setAltText, {
-        ...save,
-        mediaId: row._id,
-        altText: "Other",
-      }),
-    ).rejects.toThrow();
-    await expect(
-      user.mutation(api.postMedia.setDecorative, {
-        ...save,
-        mediaId: row._id,
-        decorative: true,
-      }),
-    ).rejects.toThrow();
-    await expect(
-      user.action(api.postMediaActions.add, {
-        ...save,
-        uploadId: pending.uploadId,
-        storageId: row.storageId,
-        fileName: "garden.png",
-      }),
-    ).rejects.toThrow();
+    const row = (await f.user.query(api.postMedia.list, { postId: f.postId }))[0];
+    const save = { postId: f.postId, expectedSaveVersion: await f.version() };
+    if (actor === "viewer") await f.t.run(async ctx => {
+      const member = await ctx.db.query("v2BrandMemberships").withIndex("by_user_and_brand", q => q.eq("userId", "media-editor").eq("brandId", "corvo")).unique();
+      await ctx.db.patch(member!._id, { role: "viewer" });
+    });
+    const user = actor === "anonymous" ? f.t : actor === "other" ? f.t.withIdentity({ subject: "stranger" }) : f.user;
+    const error = actor === "anonymous" ? /UNAUTHORIZED/ : actor === "other" ? /POST_ACCESS_DENIED/ : /POST_EDITOR_REQUIRED/;
+    if (operation === "http") {
+      const response = await user.fetch(f.path(), f.request());
+      expect(response.status).toBe(actor === "anonymous" ? 401 : 403);
+      expect((await response.json()).code).toMatch(error);
+    } else {
+      const call = operation === "list" ? user.query(api.postMedia.list, { postId: f.postId })
+        : operation === "open" ? user.query(api.v2Storage.getFileUrl, { fileId: row.storageId, postId: f.postId })
+        : operation === "remove" ? user.mutation(api.postMedia.remove, { ...save, mediaId: row._id })
+        : operation === "reorder" ? user.mutation(api.postMedia.reorder, { ...save, mediaIds: [row._id] })
+        : operation === "alt" ? user.mutation(api.postMedia.setAltText, { ...save, mediaId: row._id, altText: "Invented garden" })
+        : user.mutation(api.postMedia.setDecorative, { ...save, mediaId: row._id, decorative: true });
+      await expect(call).rejects.toThrow(error);
+    }
   },
 );
 it("refuses wrong and partial reorder lists without changes", async () => {
@@ -277,235 +230,6 @@ it("refuses media at the shared Buffer claim before an attempt exists", async ()
     expect(await ctx.db.query("v2PublishAttempts").collect()).toEqual([]);
   });
 });
-it.each([
-  "media",
-  "upload",
-  "hero",
-  "legacy-hero",
-  "legacy-files",
-  "reference",
-  "version",
-  "export",
-])("refuses hostile %s IDs before reading or deleting bytes", async (kind) => {
-  const f = await fixture();
-  await f.add();
-  const row = (await f.user.query(api.postMedia.list, { postId: f.postId }))[0];
-  const { uploadId, storageId } = await f.upload();
-  await f.t.run(async (ctx) => {
-    if (kind === "media") {
-      const { _id, _creationTime, ...fields } = row;
-      void _id;
-      void _creationTime;
-      const { url, ...saved } = fields;
-      void url;
-      await ctx.db.insert("postMedia", {
-        ...saved,
-        storageId,
-        userId: "someone-else",
-      });
-    }
-    if (kind === "upload")
-      await ctx.db.insert("v2StorageUploads", {
-        storageId,
-        userId: "someone-else",
-        brandId: "corvo",
-        sha256: "invented",
-        bytes: 1,
-        contentType: "image/png",
-        fileName: "garden.png",
-        createdAt: 1,
-      });
-    if (kind === "hero")
-      await ctx.db.patch(f.postId, { heroImageStorageId: storageId });
-    if (kind.startsWith("legacy"))
-      await ctx.db.insert("posts", {
-        userId: "someone-else",
-        type: "blog",
-        content: "Invented legacy garden",
-        status: "draft",
-        createdAt: 1,
-        updatedAt: 1,
-        ...(kind === "legacy-hero"
-          ? { heroImageId: storageId }
-          : { fileIds: [storageId] }),
-      });
-    if (kind === "reference")
-      await ctx.db.insert("v2VisualReferences", {
-        brandId: "corvo",
-        storageId,
-        sha256: "invented",
-        byteLength: 1,
-        contentType: "image/png",
-        fileName: "garden.png",
-        kind: "upload",
-        seedAssetKey: null,
-        article: null,
-        approvalProvenance: null,
-        sourceDocumentSha256: null,
-        sourceRecord: "Invented",
-        historicalProvider: null,
-        historicalModelId: null,
-        uploadedBy: "someone-else",
-        createdAt: 1,
-      });
-    if (kind === "version" || kind === "export") {
-      const profileId = await ctx.db.insert("v2VisualProfiles", {
-        brandId: "corvo",
-        createdBy: "someone-else",
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      const profileRevisionId = await ctx.db.insert(
-        "v2VisualProfileRevisions",
-        {
-          profileId,
-          brandId: "corvo",
-          revision: 1,
-          artDirection: "Garden",
-          palette: [],
-          mascotGuidance: "None",
-          compositionGuidance: "Garden",
-          textPolicy: "None",
-          heroChartPolicy: "None",
-          referenceBindings: [],
-          defaultRoute: null,
-          seedId: null,
-          createdBy: "someone-else",
-          createdAt: 1,
-        },
-      );
-      // Invented visual ownership with a complete stored input snapshot.
-      const input = {
-        article: { title: "Garden", content: "Garden", signature: "invented" },
-        pins: {
-          profileRevisionId,
-          referenceIds: [],
-          lessonIds: [],
-          postExceptionId: null,
-        },
-        references: [],
-        scene: null,
-        planId: null,
-        parentVersionId: null,
-        parentStorageId: null,
-        prompt: "Invented garden",
-        feedback: null,
-        provider: null,
-        model: null,
-        size: "small",
-        outputFormat: "png" as const,
-      };
-      const attemptId = await ctx.db.insert("v2VisualAttempts", {
-        userId: "someone-else",
-        brandId: "corvo",
-        postId: f.postId,
-        stage: "generation",
-        operationKey: "invented",
-        inputSignature: "invented",
-        input,
-        status: "completed",
-        createdAt: 1,
-        updatedAt: 1,
-      });
-      const planId = await ctx.db.insert("v2VisualPlans", {
-        userId: "someone-else",
-        brandId: "corvo",
-        postId: f.postId,
-        attemptId,
-        input,
-        scenes: [],
-        status: "complete",
-        reasons: [],
-        createdAt: 1,
-      });
-      await ctx.db.insert("v2VisualVersions", {
-        userId: "someone-else",
-        brandId: "corvo",
-        postId: f.postId,
-        attemptId,
-        planId,
-        parentVersionId: null,
-        feedback: null,
-        input,
-        storageId: kind === "version" ? storageId : row.storageId,
-        ...(kind === "export" ? { exportStorageId: storageId } : {}),
-        sha256: "invented",
-        contentType: "image/png",
-        width: 24,
-        height: 16,
-        bytes: 1,
-        provider: "invented",
-        model: "invented",
-        createdAt: 1,
-      });
-    }
-  });
-  const before = await f.t.run((ctx) => ctx.db.query("postMedia").collect());
-  await expect(
-    f.user.action(api.postMediaActions.add, {
-      postId: f.postId,
-      uploadId,
-      storageId,
-      fileName: "garden.png",
-      expectedSaveVersion: await f.version(),
-    }),
-  ).rejects.toThrow(/owned/);
-  await f.t.run(async (ctx) => {
-    expect(await ctx.db.query("postMedia").collect()).toEqual(before);
-    expect(await ctx.storage.get(storageId)).not.toBeNull();
-    expect((await ctx.db.get(uploadId))!.storageId).toBeUndefined();
-  });
-});
-it("claims a storage ID once across concurrent attachment and replay, even after removal", async () => {
-  const f = await fixture();
-  const ticket = await f.user.mutation(api.postMedia.generateUploadUrl, {
-    postId: f.postId,
-  });
-  const second = await f.user.mutation(api.postMedia.generateUploadUrl, {
-    postId: f.postId,
-  });
-  const storageId = await f.t.run((ctx) =>
-    ctx.storage.store(new Blob([new Uint8Array(f.image)])),
-  );
-  const first = { ...ticket, storageId };
-  const args = {
-    postId: f.postId,
-    storageId: first.storageId,
-    fileName: "garden.png",
-    expectedSaveVersion: await f.version(),
-  };
-  const results = await Promise.allSettled([
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      uploadId: first.uploadId,
-    }),
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      uploadId: second.uploadId,
-    }),
-  ]);
-  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-  const row = (await f.user.query(api.postMedia.list, { postId: f.postId }))[0];
-  await expect(
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      uploadId: first.uploadId,
-      expectedSaveVersion: await f.version(),
-    }),
-  ).rejects.toThrow();
-  await f.user.mutation(api.postMedia.remove, {
-    postId: f.postId,
-    mediaId: row._id,
-    expectedSaveVersion: await f.version(),
-  });
-  await expect(
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      uploadId: first.uploadId,
-      expectedSaveVersion: await f.version(),
-    }),
-  ).rejects.toThrow();
-});
 it.each(["claim", "queued"])(
   "uses the text save refusal for %s media changes",
   async (kind) => {
@@ -514,7 +238,6 @@ it.each(["claim", "queued"])(
     const row = (
       await f.user.query(api.postMedia.list, { postId: f.postId })
     )[0];
-    const pending = await f.upload();
     await f.t.run(async (ctx) => {
       if (kind === "claim")
         await ctx.db.patch(f.intentId, {
@@ -544,8 +267,6 @@ it.each(["claim", "queued"])(
           content: "Changed garden",
         }),
       () =>
-        f.user.mutation(api.postMedia.generateUploadUrl, { postId: f.postId }),
-      () =>
         f.user.mutation(api.postMedia.remove, { ...save, mediaId: row._id }),
       () =>
         f.user.mutation(api.postMedia.reorder, {
@@ -564,13 +285,7 @@ it.each(["claim", "queued"])(
           mediaId: row._id,
           decorative: true,
         }),
-      () =>
-        f.user.action(api.postMediaActions.add, {
-          ...save,
-          uploadId: pending.uploadId,
-          storageId: pending.storageId,
-          fileName: "garden.png",
-        }),
+
     ])
       await expect(call()).rejects.toThrow(/SAVE_REFUSED_SENT/);
     expect(
@@ -604,35 +319,19 @@ it("does not allow media to become a blog hero through generic storage access", 
     }),
   ).rejects.toThrow(/media/i);
 });
-it("requires the current save version and explicit approval reset before attachment", async () => {
+it("requires approval acknowledgement for upload but no save version", async () => {
   const f = await fixture();
-  const upload = await f.upload();
-  await f.t.run(async (ctx) => {
+  await f.t.run(async ctx => {
     await ctx.db.patch(f.postId, { approvalState: "approved" });
     await ctx.db.patch(f.intentId, { approvalState: "approved" });
   });
-  const args = {
-    postId: f.postId,
-    uploadId: upload.uploadId,
-    storageId: upload.storageId,
-    fileName: "garden.png",
-  };
-  await expect(
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      expectedSaveVersion: "stale",
-      acknowledgeApprovalReset: true,
-    }),
-  ).rejects.toThrow(/SAVE_REFUSED_STALE/);
-  await expect(
-    f.user.action(api.postMediaActions.add, {
-      ...args,
-      expectedSaveVersion: await f.version(),
-    }),
-  ).rejects.toThrow(/SAVE_NEEDS_ACKNOWLEDGEMENT/);
-  await f.t.run(async (ctx) => {
-    expect(await ctx.db.query("postMedia").collect()).toEqual([]);
-    expect((await ctx.db.get(upload.uploadId))!.storageId).toBeUndefined();
+  const response = await f.user.fetch(f.path(false), f.request());
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: "SAVE_NEEDS_ACKNOWLEDGEMENT" });
+  await f.add();
+  await f.t.run(async ctx => {
+    expect((await ctx.db.get(f.postId))!.approvalState).toBe("unapproved");
+    expect((await ctx.db.get(f.intentId))!.approvalState).toBe("unapproved");
   });
 });
 it.each(["jpeg", "webp"] as const)(
@@ -647,7 +346,7 @@ it.each(["jpeg", "webp"] as const)(
         ? image.jpeg().withMetadata({ orientation: 6 })
         : image.webp()
     ).toBuffer();
-    await f.add(bytes);
+    await f.add(bytes, `image/${format}`);
     const row = (
       await f.user.query(api.postMedia.list, { postId: f.postId })
     )[0];
@@ -658,3 +357,169 @@ it.each(["jpeg", "webp"] as const)(
     });
   },
 );
+it("serves readable CORS preflight and authentication failures", async () => {
+  const f = await fixture();
+  const preflight = await f.t.fetch("/post-media", { method: "OPTIONS", headers: { Origin: "https://invented.invalid", "Access-Control-Request-Headers": "authorization,content-type" } });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type");
+  for (const headers of [{}, { Authorization: "Bearer invalid" }]) {
+    const response = await f.t.fetch(f.path(), { method: "POST", headers, body: new Uint8Array(f.image) });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+  }
+});
+it.each(["declared", "actual", "renamed", "truncated", "type"])("cleans up %s HTTP refusals and preserves successful storage", async kind => {
+  const f = await fixture();
+  const bytes = kind === "actual" ? new Uint8Array(10_000_001) : kind === "renamed" ? new TextEncoder().encode("Invented non-image") : kind === "truncated" ? f.image.subarray(0, f.image.length - 20) : f.image;
+  const headers = kind === "declared" ? { "Content-Length": "10000001" } : kind === "type" ? { "Content-Type": "text/plain" } : {};
+  const response = await f.user.fetch(f.path(), f.request(bytes, headers));
+  expect(response.status).toBe(kind === "declared" || kind === "actual" ? 413 : 400);
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  await f.t.run(async ctx => {
+    expect(await ctx.db.query("postMedia").collect()).toEqual([]);
+    expect(await ctx.db.system.query("_storage").collect()).toEqual([]);
+  });
+  await f.add();
+  await f.t.run(async ctx => {
+    const rows = await ctx.db.query("postMedia").collect();
+    expect(rows).toHaveLength(1);
+    expect((await ctx.storage.get(rows[0].storageId))!.type).toBe("image/png");
+  });
+});
+it("serializes concurrent image 20 and 21 without a stale append or orphan", async () => {
+  const f = await fixture();
+  for (let i = 0; i < 19; i++) await f.add();
+  const results = await Promise.all([f.user.fetch(f.path(), f.request()), f.user.fetch(f.path(), f.request())]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  await f.t.run(async ctx => {
+    expect(await ctx.db.query("postMedia").collect()).toHaveLength(20);
+    expect(await ctx.db.system.query("_storage").collect()).toHaveLength(20);
+  });
+});
+it("refuses HTTP upload while a post is being sent", async () => {
+  const f = await fixture();
+  await f.t.run(ctx => ctx.db.patch(f.intentId, { activeBufferClaimKey: "invented" }));
+  const response = await f.user.fetch(f.path(), f.request());
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: "SAVE_REFUSED_SENT" });
+  await f.t.run(async ctx => { expect(await ctx.db.system.query("_storage").collect()).toEqual([]); });
+});
+it("rejects APNG with acTL before IDAT even when sharp reports no pages", async () => {
+  const { inspectPostImage } = await import("../postMediaActions");
+  const f = await fixture();
+  const bytes = Buffer.concat([f.image.subarray(0, 33), Buffer.from([0,0,0,8,97,99,84,76,0,0,0,2,0,0,0,0,0,0,0,0]), f.image.subarray(33)]);
+  await expect(inspectPostImage(bytes)).rejects.toThrow(/MEDIA_UNREADABLE/);
+});
+it("revalidateBufferClaim refuses media rows even with the cached version missing", async () => {
+  const f = await fixture();
+  await f.add();
+  const attemptId = await f.t.run(async ctx => {
+    await ctx.db.patch(f.postId, { mediaVersion: undefined });
+    return ctx.db.insert("v2PublishAttempts", { userId: "media-editor", postId: f.postId, intentId: f.intentId, providerId: "buffer", status: "pending", retryCount: 0, sanitizedResponse: null, submissionSnapshot: { postId: f.postId, brandId: "corvo", channelId: "linkedin", title: "Invented", content: "Invented", timezone: "UTC" }, idempotencyKey: "invented", createdAt: 1, updatedAt: 1 });
+  });
+  expect(await f.t.mutation(internal.publishing.revalidateBufferClaim, { attemptId, userId: "media-editor" })).toMatch(/media/);
+});
+it("invalidates a stored destination review, persisted queue pin and series packet through real functions", async () => {
+  const { destinationIdentity } = await import("../../lib/bufferContracts");
+  const { accountReviewCurrent } = await import("../bufferSubmissionChecks");
+  const { releasePin } = await import("../queueDispatch");
+  const { queueCapacity } = await import("../queuePlanning");
+  const { buildReviewed } = await import("../publishReview");
+  const f = await fixture();
+  const destination = { channelId: "invented-page", organizationId: "invented-org", displayName: "Corvo Labs", handle: "corvo-labs-us", accountType: "page", disconnected: false, locked: false, queuePaused: false, flagsVerified: true, firstComment: { value: "supported" as const, source: "operator-confirmed" as const, checkedAt: Date.now(), evidence: "Invented capability" }, checkedAt: Date.now() };
+  await f.t.mutation(internal.bufferDestinations.record, { userId: "media-editor", brandId: "corvo", destination });
+  const post = (await f.t.run(ctx => ctx.db.get(f.postId)))!;
+  await f.user.mutation(api.bufferDestinations.pin, { postId: f.postId, expectedVersion: socialReleaseVersion(post), identity: destinationIdentity(destination) });
+  const original = await f.t.run(async ctx => {
+    const p = (await ctx.db.get(f.postId))!;
+    expect(accountReviewCurrent(p, destination)).toBe(true);
+    return { pin: await releasePin(ctx, p, await queueCapacity(ctx, p)), reviewed: await buildReviewed(ctx, p) };
+  });
+  const article = await f.user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "corvo-blog", title: "Invented article", content: "Invented gardening notes." });
+  const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title: "Invented garden series" });
+  await f.user.mutation(api.series.attach, { seriesId, key: "garden", articlePostId: article.postId, companionPostIds: [f.postId] });
+  await f.user.mutation(api.seriesReview.select, { seriesId, postIds: [f.postId], expectedRevision: 0 });
+  await f.user.mutation(api.seriesReview.prepare, { seriesId, expectedRevision: 1 });
+  expect((await f.user.query(api.seriesReview.packet, { seriesId })).stale).toBe(false);
+  await f.add();
+  await f.t.run(async ctx => {
+    const p = (await ctx.db.get(f.postId))!;
+    expect(p.destinationReview).toBeDefined();
+    expect(accountReviewCurrent(p, destination)).toBe(false);
+    expect((await releasePin(ctx, p, await queueCapacity(ctx, p))).version).not.toBe(original.pin.version);
+    expect(await buildReviewed(ctx, p)).not.toBe(original.reviewed);
+  });
+  const packet = await f.user.query(api.seriesReview.packet, { seriesId });
+  expect(packet.stale).toBe(true);
+  expect(packet.rows[0].staleReason).toMatch(/Content or editorial metadata changed/);
+});
+it("marks a ready persisted Queue release stale after an image upload", async () => {
+  const { seedCapacity } = await import("../../test-support/queueCapacityFixture");
+  const { destinationIdentity } = await import("../../lib/bufferContracts");
+  const f = await fixture("linkedin", true);
+  const destination = { channelId: "invented-page", organizationId: "invented-org", displayName: "Corvo Labs", handle: "corvo-labs-us", accountType: "page", disconnected: false, locked: false, queuePaused: false, flagsVerified: true, firstComment: { value: "supported" as const, source: "operator-confirmed" as const, checkedAt: Date.now(), evidence: "Invented" }, checkedAt: Date.now() };
+  await f.t.mutation(internal.bufferDestinations.record, { userId: "media-editor", brandId: "corvo", destination });
+  await seedCapacity(f.t, "media-editor", "corvo", destination);
+  await f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState: "approved" });
+  const post = (await f.t.run(ctx => ctx.db.get(f.postId)))!;
+  await f.user.mutation(api.bufferDestinations.pin, { postId: f.postId, expectedVersion: socialReleaseVersion(post), identity: destinationIdentity(destination) });
+  await f.user.mutation(api.queueRelease.prepare, { brandId: "corvo", postIds: [f.postId] });
+  const before = await f.user.query(api.queueRelease.latest, { brandId: "corvo" });
+  expect(before.stale).toBe(false);
+  expect(before.rows[0].status).toBe("ready");
+  await f.add();
+  const after = await f.user.query(api.queueRelease.latest, { brandId: "corvo" });
+  expect(after.stale).toBe(true);
+  expect(after.rows[0].staleReason).toMatch(/media/i);
+});
+it.each(["access", "sending", "approval", "uncertain"])("handles %s changes between validation and attach safely", async kind => {
+  const { uploadPostMedia } = await import("../http");
+  const f = await fixture();
+  await f.user.action(async ctx => {
+    const runAction = ctx.runAction;
+    const runMutation = ctx.runMutation;
+    const response = await uploadPostMedia._handler({ ...ctx,
+      runAction: async (...args: Parameters<typeof runAction>) => {
+        const result = await runAction(...args);
+        await f.t.run(async dbctx => {
+          if (kind === "access") await dbctx.db.patch(f.postId, { userId: "stranger" });
+          if (kind === "sending") await dbctx.db.patch(f.intentId, { activeBufferClaimKey: "invented" });
+          if (kind === "approval") await dbctx.db.patch(f.intentId, { approvalState: "approved" });
+        });
+        return result;
+      },
+      runMutation: async (...args: Parameters<typeof runMutation>) => {
+        const result = await runMutation(...args);
+        if (kind === "uncertain" && result && "mediaId" in result) throw new Error("Invented lost response");
+        return result;
+      },
+    }, new Request(`https://invented.invalid${f.path(false)}`, f.request()));
+    expect(response.status).toBe(kind === "access" ? 403 : kind === "uncertain" ? 500 : 409);
+    return null;
+  });
+  await f.t.run(async ctx => {
+    expect(await ctx.db.query("postMedia").collect()).toHaveLength(kind === "uncertain" ? 1 : 0);
+    expect(await ctx.db.system.query("_storage").collect()).toHaveLength(kind === "uncertain" ? 1 : 0);
+  });
+});
+it("refuses a truncated JPEG", async () => {
+  const { inspectPostImage } = await import("../postMediaActions");
+  const bytes = await sharp({ create: { width: 24, height: 16, channels: 3, background: "green" } }).jpeg().toBuffer();
+  await expect(inspectPostImage(bytes.subarray(0, bytes.length - 50))).rejects.toThrow(/MEDIA_UNREADABLE/);
+});
+
+test.each([
+  ["jpeg", 4000, 3000], ["png", 4000, 3000], ["webp", 4032, 3024], ["jpeg", 6000, 6000],
+] as const)("accepts a phone-sized %s of %i by %i pixels", async (format, width, height) => {
+  const { inspectPostImage } = await import("../postMediaActions");
+  const bytes = new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "#345" } }).toFormat(format).toBuffer());
+  await expect(inspectPostImage(bytes)).resolves.toMatchObject({ width, height });
+});
+test.each([
+  ["jpeg", 6100, 6000, /6100 × 6000 pixels.*36 megapixels/], ["png", 6000, 4100, /24 megapixels/], ["webp", 4200, 3100, /12 megapixels/], ["png", 20_001, 10, /20,000 pixels a side/],
+] as const)("refuses an oversized %s of %i by %i pixels and says why", async (format, width, height, message) => {
+  const { inspectPostImage } = await import("../postMediaActions");
+  const bytes = new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "#345" } }).toFormat(format).toBuffer());
+  await expect(inspectPostImage(bytes)).rejects.toMatchObject({ data: { code: "MEDIA_TOO_MANY_PIXELS", message: expect.stringMatching(message) } });
+});

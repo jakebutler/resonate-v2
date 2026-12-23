@@ -1,26 +1,25 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   mutation,
   query,
   internalMutation,
+  internalQuery,
   type MutationCtx,
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireUserId } from "./campaignAccess";
-import { getOwnedPost } from "./ownedPost";
+import { getOwnedPost, requireMediaUserId } from "./ownedPost";
 import {
   assertCurrentSave,
   assertPostTransition,
+  assertApprovalReset,
   editorialSaveArgs,
   saved,
   saveResult,
 } from "./postSave";
 import { latestIntent } from "./intentPlacement";
-import { assertUnownedMediaFile } from "./postMediaOwnership";
 import {
   postMediaVersion,
   POST_MEDIA_MAX_IMAGES,
-  POST_MEDIA_MAX_BYTES,
 } from "../lib/postMedia";
 
 const postArgs = { postId: v.id("v2Posts") };
@@ -35,12 +34,12 @@ export const imageMetadata = {
   height: v.number(),
 };
 async function editable(ctx: MutationCtx, postId: Id<"v2Posts">) {
-  const userId = await requireUserId(ctx),
+  const userId = await requireMediaUserId(ctx),
     post = await getOwnedPost(ctx, userId, postId, true);
   if (post.channelId !== "linkedin")
-    throw new Error("Media is only available for LinkedIn posts");
+    throw new ConvexError({ code: "MEDIA_CHANNEL", message: "Images are only available for LinkedIn posts." });
   const intent = await latestIntent(ctx, postId);
-  if (!intent) throw new Error("Publishing intent not found");
+  if (!intent) throw new ConvexError({ code: "MEDIA_INTENT", message: "This post has no publishing intent." });
   return { userId, post, intent };
 }
 async function changed(
@@ -78,7 +77,7 @@ async function changed(
 export const list = query({
   args: postArgs,
   handler: async (ctx, { postId }) => {
-    await getOwnedPost(ctx, await requireUserId(ctx), postId, true);
+    await getOwnedPost(ctx, await requireMediaUserId(ctx), postId, true);
     const rows = await ctx.db
       .query("postMedia")
       .withIndex("by_post", (q) => q.eq("postId", postId))
@@ -93,85 +92,37 @@ export const list = query({
     );
   },
 });
-export const generateUploadUrl = mutation({
-  args: postArgs,
-  returns: v.object({
-    uploadId: v.id("postMediaUploads"),
-    uploadUrl: v.string(),
-  }),
-  handler: async (ctx, { postId }) => {
-    const { userId, post } = await editable(ctx, postId);
-    await assertPostTransition(ctx, post);
-    const uploadId = await ctx.db.insert("postMediaUploads", {
-      userId,
-      postId,
-      createdAt: Date.now(),
-    });
-    return { uploadId, uploadUrl: await ctx.storage.generateUploadUrl() };
+const appendArgs = { ...postArgs, acknowledgeApprovalReset: v.optional(v.boolean()) };
+async function authorizeAppend(ctx: MutationCtx, args: { postId: Id<"v2Posts">; acknowledgeApprovalReset?: boolean }) {
+  const result = await editable(ctx, args.postId);
+  await assertPostTransition(ctx, result.post);
+  assertApprovalReset(result.post, result.intent, args);
+  const rows = await ctx.db.query("postMedia").withIndex("by_post", q => q.eq("postId", args.postId)).collect();
+  if (rows.length >= POST_MEDIA_MAX_IMAGES)
+    throw new ConvexError({ code: "MEDIA_LIMIT", message: "This post already has 20 images." });
+  return { ...result, rows };
+}
+export const authorizeUpload = internalMutation({
+  args: { postId: v.string(), acknowledgeApprovalReset: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const postId = ctx.db.normalizeId("v2Posts", args.postId);
+    if (!postId) throw new ConvexError({ code: "MEDIA_REQUEST", message: "Choose a valid post for this image." });
+    await authorizeAppend(ctx, { ...args, postId });
   },
 });
-export const beginUpload = internalMutation({
-  args: {
-    ...saveArgs,
-    uploadId: v.id("postMediaUploads"),
-    storageId: v.id("_storage"),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const { userId, post, intent } = await editable(ctx, args.postId);
-    await assertCurrentSave(ctx, post, intent, args);
-    const ticket = await ctx.db.get(args.uploadId),
-      metadata = await ctx.db.system.get(args.storageId);
-    if (
-      !ticket ||
-      ticket.userId !== userId ||
-      ticket.postId !== post._id ||
-      ticket.storageId ||
-      !metadata ||
-      metadata._creationTime < ticket.createdAt ||
-      Date.now() - ticket.createdAt > 60 * 60 * 1000
-    )
-      throw new Error("Upload is missing, expired or already used");
-    await assertUnownedMediaFile(ctx, args.storageId);
-    if (metadata.size > POST_MEDIA_MAX_BYTES)
-      throw new Error("Images must be at most 10 MB (10,000,000 bytes)");
-    if (
-      await ctx.db
-        .query("postMediaUploads")
-        .withIndex("by_storageId", (q) => q.eq("storageId", args.storageId))
-        .first()
-    )
-      throw new Error("Storage upload is already claimed");
-    await ctx.db.patch(ticket._id, { storageId: args.storageId });
-    return null;
-  },
+export const referencesFile = internalQuery({
+  args: { storageId: v.id("_storage") },
+  handler: async (ctx, { storageId }) => !!await ctx.db.query("postMedia").withIndex("by_storageId", q => q.eq("storageId", storageId)).first(),
 });
 export const attach = internalMutation({
   args: {
-    ...saveArgs,
-    uploadId: v.id("postMediaUploads"),
+    ...appendArgs,
     storageId: v.id("_storage"),
     ...imageMetadata,
   },
   returns: v.object({ mediaId: v.id("postMedia"), ...saveResult.fields }),
   handler: async (ctx, args) => {
-    const { userId, post, intent } = await editable(ctx, args.postId);
-    await assertCurrentSave(ctx, post, intent, args);
-    const ticket = await ctx.db.get(args.uploadId);
-    if (
-      !ticket ||
-      ticket.userId !== userId ||
-      ticket.postId !== post._id ||
-      ticket.storageId !== args.storageId
-    )
-      throw new Error("Upload not found");
-    await assertUnownedMediaFile(ctx, args.storageId);
-    const rows = await ctx.db
-      .query("postMedia")
-      .withIndex("by_post", (q) => q.eq("postId", post._id))
-      .collect();
-    if (rows.length >= POST_MEDIA_MAX_IMAGES)
-      throw new Error("At most 20 images per post");
+    const { userId, post, intent, rows } = await authorizeAppend(ctx, args);
     const { sha256, bytes, contentType, fileName, width, height } = args,
       now = Date.now();
     const mediaId = await ctx.db.insert("postMedia", {
@@ -209,7 +160,7 @@ export const reorder = mutation({
       new Set(args.mediaIds).size !== rows.length ||
       args.mediaIds.some((id) => !rows.some((r) => r._id === id))
     )
-      throw new Error("Reorder requires every media ID exactly once");
+      throw new ConvexError({ code: "MEDIA_INVALID_EDIT", message: "Reorder requires every media ID exactly once." });
     for (const [order, id] of args.mediaIds.entries())
       await ctx.db.patch(id, { order, updatedAt: Date.now() });
     return changed(ctx, post, intent);
@@ -222,7 +173,7 @@ export const remove = mutation({
     const { post, intent } = await editable(ctx, args.postId);
     await assertCurrentSave(ctx, post, intent, args);
     const row = await ctx.db.get(args.mediaId);
-    if (!row || row.postId !== post._id) throw new Error("Media not found");
+    if (!row || row.postId !== post._id) throw new ConvexError({ code: "MEDIA_INVALID_EDIT", message: "Media not found." });
     await ctx.storage.delete(row.storageId);
     await ctx.db.delete(row._id);
     const rows = await ctx.db
@@ -247,9 +198,9 @@ export const setAltText = mutation({
     const { post, intent } = await editable(ctx, args.postId);
     await assertCurrentSave(ctx, post, intent, args);
     const row = await ctx.db.get(args.mediaId);
-    if (!row || row.postId !== post._id) throw new Error("Media not found");
+    if (!row || row.postId !== post._id) throw new ConvexError({ code: "MEDIA_INVALID_EDIT", message: "Media not found." });
     if (args.altText.length > 1000)
-      throw new Error("Alt text must be at most 1000 characters");
+      throw new ConvexError({ code: "MEDIA_INVALID_EDIT", message: "Alt text must be at most 1000 characters." });
     await ctx.db.patch(row._id, {
       altText: args.altText.trim() || undefined,
       altTextSource: args.altText.trim()
@@ -267,7 +218,7 @@ export const setDecorative = mutation({
     const { post, intent } = await editable(ctx, args.postId);
     await assertCurrentSave(ctx, post, intent, args);
     const row = await ctx.db.get(args.mediaId);
-    if (!row || row.postId !== post._id) throw new Error("Media not found");
+    if (!row || row.postId !== post._id) throw new ConvexError({ code: "MEDIA_INVALID_EDIT", message: "Media not found." });
     await ctx.db.patch(row._id, {
       decorative: args.decorative,
       updatedAt: Date.now(),

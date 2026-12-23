@@ -273,10 +273,6 @@ export default defineSchema({
     .index("by_brand_and_channel", ["brandId", "channelId"])
     .index("by_provider", ["providerId"]),
 
-  postMediaUploads: defineTable({
-    userId: v.string(), postId: v.id("v2Posts"), createdAt: v.number(),
-    storageId: v.optional(v.id("_storage")),
-  }).index("by_storageId", ["storageId"]).index("by_post", ["postId"]),
   postMedia: defineTable({
     userId: v.string(), brandId: v2BrandId, postId: v.id("v2Posts"), order: v.number(),
     kind: v.literal("image"), storageId: v.id("_storage"), sha256: v.string(), bytes: v.number(),
