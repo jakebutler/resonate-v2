@@ -3,7 +3,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { SyncMutationFailure } from "../mockConvexSync";
 import { registerSyncFixture } from "./registry";
 
-export type ScheduleReviewMode = "review" | "empty" | "blocked" | "viewer" | "error" | "checking" | "confirming" | "scheduled" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown" | "unknown-with-id" | "pending" | "settled-hold";
+export type ScheduleReviewMode = "upload-error" | "review" | "empty" | "blocked" | "viewer" | "error" | "checking" | "confirming" | "scheduled" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown" | "unknown-with-id" | "pending" | "settled-hold";
 export type ScheduleReviewFixture = {
   mode: ScheduleReviewMode;
   calls: { path: string; args: Record<string, unknown> }[];
@@ -62,6 +62,7 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
       }
       if (path === "bufferLive:confirmAndSchedule") {
         if (fixture.mode === "confirming") await new Promise<void>(resolve => { fixture.release = resolve; });
+        if (fixture.mode === "upload-error") return { outcome: "refused", sentence: "Image upload timed out. Nothing was scheduled. Try again." };
         const outcome = ["scheduled", "stale-review", "refused", "cancelled-before-send", "rejected", "held-as-draft", "unknown"].includes(fixture.mode) ? fixture.mode : "scheduled";
         if (outcome === "scheduled") { post.status = "scheduled"; post.approvalState = "approved"; }
         return { outcome, sentence: "The account check stopped this send.", changed: outcome === "stale-review" ? ["text", "time"] : undefined };

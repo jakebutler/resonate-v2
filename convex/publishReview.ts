@@ -1,3 +1,4 @@
+import { mediaDigest, mediaRows } from "./bufferMedia";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { earlierSend } from "./bufferAttempts";
@@ -9,6 +10,7 @@ import { queueCapacity } from "./queuePlanning";
 const fields = [
   "post",
   "text",
+  "media",
   "hashtags",
   "firstComment",
   "time",
@@ -61,6 +63,7 @@ export async function buildReviewed(
       intent?._id,
     ],
     text: post.content,
+    media: await mediaDigest(post, await mediaRows(ctx, post)),
     hashtags: hashtags ?? null,
     firstComment: post.linkedinFirstComment ?? null,
     time: [post.scheduledDate, post.scheduledTime, intent?.scheduledDate, intent?.scheduledTime],
@@ -81,7 +84,12 @@ export async function buildReviewed(
     attempt: [attempt, facts.priorFailure],
   };
   const digests = await Promise.all(
-    fields.map(async (field) => [field, await sha256(JSON.stringify(parts[field]))] as const),
+    fields
+      .filter((field) => field !== "media" || parts.media !== undefined)
+      .map(async (field) => [
+        field,
+        field === "media" ? parts.media : await sha256(JSON.stringify(parts[field])),
+      ] as const),
   );
   // Bind the exact assembled send as well as the independently comparable inputs.
   return JSON.stringify({ ...Object.fromEntries(digests), version, payloadHash });

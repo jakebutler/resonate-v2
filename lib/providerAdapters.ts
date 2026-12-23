@@ -1,4 +1,5 @@
 import { bufferReceipt, needsReceiptLookup, reviewedDeliveryStatus, verifyBufferReceipt, type BufferReceipt, type DispatchProof } from "./bufferReceipt";
+import { stopGuidance } from "./publishRecovery";
 import { emptyBufferTextReason } from "./socialPayload";
 import { type LookupFn, BlockedUrlError, validateRemoteUrl } from "./urlGuard";
 import {scheduleToUtcIso} from "./schedules";
@@ -20,6 +21,7 @@ export type ProviderSubmission = {
   title: string;
   content: string;
   firstComment?: string;
+  media?: { bufferAssetId: string; altText?: string; decorative: boolean }[];
   scheduledDate?: string;
   scheduledTime?: string;
   timezone: string;
@@ -275,6 +277,7 @@ export function createBufferGraphqlClient(context: ProviderAdapterContext) {
       const response = await fetchImpl("https://api.buffer.com", {
         method: "POST",
         signal:AbortSignal.timeout(15000),
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
@@ -1064,6 +1067,8 @@ async function prepareBufferCreate(submission: ProviderSubmission, context: Prov
       };
     }
 
+    if (submission.media && (!context.reviewed || !context.beforeCreate || !submission.media.length))
+      return unavailable(providerId, "Use Schedule review to send a post with media.");
     const { route } = context;
     const { expectedDestination } = submission;
     if (!route || route.brandId !== submission.brandId)
@@ -1176,6 +1181,11 @@ export const bufferProviderAdapter: ProviderAdapter = {
         input: {
           channelId: channel.channelId,
           text: submission.content.trim(),
+          ...(submission.media ? {
+            assets: submission.media.map(({ bufferAssetId, decorative, altText }) => ({
+              image: { id: bufferAssetId, ...(decorative ? {} : { metadata: { altText } }) },
+            })),
+          } : {}),
           ...(submission.firstComment?.trim()
             ? { metadata: { linkedin: { firstComment: submission.firstComment.trim() } } }
             : {}),
@@ -1209,9 +1219,10 @@ export const bufferProviderAdapter: ProviderAdapter = {
         providerStateStatus: rejected ? "failed" : "needs-review",
         providerPostId, bufferReceipt: post ? actual : undefined,
         dispatchProof: rejected ? "definitive-rejection" : undefined,
-        reason,
+        reason: submission.media ? stopGuidance(reason) : reason,
         sanitizedResponse: sanitizeProviderPayload({
-          providerId, phase: "create", status: createResult.response.status, mutationError,
+          providerId, phase: "create", status: createResult.response.status,
+          ...(submission.media ? {} : { mutationError }),
           capacityHold: rejected && /queue|scheduled.{0,20}posts|post.{0,20}limit/i.test(reason) && /full|capacity|limit|maximum|exceed/i.test(reason),
           firstCommentUnsupported: Boolean(rejected && submission.firstComment && /first.?comment/i.test(reason) && /plan|paid|upgrade|not supported|not available/i.test(reason)),
         }),

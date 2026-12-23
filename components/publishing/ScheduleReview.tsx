@@ -30,7 +30,7 @@ export type ScheduleReviewProps = {
 
 const unknownSentence = "We could not confirm this went out. Check the account before trying again.";
 const unavailableSentence = "We could not check this post. Check again before scheduling.";
-const changeNames: Record<string, string> = { post: "post", text: "text", hashtags: "hashtags", firstComment: "first comment", time: "time", timezone: "timezone", account: "account", evidence: "checks", attempt: "earlier send" };
+const changeNames: Record<string, string> = { post: "post", text: "text", media: "media", hashtags: "hashtags", firstComment: "first comment", time: "time", timezone: "timezone", account: "account", evidence: "checks", attempt: "earlier send" };
 const unknownChecks: Record<string, string> = { account: "the account", capacity: "the account’s free spaces", "first-comment": "first-comment support", "earlier-send": "the earlier send", "service-wait": "when Buffer can be checked again", article: "the article", access: "your access" };
 const fixNames: Record<string, string> = {
   "bufferLive.refreshPostDestination": "Check account",
@@ -71,7 +71,7 @@ function outcomeSentence(result: Confirmation, preview?: Preview) {
     case "rejected": return `Buffer did not accept this post: ${result.sentence} Nothing was sent.`;
     case "held-as-draft": return "Buffer holds this as a draft. It is not scheduled.";
     case "unknown": return unknownSentence;
-    case "refused": return "Check what needs attention before scheduling.";
+    case "refused": return result.sentence;
   }
 }
 
@@ -251,7 +251,11 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   } else {
     body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;
   }
-  return <ScheduleReviewPanel footer={controls}>{body}</ScheduleReviewPanel>;
+  return <ScheduleReviewPanel footer={controls}>
+    {result?.outcome === "refused" && !recovery && !unsavedChanges && !inFlight.current &&
+      <Notice tone="attention">{result.sentence}</Notice>}
+    {body}
+  </ScheduleReviewPanel>;
 }
 
 export function ScheduleReviewPanel({ children, footer, autoFocus = true }: { children: ReactNode; footer: ReactNode; autoFocus?: boolean }) {

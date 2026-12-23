@@ -74,8 +74,11 @@ ordered JSON `[order, sha256, altText ?? null, decorative]` tuples, undefined
 for no rows. Text-only socialReleaseVersion remains byte-identical.
 **Recompute postMediaVersion from the rows at claim and at the last check;
 do not trust the cached post field alone.** Stored destination reviews, Queue
-pins and series packets become stale after media changes. The existing shared
-claim and last-check media send hold remains until #367 replaces it.
+pins and series packets become stale after media changes.
+[LM-03](buffer-api-notes.md#linkedin-images-through-schedule-review-lm-03)
+recomputes the version in the claim transaction and immediately before create.
+Only Schedule review can claim a media post with its ordered, uploaded assets.
+Direct submission, retry and Queue refuse media.
 
 ## Local evidence and deployment boundary
 

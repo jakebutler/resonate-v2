@@ -164,6 +164,7 @@ export async function releasePin(
     version: await sha256(JSON.stringify(facts)),
     payloadHash: await sha256(
       JSON.stringify({
+        media: post.mediaVersion,
         content: linkedInPayload(post.content, post.platformSettings),
         firstComment: post.linkedinFirstComment?.trim() ?? null,
         due: postScheduleVersion(post),

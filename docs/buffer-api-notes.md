@@ -95,3 +95,42 @@ Human-gated retry remains unchanged (A.1.2): no automatic retries; explicit Retr
 - `shareNow` would publish immediately — validation must use `customScheduled`.
 - If `createPost` succeeds but response parsing fails, treat as `ambiguous` and require human review before retry.
 - Channel lookup failure should be `permanent-failure` (misconfiguration), not retryable.
+
+## LinkedIn images through Schedule review (LM-03)
+
+Checked against Buffer’s [hosting guide](https://developers.buffer.com/guides/hosting-media.html)
+and [GraphQL reference](https://developers.buffer.com/reference.html) on 2026-12-23.
+
+1. Only a current, authorized Schedule review can start uploads. The server verifies the
+   ordered files, hashes, descriptions and destination again before claiming. Queue,
+   direct submission and retry direct the editor to Schedule review.
+2. Use the reviewed destination’s organization. Send a bearer-authenticated JSON POST
+   to the Buffer upload service on `uploads.buffer.com`, path `/uploads/url`, with
+   `Prefer: wait=30`. The body contains `url` from Convex storage and
+   `metadata: { filename, organizationId }`. The extension comes from the inspected
+   image type. The source must be directly downloadable. Buffer fetching a Convex
+   storage URL still needs a live check. Keep file links out of snapshots and logs.
+3. A 200 response contains the asset. A 202 contains its `id` and `processing`
+   status. Poll the pending IDs together with the following query, matching by ID.
+   Wait 5 seconds, then double the delay to a maximum of 60 seconds.
+
+   ```graphql
+   query BufferAssets($input: AssetsInput!) {
+     assets(input: $input) { edges { node { id status type } } }
+   }
+   ```
+
+   Supply `{ organizationId, ids }` as the input. The credential needs
+   `assets:write` and `assets:read`. Polls consume the GraphQL budget. Uploads
+   have a separate limit. Stop on 429, missing or failed assets, or timeout.
+   Up to five images upload concurrently within a shared three-minute deadline.
+   No attempt exists yet, so a fresh confirmation is safe.
+4. Claim only after all assets are ready. Cache their IDs and upload times in
+   the claim transaction. Bind each to its media row, storage object, file hash
+   and organization. Reuse for less than six days. Buffer deletes unattached
+   assets after seven days. Revalidate the immutable snapshot just before create.
+5. Send up to 20 images, each at most 10,000,000 bytes. Preserve the reviewed order
+   in `assets` using `{ image: { id, metadata: { altText } } }`. Omit image metadata
+   for decorative images and omit LinkedIn `linkAttachment` for all image posts.
+   A lost create reply keeps the claim uncertain. Refresh can establish delivery
+   status for the original receipt but cannot verify the remote image bytes.

@@ -181,3 +181,19 @@ it.each(["rejected", "cancelled-before-send"] as const)("preserves the saved %s 
   fx.readiness = { ...ready, recovery: recovery({ outcome, nextAction: "review", sentence }) }; show();
   expect(screen.getByText(sentence)).toBeVisible(); expect(fx.prepare).not.toHaveBeenCalled();
 });
+
+it("keeps the safe upload refusal visible after the checks pass again", async () => {
+  const sentence = "Image upload timed out. Nothing was scheduled. Try again.";
+  fx.confirm.mockResolvedValue({ outcome: "refused", sentence });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
+  expect(await screen.findByText(sentence)).toBeVisible();
+  expect(fx.confirm).toHaveBeenCalledOnce();
+});
+
+it("names media when the reviewed images changed", async () => {
+  fx.confirm.mockResolvedValue({ outcome: "stale-review", changed: ["media"], sentence: "Review again." });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
+  expect(await screen.findByText(/changed after you reviewed it: media/)).toBeVisible();
+});

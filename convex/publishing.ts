@@ -1,3 +1,8 @@
+import { snapshotMedia } from "./bufferValidators";
+import {
+  cachedAsset, fresh, inspectMedia, matchesMedia, mediaChanged, mediaDigest, mediaRows,
+  sameSnapshot, saveAssets, scheduleMedia, type SnapshotMedia,
+} from "./bufferMedia";
 import { getOwnedPost } from "./ownedPost";
 import { deletePostMedia } from "./postMediaOwnership";
 import { corvoWritingIssue } from "../lib/corvoWriting";
@@ -1100,6 +1105,7 @@ export async function applyEditorialApproval(ctx: MutationCtx, userId: string, p
     const fingerprint = post.channelId === "corvo-blog"
       ? blogEditorialFingerprint(post) : contentFingerprint(post.title, post.content, post.linkedinFirstComment);
     const now = Date.now();
+    const approvedMediaVersion = approvalState === "approved" ? post.mediaVersion : undefined;
     const nextStatus =
       ["published","queued","publishing","submitted","cancel-requested","cancelled","removed"].includes(post.status) ? post.status :
       approvalState === "approved"
@@ -1112,11 +1118,13 @@ export async function applyEditorialApproval(ctx: MutationCtx, userId: string, p
       approvalState: approvalState,
       status: nextStatus,
       contentFingerprint: fingerprint,
+      approvedMediaVersion,
       updatedAt: now,
     });
     await ctx.db.patch(intent._id, {
       approvalState: approvalState,
       contentFingerprint: fingerprint,
+      approvedMediaVersion,
       updatedAt: now,
     });
     await audit(ctx, {
@@ -1433,6 +1441,8 @@ export const submitMockProvider = mutation({
     const intent = await latestIntent(ctx, args.postId);
     refuseUnplaced(intent);
     if (!intent) throw new Error("Publishing intent not found");
+    if (post.mediaVersion !== undefined || (await mediaRows(ctx, post)).length)
+      return { submitted: false, reason: scheduleMedia };
     const { route } = await readPublishRoute(ctx, post);
     if (route.kind === "account" || (route.kind === "unassigned" && post.channelId === "linkedin"))
       return { submitted: false, reason: routeRefusal(route) };
@@ -1914,6 +1924,7 @@ export const acceptVariantPost = mutation({
       variantReviewStatus: "accepted",
       approvalState: "approved",
       contentFingerprint: fingerprintPostContent(post),
+      approvedMediaVersion: post.mediaVersion,
       status: nextStatus,
       scheduledDate,
       scheduledTime,
@@ -1923,6 +1934,7 @@ export const acceptVariantPost = mutation({
     await ctx.db.patch(intent._id, {
       approvalState: "approved",
       contentFingerprint: fingerprintPostContent(post),
+      approvedMediaVersion: post.mediaVersion,
       scheduledDate,
       scheduledTime,
       timezone,
@@ -2133,13 +2145,20 @@ export async function bufferSubmissionContext(
   args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
   confirming = false,
+  uploads?: { organizationId: string; media: SnapshotMedia },
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
-  // LM-03 replaces this hold with reviewed asset dispatch. All Buffer entry points use this context.
-  if (post.mediaVersion !== undefined || await ctx.db.query("postMedia").withIndex("by_post", q=>q.eq("postId",post._id)).first())
-    return { eligible: false as const, reason: "Posts with media cannot be sent until LinkedIn media dispatch is available." };
+  const rows = await mediaRows(ctx, post);
   const { route, row } = await readPublishRoute(ctx, post);
+  if (rows.length || post.mediaVersion !== undefined || uploads) {
+    if (!confirming || args.retry) return { eligible: false as const, reason: scheduleMedia };
+    const { reason } = await inspectMedia(ctx, post, rows);
+    if (reason || !uploads || !rows.length || uploads.organizationId !== row?.destination?.organizationId ||
+        !matchesMedia(post, rows, uploads.media) ||
+        uploads.media.some(item => !item.bufferAssetId || !fresh(item.bufferUploadedAt)))
+      return { eligible: false as const, reason: reason ?? mediaChanged };
+  }
   if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
   const storedIntent = await latestIntent(ctx, args.postId);
   // Project both writes in memory. All ordinary eligibility checks, including
@@ -2173,6 +2192,8 @@ export async function bufferSubmissionContext(
     };
   }
 
+  if (!confirming && (intent.approvedMediaVersion !== post.mediaVersion || post.approvedMediaVersion !== post.mediaVersion))
+    return { eligible: false as const, reason: mediaChanged };
   const ineligibleReason = providerSubmissionIneligibilityReason(
     bufferSubmissionFacts(post, intent, route.routable),
   );
@@ -2369,6 +2390,7 @@ export const claimBufferSubmission = internalMutation({
     userId: v.string(),
     retry: v.optional(v.boolean()),
     reviewed: v.optional(v.string()),
+    uploads: v.optional(v.object({ organizationId: v.string(), media: snapshotMedia })),
     reviewRowId: v.optional(v.id("queueReleaseRows")),
     runId: v.optional(v.string()),
   },
@@ -2397,6 +2419,7 @@ export const claimBufferSubmission = internalMutation({
         destinationIdentity: v.optional(v.string()),
       }),
       submission: v.object({
+        media: v.optional(snapshotMedia),
         postId: v.string(),
         brandId: brandIdValidator,
         channelId: channelIdValidator,
@@ -2431,7 +2454,7 @@ export const claimBufferSubmission = internalMutation({
       if (gate) return refused(gate);
       if (bufferWaitUntil(await readBufferControl(ctx))) return refused("Buffer asked us to wait.");
     }
-    const context = await bufferSubmissionContext(ctx, args, undefined, confirming);
+    const context = await bufferSubmissionContext(ctx, args, undefined, confirming, args.uploads);
     if (!context.eligible) return confirming ? refused(context.reason) : context;
     const post = (await ctx.db.get(args.postId))!;
     const intent = (await ctx.db.get(context.intentId))!;
@@ -2495,6 +2518,7 @@ export const claimBufferSubmission = internalMutation({
       channelId: post.channelId,
       title: post.title,
       content: context.submission.content,
+      ...(args.uploads ? { media: args.uploads.media } : {}),
       firstComment: context.submission.firstComment,
       scheduledDate: intent.scheduledDate,
       scheduledTime: intent.scheduledTime,
@@ -2511,6 +2535,8 @@ export const claimBufferSubmission = internalMutation({
       }
       await applyEditorialApproval(ctx, args.userId, post, "approved");
       await saveAccountReview(ctx, post, context.review);
+      if (args.uploads)
+        await saveAssets(ctx, post, await mediaRows(ctx, post), args.uploads.media, args.uploads.organizationId);
     }
 
     await ctx.db.patch(intent._id, {
@@ -2611,6 +2637,7 @@ export const recordBufferSubmitResult = internalMutation({
     idempotencyKey: v.string(),
     retryCount: v.number(),
     submissionSnapshot: v.object({
+      media: v.optional(snapshotMedia),
       postId: v.string(),
       brandId: brandIdValidator,
       channelId: channelIdValidator,
@@ -2684,6 +2711,8 @@ export const recordBufferSubmitResult = internalMutation({
         throw new Error(
           "Submission snapshot does not match the immutable claim",
         );
+    if (!sameSnapshot(attempt.submissionSnapshot.media, input.submissionSnapshot.media))
+      throw new Error("Submission media does not match the immutable claim");
     const originalAllocation = attempt.reviewed ? await originalClaim(ctx,attempt,post) : await ctx.db
       .query("queueDispatchClaims")
       .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
@@ -2789,6 +2818,10 @@ export const recordBufferSubmitResult = internalMutation({
     }
     const intentStillValid =
       releaseStillValid &&
+      post.title === args.submissionSnapshot.title &&
+      post.approvedMediaVersion === post.mediaVersion &&
+      intent.approvedMediaVersion === post.mediaVersion &&
+      matchesMedia(post, await mediaRows(ctx, post), args.submissionSnapshot.media) &&
       post.approvalState === "approved" &&
       postScheduleVersion(post) ===
         postScheduleVersion(args.submissionSnapshot) &&
@@ -2843,7 +2876,7 @@ export const recordBufferSubmitResult = internalMutation({
       ...(result ? {
         outcome: result.outcome,
         dispatchProof: result.dispatchProof,
-        stopGuidance: result.dispatchProof ? stopGuidance(args.reason) : undefined,
+        stopGuidance: result.dispatchProof ? (args.reason === mediaChanged ? mediaChanged : stopGuidance(args.reason)) : undefined,
         bufferReceipt: result.bufferReceipt,
       } : {}),
       status: effectiveStatus,
@@ -3126,12 +3159,24 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
-    // Defense at the last boundary, including claims created before the media hold.
-    if (post.mediaVersion !== undefined || await ctx.db.query("postMedia").withIndex("by_post", q => q.eq("postId", post._id)).first())
-      return "Posts with media cannot be sent until LinkedIn media dispatch is available.";
     const { route, row } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);
+    const rows = await mediaRows(ctx, post);
+    const media = attempt.submissionSnapshot.media;
+    if (intent?.approvedMediaVersion !== post.mediaVersion || post.approvedMediaVersion !== post.mediaVersion)
+      return mediaChanged;
+    if (rows.length || post.mediaVersion !== undefined || media) {
+      if (!attempt.reviewed) return scheduleMedia;
+      if (!media?.length || !row?.destination || !matchesMedia(post, rows, media) ||
+          (await inspectMedia(ctx, post, rows)).reason ||
+          JSON.parse(attempt.reviewed).media !== await mediaDigest(post, rows)) return mediaChanged;
+      for (const [index, image] of rows.entries()) {
+        const cached = await cachedAsset(post, image, row.destination.organizationId);
+        if (!cached || cached.bufferAssetId !== media[index].bufferAssetId ||
+            cached.bufferUploadedAt !== media[index].bufferUploadedAt) return mediaChanged;
+      }
+    }
     if (attempt.reviewed) {
       const earlier = await earlierSend(ctx,post._id,intent,false,{current:attempt._id});
       if (earlier.prior) return earlier.prior;
