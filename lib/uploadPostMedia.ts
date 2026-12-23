@@ -17,19 +17,28 @@ export function postMediaEndpoint(convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL
 export async function uploadPostMedia({ file, postId, getToken, acknowledgeApprovalReset = false, onProgress, signal }: {
   file: File;
   postId: Id<"v2Posts">;
-  getToken: (options: { template: "convex" }) => Promise<string | null>;
+  getToken: (options: { template: "convex"; skipCache?: boolean }) => Promise<string | null>;
   acknowledgeApprovalReset?: boolean;
   onProgress?: (progress: { loaded: number; total: number }) => void;
   signal?: AbortSignal;
 }): Promise<MediaUploadResult> {
   if (signal?.aborted) throw new MediaUploadError("ABORTED", "Image upload cancelled.");
-  const token = await getToken({ template: "convex" });
-  if (!token) throw new MediaUploadError("UNAUTHORIZED", "Sign in to upload an image.");
   const url = new URL(postMediaEndpoint());
   url.searchParams.set("postId", postId);
   url.searchParams.set("fileName", file.name);
   url.searchParams.set("acknowledgeApprovalReset", String(acknowledgeApprovalReset));
-  return new Promise((resolve, reject) => {
+  const attempt = async (skipCache: boolean) => {
+    const token = await getToken({ template: "convex", ...(skipCache ? { skipCache } : {}) });
+    if (!token) throw new MediaUploadError("UNAUTHORIZED", "Sign in to upload an image.");
+    return send(token);
+  };
+  // Clerk tokens are short-lived and can expire during a slow upload. A 401 stored nothing, so retry once.
+  try { return await attempt(false); }
+  catch (error) {
+    if (!(error instanceof MediaUploadError) || error.code !== "UNAUTHORIZED") throw error;
+    return attempt(true);
+  }
+  function send(token: string) { return new Promise<MediaUploadResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const fail = (code: string, message: string) => reject(new MediaUploadError(code, message));
     const abort = () => { xhr.abort(); fail("ABORTED", "Image upload cancelled."); };
@@ -51,5 +60,5 @@ export async function uploadPostMedia({ file, postId, getToken, acknowledgeAppro
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) { abort(); return; }
     xhr.send(file);
-  });
+  }); }
 }

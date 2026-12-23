@@ -4,8 +4,8 @@ Images are actual JPG, PNG or WebP, at most 10,000,000 bytes, **36 million
 pixels (JPG), 24 million (PNG) or 12.6 million (WebP)**, 20,000 pixels per side, and 20 images per LinkedIn post. sharp fully
 decodes with `stats()` and warning-level failure; EXIF orientations 5–8 swap
 the dimensions without rotating a second pixel buffer. Animated/multipage
-images are refused, including PNG `acTL` before `IDAT`. A MIME mismatch is
-refused so storage serves the detected image type.
+images are refused, including PNG `acTL` before `IDAT`. The endpoint
+stores the type it detects from the file, not the one the browser reports.
 
 ## API for #366
 

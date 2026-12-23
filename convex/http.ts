@@ -16,6 +16,14 @@ const cors = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
+/** Browsers can report no type, or a wrong one, for a good file. Trust the first bytes; sharp decodes the rest. */
+function imageType(head: Uint8Array) {
+  const at = (offset: number, ...bytes: number[]) => bytes.every((byte, i) => head[offset + i] === byte);
+  if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  return null;
+}
 function refuse(code: string, message: string): never { throw new ConvexError({ code, message }); }
 export const uploadPostMedia = httpAction(async (ctx, request) => {
   let storageId: Id<"_storage"> | undefined;
@@ -28,7 +36,7 @@ export const uploadPostMedia = httpAction(async (ctx, request) => {
     const params = new URL(request.url).searchParams;
     const postId = params.get("postId") as Id<"v2Posts"> | null;
     const fileName = params.get("fileName")?.trim() ?? "";
-    if (!postId || !fileName || fileName.length > 160 || /[\\/\u0000-\u001f]/.test(fileName))
+    if (!postId || !fileName || fileName.length > 160 || /[\\/\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(fileName))
       refuse("MEDIA_REQUEST", "Choose an image with a valid file name and post.");
     const args = { postId, acknowledgeApprovalReset: params.get("acknowledgeApprovalReset") === "true" };
     await ctx.runMutation(internal.postMedia.authorizeUpload, args);
@@ -36,7 +44,7 @@ export const uploadPostMedia = httpAction(async (ctx, request) => {
     if (length && Number(length) > POST_MEDIA_MAX_BYTES) refuse("MEDIA_TOO_LARGE", "This image is over 10 MB.");
     // Enforce the actual byte count as the body arrives, even without Content-Length.
     const reader = request.body?.getReader();
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    const chunks: BlobPart[] = [];
     let size = 0;
     if (reader) {
       while (true) {
@@ -44,10 +52,13 @@ export const uploadPostMedia = httpAction(async (ctx, request) => {
         if (next.done) break;
         size += next.value.byteLength;
         if (size > POST_MEDIA_MAX_BYTES) { await reader.cancel(); refuse("MEDIA_TOO_LARGE", "This image is over 10 MB."); }
-        chunks.push(new Uint8Array(next.value));
+        chunks.push(next.value);
       }
     }
-    storageId = await ctx.storage.store(new Blob(chunks, { type: request.headers.get("Content-Type") ?? "" }));
+    const body = new Blob(chunks);
+    const type = imageType(new Uint8Array(await body.slice(0, 12).arrayBuffer()));
+    if (!type) refuse("MEDIA_UNREADABLE", "This file is not a readable JPG, PNG or WebP image.");
+    storageId = await ctx.storage.store(body.slice(0, body.size, type));
     const metadata = await ctx.runAction(internal.postMediaActions.validate, { storageId });
     attaching = true;
     const result = await ctx.runMutation(internal.postMedia.attach, { ...args, ...metadata, storageId, fileName });

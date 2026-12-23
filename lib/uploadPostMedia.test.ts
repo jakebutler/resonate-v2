@@ -48,3 +48,18 @@ it("does not send an upload aborted while getting its token", async () => {
   await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
   expect(xhr.send).not.toHaveBeenCalled();
 });
+it.each([true, false])("retries once with a fresh token when the first one expired (second accepted: %s)", async accepted => {
+  const { xhr, options } = fixture();
+  const good = xhr.responseText, refused = JSON.stringify({ code: "UNAUTHORIZED", message: "Sign in to upload an image." });
+  options.getToken.mockResolvedValueOnce("old").mockResolvedValueOnce("fresh");
+  xhr.send.mockImplementation(() => queueMicrotask(() => {
+    const first = xhr.send.mock.calls.length === 1;
+    xhr.status = first || !accepted ? 401 : 200; xhr.responseText = first || !accepted ? refused : good; xhr.onload!();
+  }));
+  const pending = uploadPostMedia(options);
+  if (accepted) await expect(pending).resolves.toMatchObject({ mediaId: "invented" });
+  else await expect(pending).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  expect(xhr.send).toHaveBeenCalledTimes(2);
+  expect(options.getToken).toHaveBeenLastCalledWith({ template: "convex", skipCache: true });
+  expect(xhr.setRequestHeader).toHaveBeenCalledWith("Authorization", "Bearer fresh");
+});

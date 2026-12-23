@@ -369,10 +369,10 @@ it("serves readable CORS preflight and authentication failures", async () => {
     expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
   }
 });
-it.each(["declared", "actual", "renamed", "truncated", "type"])("cleans up %s HTTP refusals and preserves successful storage", async kind => {
+it.each(["declared", "actual", "renamed", "truncated"])("cleans up %s HTTP refusals and preserves successful storage", async kind => {
   const f = await fixture();
   const bytes = kind === "actual" ? new Uint8Array(10_000_001) : kind === "renamed" ? new TextEncoder().encode("Invented non-image") : kind === "truncated" ? f.image.subarray(0, f.image.length - 20) : f.image;
-  const headers = kind === "declared" ? { "Content-Length": "10000001" } : kind === "type" ? { "Content-Type": "text/plain" } : {};
+  const headers = kind === "declared" ? { "Content-Length": "10000001" } : {};
   const response = await f.user.fetch(f.path(), f.request(bytes, headers));
   expect(response.status).toBe(kind === "declared" || kind === "actual" ? 413 : 400);
   expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
@@ -409,7 +409,28 @@ it("rejects APNG with acTL before IDAT even when sharp reports no pages", async 
   const { inspectPostImage } = await import("../postMediaActions");
   const f = await fixture();
   const bytes = Buffer.concat([f.image.subarray(0, 33), Buffer.from([0,0,0,8,97,99,84,76,0,0,0,2,0,0,0,0,0,0,0,0]), f.image.subarray(33)]);
-  await expect(inspectPostImage(bytes)).rejects.toThrow(/MEDIA_UNREADABLE/);
+  await expect(inspectPostImage(bytes)).rejects.toThrow(/MEDIA_ANIMATED/);
+});
+it("refuses an animated WebP and says why", async () => {
+  const { inspectPostImage } = await import("../postMediaActions");
+  const bytes = await sharp(Buffer.alloc(8 * 16 * 3, 90).fill(200, 0, 8 * 8 * 3), { raw: { width: 8, height: 16, channels: 3, pageHeight: 8 } }).webp({ loop: 0, delay: [100, 100] }).toBuffer();
+  expect((await sharp(bytes).metadata()).pages).toBe(2);
+  await expect(inspectPostImage(bytes)).rejects.toMatchObject({ data: { code: "MEDIA_ANIMATED" } });
+});
+it.each(["", "application/octet-stream", "text/html"])("stores the detected type when the browser reports %j", async type => {
+  const f = await fixture();
+  await f.add(undefined, type);
+  await f.t.run(async ctx => {
+    const [row] = await ctx.db.query("postMedia").collect();
+    expect(row.contentType).toBe("image/png");
+    expect((await ctx.storage.get(row.storageId))!.type).toBe("image/png");
+  });
+});
+it("checks access before it looks at the file", async () => {
+  const f = await fixture();
+  const response = await f.t.withIdentity({ subject: "someone-else" }).fetch(f.path(), f.request(new TextEncoder().encode("Invented non-image")));
+  expect(response.status).toBe(403);
+  expect((await response.json()).code).not.toBe("MEDIA_UNREADABLE");
 });
 it("revalidateBufferClaim refuses media rows even with the cached version missing", async () => {
   const f = await fixture();

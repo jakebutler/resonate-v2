@@ -34,7 +34,9 @@ export async function inspectPostImage(bytes: Uint8Array) {
     const image = sharp(bytes, { failOn: "warning", limitInputPixels: false });
     const metadata = await image.metadata();
     const contentType = ({ jpeg: "image/jpeg", png: "image/png", webp: "image/webp" } as Record<string, string>)[metadata.format ?? ""];
-    if (!contentType || (metadata.pages ?? 1) !== 1 || (metadata.format === "png" && animatedPng(bytes))) throw new Error();
+    if (!contentType) throw new Error();
+    if ((metadata.pages ?? 1) !== 1 || (metadata.format === "png" && animatedPng(bytes)))
+      throw new ConvexError({ code: "MEDIA_ANIMATED", message: "Animated images can’t be used. Choose a still JPG, PNG or WebP image." });
     let width = metadata.width ?? 0, height = metadata.height ?? 0;
     if (width < 1 || height < 1) throw new Error();
     // Header only so far: refuse before decoding any pixels.
@@ -55,7 +57,7 @@ export const validate = internalAction({
     const blob = await ctx.storage.get(storageId);
     if (!blob) throw new ConvexError({ code: "MEDIA_MISSING", message: "The uploaded image is missing. Try again." });
     const metadata = await inspectPostImage(new Uint8Array(await blob.arrayBuffer()));
-    // Refuse a browser MIME mismatch so storage always serves a detected image type.
+    // The upload endpoint stores the type it detected. Refuse anything else so storage only serves real image types.
     if (blob.type !== metadata.contentType) throw new ConvexError({ code: "MEDIA_TYPE", message: "The image type does not match its contents. Choose the original JPG, PNG or WebP file." });
     return metadata;
   },
