@@ -24,6 +24,14 @@ authenticated spec refuses to run under it.
 authenticated navigation: the dashboard loads without a sign-in redirect and
 the brand switcher renders on `/research`.
 
+## Running the bypass suite
+
+`npm run test:e2e:bypass` builds the app and runs the suite with the CI e2e
+job's placeholder values, whatever real dev credentials the shell holds. The
+global-setup mints no session under the bypass, and the authenticated spec
+skips. The command leaves a bypass build in `.next`, so run `npm run build`
+before using the app or the authenticated spec again.
+
 ## Explicit skips — never silent, never faked
 
 When the Clerk dev instance is not provisioned, the global-setup records the
