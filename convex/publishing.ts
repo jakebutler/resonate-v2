@@ -1,3 +1,5 @@
+import { getOwnedPost } from "./ownedPost";
+import { deletePostMedia } from "./postMediaOwnership";
 import { corvoWritingIssue } from "../lib/corvoWriting";
 import { stopGuidance } from "../lib/publishRecovery";
 import { claimBinding, originalClaim } from "./sendRecovery";
@@ -268,19 +270,6 @@ async function ensureWorkspaceChannel(
 
 function contentFingerprint(title: string, content: string, linkedinFirstComment?: string) {
   return fingerprintPostContent({ title, content, linkedinFirstComment });
-}
-
-async function getOwnedPost(
-  ctx: QueryCtx | MutationCtx,
-  userId: string,
-  postId: Id<"v2Posts">,
-  requireWrite = false
-) {
-  const post = await ctx.db.get(postId);
-  if (!post || post.userId !== userId) throw new Error("Post not found");
-  const membership = await requireBrandAccess(ctx, userId, post.brandId);
-  if (requireWrite && membership.role !== "owner" && membership.role !== "editor") throw new Error("Publishing requires an owner or editor");
-  return post;
 }
 
 export { latestIntent };
@@ -1047,6 +1036,7 @@ export const deletePost = mutation({
       await ctx.db.delete(link._id);
     }
 
+    await deletePostMedia(ctx, args.postId);
     await ctx.db.delete(args.postId);
 
     await audit(ctx, {
@@ -2146,6 +2136,9 @@ export async function bufferSubmissionContext(
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
+  // LM-03 replaces this hold with reviewed asset dispatch. All Buffer entry points use this context.
+  if (post.mediaVersion !== undefined || await ctx.db.query("postMedia").withIndex("by_post", q=>q.eq("postId",post._id)).first())
+    return { eligible: false as const, reason: "Posts with media cannot be sent until LinkedIn media dispatch is available." };
   const { route, row } = await readPublishRoute(ctx, post);
   if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
   const storedIntent = await latestIntent(ctx, args.postId);
@@ -3133,6 +3126,9 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
+    // Defense at the last boundary, including claims created before the media hold.
+    if (post.mediaVersion !== undefined || await ctx.db.query("postMedia").withIndex("by_post", q => q.eq("postId", post._id)).first())
+      return "Posts with media cannot be sent until LinkedIn media dispatch is available.";
     const { route, row } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);

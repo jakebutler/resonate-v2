@@ -1,9 +1,18 @@
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
+import { getOwnedPost } from "./ownedPost";
 import { requireBrandAccess } from "./campaignAccess";
 
 /** Storage access requires classified ownership or a verified historical attachment. */
-export async function assertEditorialStorageAccess(ctx: QueryCtx | MutationCtx, userId: string, fileId: Id<"_storage">, context?: { legacyPostId?: Id<"posts">; postId?: Id<"v2Posts">; allowOwnedHistoricalLookup?: boolean }) {
+export async function assertEditorialStorageAccess(ctx: QueryCtx | MutationCtx, userId: string, fileId: Id<"_storage">, context?: { legacyPostId?: Id<"posts">; postId?: Id<"v2Posts">; allowOwnedHistoricalLookup?: boolean; allowPostMediaRead?: boolean }) {
+    const media = await ctx.db.query("postMedia").withIndex("by_storageId", q=>q.eq("storageId",fileId)).collect();
+    if (media.length) {
+      if (media.length !== 1) throw new Error("Ambiguous media ownership");
+      if (!context?.allowPostMediaRead || (context.postId && context.postId !== media[0].postId)) throw new Error("Media cannot be reused as another attachment");
+      await getOwnedPost(ctx,userId,media[0].postId,true);
+      return;
+    }
+    if (await ctx.db.query("postMediaUploads").withIndex("by_storageId",q=>q.eq("storageId",fileId)).first()) throw new Error("Unattached media is inaccessible");
     // Existing composers retain their legacy storage path. New visual assets
     // carry indexed ownership, which must also apply to this older endpoint.
     const [references, rawVersions, exports] = await Promise.all([

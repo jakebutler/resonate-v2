@@ -45,6 +45,8 @@ import type * as intentPlacement from "../intentPlacement.js";
 import type * as keywordResearch from "../keywordResearch.js";
 import type * as mockAck from "../mockAck.js";
 import type * as opsAudit from "../opsAudit.js";
+import type * as postMedia from "../postMedia.js";
+import type * as postMediaActions from "../postMediaActions.js";
 import type * as postSave from "../postSave.js";
 import type * as posts from "../posts.js";
 import type * as prepareForPublish from "../prepareForPublish.js";
@@ -141,6 +143,8 @@ declare const fullApi: ApiFromModules<{
   keywordResearch: typeof keywordResearch;
   mockAck: typeof mockAck;
   opsAudit: typeof opsAudit;
+  postMedia: typeof postMedia;
+  postMediaActions: typeof postMediaActions;
   postSave: typeof postSave;
   posts: typeof posts;
   prepareForPublish: typeof prepareForPublish;

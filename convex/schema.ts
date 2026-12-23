@@ -273,7 +273,20 @@ export default defineSchema({
     .index("by_brand_and_channel", ["brandId", "channelId"])
     .index("by_provider", ["providerId"]),
 
+  postMediaUploads: defineTable({
+    userId: v.string(), postId: v.id("v2Posts"), createdAt: v.number(),
+    storageId: v.optional(v.id("_storage")),
+  }).index("by_storageId", ["storageId"]).index("by_post", ["postId"]),
+  postMedia: defineTable({
+    userId: v.string(), brandId: v2BrandId, postId: v.id("v2Posts"), order: v.number(),
+    kind: v.literal("image"), storageId: v.id("_storage"), sha256: v.string(), bytes: v.number(),
+    contentType: v.string(), fileName: v.string(), width: v.number(), height: v.number(),
+    altText: v.optional(v.string()), altTextSource: v.optional(v.union(v.literal("author"),v.literal("draft"))),
+    decorative: v.boolean(), bufferAssetId: v.optional(v.string()), bufferUploadedAt: v.optional(v.number()),
+    createdAt: v.number(), updatedAt: v.number(),
+  }).index("by_post", ["postId"]).index("by_storageId", ["storageId"]).index("by_user", ["userId"]),
   v2Posts: defineTable({
+    mediaVersion: v.optional(v.string()),
     editedAt: v.optional(v.number()),
     userId: v.string(),
     brandId: v2BrandId,

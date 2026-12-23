@@ -65,7 +65,7 @@ export const getFileUrl = query({
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    await assertEditorialStorageAccess(ctx, userId, args.fileId, args.postId === undefined ? { allowOwnedHistoricalLookup: true } : { postId: args.postId });
+    await assertEditorialStorageAccess(ctx, userId, args.fileId, args.postId === undefined ? { allowOwnedHistoricalLookup: true, allowPostMediaRead: true } : { postId: args.postId, allowPostMediaRead: true });
     return await ctx.storage.getUrl(args.fileId);
   },
 });
