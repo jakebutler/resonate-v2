@@ -402,6 +402,46 @@ describe("before anything is paid for", () => {
   });
 });
 
+describe("what became of an order", () => {
+  it("is told until the owner has dealt with it, to nobody else", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    const orders = (who = f.user) => who.query(api.articlePosts.orders, {});
+    const states = async () => (await orders()).map((order) => [order.args.requestId, order.state]);
+    f.answers.push(() => f.say({ content: text("first tide") }));
+    const { postId } = await f.write(tide, start, { day: "2026-02-04", note: " Say it kindly. ", requestId: "one" });
+    expect(await orders()).toEqual([{
+      args: { brandId: "corvo", articleId: tide, start, note: "Say it kindly.", day: "2026-02-04", timezone: zone, requestId: "one" },
+      title: expect.any(String), state: "written", postId, dated: true,
+    }]);
+    // Refused before it was an order. There is nothing to come back to.
+    await expect(f.write(tide, start, { day: "2020-01-01", requestId: "never" })).rejects.toEqual(refusal(/has passed/));
+    // The writing service does not answer.
+    vi.setSystemTime(NOW + 1_000);
+    await expect(f.write(tide, start, { note: "A long thought.", requestId: "two" })).rejects.toEqual(refusal(/Nothing was saved/));
+    expect((await orders())[0]).toMatchObject({ args: { requestId: "two", note: "A long thought." }, state: "failed", problem: "The draft could not be written. Nothing was saved. Try again." });
+    expect((await orders())[0].args.day).toBeUndefined();
+    const run = (await f.runs()).find(({ requestId }) => requestId === "two")!;
+    await f.t.run((ctx) => ctx.db.patch(run._id, { status: "running", problem: undefined }));
+    expect(await states()).toEqual([["two", "writing"], ["one", "written"]]);
+    vi.setSystemTime(run.leaseUntil);
+    expect((await orders())[0]).toMatchObject({ state: "failed", problem: expect.stringMatching(/interrupted/) });
+
+    const stranger = f.t.withIdentity({ subject: "stranger" });
+    expect(await orders(stranger)).toEqual([]);
+    await stranger.mutation(api.articlePosts.close, { requestId: "two" });
+    expect(await states()).toHaveLength(2);
+    await f.user.mutation(api.articlePosts.close, { requestId: "one" });
+    await f.user.mutation(api.articlePosts.close, { requestId: "never" });
+    expect(await states()).toEqual([["two", "failed"]]);
+    // Closing says it was read. The same click still gives the same draft.
+    expect(await f.write(tide, start, { requestId: "one" })).toMatchObject({ postId });
+    vi.setSystemTime(NOW + 8 * 86_400_000);
+    expect(await states()).toEqual([]);
+  });
+});
+
 describe("what is offered", () => {
   it("puts the parts first that no post told yet", async () => {
     const f = await setup();

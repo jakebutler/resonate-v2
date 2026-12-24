@@ -14,7 +14,7 @@ import { callSeriesGateway, inputBudget } from "../lib/seriesDrafting";
 import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { action, internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { hasGrant } from "./accessGrants";
 import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
 import { feedDay, feedItems, loadFeed, promotions, wasSent, type Feed, type FeedEntry } from "./feedModel";
@@ -27,6 +27,8 @@ type Reader = QueryCtx | MutationCtx;
 type Post = Doc<"v2Posts">;
 type Run = Doc<"articlePostRuns">;
 const DAY = 86_400_000;
+/** How long the page keeps telling what became of an order. */
+const TOLD_FOR = 7 * DAY;
 /** Two calls of at most a minute each, and some room. */
 const LEASE_MS = 3 * 60_000;
 /** A post is written. Then it is written again when it cannot be used, or edited when it can be better. */
@@ -323,6 +325,39 @@ export const store = internalMutation({
     await ctx.db.patch(runId, { status: "stored", postId, dated });
     await audit(ctx, { userId, brandId, postId, action: "feed.post_written", summary: "Wrote a draft about a live article.", metadata: { articleId, runId } });
     return { postId, dated };
+  },
+});
+
+type Outcome = { state: "writing" } | { state: "failed"; problem: string } | { state: "written"; postId: Id<"v2Posts">; dated: boolean };
+/**
+ * The drafts this person ordered, and what came of each, until it was dealt with.
+ * An answer can get lost and a page can be loaded again, and the note was typed by hand.
+ */
+export const orders = query({
+  /** Time alone ends one that broke off. Another key reads it again. */
+  args: { refreshKey: v.optional(v.number()) },
+  handler: async (ctx) => {
+    const userId = await requireUserId(ctx);
+    const now = Date.now();
+    const runs = await ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", now - TOLD_FOR)).order("desc").take(50);
+    return Promise.all(runs.filter(({ closed }) => !closed).map(async (run) => {
+      const { brandId, articleId, start, note, day, timezone, requestId } = run;
+      const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
+        : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };
+      return { args: { brandId, articleId, start, note, day, timezone, requestId }, title: (await ctx.db.get(articleId))?.title ?? "an article", ...outcome };
+    }));
+  },
+});
+
+/** The owner has read the draft, or lets go of one that failed. */
+export const close = mutation({
+  args: { requestId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { requestId }) => {
+    const userId = await requireUserId(ctx);
+    const run = await ctx.db.query("articlePostRuns").withIndex("by_user_and_request", (q) => q.eq("userId", userId).eq("requestId", requestId)).first();
+    if (run) await ctx.db.patch(run._id, { closed: true });
+    return null;
   },
 });
 

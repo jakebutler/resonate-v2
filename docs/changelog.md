@@ -7473,7 +7473,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/article-posts
 
-## 12/24/2026 12:29:04 PST
+## 12/24/2026 13:04:02 PST
 
 ### Summary
 
@@ -7481,70 +7481,16 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FeedWeeks.tsx
-- M	components/feed/FillPanel.tsx
-- M	components/feed/PostPanel.tsx
-- A	components/feed/PromoteArticles.tsx
-- A	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/types.ts
-- M	e2e/queue.spec.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	lib/feed/refusal.ts
-- M	lib/feed/words.ts
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feedTables.ts
 
 ### Working Tree Snapshot
 
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/PostPanel.tsx
-- A  components/feed/PromoteArticles.tsx
-- A  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/types.ts
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/refusal.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
 
 ### Branch
 
-- feat/article-posts-screen
-
-## 12/24/2026 12:55:55 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FeedWeeks.tsx
-- M	components/feed/FillPanel.tsx
-- A	components/feed/JobNotice.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- A	components/feed/useWriting.ts
-- M	e2e/queue.spec.ts
-- M	lib/feed/refusal.ts
-- M	lib/feed/words.ts
-
-### Working Tree Snapshot
-
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- A  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- A  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
-- M  lib/feed/refusal.ts
-- M  lib/feed/words.ts
-
-### Branch
-
-- feat/article-posts-screen
+- feat/article-post-orders

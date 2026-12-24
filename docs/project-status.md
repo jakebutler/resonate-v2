@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 12:55:55 PST
+Last updated: 12/24/2026 13:04:02 PST
 
 ## State
 
@@ -16,11 +16,11 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- c1dfac3 Write a new post about a live article from the Queue page
+- f9d632d Merge pull request #393 from jakebutler/feat/article-posts
 
 ## Recent Commits
 
-- c1dfac3 Write a new post about a live article from the Queue page
+- f9d632d Merge pull request #393 from jakebutler/feat/article-posts
 - e2afbeb Count everything that went out about an article, however long ago
 - 056d037 Say only what is known about earlier posts of an article
 - c4c611d Say never promoted only when it is known, and read 12 million as one number
@@ -28,16 +28,9 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Local Working Tree
 
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- A  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- A  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
-- M  lib/feed/refusal.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
 
 ## Next Agent Pickup
 
@@ -46,4 +39,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-posts-screen
+- feat/article-post-orders
