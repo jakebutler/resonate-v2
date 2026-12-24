@@ -1,4 +1,5 @@
 "use client";
+import { RestoreSeries } from "../RestoreSeries";
 import { seriesFormats } from "@/lib/seriesFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -56,7 +57,7 @@ function SetupWorkspace({ initialSeriesId, onCreated }: { initialSeriesId?: stri
     try { await move("done"); }
     catch (error) { setFinishing(undefined); throw error; }
   }
-  useEffect(() => { if (setup?.step === "done" && !showingReceipt && id) router.replace(`/series?seriesId=${id}`); }, [setup?.step, id, router, showingReceipt]);
+  useEffect(() => { if (setup?.series.archivedAt === undefined && setup?.step === "done" && !showingReceipt && id) router.replace(`/series?seriesId=${id}`); }, [setup?.series.archivedAt, setup?.step, id, router, showingReceipt]);
   const draftParts = useAction(api.seriesDrafting.draftParts);
   const [launchError, setLaunchError] = useState<DraftingRefusal | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -141,6 +142,7 @@ function SetupWorkspace({ initialSeriesId, onCreated }: { initialSeriesId?: stri
   const index = SETUP_STEPS.indexOf(currentStep as typeof SETUP_STEPS[number]);
   const reached = useRef(index);
   reached.current = Math.max(reached.current, index, SETUP_STEPS.indexOf(setup?.step as typeof SETUP_STEPS[number]));
+  if (setup?.series.archivedAt !== undefined) return <PageContainer width="narrow"><RestoreSeries series={setup.series} direct /></PageContainer>;
   if (id && setup === null) return <PageContainer width="narrow"><EmptyState title="This series could not be found." body="Return to your series to continue." action={<Link href="/series" className="text-rs-action underline">Back to Series</Link>} /></PageContainer>;
   if (id && !setup && !createdId) return <PageContainer width="narrow"><p role="status">Loading series…</p></PageContainer>;
   if (setup?.step === "done" && !showingReceipt) return <PageContainer width="narrow"><p role="status">Opening series…</p></PageContainer>;

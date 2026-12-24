@@ -76,6 +76,7 @@ import type * as research from "../research.js";
 import type * as reviewedDispatch from "../reviewedDispatch.js";
 import type * as sendRecovery from "../sendRecovery.js";
 import type * as series from "../series.js";
+import type * as seriesArchive from "../seriesArchive.js";
 import type * as seriesCadence from "../seriesCadence.js";
 import type * as seriesDrafting from "../seriesDrafting.js";
 import type * as seriesPlacement from "../seriesPlacement.js";
@@ -185,6 +186,7 @@ declare const fullApi: ApiFromModules<{
   reviewedDispatch: typeof reviewedDispatch;
   sendRecovery: typeof sendRecovery;
   series: typeof series;
+  seriesArchive: typeof seriesArchive;
   seriesCadence: typeof seriesCadence;
   seriesDrafting: typeof seriesDrafting;
   seriesPlacement: typeof seriesPlacement;

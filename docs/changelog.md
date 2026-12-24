@@ -5946,6 +5946,26 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - codex/humanizer-upstream-5-0-2
 
+## 12/23/2026 16:47:05 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/seriesDrafting.test.ts
+- M	convex/seriesArchive.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/seriesDrafting.test.ts
+- M  convex/seriesArchive.ts
+
+### Branch
+
+- codex/series-archive
+
 ## 12/23/2026 15:39:35 PST
 
 ### Summary

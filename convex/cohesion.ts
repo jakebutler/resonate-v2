@@ -1,3 +1,4 @@
+import { archivedCampaignSeries, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { assertPostTransition } from "./postSave";
 import { requireCitations } from "./sourceAccess";
 import { v } from "convex/values";
@@ -54,6 +55,7 @@ export const runCohesionGate = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+    if (await archivedCampaignSeries(ctx, campaign)) throw new Error(ARCHIVED_MESSAGE);
     await refuseSequence(ctx, campaign._id);
 
     const materialization = (

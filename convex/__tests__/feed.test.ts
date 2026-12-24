@@ -767,6 +767,37 @@ describe("posted by hand", () => {
     expect(await g.detail(second)).toMatchObject({ status: "live", at: NOW - 2 * DAY });
   });
 
+  it("leaves archived posts out, dates none of them, and keeps a published one from being archived", async () => {
+    const f = await setup();
+    const [inside, shared] = [await f.add({ title: "Inside" }), await f.add({ title: "Shared", content: intake })];
+    await f.publish({ text: intake });
+    const series = async (title: string, posts: Id<"v2Posts">[]) => {
+      const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title, kind: "sequence" }) as Id<"postSeries">;
+      await f.t.run(async (ctx) => {
+        const entryId = await ctx.db.insert("seriesEntries", { kind: "sequence", partId: "one", key: "one", seriesId, sequence: 1, companionPostIds: posts });
+        for (const postId of posts) await ctx.db.insert("seriesPostLinks", { seriesId, entryId, postId });
+      });
+      return seriesId;
+    };
+    const old = await series("Old", [inside, shared]);
+    await series("Current", [shared]);
+    expect((await listed(f)).sort()).toEqual(["Inside", "Shared", expect.stringContaining("We rebuilt")].sort());
+    await f.user.mutation(api.series.archive, { seriesId: old });
+    const page = await f.overview();
+    // A post that another series still uses stays visible, but it cannot be dated or sent.
+    expect(page.items.filter((i) => i.kind === "post")).toEqual([expect.objectContaining({ title: "Shared", canMove: false, question: null })]);
+    expect(page.candidates).toEqual([]);
+    for (const postId of [inside, shared]) {
+      await expect(f.accept(await f.move(postId, "2026-03-03"))).rejects.toEqual(refusal(/archived series/));
+      await expect(f.mark(postId, { at: NOW - DAY })).rejects.toThrow(/archived/);
+    }
+    const out = await f.add({ title: "Out" });
+    const published = await series("Published", [out]);
+    await f.mark(out, { at: NOW - DAY });
+    await expect(f.user.mutation(api.series.archive, { seriesId: published }))
+      .rejects.toThrow(/publishing history/);
+  });
+
   it("undoes only the record that was on the screen", async () => {
     const f = await setup();
     const postId = await f.add();

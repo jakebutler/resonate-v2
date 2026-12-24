@@ -17,6 +17,7 @@ import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { feedAccount, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
 import { sha256 } from "./queueDispatch";
 import { readEntry } from "./series";
+import { archiveVisibility } from "./seriesArchive";
 
 type Reader = QueryCtx | MutationCtx;
 type Post = Doc<"v2Posts">;
@@ -35,6 +36,8 @@ export type FeedEntry = {
   series: SeriesPlace[];
   /** In more series than were read, so its place in them is not known. */
   crowded: boolean;
+  /** One of its series is archived, so it gets no date and is never sent. */
+  archived: boolean;
   /** An earlier send that was never settled. */
   held: boolean;
   /** The imported copy of this post, once it is out. */
@@ -116,6 +119,7 @@ export async function loadFeed(
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
   const { known, claimed } = await matchMarked(ctx, receipts, recent, account);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
+  const archive = await archiveVisibility(ctx, userId, mine);
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
@@ -130,12 +134,13 @@ export async function loadFeed(
       const intent = evidence.latestIntent;
       const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
       const open = ["unsent", "failed", "simulated", "reserved", "withdrawn"].includes(dispatch);
-      const question = open && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
+      const archived = archive.blocked.has(post._id);
+      const question = open && !archived && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
       const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
       return {
-        post, evidence, intent, published, marked, question, series: places, crowded, held,
+        post, evidence, intent, published, marked, question, series: places, crowded, archived, held,
         articleId: post.companionLink?.articlePostId ?? articleId ??
           articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))) ??
           articleFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
@@ -143,7 +148,7 @@ export async function loadFeed(
           now,
           // A repeat of a post that is listed anyway has nothing left to do.
           hidden: ["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced" ||
-            Boolean(marked?.repeat),
+            archive.hidden.has(post._id) || Boolean(marked?.repeat),
           approved: post.approvalState === "approved",
           postStatus: post.status,
           dispatch,
@@ -168,7 +173,8 @@ export async function loadFeed(
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;
 
 /** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
-export function moveHold({ place, intent, evidence, question, held, crowded }: FeedEntry): string | null {
+export function moveHold({ place, intent, evidence, question, held, crowded, archived }: FeedEntry): string | null {
+  if (archived) return "This post belongs to an archived series. Restore the series first.";
   if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
   if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
   if (question) return "First say whether this post repeats another one.";

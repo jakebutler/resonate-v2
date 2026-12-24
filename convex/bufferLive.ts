@@ -1,5 +1,6 @@
 "use node";
 
+import { ARCHIVED_MESSAGE } from "./seriesArchive";
 import { uploadBufferMedia } from "../lib/bufferMediaUpload";
 import { mediaChanged, mediaRefusals } from "./bufferMedia";
 import { publicationRefusals } from "./publicationHold";
@@ -14,7 +15,7 @@ import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
 import { routeRefusal } from "../lib/publishRoute";
 import type { BrandId } from "../lib/domain";
 import { resolveBufferLinkedInChannelId } from "../lib/providerAdapters";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import {
   bufferProviderAdapter,
@@ -59,14 +60,18 @@ export async function executeBufferSubmit(
   budget: BufferRequestBudget = { remaining: 20 },
 ): Promise<SubmitResult> {
   const reason = bufferLiveRefusal();
-  if (reason) return { submitted: false, liveGateOff: true, reason };
-  const control = await ctx.runQuery(internal.bufferDelivery.control, {});
-  if (bufferWaitUntil(control))
+  const waiting = !reason && bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {}));
+  if (reason || waiting) {
+    // Even when the live gate prevents a claim, explain why this post cannot
+    // be sent. The claim itself checks membership atomically when enabled.
+    const post = await ctx.runQuery(api.publishing.getPostById, { postId: args.postId });
     return {
       submitted: false,
-      liveGateOff: false,
-      reason: "Buffer API backoff is active; wait and prepare a fresh review.",
+      liveGateOff: Boolean(reason),
+      reason: post?.archivedSeriesId ? ARCHIVED_MESSAGE :
+        reason ?? "Buffer API backoff is active; wait and prepare a fresh review.",
     };
+  }
   let uploads;
   if (args.reviewed !== undefined && !args.retry && !args.reviewRowId && !args.runId) {
     const plan = await ctx.runQuery(internal.publishReadiness.reviewedUploads, {
@@ -252,7 +257,7 @@ export const confirmAndSchedule = action({
     const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
     return {
       outcome,
-      sentence: result.safeReason ?? (outcome === "cancelled-before-send" || outcome === "rejected"
+      sentence: result.safeReason ?? (result.reason === ARCHIVED_MESSAGE ? ARCHIVED_MESSAGE : outcome === "cancelled-before-send" || outcome === "rejected"
         ? stopGuidance(result.reason)
         : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome]),
       changed: result.changed,
