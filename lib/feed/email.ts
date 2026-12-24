@@ -1,6 +1,6 @@
 import { localDay } from "../cadence";
-import type { FeedAnswer } from "./answer";
-import type { FeedNeed, FeedStatus } from "./classify";
+import { HELD_MS, WAITING_MS, type FeedAnswer } from "./answer";
+import { LEAST_LEAD_MS, type FeedNeed, type FeedStatus } from "./classify";
 import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
 import { answerWords, clockWords, dayWords, needWords, posts, statusFor, viewsWords, whenWords } from "./words";
 
@@ -11,6 +11,8 @@ export type Mail = { subject: string; parts: MailPart[]; button: string; path: s
 type Item = {
   id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null;
   noTime?: boolean; impressions: number | null;
+  /** Why a confirmed post cannot go out. */
+  hold?: string | null;
 };
 type Page = {
   now: number; accountName: string | null; sendable: boolean; complete: boolean; cadence: FeedCadence; answer: FeedAnswer; weeks: readonly FeedWeek[];
@@ -21,7 +23,7 @@ export type Ended = "failed" | "provider-draft";
 const endedWords: Record<Ended, string> = {
   failed: "Buffer could not send it.", "provider-draft": "Buffer keeps it as a draft, so it does not go out by itself.",
 };
-export type Problem = { id: string; key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
+export type Problem = { id: string; key: string; title: string; status: "failed" | "needs-check" | "missed" | "confirmed"; line: string };
 
 /** One line, whatever was typed. A line break must not start a new line of the email, or of its headers. */
 const plain = (text: string) => text.replace(/[\s\p{Cc}]+/gu, " ").trim();
@@ -32,12 +34,21 @@ const ended = (words: string) => (/[.?!…”]$/.test(words) ? words : `${words}
  * Everything that went wrong with a post, each with a key that changes when it
  * goes wrong again: at another time, or in another try. `sends` holds the last
  * try of each post, and whether Buffer gave up on it. That can be long after it
- * took the post, and says more than that it is late.
+ * took the post, and says more than that it is late. A confirmed post that is
+ * not in Buffer is told once for each reason, while there is time to do something.
  */
 export function problemsOf(
-  { items, cadence, sendable }: Pick<Page, "items" | "cadence" | "sendable">, sends: ReadonlyMap<string, { id?: string; ended?: Ended }> = new Map(),
+  { now, items, cadence, sendable }: Pick<Page, "now" | "items" | "cadence" | "sendable">, sends: ReadonlyMap<string, { id?: string; ended?: Ended }> = new Map(),
 ): Problem[] {
-  return items.flatMap(({ id, title, status, need, at, noTime }) => {
+  return items.flatMap(({ id, title, status, need, at, noTime, hold }): Problem[] => {
+    if (status === "confirmed") {
+      const left = at! - now;
+      // In its last minutes it can only miss its date, and that is told then.
+      if (left <= LEAST_LEAD_MS || left > (need ? HELD_MS : WAITING_MS)) return [];
+      return [{ id, key: [id, status, at, need ?? "waiting", ...(need === "held" ? [hold] : [])].join(":"), title: plain(title), status,
+        line: `${quoted(title)}: ${whenWords({ at: at! }, cadence.timezone)}. You confirmed it, and it is not in Buffer yet.${
+          need === "held" && hold ? ` ${hold}` : need ? ` ${needWords(need)}` : ""} Open it to see what you can do.` }];
+    }
     if (status !== "failed" && status !== "needs-check" && status !== "missed") return [];
     const { id: lastTry, ended } = sends.get(id) ?? {};
     const why = need === "new-date" && !sendable
@@ -49,7 +60,7 @@ export function problemsOf(
   });
 }
 
-const happened = { failed: "could not be sent", "needs-check": "needs a check", missed: "missed its date" };
+const happened = { failed: "could not be sent", "needs-check": "needs a check", missed: "missed its date", confirmed: "is not in Buffer yet" };
 /** One email about everything that went wrong, account by account. */
 export function problemsMail(accounts: readonly { name: string; brandId: string; problems: readonly Omit<Problem, "id" | "key">[] }[]): Mail {
   const all = accounts.flatMap(({ problems }) => problems);
@@ -114,6 +125,7 @@ export const helloMail = (): Mail => ({
   parts: [{ title: "You will hear from Resonate", text: [
     "Every Monday morning: what went out, what is coming, and which days are open.",
     "Within about an hour when a post fails, may not have gone out, or misses its date.",
+    "The day before, when a post you confirmed is still not in Buffer.",
   ], lists: [] }],
   button: "Open the queue", path: "/queue",
 });

@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { localDay } from "../lib/cadence";
-import { nextTurn } from "../lib/feed/answer";
+import { HELD_MS, nextTurn, WAITING_MS } from "../lib/feed/answer";
 import { LATE_MS, SENDING_MS } from "../lib/feed/classify";
 import { helloMail, problemsMail, problemsOf, renderMail, unreadPart, weekMail, weekPart, type Mail } from "../lib/feed/email";
 import { addDays, weekdayOf } from "../lib/feed/schedule";
@@ -69,6 +69,7 @@ async function worthALook(ctx: Reader, { userId, brandId }: Account, last: Look,
   // What still has to be told, may have changed since. That goes for a whole week too.
   if (alerts?.on && (last.at < alerts.since || last.problems.some(({ told }) => !told) || mondayDue(alerts, now))) return true;
   if (now >= (last.turnsAt ?? Infinity)) return true;
+  if (((await lastConfirmation(ctx, { userId, brandId }))?.updatedAt ?? 0) >= last.at) return true;
   if (dated.some((post) => {
     // Without a time, the whole day has to pass.
     const noon = dayAt(post);
@@ -115,7 +116,8 @@ export const start = internalMutation({
 });
 
 /** When a post went wrong, as well as its records tell. */
-function wentWrongAt({ place, evidence }: FeedEntry) {
+function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
+  if (place.status === "confirmed") return Math.max(confirmation!.row.updatedAt, place.at! - (place.need ? HELD_MS : WAITING_MS));
   if (place.status === "missed") return place.at! + (place.noTime ? DAY / 2 : 0);
   const state = evidence.providerStates[0];
   if (state && ["queued", "publishing"].includes(state.status)) return place.at! + LATE_MS;
@@ -123,9 +125,13 @@ function wentWrongAt({ place, evidence }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
+/** The last change of what the owner confirmed, or of what keeps it from going out. */
+const lastConfirmation = (ctx: Reader, { userId, brandId }: Pick<Account, "userId" | "brandId">) =>
+  ctx.db.query("sendConfirmations").withIndex("by_account_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first();
+
 /** When something last changed that can change how many posts of this account wait. */
 async function lastChange(ctx: Reader, { userId, brandId, finishedAt }: Account) {
-  const [rhythm, destination, post, series] = await Promise.all([
+  const [rhythm, destination, post, series, confirmation] = await Promise.all([
     readCadence(ctx, userId, brandId),
     // Whether Resonate can send there decides what waits.
     ctx.db.query("bufferDestinations").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).first(),
@@ -133,9 +139,10 @@ async function lastChange(ctx: Reader, { userId, brandId, finishedAt }: Account)
       q.eq("userId", userId).eq("brandId", brandId).eq("channelId", "linkedin")).order("desc").first(),
     // Archiving a series changes none of its posts.
     ctx.db.query("postSeries").withIndex("by_user_brand_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first(),
+    lastConfirmation(ctx, { userId, brandId }),
   ]);
   // An import can find a post that went out after all.
-  return Math.max(finishedAt ?? 0, rhythm?.updatedAt ?? 0, destination?.updatedAt ?? 0, post?.updatedAt ?? 0, series?.updatedAt ?? 0);
+  return Math.max(finishedAt ?? 0, rhythm?.updatedAt ?? 0, destination?.updatedAt ?? 0, post?.updatedAt ?? 0, series?.updatedAt ?? 0, confirmation?.updatedAt ?? 0);
 }
 
 /** Looks at one account the way its page does, and remembers what its owner should hear about. */

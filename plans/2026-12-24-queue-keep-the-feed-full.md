@@ -159,6 +159,16 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 
 **Requests.** About twelve for a run that sends one post: account 2, LinkedIn 3, count 2, create 1, checks 3, and up to a few more for images. Each further post in the same run costs about six. With thirteen posts a month, one look a day, the status checks (400 in a normal month with ten places taken) and the daily import, a normal month is about 850 of 3,000. A problem that lasts costs at most four tries a day. The simulated months in the tests count every request, also failed ones and those that wait for an image.
 
+**Built a little differently.** What the code does where it is not what stands above:
+- A full day (the daily ceiling) is judged apart from a full queue, so that a post never waits for a place that would not help it.
+- The requests a send needs are set aside before the claim, after any images are there. A confirmation is never used up by a run that cannot finish.
+- Reading what is on LinkedIn takes the shared lock by itself, before the sending takes it. When something else is using Buffer the run ends without a pause, and the next one is within the hour.
+- The queue is counted again only when the last count is older than three minutes. In between, the claim adds what was just sent.
+- What the waiting posts say is only read in these runs, and only kept for the account itself.
+- A reservation takes a place from others, but does not count as a free one for its own post any more when the queue is full.
+- An image that Buffer refused is tried again once a day, because the refusal can be about Buffer and not about the image.
+- Measured with the fake Buffer: 369 requests for forty days in which sixteen posts go out one by one, and about seven a day while nothing that waits can go.
+
 **Not in this slice.** Moving a post to another day by itself (rule 7). Confirming several posts with one click: each one is read first. The profile: it stays by hand.
 
 **Tests that have to pass before it is switched on.**

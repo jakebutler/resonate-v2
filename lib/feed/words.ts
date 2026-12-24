@@ -13,6 +13,7 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
   live: { word: "Live", tone: "success" },
   "in-buffer": { word: "In Buffer", tone: "action" },
   sending: { word: "Sending", tone: "neutral" },
+  confirmed: { word: "Confirmed", tone: "action" },
   "not-confirmed": { word: "Not confirmed", tone: "attention" },
   draft: { word: "Draft", tone: "neutral" },
   missed: { word: "Missed", tone: "attention" },
@@ -41,6 +42,7 @@ export function needWords(need: FeedNeed | null, sendable = true, canEdit = true
         : need === "time" ? "It has a day but no time, so it cannot go out yet."
           : `It has a date, but it will not go out until ${canEdit ? "you confirm" : "an editor confirms"} it.`;
     case "date": return "It has no date yet.";
+    case "held": return "It is confirmed, but it cannot go to Buffer as it is.";
     default: return null;
   }
 }
@@ -151,6 +153,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
       return { sentence: `${posts(counts.problems)} ${counts.failed < counts.problems ? "may not have gone out" : "could not be sent"}`, detail: about(action.id), button: "See what happened" };
     case "answer":
       return { sentence: "Does this repeat another post?", detail: about(action.id), button: "Compare the two" };
+    case "held":
+      return { sentence: `${posts(counts.held)} cannot go out as ${counts.held === 1 ? "it is" : "they are"}`, detail: about(action.id), button: "See why" };
     case "confirm": {
       const one = counts.notConfirmed === 1;
       const open = counts.open ? `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} still open.` : null;

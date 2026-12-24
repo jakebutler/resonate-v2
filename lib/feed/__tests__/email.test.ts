@@ -36,6 +36,24 @@ it("gives each problem a key that changes when it goes wrong again", () => {
   expect(keys([["A", "live", "2026-02-24"], ["B", "not-confirmed", "2026-03-04", "send"], ["C", "draft", "2026-02-24", "date"]])).toEqual([]);
 });
 
+it("tells about a confirmed post while there is time to do something, once for each reason", () => {
+  const due = at("2026-03-06");
+  const told = (hours: number, need: FeedNeed | null, hold: string | null = null) => problemsOf({
+    ...page([]), now: due - hours * 3_600_000, items: [{ id: "A", title: "A", status: "confirmed", need, at: due, impressions: null, hold }],
+  });
+  expect([72, 48, 24.1].flatMap((hours) => told(hours, null))).toEqual([]);
+  expect([72, 48.1].flatMap((hours) => told(hours, "held", "The day is taken."))).toEqual([]);
+  expect(told(0.2, "held", "Its time was too close.")).toEqual([]);
+  const [waiting] = told(24, null);
+  const [held] = told(48, "held", "The day is taken.");
+  expect(waiting.line).toBe("“A”: Friday, Mar 6 at 9:00 AM. You confirmed it, and it is not in Buffer yet. Open it to see what you can do.");
+  expect(held.line).toBe("“A”: Friday, Mar 6 at 9:00 AM. You confirmed it, and it is not in Buffer yet. The day is taken. Open it to see what you can do.");
+  // Time that passes is not another problem. Another reason is.
+  expect([told(3, null)[0].key, told(3, "held", "The day is taken.")[0].key]).toEqual([waiting.key, held.key]);
+  expect(new Set([waiting.key, held.key, told(3, "held", "It looks like another one.")[0].key, told(3, "answer")[0].key]).size).toBe(4);
+  expect(problemsMail([{ name: "Page", brandId: "corvo", problems: [waiting] }]).subject).toBe("“A” is not in Buffer yet");
+});
+
 it("says it again when Buffer gives up on a post that was only late", () => {
   const late = page([["A", "needs-check", "2026-03-04", "check"], ["B", "failed", "2026-03-04", "retry"]]);
   const [first, second, draft] = [undefined, "failed" as const, "provider-draft" as const]

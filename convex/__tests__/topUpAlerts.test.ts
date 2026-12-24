@@ -1,0 +1,142 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { day, DAY, HOUR, NOW, topUpFixture, zone } from "./helpers/topUp.fixture";
+
+type Fixture = Awaited<ReturnType<typeof topUpFixture>>;
+
+beforeEach(() => {
+  vi.stubEnv("RESEND_API_KEY", "key");
+  vi.stubEnv("FEED_EMAIL_FROM", "Resonate <queue@example.com>");
+  vi.stubEnv("APP_URL", "https://app.example.com");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+/** Emails are on. Buffer is full, and one post is confirmed for each of `days`. */
+async function setup(days: number[]) {
+  const f = await topUpFixture();
+  f.fill();
+  await f.check();
+  await f.user.mutation(api.feed.saveCadence, { brandId: "corvo", cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone } });
+  await f.user.mutation(api.feedWatch.saveSettings, { on: true, address: "me@example.com", timezone: zone });
+  await f.settle();
+  const posts: Id<"v2Posts">[] = [];
+  for (const n of days) posts.push(await f.add(day(n)));
+  for (const postId of posts) await f.confirm(postId);
+  await f.settle();
+  /** The hours up to this time, each with the send and the look for news that belong to it. */
+  let hour = 0;
+  const until = async (at: number, { sends = true } = {}) => {
+    while (NOW + (hour + 1) * HOUR <= at) {
+      vi.setSystemTime(NOW + ++hour * HOUR);
+      if (sends) await f.hour(Date.now());
+      await f.t.action(internal.feedWatch.run, {});
+    }
+  };
+  /** Not the hello, and not the Monday email. */
+  const news = () => f.buffer.mail.filter(({ subject }) => /not in Buffer|missed its date|need|needs|could not/.test(subject)).map(({ subject, text }) => ({
+    subject, line: text.split("\n").find((line) => line.includes("AM")),
+  }));
+  return { ...f, posts, until, news };
+}
+const menu = async (f: Fixture) => (await f.user.query(api.feedWatch.waiting, {}))[0];
+/** 9:00 AM on that day. */
+const due = (n: number) => Date.parse(`${day(n)}T17:00:00Z`);
+
+describe("hearing about a confirmed post that is not in Buffer", () => {
+  it("happens once, the day before, when it only waits for a place", async () => {
+    const f = await setup([4]);
+    await f.until(due(4) - DAY - HOUR);
+    expect(f.news()).toEqual([]);
+    await f.until(due(4) - DAY + HOUR);
+    expect(f.news()).toEqual([{
+      subject: expect.stringMatching(/^“About the harbor” is not in Buffer yet/),
+      line: expect.stringMatching(/“About the harbor”: Friday, Jan 12 at 9:00 AM\. You confirmed it, and it is not in Buffer yet\. Open it to see what you can do\./),
+    }]);
+    await f.until(due(4) - HOUR);
+    expect(f.news()).toHaveLength(1);
+    // Its last minutes are not news. That it missed its date is.
+    await f.until(due(4) + 2 * HOUR);
+    expect(f.news().map(({ subject }) => subject)).toEqual([expect.stringMatching(/not in Buffer/), "“About the harbor” missed its date"]);
+  });
+
+  it("does not happen when it got there in time", async () => {
+    const f = await setup([4, 5]);
+    await f.until(due(3));
+    f.buffer.posts.splice(0, 2);
+    await f.until(due(3) + 2 * HOUR);
+    // One was told, before a place came free.
+    expect(f.news()).toHaveLength(1);
+    await f.until(due(6));
+    expect(f.buffer.created).toHaveLength(2);
+    expect(f.news()).toHaveLength(1);
+  });
+
+  it("happens two days before when it cannot go at all, and again only for another reason", async () => {
+    const f = await setup([5]);
+    f.buffer.posts.splice(0, 2);
+    const other = f.buffer.byHand("Something about a lighthouse", `${day(5)}T20:00:00Z`);
+    await f.until(due(3) - HOUR);
+    expect((await f.shown(f.posts[0]))!.need).toBe("held");
+    expect(f.news()).toEqual([]);
+    await f.until(due(3) + HOUR);
+    expect(f.news()).toEqual([{ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(/Buffer already has another post for that day/) }]);
+    await f.until(due(4) - 2 * HOUR);
+    expect(f.news()).toHaveLength(1);
+    // Now it is one that looks the same, on another day.
+    f.buffer.posts = f.buffer.posts.filter(({ id }) => id !== other);
+    f.buffer.byHand(`${await f.textOf(f.posts[0])} Really.`, `${day(20)}T20:00:00Z`);
+    await f.until(due(5) - HOUR);
+    expect(f.news()).toHaveLength(2);
+    expect(f.news()[1].line).toMatch(/looks like this one/);
+  });
+
+  it.each<[string, () => unknown, { sends?: boolean }, RegExp]>([
+    ["when automatic sending was switched off", () => vi.stubEnv("BUFFER_TOP_UPS", ""), {}, /Resonate does not send by itself at the moment\./],
+    ["when nothing runs any more", () => {}, { sends: false }, /It is|You confirmed it, and it is not in Buffer yet\. Open it/],
+  ])("happens %s", async (_, act, options, words) => {
+    const f = await setup([5]);
+    f.buffer.posts.splice(0, 2);
+    act();
+    await f.until(due(4) + HOUR, options);
+    expect(f.buffer.created).toEqual([]);
+    expect(f.news()).toEqual([{ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(words) }]);
+  });
+
+  it("does not happen for one that was taken back, or changed", async () => {
+    const f = await setup([4, 5]);
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.posts[0] });
+    await f.user.mutation(api.publishing.reschedule, { postId: f.posts[1], scheduledDate: day(5), scheduledTime: "10:00", expectedSaveVersion: await f.saveVersion(f.posts[1]) });
+    await f.until(due(4) - HOUR);
+    expect(f.news()).toEqual([]);
+  });
+});
+
+describe("the number in the menu", () => {
+  it("does not count what waits by itself, and counts what cannot go", async () => {
+    const f = await setup([5, 6, 7]);
+    const count = () => f.user.mutation(api.feedWatch.count, { brandId: "corvo", timezone: zone, onlyIfOld: true });
+    await count();
+    expect(await menu(f)).toMatchObject({ waiting: 0, old: false });
+    f.buffer.posts.splice(0, 2);
+    f.buffer.byHand("Something about a lighthouse", `${day(5)}T20:00:00Z`);
+    await f.run(NOW + DAY);
+    // One place was free, and the second post has it. Nobody opened the page.
+    expect(await menu(f)).toMatchObject({ waiting: 0, old: true });
+    await count();
+    expect(await menu(f)).toEqual({ brandId: "corvo", waiting: 1, old: false });
+    expect((await f.overview()).answer).toMatchObject({ action: { code: "held", id: f.posts[0] }, counts: { held: 1, confirmed: 1, waiting: 1 } });
+    // The same reason again is no change.
+    await f.run(NOW + DAY + HOUR);
+    expect(await menu(f)).toMatchObject({ old: false });
+    vi.setSystemTime(NOW + DAY + 2 * HOUR);
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.posts[2] });
+    expect(await menu(f)).toMatchObject({ old: true });
+    await count();
+    expect(await menu(f)).toMatchObject({ waiting: 2, old: false });
+  });
+});

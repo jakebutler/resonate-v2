@@ -26,7 +26,8 @@ import {
 } from "./bufferSubmissionChecks";
 import { requireUserId } from "./campaignAccess";
 import { latestIntent, UNPLACED_MESSAGE } from "./intentPlacement";
-import { publicationHold, publicationHoldMessage } from "./publicationHold";
+import { waitProblem } from "./confirmationModel";
+import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { buildReviewed } from "./publishReview";
 import { dispatchCapacity } from "./queueDispatch";
 
@@ -68,6 +69,8 @@ type ShownRoute = Exclude<PublishRoute, BrandRoute> | Omit<BrandRoute, "channelN
 export type PublishReadiness = {
   recovery?: PublishRecovery;
   ready: boolean;
+  /** A full queue is the only thing in the way, and the post can wait for a free place. */
+  waits?: boolean;
   route: ShownRoute;
   checks: ReadinessCheck[];
   preview?: {
@@ -280,8 +283,10 @@ export async function readPublishReadiness(
   postId: Id<"v2Posts">,
   retry = false,
   userId?: string,
+  comparison?: Comparison,
 ): Promise<PublishReadiness> {
-  const { post, reason: access } = await bufferAccess(ctx, userId ?? (await requireUserId(ctx)), postId);
+  const person = userId ?? (await requireUserId(ctx));
+  const { post, reason: access } = await bufferAccess(ctx, person, postId);
   if (!post) throw new Error("Post not found");
   const { route, row, foreign } = await readPublishRoute(ctx, post);
   const { destinationIdentity } = route.kind === "brand-route" ? route : {};
@@ -314,7 +319,7 @@ export async function readPublishReadiness(
   const article = await companionArticleHold(ctx, post);
   const earlier = await earlierSend(ctx, postId, intent, retry, { reviewed: !retry, viewer: !!access });
   const recovery = earlier.recovery;
-  const published = access ? null : await publicationHold(ctx, post);
+  const published = access ? null : await publicationHold(ctx, post, comparison);
   const until = bufferWaitUntil(await readBufferControl(ctx));
   const checks: ReadinessCheck[] = [
     ...liveChecks(),
@@ -413,10 +418,13 @@ export async function readPublishReadiness(
             sentence: "Confirming will review this account, text and time.",
           },
   ];
-  if (checks.some((c) => c.result === "fail" || c.result === "unknown"))
-    return { ready: false, route: shown, checks, recovery };
+  const open = checks.filter((c) => c.result === "fail" || c.result === "unknown");
+  const waits = !retry && open.length === 1 && open[0].id === "capacity" && allocation.full && !allocation.besides &&
+    (await waitProblem(ctx, person, post)) === null;
+  if (open.length && !waits) return { ready: false, route: shown, checks, recovery };
   return {
-    ready: true,
+    ready: !waits,
+    ...(waits ? { waits } : {}),
     recovery,
     route: shown,
     checks,

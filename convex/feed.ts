@@ -11,7 +11,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
-import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
+import { topUpsOn } from "./bufferLiveChecks";
+import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
   archivedWords, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
@@ -64,6 +65,10 @@ function postRow(feed: Feed, entry: FeedEntry) {
     /** It has a day but no time, so `at` only says which day. */
     noTime: place.noTime ?? false,
     question: question?.id ?? null,
+    /** Why a confirmed post cannot go out as it is. */
+    hold: place.status === "confirmed" ? entry.confirmation?.hold?.sentence ?? null : null,
+    /** What changed after it was confirmed, so that it has to be confirmed again. */
+    changed: place.status === "confirmed" ? null : entry.confirmation?.changed as string[] | undefined ?? null,
     canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
   };
 }
@@ -193,6 +198,8 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
       ownLimit: capacity.constraint?.channelLimit ?? null,
       checkedAt: capacity.snapshot?.checkedAt ?? null,
       certain: !capacity.projection.unknown,
+      /** What is confirmed goes there by itself once there is a place. */
+      topUps: topUpsOn(),
     },
   };
 }
