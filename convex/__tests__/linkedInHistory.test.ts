@@ -23,6 +23,8 @@ function world(options: {
   pages?: Record<string, unknown[][]>;
   failPage?: number;
   headers?: Record<string, string>;
+  /** Send `headers` with this many answers only. */
+  headersFor?: number;
   links?: Record<string, string>;
 } = {}) {
   const calls: string[] = [];
@@ -37,7 +39,8 @@ function world(options: {
     }
     const { query, variables } = JSON.parse(String(init?.body));
     if (/mutation/i.test(query)) throw new Error("The import must never write to Buffer");
-    const json = (data: unknown) => Response.json({ data }, { headers: options.headers });
+    const json = (data: unknown) =>
+      Response.json({ data }, { headers: calls.length <= (options.headersFor ?? Infinity) ? options.headers : undefined });
     if (query.includes("organizations")) return calls.push("account"), json({ account: { organizations: [{ id: "org" }] } });
     if (query.includes("channels(")) return calls.push("channels"), json({ channels: options.channels ?? [channelRow()] });
     calls.push("posts");
@@ -182,6 +185,66 @@ describe("importing what was published", () => {
     const quiet = world();
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     expect((await t.run((ctx) => ctx.db.query("bufferPollControl").first()))?.monthly?.remaining).toBe(900 - quiet.calls.length);
+  });
+
+  const balance = (t: Awaited<ReturnType<typeof setup>>["t"]) =>
+    t.run(async (ctx) => (await ctx.db.query("bufferPollControl").first())?.monthly?.remaining);
+  const long = { "page-1": Array.from({ length: 30 }, (_, i) => [node(`p${i}`)]) };
+
+  it("spends only what is left above the reserve when Buffer reports no limits", async () => {
+    const { t, owner } = await setup();
+    await t.run((ctx) => ctx.db.insert("bufferPollControl", {
+      key: "buffer", monthly: { remaining: 301, resetsAt: Date.now() + 5 * DAY },
+    }));
+    const { calls } = world({ pages: long });
+    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).reason).toMatch(/monthly/);
+    expect(calls).toHaveLength(1);
+    expect(await balance(t)).toBe(300);
+    const next = world({ pages: long });
+    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).reason).toMatch(/monthly/);
+    expect(next.calls).toHaveLength(0);
+  });
+
+  it("keeps counting when Buffer reports its limits once and then goes quiet", async () => {
+    const { t, owner } = await setup();
+    const { calls } = world({ pages: long, headers: { ratelimit: `"30d"; r=304; t=864000` }, headersFor: 1 });
+    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).reason).toMatch(/monthly/);
+    expect(calls).toHaveLength(5);
+    expect(await balance(t)).toBe(300);
+    const next = world({ pages: long });
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect(next.calls).toHaveLength(0);
+  });
+
+  it("lets a late finish lower the remembered number, never raise it", async () => {
+    const { t } = await setup();
+    const resetsAt = Date.now() + 5 * DAY;
+    const finish = (token: string, remaining?: number) => t.mutation(internal.bufferDelivery.finishPoll, {
+      token, requests: 3, ...(remaining === undefined ? {} : { monthly: { remaining, resetsAt } }),
+    });
+    await t.run((ctx) => ctx.db.insert("bufferPollControl", {
+      key: "buffer", claimToken: "newer", claimedUntil: Date.now() + DAY, monthly: { remaining: 400, resetsAt },
+    }));
+    await finish("late", 900);
+    expect(await balance(t)).toBe(397);
+    await finish("late", 350);
+    expect(await balance(t)).toBe(350);
+    await finish("newer", 900);
+    expect(await balance(t)).toBe(900);
+  });
+
+  it("lets a check that started before the deploy finish, without freeing a newer lock", async () => {
+    const { t } = await setup();
+    const control = () => t.run((ctx) => ctx.db.query("bufferPollControl").first());
+    await t.run((ctx) => ctx.db.insert("bufferPollControl", { key: "buffer", claimedUntil: Date.now() + DAY }));
+    const wait = Date.now() - 1;
+    await t.mutation(internal.bufferDelivery.finishPoll, { backoffUntil: wait });
+    expect(await control()).toMatchObject({ backoffUntil: wait });
+    expect((await control())?.claimedUntil).toBeUndefined();
+    expect(await t.mutation(internal.bufferDelivery.claimPoll, { token: "new" })).toBe(true);
+    const longer = Date.now() + DAY;
+    await t.mutation(internal.bufferDelivery.finishPoll, { backoffUntil: longer });
+    expect(await control()).toMatchObject({ claimToken: "new", claimedUntil: expect.any(Number), backoffUntil: longer });
   });
 
   it("respects Buffer’s wait and a status check that is already running", async () => {
@@ -329,6 +392,26 @@ describe("linking to Resonate posts", () => {
     await sent(t, "owner");
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     expect((await rows())[0].postId).toBeUndefined();
+  });
+  it("undoes a join when a second record contradicts it, and keeps it when the post was sent again", async () => {
+    const { t, owner, rows } = await setup();
+    const postId = await sent(t, "owner");
+    const load = async () => {
+      world();
+      await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+      return (await rows())[0].postId;
+    };
+    expect(await load()).toBe(postId);
+    await t.run(async (ctx) => {
+      const state = (await ctx.db.query("v2ProviderStates").collect()).find((row) => row.postId === postId)!;
+      await ctx.db.patch(state._id, { providerPostId: "sent-again" });
+    });
+    expect(await load()).toBe(postId);
+    await sent(t, "owner");
+    const second = await load();
+    expect(second).not.toBe(postId);
+    await sent(t, "owner");
+    expect(await load()).toBeUndefined();
   });
 });
 

@@ -50,12 +50,20 @@ export function pollResult(token: string, budget: BufferRequestBudget) {
     monthly: monthly && { remaining: monthly.remaining, resetsAt: monthly.resetsAt },
   };
 }
+/** Count a request before it is sent, also against every limit Buffer last reported. */
+export function spendBufferRequest(budget:BufferRequestBudget){
+  budget.remaining-=1;
+  budget.requests=(budget.requests??0)+1;
+  budget.observedWindows=budget.observedWindows?.map(w=>({...w,remaining:Math.max(0,w.remaining-1)}));
+}
 export function observeBufferRateLimit(response:Response,budget:BufferRequestBudget,now=Date.now()){
   const headers=response.headers;const retry=headers?.get?.("retry-after");
   const seconds=Number(retry);const date=retry?Date.parse(retry):NaN;
   if(retry&&((seconds>0)||Number.isFinite(date)))budget.backoffUntil=Math.max(budget.backoffUntil??0,seconds>0?now+seconds*1000:date);
-  if(headers?.get?.("ratelimit"))budget.observedWindows=[];
-  for(const policy of (headers?.get?.("ratelimit")??"").split(/,\s*(?=")/)){const remaining=policy.match(/(?:^|;)\s*r\s*=\s*(\d+)/);const reset=policy.match(/(?:^|;)\s*t\s*=\s*(\d+)/);if(remaining){(budget.observedWindows??=[]).push({policy:policy.match(/"([^"]+)"/)?.[1]??"unknown",remaining:Number(remaining[1]),resetsAt:now+Number(reset?.[1]??0)*1000});budget.remaining=Math.min(budget.remaining,Number(remaining[1]));if(Number(remaining[1])===0&&reset)budget.backoffUntil=Math.max(budget.backoffUntil??0,now+Number(reset[1])*1000);}}
+  const reported:NonNullable<BufferRequestBudget["observedWindows"]>=[];
+  for(const policy of (headers?.get?.("ratelimit")??"").split(/,\s*(?=")/)){const remaining=policy.match(/(?:^|;)\s*r\s*=\s*(\d+)/);const reset=policy.match(/(?:^|;)\s*t\s*=\s*(\d+)/);if(remaining){reported.push({policy:policy.match(/"([^"]+)"/)?.[1]??"unknown",remaining:Number(remaining[1]),resetsAt:now+Number(reset?.[1]??0)*1000});budget.remaining=Math.min(budget.remaining,Number(remaining[1]));if(Number(remaining[1])===0&&reset)budget.backoffUntil=Math.max(budget.backoffUntil??0,now+Number(reset[1])*1000);}}
+  // A window this answer does not mention keeps its counted-down number.
+  if(reported.length)budget.observedWindows=[...(budget.observedWindows??[]).filter(w=>!reported.some(r=>r.policy===w.policy)),...reported];
   const monthly=monthlyWindow(budget);
   if(monthly&&budget.monthlyReserve!==undefined)budget.remaining=Math.min(budget.remaining,monthly.remaining-budget.monthlyReserve);
   if(response.status===429){budget.remaining=0;budget.backoffUntil=Math.max(budget.backoffUntil??0,now+60000);}

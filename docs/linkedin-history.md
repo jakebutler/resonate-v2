@@ -31,6 +31,6 @@ A daily job at 12:40 UTC, or `linkedInImport.importNow` for one brand. Each run 
 - It shares one lock and one "wait" time with the status checks. Only the run that took the lock can release it.
 - It stops at 300 requests left in Buffer's 30-day window, so sending keeps working. The last known number is remembered, so a refused run costs no request.
 - A value missing from a later answer never erases one we already have.
-- LinkedIn replaces every link in a published post with `lnkd.in`. Each short link is looked up once on LinkedIn's public notice page, at most three times, and the address behind it is stored but never opened.
+- LinkedIn replaces every link in a published post with `lnkd.in`. Each short link is looked up on LinkedIn's public notice page until it answers, at most three times for each post that uses it. The address behind it is stored but never opened.
 
 A post is joined to its Resonate post by Buffer's post id. Similar wording never joins two posts.

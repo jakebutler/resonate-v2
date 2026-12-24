@@ -17,6 +17,7 @@ const RUN_MS = 10 * 60_000;
 const LINK_TRIES = 3;
 /** Leave this many of Buffer's monthly requests for sending and checking posts. */
 export const MONTHLY_RESERVE = 300;
+const REQUESTS_PER_RUN = 60;
 const CALENDAR_ROWS = 300;
 
 /**
@@ -135,7 +136,7 @@ const started = v.object({
 export const begin = internalMutation({
   args: { userId: v.string(), brandId: v.optional(brandIdValidator), runId: v.string() },
   returns: v.union(
-    v.object({ accounts: v.array(started) }),
+    v.object({ accounts: v.array(started), requests: v.number() }),
     v.object({
       refused: v.union(
         v.literal("not-linked"), v.literal("running"), v.literal("request-limit"), v.literal("busy")),
@@ -154,11 +155,14 @@ export const begin = internalMutation({
     const free = linked.filter((row) => !running(row, now));
     if (!free.length) return { refused: "running" as const };
     const monthly = (await readBufferControl(ctx))?.monthly;
-    if (monthly && monthly.resetsAt > now && monthly.remaining <= MONTHLY_RESERVE)
-      return { refused: "request-limit" as const };
+    const requests = monthly && monthly.resetsAt > now
+      ? Math.min(REQUESTS_PER_RUN, monthly.remaining - MONTHLY_RESERVE)
+      : REQUESTS_PER_RUN;
+    if (requests <= 0) return { refused: "request-limit" as const };
     if (!(await claimPollLock(ctx, runId))) return { refused: "busy" as const };
     for (const row of free) await ctx.db.patch(row._id, { runId, startedAt: now });
     return {
+      requests,
       accounts: free.map((row) => ({
         accountId: row._id, organizationId: row.organizationId, channelId: row.channelId,
       })),
@@ -177,22 +181,30 @@ async function runAccount(ctx: MutationCtx, accountId: Id<"linkedInAccounts">, r
 /**
  * The Resonate post this went out from, by Buffer's own id. Similar wording
  * never links two posts, and neither do records that contradict each other.
+ * Checked on every import, so a link that turns out to be wrong is undone.
  */
-async function sentPost(ctx: MutationCtx, account: Doc<"linkedInAccounts">, providerPostId: string) {
+async function sentPost(
+  ctx: MutationCtx, account: Doc<"linkedInAccounts">, providerPostId: string, known?: Id<"v2Posts">,
+) {
   const states = await ctx.db
     .query("v2ProviderStates")
     .withIndex("by_provider_post", (q) => q.eq("providerId", "buffer").eq("providerPostId", providerPostId))
     .take(21);
   if (states.length > 20) return undefined;
+  const ours = async (postId: Id<"v2Posts">) => {
+    const post = await ctx.db.get(postId);
+    return post?.userId === account.userId && post.brandId === account.brandId;
+  };
   const found = new Set<Id<"v2Posts">>();
   for (const { simulated, destination, postId } of states) {
     if (simulated) continue;
     if (destination && (destination.channelId !== account.channelId || destination.organizationId !== account.organizationId))
       continue;
-    const post = await ctx.db.get(postId);
-    if (post?.userId === account.userId && post.brandId === account.brandId) found.add(post._id);
+    if (await ours(postId)) found.add(postId);
   }
-  return found.size === 1 ? [...found][0] : undefined;
+  if (found.size) return found.size === 1 ? [...found][0] : undefined;
+  // Sending a post again replaces its record. The first one still went out from it.
+  return known && (await ours(known)) ? known : undefined;
 }
 
 export const save = internalMutation({
@@ -236,7 +248,7 @@ export const save = internalMutation({
         metrics: post.metrics || old?.metrics ? { ...old?.metrics, ...post.metrics } : undefined,
         links,
         linksPending: links.some(unresolved),
-        postId: old?.postId ?? (await sentPost(ctx, account, post.providerPostId)),
+        postId: await sentPost(ctx, account, post.providerPostId, old?.postId),
       };
       if (!old) {
         added++;

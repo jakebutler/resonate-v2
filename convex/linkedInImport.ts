@@ -18,8 +18,6 @@ type Outcome = { ok: boolean; added: number; reason?: string };
 type Problem = NonNullable<HistoryRead["error"]> | "disconnected";
 type Account = { accountId: Id<"linkedInAccounts">; organizationId: string; channelId: string };
 
-const REQUESTS_PER_RUN = 60;
-
 const reasons: Record<Problem, string> = {
   provider: "Buffer did not answer completely. Posts found so far were kept.",
   "too-many": "There are more posts than one check can read. Posts found so far were kept.",
@@ -69,7 +67,7 @@ async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Pro
   if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused] };
 
   const accounts: Account[] = begun.accounts;
-  const budget: BufferRequestBudget = { remaining: REQUESTS_PER_RUN, monthlyReserve: MONTHLY_RESERVE };
+  const budget: BufferRequestBudget = { remaining: begun.requests, monthlyReserve: MONTHLY_RESERVE };
   const context = bufferAdapterContext(budget);
   // Until an account is read to the end, assume the read failed.
   const problems = new Map<Id<"linkedInAccounts">, Problem | undefined>(

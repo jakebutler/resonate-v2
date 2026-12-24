@@ -91,7 +91,7 @@ export function readBufferControl(ctx: QueryCtx) {
 }
 export const control=internalQuery({args:{},returns:v.any(),handler:readBufferControl});
 /** Take the one Buffer reading lock. Only the holder of the same token can release it. */
-export async function claimPollLock(ctx: MutationCtx, token: string) {
+export async function claimPollLock(ctx: MutationCtx, token?: string) {
   const row = await readBufferControl(ctx);
   const now = Date.now();
   if ((row?.backoffUntil ?? 0) > now || (row?.claimedUntil ?? 0) > now) return false;
@@ -100,14 +100,16 @@ export async function claimPollLock(ctx: MutationCtx, token: string) {
   else await ctx.db.insert("bufferPollControl", { key: "buffer", ...claim });
   return true;
 }
+// ponytail: `token` is optional only for checks that were already running when
+// this was deployed. Make it required in the next cleanup.
 export const claimPoll = internalMutation({
-  args: { token: v.string() },
+  args: { token: v.optional(v.string()) },
   returns: v.boolean(),
   handler: (ctx, { token }) => claimPollLock(ctx, token),
 });
 export const finishPoll = internalMutation({
   args: {
-    token: v.string(),
+    token: v.optional(v.string()),
     backoffUntil: v.optional(v.number()),
     requests: v.optional(v.number()),
     monthly: v.optional(v.object({ remaining: v.number(), resetsAt: v.number() })),
@@ -116,12 +118,16 @@ export const finishPoll = internalMutation({
   handler: async (ctx, { token, backoffUntil, requests, monthly }) => {
     const row = await readBufferControl(ctx);
     if (!row) return null;
+    const holder = row.claimToken === token;
+    const known = row.monthly && { ...row.monthly, remaining: Math.max(0, row.monthly.remaining - (requests ?? 0)) };
     // A late finish still reports the wait and the count, but it must not
-    // release a lock that someone else has taken since.
+    // release a lock that someone else has taken since, or raise the number
+    // a newer run left behind.
+    const late = known && monthly && !holder && known.resetsAt > Date.now();
     await ctx.db.patch(row._id, {
-      ...(row.claimToken === token ? { claimedUntil: undefined, claimToken: undefined } : {}),
+      ...(holder ? { claimedUntil: undefined, claimToken: undefined } : {}),
       backoffUntil: Math.max(row.backoffUntil ?? 0, backoffUntil ?? 0),
-      monthly: monthly ?? (row.monthly && { ...row.monthly, remaining: row.monthly.remaining - (requests ?? 0) }),
+      monthly: late ? { ...known, remaining: Math.min(known.remaining, monthly.remaining) } : (monthly ?? known),
     });
     return null;
   },
