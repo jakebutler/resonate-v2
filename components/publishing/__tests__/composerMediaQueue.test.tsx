@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { ConvexError } from 'convex/values';
 import type { Id } from '@/convex/_generated/dataModel';
 import type { MediaEdit, ComposerValues } from '../usePublishingActions';
 import type { PersistedCalendarItem } from '../calendarItem';
@@ -26,15 +27,7 @@ it('serializes media and text saves, preserves typing during upload and uses its
  await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));expect(save.mock.calls[1][0]).toMatchObject({content:'Typing during upload',expectedSaveVersion:'image-v2'});expect(text).toHaveValue('Typing during upload');
 });
 it('flushes alt text when the schedule save action saves an otherwise unchanged post',async()=>{const save=vi.fn().mockResolvedValue(true);show(save);act(()=>fx.onDirty!(true));fireEvent.click(screen.getByRole('button',{name:'Save Composer Changes'}));await waitFor(()=>expect(fx.flush).toHaveBeenCalledOnce());await waitFor(()=>expect(save).toHaveBeenCalledOnce());});
-it.each(['queued','publishing','published'])('locks text and media when delivery is %s',status=>{show(vi.fn(),{...item,providerState:{status}});expect(screen.getByRole('textbox',{name:'Content',exact:true})).toBeDisabled();expect(screen.getByTestId('media')).toHaveAttribute('data-readonly','true');});
+it.each(['queued','published','cancelled','removed'])('leaves text editing as it was before images when delivery is %s',status=>{show(vi.fn(),{...item,providerState:{status}});expect(screen.getByRole('textbox',{name:'Content',exact:true})).toBeEnabled();expect(screen.getByTestId('media')).toHaveAttribute('data-readonly','false');});
+it('locks text and media together once a save is refused as sent',async()=>{show(vi.fn().mockRejectedValue(new ConvexError({code:'SAVE_REFUSED_SENT'})));await act(async()=>{await fx.run!([vi.fn()]);});expect(screen.getByRole('textbox',{name:'Content',exact:true})).toBeDisabled();expect(screen.getByTestId('media')).toHaveAttribute('data-readonly','true');});
+it('shows the plain message of a refused image edit',async()=>{show(vi.fn().mockRejectedValue(new ConvexError({code:'MEDIA_INVALID_EDIT',message:'Media not found.'})));await act(async()=>{await fx.run!([vi.fn()]);});expect(screen.getByText('Media not found.')).toBeVisible();});
 it('does not render LinkedIn media on a blog post',()=>{show(vi.fn(),{...item,post:{...item.post,channelId:'corvo-blog'}});expect(screen.queryByTestId('media')).toBeNull();});
-it('recognizes its own saved text while preserving newer typing during a media action', async()=>{
- let finish!:()=>void;
- const save=vi.fn(async(values:ComposerValues)=>{await new Promise<void>(resolve=>{finish=resolve;});values.advanceVersion('text-v2');return true;});
- const ui=show(save);const text=screen.getByRole('textbox',{name:'Content',exact:true});
- fireEvent.change(text,{target:{value:'First local note'}});let pending!:Promise<boolean>;act(()=>{pending=fx.run!([]);});await waitFor(()=>expect(save).toHaveBeenCalledOnce());
- fireEvent.change(text,{target:{value:'Newer typing during upload'}});
- ui.rerender(<PersistedPostComposer item={{...item,saveVersion:'text-v2',post:{...item.post,content:'First local note'}}} focusContent={false} onContentFocused={vi.fn()} onSave={save}/>);
- expect(text).toHaveValue('Newer typing during upload');expect(screen.queryByText('This post changed somewhere else.')).toBeNull();
- await act(async()=>{finish();await pending;});
-});

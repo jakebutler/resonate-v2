@@ -11,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { FormField } from "@/components/ui/field";
 import type { MediaEdit } from "./usePublishingActions";
 
+/** Some systems report no type for a good file. The server checks the contents. */
+const unsupported = (file: File) => Boolean(file.type) && !["image/jpeg", "image/png", "image/webp"].includes(file.type);
 type Upload = { key: number; file: File; progress: number; state: "queued" | "uploading" | "failed" | "done" | "cancelled"; error?: string; controller: AbortController };
 type Props = {
   postId: Id<"v2Posts">;
@@ -24,6 +26,8 @@ type Props = {
 
 export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, registerFlush, onBeginEdit }: Props) {
   const rows = useQuery(api.postMedia.list, canEdit ? { postId } : "skip");
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const getToken = usePostMediaToken();
   const setAltText = useMutation(api.postMedia.setAltText);
   const setDecorative = useMutation(api.postMedia.setDecorative);
@@ -88,12 +92,16 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
   function uploadEdit(item: Upload): MediaEdit {
     return async args => {
       if (!alive.current || !allowed.current || item.controller.signal.aborted) return { changed: false, saveVersion: args.expectedSaveVersion };
-      const validation = item.file.size > POST_MEDIA_MAX_BYTES ? "This image is over 10 MB." : !["image/jpeg", "image/png", "image/webp"].includes(item.file.type) ? "This file is not a readable JPG, PNG or WebP image." : (rows?.length ?? 0) >= POST_MEDIA_MAX_IMAGES ? "This post already has 20 images." : undefined;
+      const validation = item.file.size > POST_MEDIA_MAX_BYTES ? "This image is over 10 MB." : unsupported(item.file) ? "This file is not a readable JPG, PNG or WebP image." : (rows?.length ?? 0) >= POST_MEDIA_MAX_IMAGES ? "This post already has 20 images." : undefined;
       if (validation) { updateUpload(item.key, { state: "failed", error: validation }); return { changed: false, saveVersion: args.expectedSaveVersion }; }
       updateUpload(item.key, { state: "uploading", error: undefined });
       try {
         const result = await uploadPostMedia({ file: item.file, postId, getToken, acknowledgeApprovalReset: args.acknowledgeApprovalReset,
           signal: item.controller.signal, onProgress: ({ loaded, total }) => updateUpload(item.key, { progress: total ? Math.min(100, Math.round(loaded / total * 100)) : 0 }) });
+        // The upload goes over HTTP, so its reply can beat the live queries. Wait for them to catch up:
+        // otherwise the next edit would start from the old save version and be refused as out of date.
+        for (let i = 0; result.mediaId && i < 60 && alive.current && !rowsRef.current?.some(row => row._id === result.mediaId); i++)
+          await new Promise(resolve => setTimeout(resolve, 50));
         updateUpload(item.key, { state: "done", progress: 100 });
         return result;
       } catch (caught) {
@@ -111,16 +119,23 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
     if (!editable) return;
     let count = (rows?.length ?? 0) + uploadsRef.current.filter(item => ["queued", "uploading"].includes(item.state)).length;
     const batch = files.map(file => {
-      const error = file.size > POST_MEDIA_MAX_BYTES ? "This image is over 10 MB." : !["image/jpeg", "image/png", "image/webp"].includes(file.type) ? "This file is not a readable JPG, PNG or WebP image." : count >= POST_MEDIA_MAX_IMAGES ? "This post already has 20 images." : undefined;
+      const error = file.size > POST_MEDIA_MAX_BYTES ? "This image is over 10 MB." : unsupported(file) ? "This file is not a readable JPG, PNG or WebP image." : count >= POST_MEDIA_MAX_IMAGES ? "This post already has 20 images." : undefined;
       if (!error) count++;
       return { key: ++nextKey.current, file, progress: 0, state: error ? "failed" : "queued", error, controller: new AbortController() } as Upload;
     });
     uploadsRef.current = [...uploadsRef.current, ...batch]; setUploads(uploadsRef.current);
     const edits = batch.filter(item => !item.error).map(uploadEdit);
-    if (edits.length) void run(edits).then(complete => { if (!complete) batch.forEach(item => { if (uploadsRef.current.find(current => current.key === item.key)?.state === "queued") updateUpload(item.key, { state: "failed", error: "The images were not added. Try again." }); }); });
+    if (edits.length) start(batch.map(item => item.key), edits);
+  }
+  function start(keys: number[], edits: MediaEdit[]) {
+    void run(edits).then(complete => {
+      if (complete) return;
+      for (const item of uploadsRef.current)
+        if (keys.includes(item.key) && item.state === "queued") updateUpload(item.key, { state: "failed", error: "This image was not added. Try again." });
+    });
   }
   return <section ref={section} tabIndex={-1} aria-label="Media" data-schedule-fix="media" className="mt-4 min-w-0 space-y-3 rounded-panel border border-rs-line p-3 text-rs-md"
-    onDragOver={event => { if (editable) event.preventDefault(); }} onDrop={event => { event.preventDefault(); add(Array.from(event.dataTransfer.files)); }}>
+    onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); add(Array.from(event.dataTransfer.files)); }}>
     <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">Media</h4>{editable && <Button variant="secondary" size="sm" onClick={() => picker.current?.click()}>Add images</Button>}</div>
     {editable && <><input ref={picker} className="sr-only" type="file" aria-label="Add images" accept="image/jpeg,image/png,image/webp" multiple onChange={event => { add(Array.from(event.target.files ?? [])); event.target.value = ""; }} /><p className="text-rs-sm text-rs-ink-muted">Choose or drop JPG, PNG or WebP images. Up to 20, 10 MB each.</p></>}
     {!canEdit && <p className="text-rs-sm text-rs-ink-muted">Editor access is needed to view and edit images.</p>}
@@ -136,7 +151,7 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
       </FormField></div>
       <label className="mt-2 flex min-h-11 items-center gap-2 text-rs-sm"><input type="checkbox" disabled={!editable} checked={row.decorative} aria-label={`Image ${index + 1}: Decorative, no description needed`} onChange={event => { const decorative=event.target.checked; void change(args=>setDecorative({...args,postId,mediaId:row._id,decorative}),`Image ${index+1} ${decorative ? "marked decorative" : "needs a description"}.`); }} />Decorative, no description needed</label>
     </li>)}</ol>
-    {uploads.filter(item => item.state !== "done").map(item => <div key={item.key} className="space-y-2 border-t border-rs-line pt-3"><p className="break-words text-rs-sm">{item.file.name}</p>{["uploading","queued"].includes(item.state) ? <><progress aria-label={`Uploading ${item.file.name}`} value={item.progress} max={100} className="w-full accent-rs-action" /><div className="flex items-center justify-between"><span className="text-rs-sm">{item.state === "queued" ? "Waiting to upload" : `${item.progress}% uploaded`}</span><Button variant="ghost" size="sm" aria-label={`Cancel ${item.file.name}`} onClick={() => { item.controller.abort(); updateUpload(item.key,{state:"cancelled",error:"Image upload cancelled."}); }}>Cancel</Button></div></> : <><p role="alert" className="text-rs-sm text-rs-danger">{item.error}</p>{editable && <Button variant="secondary" size="sm" aria-label={`Retry ${item.file.name}`} onClick={() => { const retry={...item,controller:new AbortController()}; updateUpload(item.key,{controller:retry.controller,state:"queued",error:undefined}); void run([uploadEdit(retry)]); }}>Retry</Button>}</>}</div>)}
+    {uploads.filter(item => item.state !== "done").map(item => <div key={item.key} className="space-y-2 border-t border-rs-line pt-3"><p className="break-words text-rs-sm">{item.file.name}</p>{["uploading","queued"].includes(item.state) ? <><progress aria-label={`Uploading ${item.file.name}`} value={item.progress} max={100} className="w-full accent-rs-action" /><div className="flex items-center justify-between"><span className="text-rs-sm">{item.state === "queued" ? "Waiting to upload" : `${item.progress}% uploaded`}</span><Button variant="ghost" size="sm" aria-label={`Cancel ${item.file.name}`} onClick={() => { item.controller.abort(); updateUpload(item.key,{state:"cancelled",error:"Image upload cancelled."}); }}>Cancel</Button></div></> : <><p role="alert" className="text-rs-sm text-rs-danger">{item.error}</p>{editable && <Button variant="secondary" size="sm" aria-label={`Retry ${item.file.name}`} onClick={() => { const retry={...item,controller:new AbortController()}; updateUpload(item.key,{controller:retry.controller,state:"queued",error:undefined}); start([item.key], [uploadEdit(retry)]); }}>Retry</Button>}</>}</div>)}
     {error && <p role="alert" className="text-rs-sm text-rs-danger">{error}</p>}
     <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
   </section>;

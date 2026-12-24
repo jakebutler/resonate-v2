@@ -32,6 +32,8 @@ export type SyncHandlers = {
     | ((path: string, args: Args) => unknown)
     | ((path: string, args: Args) => Promise<unknown>);
   action?: (path: string, args: Args) => unknown;
+  /** Receives a function that sends fresh query results, for changes made outside the sync channel. */
+  connect?: (push: () => void) => void;
 };
 
 export type SyncVersion = { querySet: number; identity: number; ts: string };
@@ -65,6 +67,7 @@ export async function mockConvexSync(page: Page, handlers: SyncHandlers) {
       );
       version = endVersion;
     }
+    handlers.connect?.(() => send());
     let tail: Promise<void> = Promise.resolve();
     const handle = async (raw: unknown) => {
       const m = JSON.parse(String(raw));

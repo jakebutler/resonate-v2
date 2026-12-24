@@ -30,3 +30,13 @@ it('captures the edit version when typing starts and saves after a pause', async
  fireEvent.change(screen.getByLabelText('Alt text for image 1'),{target:{value:'A quiet harbor'}});expect(begin).toHaveBeenCalledOnce();expect(run).not.toHaveBeenCalled();
  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});expect(fx.mutation).toHaveBeenCalledWith('postMedia:setAltText',expect.objectContaining({altText:'A quiet harbor'}));ui.unmount();vi.useRealTimers();
 });
+it('finishes an upload only after the new image appears, so the next edit is not out of date', async () => {
+  fx.upload.mockResolvedValue({ mediaId: 'image-1', changed: true, saveVersion: 'v2' }); let finished = false;
+  run.mockImplementationOnce(async (edits: any[]) => { for (const edit of edits) await edit({ expectedSaveVersion: 'v1' }); finished = true; return true; });
+  const view = () => <PostMediaEditor postId={'invented-post' as Id<'v2Posts'>} canEdit readOnly={false} run={run} onDirty={vi.fn()} registerFlush={vi.fn()} />;
+  const ui = render(view()); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } });
+  await waitFor(() => expect(fx.upload).toHaveBeenCalled()); await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); }); expect(finished).toBe(false);
+  fx.rows = [row(1)]; ui.rerender(view()); await waitFor(() => expect(finished).toBe(true));
+});
+it('lets the server decide when the browser reports no file type', async () => { show(); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'harbor.webp')] } }); await waitFor(() => expect(fx.upload).toHaveBeenCalledOnce()); });
+it('offers a retry when the person keeps the approval', async () => { run.mockResolvedValueOnce(false); show(); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } }); expect(await screen.findByText('This image was not added. Try again.')).toBeVisible(); });

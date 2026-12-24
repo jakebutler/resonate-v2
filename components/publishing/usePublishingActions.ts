@@ -401,6 +401,11 @@ export function useComposerSave(setMessage: (message: string) => void) {
       }
       return true;
     }
+    // An image edit saves at once. Unsaved text and dates stay unsaved until the person saves them.
+    if (values.mediaEdits) {
+      for (const mediaEdit of values.mediaEdits) if (!await edit(mediaEdit)) return false;
+      return true;
+    }
     const titleChanged = values.title.trim() !== item.post.title;
     const contentChanged = values.content !== item.post.content;
     const firstCommentChanged =
@@ -424,9 +429,6 @@ export function useComposerSave(setMessage: (message: string) => void) {
           : {}),
       }));
       if (!proceed) return false;
-    }
-    for (const mediaEdit of values.mediaEdits ?? []) {
-      if (!await edit(mediaEdit)) return false;
     }
     const platformSettings = values.platformSettings;
     if (platformSettings && !await edit(args => updateSettings({ ...args, postId, platformSettings }))) return false;

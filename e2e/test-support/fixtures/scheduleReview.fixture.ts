@@ -42,6 +42,7 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
       ] : [];
     return { ready: !blocked, route: { kind: "brand-route" }, checks, recovery: recovery(), ...(!blocked ? { reviewed: "schedule-reviewed-exact", preview: { media: fixture.media?.map(image => ({ ...image, id: image._id, thumbnailUrl: image.url, width: 160, height: 100 })), text: post.content + "\n\n#Harbor #Together", firstComment: post.linkedinFirstComment, accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } } : {}) };
   };
+  let push = () => {};
   await page.route("https://convex.test/post-media?**", async route => {
     if (route.request().method() === "OPTIONS") { await route.fulfill({ status: 204, headers: {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type"} }); return; }
     fixture.uploadCalls = (fixture.uploadCalls ?? 0) + 1;
@@ -53,9 +54,13 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
     fixture.media.push({_id:`invented-image-${n}`,order:n-1,fileName:params.get("fileName") || "harbor.png",url:"/lm02-invented-1.png",altText:"",decorative:false});
     post.updatedAt++;
     await route.fulfill({headers:{"Access-Control-Allow-Origin":"*"},json:{mediaId:`invented-image-${n}`,changed:true,saveVersion:`version-${post.updatedAt}`}});
+    // Like Convex, the reply can arrive before the live queries show the new image.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    push();
   });
   await page.route("**/api/providers/validate", r => r.fulfill({ json: { platforms: [], checkedAt: new Date(now).toISOString() } }));
   return { fixture, handlers: {
+    connect(send) { push = send; },
     value(path) {
       if (path === "postMedia:list") return fixture.mode === "viewer" ? [] : fixture.media ?? [];
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }];

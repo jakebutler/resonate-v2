@@ -5939,3 +5939,44 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-media-storage
+
+## 12/23/2026 16:16:06 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+- Touched auth or environment wiring.
+
+### Staged Changes
+
+- M	components/ConvexClientProvider.tsx
+- M	components/publishing/PostComposer.tsx
+- M	components/publishing/PostMediaEditor.tsx
+- M	components/publishing/__tests__/PostMediaEditor.test.tsx
+- M	components/publishing/__tests__/composerMediaQueue.test.tsx
+- M	components/publishing/__tests__/mediaSaveChain.test.tsx
+- M	components/publishing/usePublishingActions.ts
+- M	docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M	docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M	docs/verification/reports/lm-02.md
+- M	e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M	e2e/test-support/mockConvexSync.ts
+
+### Working Tree Snapshot
+
+- M  components/ConvexClientProvider.tsx
+- M  components/publishing/PostComposer.tsx
+- M  components/publishing/PostMediaEditor.tsx
+- M  components/publishing/__tests__/PostMediaEditor.test.tsx
+- M  components/publishing/__tests__/composerMediaQueue.test.tsx
+- M  components/publishing/__tests__/mediaSaveChain.test.tsx
+- M  components/publishing/usePublishingActions.ts
+- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M  docs/verification/reports/lm-02.md
+- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M  e2e/test-support/mockConvexSync.ts
+
+### Branch
+
+- feat/linkedin-media-editor

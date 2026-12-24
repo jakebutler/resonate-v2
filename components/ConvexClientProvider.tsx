@@ -6,7 +6,7 @@ import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { localFixtureTokenUrl } from "@/lib/localFixtureAuth";
 
-const MediaToken = createContext<((options: { template: "convex" }) => Promise<string | null>)>(async () => null);
+const MediaToken = createContext<((options: { template: "convex"; skipCache?: boolean }) => Promise<string | null>)>(async () => null);
 export function usePostMediaToken() { return useContext(MediaToken); }
 function ClerkMediaToken({ children }: { children: React.ReactNode }) {
   const { getToken } = useAuth();
