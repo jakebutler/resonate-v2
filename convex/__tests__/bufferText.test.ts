@@ -257,7 +257,7 @@ it("holds the affected row and queues both clean rows on their own review", asyn
   const { t, user, submit, add } = await fixture();
   const a = await add(),
     b = await add({ content: marker, time: "10:00" }),
-    c = await add({ time: "11:00" });
+    c = await add({ content: "A second update with words of its own", time: "11:00" });
   const prepare = (postIds: (typeof a.postId)[]) =>
     user.mutation(api.queueRelease.prepare, { brandId: "corvo", postIds });
   const reviewId = await prepare([a.postId, b.postId, c.postId]);

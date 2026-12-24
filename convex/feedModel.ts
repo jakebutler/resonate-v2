@@ -2,18 +2,19 @@ import { localDay } from "../lib/cadence";
 import { classifyPost, feedState, type FeedPlace } from "../lib/feed/classify";
 import { defaultCadence, type FeedCadence, type FeedItem } from "../lib/feed/schedule";
 import type { Promotion } from "../lib/feed/suggest";
-import { linkKey, plainLinks } from "../lib/linkedInLinks";
+import { historyLinkKeys, linkKey, plainLinks } from "../lib/linkedInLinks";
+import { publicationEvidenceHold } from "../lib/articleContracts";
 import { allowedTransition, dispatchClass } from "../lib/postDispatchState";
 import { postSaveVersion } from "../lib/postVersion";
-import { scheduleToUtcIso } from "../lib/schedules";
+import { dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { latestPublication } from "./articleDependencies";
 import { scheduleHold } from "./bufferAttempts";
 import { requireBrandAccess, type BrandId } from "./campaignAccess";
-import { historyLinkKeys } from "./linkedInHistory";
+import { matchMarked, resolveReceipt, type Known } from "./markedByHand";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { feedAccount, MATCH_ROWS, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
+import { feedAccount, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
 import { sha256 } from "./queueDispatch";
 import { readEntry } from "./series";
 
@@ -38,26 +39,21 @@ export type FeedEntry = {
   held: boolean;
   /** The imported copy of this post, once it is out. */
   published: Published | null;
+  /** What is known about it when the owner marked it as posted. */
+  marked: Known | null;
   /** A published post the owner has to compare this one with. */
   question: PublishedCopy | null;
 };
 
-export function dueAt(post: Pick<Post, "scheduledDate" | "scheduledTime" | "timezone">) {
-  if (!post.scheduledDate || !post.scheduledTime) return null;
-  try {
-    return Date.parse(scheduleToUtcIso({
-      scheduledDate: post.scheduledDate, scheduledTime: post.scheduledTime, timezone: post.timezone,
-    }));
-  } catch {
-    return null;
-  }
-}
-
-/** A merged article is not live yet: its page has to have been seen. */
+/**
+ * An article counts as live when its page was seen with it, however long ago.
+ * A merge or an old status is not enough, and neither is a later edit a reason
+ * to say it is gone.
+ */
 async function articleLive(ctx: Reader, article: Post) {
   const evidence = (await latestPublication(ctx, article._id))?.evidence;
-  if (!evidence) return article.status === "published";
-  return evidence.prState === "merged" && evidence.deploymentState === "success" && evidence.availability === "verified";
+  return Boolean(evidence) &&
+    publicationEvidenceHold(evidence, evidence!.editorialVersion, evidence!.artifactVersion, evidence!.checkedAt) === null;
 }
 
 async function seriesPlaces(ctx: Reader, post: Post) {
@@ -113,17 +109,20 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
   const articleFor = (keys: (string | null)[]) =>
     keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
 
-  const { rows: recent, copies } = await recentCopies(ctx, userId, brandId, account);
+  const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
+  const { known, claimed } = await matchMarked(ctx, receipts, recent);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
-  const complete = linkedIn.length <= MOST_POSTS && recent.length < MATCH_ROWS;
+  const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
     linkedIn.slice(0, MOST_POSTS).map(async (post): Promise<FeedEntry> => {
       const [evidence, { places, articleId, crowded }] = await Promise.all([
         loadDispatchEvidence(ctx, post), seriesPlaces(ctx, post),
       ]);
       const dispatch = dispatchClass(evidence);
-      const published = joined.get(post._id) ?? null;
+      const receipt = evidence.manualReceipt;
+      const marked = receipt && (known.get(receipt._id) ?? (await resolveReceipt(ctx, receipt)));
+      const published = marked?.row ?? joined.get(post._id) ?? null;
       const intent = evidence.latestIntent;
       const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
       const open = ["unsent", "failed", "simulated", "reserved", "withdrawn"].includes(dispatch);
@@ -132,20 +131,20 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
       return {
-        post, evidence, intent, published, question, series: places, crowded, held,
+        post, evidence, intent, published, marked, question, series: places, crowded, held,
         articleId: post.companionLink?.articlePostId ?? articleId ??
           articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
         place: classifyPost({
           now,
           // A repeat of a post that is listed anyway has nothing left to do.
           hidden: ["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced" ||
-            Boolean(evidence.manualReceipt?.copyOf),
+            Boolean(marked?.repeat),
           approved: post.approvalState === "approved",
           postStatus: post.status,
           dispatch,
           provider,
           dueAt: dueAt(post),
-          publishedAt: evidence.manualReceipt?.at ?? (dispatch === "sent" ? (published?.sentAt ?? null) : null),
+          publishedAt: marked?.at ?? (dispatch === "sent" ? (published?.sentAt ?? null) : null),
           asked: question !== null,
           held,
           sendingSince: running.length ? Math.max(...running) : null,
@@ -153,8 +152,8 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
       };
     }),
   );
-  // Joined posts are already in the list above.
-  const history = recent.filter((row) => !row.postId || !entries.some((e) => e.post._id === row.postId));
+  // Posts that went out from Resonate, or were marked here, are already in the list above.
+  const history = recent.filter((row) => !claimed.has(row._id) && (!row.postId || !entries.some((e) => e.post._id === row.postId)));
   return {
     now, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
@@ -167,7 +166,7 @@ export type Feed = Awaited<ReturnType<typeof loadFeed>>;
 export function moveHold({ place, intent, evidence, question, held, crowded }: FeedEntry): string | null {
   if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
   if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
-  if (question) return "First say whether this post is already on LinkedIn.";
+  if (question) return "First say whether this post repeats another one.";
   if (crowded) return "This post is part of too many series to move it here. Change its date in the editor.";
   return null;
 }

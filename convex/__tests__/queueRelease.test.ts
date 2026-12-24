@@ -101,7 +101,7 @@ async function fixture(count = 10, limit = 10) {
           brandId: "corvo",
           channelId: "linkedin",
           title: `${n < 2 ? "Launch" : "Backlog"} ${n}`,
-          content: `Exact 42% body ${n}.\n${artifact.canonicalUrl}`,
+          content: `Exact 42% body ${n}. Lesson ${n} of the fixture.\n${artifact.canonicalUrl}`,
           scheduledDate: "2030-10-07",
           scheduledTime: `${String(9 + Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`,
           timezone: "America/Los_Angeles",

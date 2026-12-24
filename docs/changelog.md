@@ -6473,7 +6473,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 01:57:07 PST
+## 12/24/2026 01:56:29 PST
 
 ### Summary
 
@@ -6481,52 +6481,72 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- D	components/QueuePlanningPanel.tsx
-- D	components/QueueReleasePanel.tsx
 - M	components/SeriesWorkspace.tsx
-- D	components/__tests__/QueuePlanningPanel.test.tsx
-- M	components/feed/FeedAnswer.tsx
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FeedWeeks.tsx
-- M	components/feed/FillPanel.tsx
-- M	components/feed/PostPanel.tsx
-- M	components/feed/PublishedList.tsx
-- M	components/publishing/PostDetail.tsx
-- M	components/publishing/ScheduleReview.tsx
-- D	e2e/queue-planning.spec.ts
-- D	e2e/queue-release.spec.ts
-- A	e2e/queue.spec.ts
-- M	e2e/series-url-filters.spec.ts
-- M	e2e/test-support/fixtures/index.ts
-- A	e2e/test-support/fixtures/queueFeed.fixture.ts
-- D	e2e/test-support/fixtures/queuePlanning.fixture.ts
-- D	e2e/test-support/fixtures/queueRelease.fixture.ts
+- M	components/__tests__/SeriesWorkspace.test.tsx
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	convex/__tests__/bufferText.test.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/schema.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
 - M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
+- M	lib/schedules.ts
 
 ### Working Tree Snapshot
 
-- D  components/QueuePlanningPanel.tsx
-- D  components/QueueReleasePanel.tsx
 - M  components/SeriesWorkspace.tsx
-- D  components/__tests__/QueuePlanningPanel.test.tsx
-- M  components/feed/FeedAnswer.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/PublishedList.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- D  e2e/queue-planning.spec.ts
-- D  e2e/queue-release.spec.ts
-- A  e2e/queue.spec.ts
-- M  e2e/series-url-filters.spec.ts
-- M  e2e/test-support/fixtures/index.ts
-- A  e2e/test-support/fixtures/queueFeed.fixture.ts
-- D  e2e/test-support/fixtures/queuePlanning.fixture.ts
-- D  e2e/test-support/fixtures/queueRelease.fixture.ts
+- M  components/__tests__/SeriesWorkspace.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  convex/__tests__/bufferText.test.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/schema.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
 - M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
+- M  lib/schedules.ts
 
 ### Branch
 
-- feat/queue-screen
+- feat/queue-feed
+
+## 12/24/2026 01:56:46 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/linkedInHistory.ts
+
+### Working Tree Snapshot
+
+- M  convex/linkedInHistory.ts
+
+### Branch
+
+- feat/queue-feed

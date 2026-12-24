@@ -61,6 +61,17 @@ export function scheduleToUtcIso(input: {
     );
   return new Date(ms).toISOString();
 }
+/** The saved date as a moment, or null without a usable one. */
+export function dueAt(post: { scheduledDate?: string; scheduledTime?: string; timezone: string }) {
+  if (!post.scheduledDate || !post.scheduledTime) return null;
+  try {
+    return Date.parse(scheduleToUtcIso({
+      scheduledDate: post.scheduledDate, scheduledTime: post.scheduledTime, timezone: post.timezone,
+    }));
+  } catch {
+    return null;
+  }
+}
 export function calendarDayOffset(
   date: string,
   days: number,

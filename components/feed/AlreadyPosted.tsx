@@ -14,7 +14,7 @@ function Text({ label, text, url }: { label: string; text: string; url?: string 
   </div>;
 }
 
-/** Is this draft the same as a post that is already on LinkedIn? Only the owner can say. */
+/** Is this draft the same as a post that is out, or on its way? Only the owner can say. */
 export function AlreadyPosted({ postId, sentence, onAnswered }: {
   postId: Id<"v2Posts">;
   /** Why this is shown, when nothing around it says so. */
@@ -48,13 +48,15 @@ export function AlreadyPosted({ postId, sentence, onAnswered }: {
     {sentence && <p>{sentence}</p>}
     {question && <div className="grid gap-3 sm:grid-cols-2">
       <Text label="This draft" text={post.text} />
-      <Text label={`On LinkedIn, ${dateWords(question.at, post.timezone)}`} text={question.text} url={question.url} />
+      <Text label={`${question.coming ? "On its way" : "On LinkedIn"}, ${dateWords(question.at, post.timezone)}`} text={question.text} url={question.url} />
     </div>}
-    {question?.from && <p className="text-rs-sm text-rs-ink-muted">It went out from “{question.from}”.</p>}
+    {question?.coming
+      ? <p className="text-rs-sm text-rs-ink-muted">Resonate is already sending that one{question.from ? `, from “${question.from}”` : ""}. If this draft repeats it, change its text or delete it.</p>
+      : question?.from && <p className="text-rs-sm text-rs-ink-muted">It went out from “{question.from}”.</p>}
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
     {post?.canEdit && <div className="flex flex-wrap gap-2">
       {pair && <>
-        <Button disabled={busy} onClick={() => void answer(() => markPosted(pair))}>Yes, it is already out</Button>
+        {!question.coming && <Button disabled={busy} onClick={() => void answer(() => markPosted(pair))}>Yes, it is already out</Button>}
         <Button variant="secondary" disabled={busy} onClick={() => void answer(() => keepSeparate(pair))}>No, a different post</Button>
       </>}
       {receipt && <Button variant="secondary" disabled={busy} onClick={() => void answer(() => undoPosted({ postId, receipt }))}>It is not on LinkedIn</Button>}

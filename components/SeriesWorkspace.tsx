@@ -31,6 +31,7 @@ type Entry = Omit<Doc<"seriesEntries">, "kind"> & {
     post: Doc<"v2Posts">;
     providerState: Doc<"v2ProviderStates"> | null;
     postedAt?: number | null;
+    postedCopy?: boolean;
     articlePublication?: Doc<"articlePublications"> | null;
   }[];
 };
@@ -243,7 +244,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
     published: linked.filter((x) =>
       x.post.channelId === "corvo-blog"
         ? verifiedArticle(x)
-        : Boolean(x.postedAt) || (x.providerState?.status === "published" && !x.providerState.simulated),
+        : x.postedAt ? !x.postedCopy : (x.providerState?.status === "published" && !x.providerState.simulated),
     ).length,
     held: linked.filter((x) =>
       ["needs-review", "failed", "unavailable"].includes(x.providerState?.status ?? ""),

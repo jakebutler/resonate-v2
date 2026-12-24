@@ -27,7 +27,7 @@ export function needWords(need: FeedNeed | null, sendable = true): string | null
   switch (need) {
     case "check": return "We could not confirm this went out. Check it before doing anything else.";
     case "retry": return "Sending failed. Nothing was published.";
-    case "answer": return "This looks like a post that is already on LinkedIn.";
+    case "answer": return "This looks like a post that is already out or on its way.";
     case "new-date": return "Its date passed and it was never sent.";
     case "approve":
     case "send": return sendable ? "It has a date, but it will not go out until you confirm it."
@@ -104,7 +104,7 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     case "retry":
       return { sentence: `${posts(counts.problems)} could not be sent`, detail: named(action.id), button: "See what happened" };
     case "answer":
-      return { sentence: "Is this post already on LinkedIn?", detail: named(action.id), button: "Compare the two" };
+      return { sentence: "Does this repeat another post?", detail: named(action.id), button: "Compare the two" };
     case "confirm":
       if (!account.sendable)
         return { sentence: `${posts(counts.notConfirmed)} for you to publish in the next two weeks`, detail: named(action.ids[0]), button: "Open the first one" };

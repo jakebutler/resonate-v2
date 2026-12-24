@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 01:57:07 PST
+Last updated: 12/24/2026 01:56:46 PST
 
 ## State
 
@@ -16,39 +16,19 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 1d093c8 Merge branch 'feat/queue-feed' into feat/queue-screen
+- ca9cc6b fix(queue): never store a guess about what was published
 
 ## Recent Commits
 
-- 1d093c8 Merge branch 'feat/queue-feed' into feat/queue-screen
-- eefd500 wip: queue screen
+- ca9cc6b fix(queue): never store a guess about what was published
 - 9b1abed fix: compare drafts with what was marked by hand, and make every mark exact to undo
 - f12814a fix: only count what Buffer accepted, and only accept answers for the text shown
 - d05bc50 feat: one shared picture of each LinkedIn feed
+- 84ae971 fix: spend at most two Buffer requests while the balance is unknown
 
 ## Local Working Tree
 
-- D  components/QueuePlanningPanel.tsx
-- D  components/QueueReleasePanel.tsx
-- M  components/SeriesWorkspace.tsx
-- D  components/__tests__/QueuePlanningPanel.test.tsx
-- M  components/feed/FeedAnswer.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/PublishedList.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- D  e2e/queue-planning.spec.ts
-- D  e2e/queue-release.spec.ts
-- A  e2e/queue.spec.ts
-- M  e2e/series-url-filters.spec.ts
-- M  e2e/test-support/fixtures/index.ts
-- A  e2e/test-support/fixtures/queueFeed.fixture.ts
-- D  e2e/test-support/fixtures/queuePlanning.fixture.ts
-- D  e2e/test-support/fixtures/queueRelease.fixture.ts
-- M  lib/feed/words.ts
+- M  convex/linkedInHistory.ts
 
 ## Next Agent Pickup
 
@@ -57,4 +37,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-screen
+- feat/queue-feed

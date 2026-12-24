@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { linkKey, plainLinks, shortLinks } from "../lib/linkedInLinks";
+import { shortLinks } from "../lib/linkedInLinks";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -11,7 +11,7 @@ import {
 import { claimPollLock, readBufferControl } from "./bufferDelivery";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
-import { joinMarked } from "./markedByHand";
+import { linkAddresses, matchMarked, MATCH_DAYS_MS } from "./markedByHand";
 
 type Reader = QueryCtx | MutationCtx;
 const RUN_MS = 10 * 60_000;
@@ -20,7 +20,7 @@ const LINK_TRIES = 3;
 export const MONTHLY_RESERVE = 300;
 const REQUESTS_PER_RUN = 60;
 const CALENDAR_ROWS = 300;
-const JOIN_ROWS = 1000;
+const ADDRESS_ROWS = 1000;
 
 /**
  * True while the person still holds the membership the account was linked with.
@@ -61,13 +61,6 @@ export function historyRows(ctx: Reader, account: Doc<"linkedInAccounts">, from 
       return Number.isFinite(to) ? start.lt("sentAt", to) : start;
     })
     .order("desc");
-}
-
-/** Page addresses this published post links to, comparable with an article's address. */
-export function historyLinkKeys(row: Pick<Doc<"linkedInPosts">, "links" | "text">) {
-  return [...row.links.map((link) => link.target), ...plainLinks(row.text)]
-    .map((url) => linkKey(url))
-    .filter((key) => key !== null);
 }
 
 const unresolved = (link: Doc<"linkedInPosts">["links"][number]) => !link.target && link.tries < LINK_TRIES;
@@ -309,7 +302,7 @@ export const finish = internalMutation({
     if (!account || account.runId !== runId) return null;
     const now = Date.now();
     if (await stillLinked(ctx, account, true))
-      await joinMarked(ctx, account, await historyRows(ctx, account).take(JOIN_ROWS), !problem);
+      await linkAddresses(ctx, account, () => historyRows(ctx, account).take(ADDRESS_ROWS));
     await ctx.db.patch(accountId, {
       runId: undefined,
       finishedAt: now,
@@ -424,7 +417,13 @@ export const published = query({
         .filter((q) => q.eq(q.field("postId"), undefined))
         .take(CALENDAR_ROWS + 1);
       partial ||= list.length > CALENDAR_ROWS;
-      rows.push(...list.slice(0, CALENDAR_ROWS));
+      const receipts = await ctx.db
+        .query("manualPublications")
+        .withIndex("by_user_brand_and_time", (q) =>
+          q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - MATCH_DAYS_MS).lt("at", to + MATCH_DAYS_MS))
+        .take(CALENDAR_ROWS);
+      const { claimed } = await matchMarked(ctx, receipts, list);
+      rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !claimed.has(row._id)));
     }
     return {
       partial,

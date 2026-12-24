@@ -35,6 +35,13 @@ export function linkKey(value: string | undefined): string | null {
   }
 }
 
+/** Page addresses an imported post links to, comparable with an article's address. */
+export function historyLinkKeys(row: { text: string; links: readonly { target?: string }[] }) {
+  return [...row.links.map((link) => link.target), ...plainLinks(row.text)]
+    .map((url) => linkKey(url))
+    .filter((key) => key !== null);
+}
+
 /**
  * Whether two addresses name the same LinkedIn post, or null when they cannot
  * say. LinkedIn numbers one post separately as a share and as an activity.
