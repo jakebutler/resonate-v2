@@ -124,15 +124,17 @@ function wentWrongAt({ place, evidence }: FeedEntry) {
 
 /** When something last changed that can change how many posts of this account wait. */
 async function lastChange(ctx: Reader, { userId, brandId, finishedAt }: Account) {
-  const [rhythm, post, series] = await Promise.all([
+  const [rhythm, destination, post, series] = await Promise.all([
     readCadence(ctx, userId, brandId),
+    // Whether Resonate can send there decides what waits.
+    ctx.db.query("bufferDestinations").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).first(),
     ctx.db.query("v2Posts").withIndex("by_user_channel_and_change", (q) =>
       q.eq("userId", userId).eq("brandId", brandId).eq("channelId", "linkedin")).order("desc").first(),
     // Archiving a series changes none of its posts.
     ctx.db.query("postSeries").withIndex("by_user_brand_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first(),
   ]);
   // An import can find a post that went out after all.
-  return Math.max(finishedAt ?? 0, rhythm?.updatedAt ?? 0, post?.updatedAt ?? 0, series?.updatedAt ?? 0);
+  return Math.max(finishedAt ?? 0, rhythm?.updatedAt ?? 0, destination?.updatedAt ?? 0, post?.updatedAt ?? 0, series?.updatedAt ?? 0);
 }
 
 /** Looks at one account the way its page does, and remembers what its owner should hear about. */
@@ -154,13 +156,15 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
   const from = Math.max(alerts?.since ?? 0, account._creationTime);
   const told = new Set([...(last?.putAway ?? []), ...(last?.problems.flatMap((problem) => (problem.told ? [problem.key] : [])) ?? [])]);
   const archived = new Set<string>([...feed.archived.map(({ _id }) => _id), ...feed.entries.flatMap(({ post, archived }) => (archived ? [post._id] : []))]);
-  // Once there was a look after that moment, whatever it did not find is new. A date that had passed by then never is.
+  // Once there was a look after that moment, a doubt that it did not have is new. What had missed its date
+  // or failed by then never is, wherever it was.
   const known = ({ id, status }: { id: string; status: string }) =>
-    (status === "missed" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
+    (status !== "needs-check" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
   const problems = problemsOf(page, sends).map(({ id, ...problem }) => ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) }));
   const monday = mondayDue(alerts, page.now);
   const found = {
-    at: page.now, name, waiting: page.answer.counts.waiting, changedAt: await lastChange(ctx, account),
+    at: page.now, name, waiting: page.answer.counts.waiting, // Without a rhythm, only the browser knows which day it is there.
+    changedAt: page.cadence.saved || timezone ? await lastChange(ctx, account) : undefined,
     turnsAt: nextTurn({ now: page.now, items: page.items, timezone: page.cadence.timezone }), lateAt: undefined, timezone,
     watched: feed.entries.filter(({ place }) => ["in-buffer", "sending", "needs-check", "failed"].includes(place.status))
       .flatMap(({ evidence }) => evidence.providerStates.map((state) => ({ id: state._id, seen: seenOf(state) }))).slice(0, MOST_WATCHED),
@@ -206,7 +210,7 @@ export const next = internalQuery({
     const to = alerts.address;
     switch (kind) {
       case "hello":
-        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [] };
+        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [`hello:${alerts.givenAt}`] };
       case "problems": {
         const parts = accounts.flatMap(({ account, last }) => {
           const problems = last?.problems.filter(({ told }) => !told) ?? [];
@@ -234,9 +238,12 @@ export const settle = internalMutation({
     const alerts = await alertsFor(ctx, userId);
     if (!alerts) return null;
     const keys = new Set(told);
-    if (keys.size) for (const { last } of await withLooks(ctx, await linkedAccounts(ctx, userId)))
-      if (last?.problems.some(({ key }) => keys.has(key)))
-        await ctx.db.patch(last._id, { problems: last.problems.map((problem) => (keys.has(problem.key) ? { ...problem, told: true } : problem)) });
+    if (kind === "problems") for (const { last } of await withLooks(ctx, await linkedAccounts(ctx, userId)))
+      if (last) await ctx.db.patch(last._id, {
+        problems: last.problems.map((problem) => (keys.has(problem.key) ? { ...problem, told: true } : problem)),
+        // A post can have been put away while the email was on its way. The next look drops what does not belong here.
+        putAway: [...(last.putAway ?? []), ...told],
+      });
     await ctx.db.patch(alerts._id, {
       ...(sent ? { sentAt: Date.now(), sentTo: to } : {}), ...(kind === "hello" ? { greeted: to } : {}), ...(week && week > alerts.week ? { week } : {}),
     });
@@ -396,7 +403,7 @@ export const saveSettings = mutation({
       on: true, address, timezone: args.timezone, week, problem: undefined,
       ...(old?.on ? {} : { since: Date.now() }),
       // Another address is always greeted, also one that got emails before.
-      ...(old?.on && old.address === address ? {} : { greeted: undefined }),
+      ...(old?.on && old.address === address ? {} : { greeted: undefined, givenAt: Date.now() }),
     };
     if (old) await ctx.db.patch(old._id, value);
     else await ctx.db.insert("feedAlerts", { userId, since: Date.now(), ...value });

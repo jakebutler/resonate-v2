@@ -487,6 +487,41 @@ describe("emails about problems", () => {
     expect(f.sent).toHaveLength(2);
   });
 
+  it("does not tell about a post that failed before emails were on, when it comes back from the archive", async () => {
+    const f = await setup({ on: false });
+    const postId = await f.add("Refused", "2026-03-20");
+    await f.send(postId, "permanent-failure", NOW);
+    vi.setSystemTime(NOW + HOUR);
+    await f.user.mutation(api.postArchive.archive, { postId });
+    vi.setSystemTime(NOW + 2 * HOUR);
+    await f.turnOn();
+    await f.run(NOW + 26 * HOUR);
+    await f.user.mutation(api.postArchive.restore, { postId });
+    await f.run(NOW + 50 * HOUR);
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems).toEqual([expect.objectContaining({ status: "failed", told: true })]);
+    expect(f.sent).toEqual([]);
+  });
+
+  it("remembers what it told about a post that was put away while the email was on its way", async () => {
+    const f = await setup();
+    const postId = await f.add("Today", "2026-03-04");
+    await f.link("personal", "Me");
+    f.answer.next = async () => {
+      vi.setSystemTime(la("2026-03-04", "09:26"));
+      await f.user.mutation(api.postArchive.archive, { postId });
+      await f.user.mutation(api.feedWatch.count, { brandId: "corvo", timezone: zone });
+      return Response.json({ id: "one" });
+    };
+    await f.run(la("2026-03-04", "09:25"));
+    await f.run(la("2026-03-05", "10:25"));
+    // Only the account it belongs to keeps it.
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").collect())).map(({ putAway }) => putAway?.length)).toEqual([1, 0]);
+    f.answer.next = () => Response.json({ id: "one" });
+    await f.user.mutation(api.postArchive.restore, { postId });
+    await f.run(la("2026-03-06", "10:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Today” missed its date"]);
+  });
+
   it("tells again when a post is late once more, after it got another time in Buffer", async () => {
     const f = await setup();
     const postId = await f.add("Late twice", "2026-03-04");
@@ -756,14 +791,42 @@ describe("the number in the menu", () => {
     vi.setSystemTime(la("2026-03-04", "18:00"));
     // In London it is the next day already.
     await f.add("Two weeks away", "2026-03-18");
+    // The hourly look cannot know where the browser is, so it does not call its own number right.
+    await f.run();
+    expect(await read(f)).toMatchObject({ waiting: 1, old: true });
     for (const [timezone, waiting] of [[zone, 0], ["Europe/London", 1]] as const) {
       await f.user.mutation(api.feedWatch.count, { brandId: "corvo", timezone });
       expect([await onPage(f, timezone), (await read(f)).waiting]).toEqual([waiting, waiting]);
     }
-    // The hourly look has no browser to ask.
+    // From now on the hourly look remembers.
     await f.run(la("2026-03-05", "18:00"));
-    await f.run(la("2026-03-04", "18:00") + 23 * HOUR);
+    expect(await read(f)).toMatchObject({ waiting: await onPage(f, "Europe/London"), old: false });
     expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.timezone).toBe("Europe/London");
+  });
+
+  it("stays right when Buffer says the same again, and is old when posts can go somewhere else", async () => {
+    const f = await setup({ on: false });
+    const postId = await f.add("Later", "2026-03-20");
+    await f.inBuffer(postId, la("2026-03-20"));
+    const refresh = (providerStateStatus: "queued" | "cancelled") => f.t.run(async (ctx) => {
+      const state = (await ctx.db.query("v2ProviderStates").collect()).find((row) => row.providerPostId)!;
+      const post = (await ctx.db.get(postId))!;
+      const tried = (await ctx.db.get(state.lastAttemptId!))!;
+      await ctx.db.patch(tried._id, { providerPostId: state.providerPostId, submissionSnapshot: { ...tried.submissionSnapshot!, title: post.title, content: post.content } });
+      return { poll: true, providerStateId: state._id, postId, providerStateStatus, providerPostId: state.providerPostId, expectedAttemptId: state.lastAttemptId, checkedAt: Date.now(), ok: true };
+    }).then((args) => f.t.mutation(internal.publishing.recordBufferStatusRefresh, args));
+    await refresh("queued");
+    vi.setSystemTime(NOW + HOUR);
+    await count(f);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    await refresh("queued");
+    expect(await read(f)).toMatchObject({ old: false });
+    await refresh("cancelled");
+    expect(await read(f)).toMatchObject({ old: true });
+    await count(f);
+    vi.setSystemTime(NOW + 3 * HOUR);
+    await f.t.run((ctx) => ctx.db.insert("bufferDestinations", { userId: "owner", brandId: "corvo", updatedAt: Date.now() }));
+    expect(await read(f)).toMatchObject({ old: true });
   });
 
   it("is old after another rhythm, and after an import, which can find that a post went out", async () => {
@@ -875,12 +938,17 @@ describe("settings", () => {
     expect(f.sent.map((mail) => mail.to[0])).toEqual(["me@example.com", "new@example.com"]);
     expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: true, address: "new@example.com", sentAt: Date.now() });
     // Only the last of two quick changes is greeted.
+    vi.setSystemTime(Date.now() + HOUR);
     await f.save({ address: "typo@example.com" });
     await f.save({ address: "me@example.com" });
     await f.settle();
     expect(f.sent.slice(2).map((mail) => mail.to[0])).not.toContain("typo@example.com");
-    // An address that said hello before gets the same key again, which Resend delivers once a day.
-    expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(2);
+    // An address that comes back gets a new greeting. With the key of the first one it would not be delivered, and still be called sent.
+    vi.setSystemTime(Date.now() + HOUR);
+    await f.save({ address: "new@example.com" });
+    await f.settle();
+    expect(f.sent.map((mail) => mail.to[0])).toEqual(["me@example.com", "new@example.com", "me@example.com", "new@example.com"]);
+    expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(4);
     f.sent.length = 0;
     await f.save({ address: "third@example.com" });
     // The last email went to another address.

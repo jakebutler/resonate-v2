@@ -99,9 +99,12 @@ export function nextTurn({ now, items, timezone }: {
     if (status === "in-buffer") return [at + LATE_MS];
     if (status === "missed") return [at + MISSED_MS];
     if (status !== "not-confirmed") return [];
-    // It starts to count when its day comes near enough.
-    const day = { scheduledDate: addDays(localDay(at, timezone), 1 - NEAR_DAYS), timezone };
-    return [dueAt({ ...day, scheduledTime: "00:00" }) ?? dayAt(day)!];
+    // It counts from when its day comes near enough until that day is over. Without a time it can still
+    // be waiting then, where it is a day earlier.
+    return [1 - NEAR_DAYS, 1].map((days) => {
+      const day = { scheduledDate: addDays(localDay(at, timezone), days), timezone };
+      return dueAt({ ...day, scheduledTime: "00:00" }) ?? dayAt(day)!;
+    });
   }).filter((at) => at > now);
   return turns.length ? Math.min(...turns) : null;
 }
