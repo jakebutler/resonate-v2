@@ -1,0 +1,40 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { Id } from '@/convex/_generated/dataModel';
+import type { MediaEdit, ComposerValues } from '../usePublishingActions';
+import type { PersistedCalendarItem } from '../calendarItem';
+import { PersistedPostComposer } from '../PostComposer';
+const fx=vi.hoisted(()=>({run:null as null|((edits:MediaEdit[])=>Promise<boolean>),onDirty:null as null|((dirty:boolean)=>void),flush:vi.fn()}));
+vi.mock('@/components/EditorialFigurePanel',()=>({EditorialFigurePanel:()=>null}));
+vi.mock('@/components/EditorialVisualPanel',()=>({EditorialVisualPanel:()=>null}));
+vi.mock('@/components/LinkedFigureEvidencePanel',()=>({LinkedFigureEvidencePanel:()=>null}));
+vi.mock('@/components/WritingFindings',()=>({WritingFindings:()=>null}));
+vi.mock('../PostDetail',()=>({Badge:()=>null}));
+vi.mock('../PostMediaEditor',()=>({PostMediaEditor:(p:{run:typeof fx.run;onDirty:typeof fx.onDirty;registerFlush:(flush:()=>Promise<void>)=>void;readOnly:boolean})=>{fx.run=p.run;fx.onDirty=p.onDirty;p.registerFlush(fx.flush);return <div data-testid="media" data-readonly={p.readOnly}/>;}}));
+vi.mock('convex/react',()=>({useAction:()=>vi.fn(),useQuery:(_ref:unknown,args:unknown)=>args==='skip'?undefined:({editableBrandIds:['corvo']})}));
+const item={saveVersion:'v1',post:{_id:'invented-post' as Id<'v2Posts'>,title:'Harbor',content:'Saved note',brandId:'corvo',channelId:'linkedin',approvalState:'unapproved',status:'draft'},intent:{},route:{kind:'brand-route'}} as PersistedCalendarItem;
+beforeEach(()=>{vi.clearAllMocks();fx.flush.mockResolvedValue(undefined);});
+function show(onSave:(values:ComposerValues)=>Promise<boolean>,value=item){return render(<PersistedPostComposer item={value} focusContent={false} onContentFocused={vi.fn()} onSave={onSave}/>);}
+it('serializes media and text saves, preserves typing during upload and uses its returned version',async()=>{
+ let finish!:(value:{changed:boolean;saveVersion:string})=>void;
+ const upload:MediaEdit=()=>new Promise(resolve=>{finish=resolve;});
+ const save=vi.fn(async(values:ComposerValues)=>{for(const edit of values.mediaEdits??[]){const result=await edit({expectedSaveVersion:values.expectedSaveVersion});values.advanceVersion(result.saveVersion);}return true;});
+ show(save);let pending!:Promise<boolean>;act(()=>{pending=fx.run!([upload]);});await waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
+ const text=screen.getByRole('textbox',{name:'Content',exact:true});expect(text).toBeEnabled();fireEvent.change(text,{target:{value:'Typing during upload'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Composer Changes'}));expect(save).toHaveBeenCalledTimes(1);
+ await act(async()=>{finish({changed:true,saveVersion:'image-v2'});await pending;});
+ await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));expect(save.mock.calls[1][0]).toMatchObject({content:'Typing during upload',expectedSaveVersion:'image-v2'});expect(text).toHaveValue('Typing during upload');
+});
+it('flushes alt text when the schedule save action saves an otherwise unchanged post',async()=>{const save=vi.fn().mockResolvedValue(true);show(save);act(()=>fx.onDirty!(true));fireEvent.click(screen.getByRole('button',{name:'Save Composer Changes'}));await waitFor(()=>expect(fx.flush).toHaveBeenCalledOnce());await waitFor(()=>expect(save).toHaveBeenCalledOnce());});
+it.each(['queued','publishing','published'])('locks text and media when delivery is %s',status=>{show(vi.fn(),{...item,providerState:{status}});expect(screen.getByRole('textbox',{name:'Content',exact:true})).toBeDisabled();expect(screen.getByTestId('media')).toHaveAttribute('data-readonly','true');});
+it('does not render LinkedIn media on a blog post',()=>{show(vi.fn(),{...item,post:{...item.post,channelId:'corvo-blog'}});expect(screen.queryByTestId('media')).toBeNull();});
+it('recognizes its own saved text while preserving newer typing during a media action', async()=>{
+ let finish!:()=>void;
+ const save=vi.fn(async(values:ComposerValues)=>{await new Promise<void>(resolve=>{finish=resolve;});values.advanceVersion('text-v2');return true;});
+ const ui=show(save);const text=screen.getByRole('textbox',{name:'Content',exact:true});
+ fireEvent.change(text,{target:{value:'First local note'}});let pending!:Promise<boolean>;act(()=>{pending=fx.run!([]);});await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+ fireEvent.change(text,{target:{value:'Newer typing during upload'}});
+ ui.rerender(<PersistedPostComposer item={{...item,saveVersion:'text-v2',post:{...item.post,content:'First local note'}}} focusContent={false} onContentFocused={vi.fn()} onSave={save}/>);
+ expect(text).toHaveValue('Newer typing during upload');expect(screen.queryByText('This post changed somewhere else.')).toBeNull();
+ await act(async()=>{finish();await pending;});
+});

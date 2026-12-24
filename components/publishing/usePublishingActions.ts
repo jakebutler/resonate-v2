@@ -18,7 +18,10 @@ import {
 import { hasSubmissionRoute, type PersistedCalendarItem } from "./calendarItem";
 import type { CalendarState } from "./useCalendarState";
 
+export type MediaEdit = (args: { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean }) => Promise<{ changed: boolean; saveVersion: string }>;
+
 export type ComposerValues = {
+  mediaEdits?: MediaEdit[];
   title: string;
   content: string;
   linkedinFirstComment?: string;
@@ -421,6 +424,9 @@ export function useComposerSave(setMessage: (message: string) => void) {
           : {}),
       }));
       if (!proceed) return false;
+    }
+    for (const mediaEdit of values.mediaEdits ?? []) {
+      if (!await edit(mediaEdit)) return false;
     }
     const platformSettings = values.platformSettings;
     if (platformSettings && !await edit(args => updateSettings({ ...args, postId, platformSettings }))) return false;

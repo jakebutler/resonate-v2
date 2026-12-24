@@ -44,6 +44,7 @@ const fixNames: Record<string, string> = {
   "articleDependencies.link": "Choose article",
   "articleDependencies.applyLink": "Review link",
   "publishing.reschedule": "Edit date and time",
+  media: "Edit media",
   "seriesPlacement.placeSequence": "Open series",
 };
 function checkSentence(check: ReadinessCheck) {
@@ -279,7 +280,7 @@ function ReviewAccount({ preview }: { preview: Preview }) {
 }
 export function ReviewText({ preview }: { preview?: Preview }) {
   if (!preview) return <Notice tone="attention">The review is unavailable. Check again before scheduling.</Notice>;
-  return <div className="space-y-4"><StatusPill tone="action">Ready to review</StatusPill><Field><FieldTitle>Text to send</FieldTitle><p data-testid="schedule-review-text" className="whitespace-pre-wrap break-words">{preview.text}</p></Field>{preview.firstComment && <Field><FieldTitle>First comment</FieldTitle><p className="whitespace-pre-wrap break-words">{preview.firstComment}</p></Field>}<ReviewAccount preview={preview} /></div>;
+  return <div className="space-y-4"><StatusPill tone="action">Ready to review</StatusPill><Field><FieldTitle>Text to send</FieldTitle><p data-testid="schedule-review-text" className="whitespace-pre-wrap break-words">{preview.text}</p></Field>{preview.firstComment && <Field><FieldTitle>First comment</FieldTitle><p className="whitespace-pre-wrap break-words">{preview.firstComment}</p></Field>}{Boolean(preview.media?.length) && <Field><FieldTitle>Images to send</FieldTitle><ol className="space-y-3">{preview.media!.map((image, index) => <li key={image.id} className="flex items-start gap-3"><img src={image.thumbnailUrl} alt={image.decorative ? "" : image.altText || `Image ${index + 1}`} className="h-20 w-20 shrink-0 rounded-control object-cover" /><div className="min-w-0 space-y-1"><p className="text-rs-sm font-medium">Image {index + 1}</p><p className="break-words">{image.decorative ? "Decorative, no description" : image.altText}</p></div></li>)}</ol></Field>}<ReviewAccount preview={preview} /></div>;
 }
 function ReadinessBlockers({ checks, onFix, onRecheck }: { checks: ReadinessCheck[]; onFix: (target: string) => void; onRecheck: () => void }) {
   return <List aria-label="What needs attention">{checks.map(check => <li key={check.id} className="space-y-3 p-3"><p>{checkSentence(check)}</p>{check.fix?.kind === "setting" ? <details><summary>How to fix</summary><p>Open Settings and check {check.fix.target}{check.fix.alternatives?.map(target => `, ${target}`)}.</p><Button variant="secondary" onClick={() => onFix("Settings")}>Open Settings</Button></details> : <div className="flex flex-wrap gap-2">{[check.fix?.target ?? "review", ...(check.fix?.alternatives ?? [])].map(target => <Button key={target} variant="secondary" onClick={() => check.fix?.kind === "wait" || target === "review" || (target === "bufferDestinations.pin" || target === "bufferLive.refreshPostCapacity") ? onRecheck() : onFix(target)}>{fixName(check, target)}</Button>)}</div>}</li>)}</List>;

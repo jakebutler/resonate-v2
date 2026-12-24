@@ -2113,6 +2113,50 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
                         </div>
                       </div>
                     </fieldset>
+                    <section
+                      aria-label="Media"
+                      class="mt-4 min-w-0 space-y-3 rounded-panel border border-rs-line p-3 text-rs-md"
+                      data-schedule-fix="media"
+                      tabindex="-1"
+                    >
+                      <div
+                        class="flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <h4
+                          class="font-semibold"
+                        >
+                          Media
+                        </h4>
+                        <button
+                          class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border/80 bg-white text-[var(--ink-black)] shadow-sm hover:bg-muted/70 aria-expanded:bg-muted aria-expanded:text-foreground h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5"
+                          data-size="sm"
+                          data-slot="button"
+                          data-variant="secondary"
+                        >
+                          Add images
+                        </button>
+                      </div>
+                      <input
+                        accept="image/jpeg,image/png,image/webp"
+                        aria-label="Add images"
+                        class="sr-only"
+                        multiple=""
+                        type="file"
+                      />
+                      <p
+                        class="text-rs-sm text-rs-ink-muted"
+                      >
+                        Choose or drop JPG, PNG or WebP images. Up to 20, 10 MB each.
+                      </p>
+                      <ol
+                        class="space-y-3"
+                      />
+                      <p
+                        aria-live="polite"
+                        class="sr-only"
+                        role="status"
+                      />
+                    </section>
                     <div
                       class="mt-4 flex flex-wrap items-center justify-between gap-3"
                     >
@@ -2510,8 +2554,18 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
     "skip",
   ],
   [
+    "publishing:getNewPostDefaults",
+    {},
+  ],
+  [
     "v2Storage:getFileUrl",
     "skip",
+  ],
+  [
+    "postMedia:list",
+    {
+      "postId": "post_linkedin",
+    },
   ],
   [
     "publishing:listBrands",
@@ -2594,8 +2648,18 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
     "skip",
   ],
   [
+    "publishing:getNewPostDefaults",
+    {},
+  ],
+  [
     "v2Storage:getFileUrl",
     "skip",
+  ],
+  [
+    "postMedia:list",
+    {
+      "postId": "post_linkedin",
+    },
   ],
 ]
 `;
@@ -5416,6 +5480,10 @@ exports[`publishing page structure before extraction > records an open blog post
     },
   ],
   [
+    "publishing:getNewPostDefaults",
+    "skip",
+  ],
+  [
     "v2Storage:getFileUrl",
     {
       "fileId": "hero_source",
@@ -5505,6 +5573,10 @@ exports[`publishing page structure before extraction > records an open blog post
     {
       "fileId": "hero_prepared",
     },
+  ],
+  [
+    "publishing:getNewPostDefaults",
+    "skip",
   ],
   [
     "v2Storage:getFileUrl",
@@ -7150,6 +7222,50 @@ exports[`publishing page structure before extraction > records an open post hidd
                         </div>
                       </div>
                     </fieldset>
+                    <section
+                      aria-label="Media"
+                      class="mt-4 min-w-0 space-y-3 rounded-panel border border-rs-line p-3 text-rs-md"
+                      data-schedule-fix="media"
+                      tabindex="-1"
+                    >
+                      <div
+                        class="flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <h4
+                          class="font-semibold"
+                        >
+                          Media
+                        </h4>
+                        <button
+                          class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border/80 bg-white text-[var(--ink-black)] shadow-sm hover:bg-muted/70 aria-expanded:bg-muted aria-expanded:text-foreground h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5"
+                          data-size="sm"
+                          data-slot="button"
+                          data-variant="secondary"
+                        >
+                          Add images
+                        </button>
+                      </div>
+                      <input
+                        accept="image/jpeg,image/png,image/webp"
+                        aria-label="Add images"
+                        class="sr-only"
+                        multiple=""
+                        type="file"
+                      />
+                      <p
+                        class="text-rs-sm text-rs-ink-muted"
+                      >
+                        Choose or drop JPG, PNG or WebP images. Up to 20, 10 MB each.
+                      </p>
+                      <ol
+                        class="space-y-3"
+                      />
+                      <p
+                        aria-live="polite"
+                        class="sr-only"
+                        role="status"
+                      />
+                    </section>
                     <div
                       class="mt-4 flex flex-wrap items-center justify-between gap-3"
                     >
@@ -7410,8 +7526,18 @@ exports[`publishing page structure before extraction > records an open post hidd
     "skip",
   ],
   [
+    "publishing:getNewPostDefaults",
+    {},
+  ],
+  [
     "v2Storage:getFileUrl",
     "skip",
+  ],
+  [
+    "postMedia:list",
+    {
+      "postId": "post_linkedin",
+    },
   ],
   [
     "publishing:listBrands",
@@ -7492,8 +7618,18 @@ exports[`publishing page structure before extraction > records an open post hidd
     "skip",
   ],
   [
+    "publishing:getNewPostDefaults",
+    {},
+  ],
+  [
     "v2Storage:getFileUrl",
     "skip",
+  ],
+  [
+    "postMedia:list",
+    {
+      "postId": "post_linkedin",
+    },
   ],
   [
     "publishing:listBrands",
@@ -7565,8 +7701,18 @@ exports[`publishing page structure before extraction > records an open post hidd
     "skip",
   ],
   [
+    "publishing:getNewPostDefaults",
+    {},
+  ],
+  [
     "v2Storage:getFileUrl",
     "skip",
+  ],
+  [
+    "postMedia:list",
+    {
+      "postId": "post_linkedin",
+    },
   ],
   [
     "publishing:listBrands",

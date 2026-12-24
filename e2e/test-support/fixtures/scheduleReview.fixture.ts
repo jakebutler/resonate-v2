@@ -5,6 +5,9 @@ import { registerSyncFixture } from "./registry";
 
 export type ScheduleReviewMode = "upload-error" | "review" | "empty" | "blocked" | "viewer" | "error" | "checking" | "confirming" | "scheduled" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown" | "unknown-with-id" | "pending" | "settled-hold";
 export type ScheduleReviewFixture = {
+  media?: Array<{ _id: string; order: number; fileName: string; url: string; altText: string; decorative: boolean }>;
+  upload?: "progress" | "failed";
+  uploadCalls?: number;
   mode: ScheduleReviewMode;
   calls: { path: string; args: Record<string, unknown> }[];
   recovery?: PublishRecovery;
@@ -37,11 +40,24 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
         { id: "first-comment", result: "unknown", sentence: "First-comment support is unknown.", fix: { kind: "action", target: "bufferDestinations.confirmFirstComment", alternatives: ["bufferDestinations.bodyLinkAlternative"] } },
         { id: "time", result: "fail", sentence: "Choose an exact future date, time and timezone.", fix: { kind: "field", target: "scheduledTime" } },
       ] : [];
-    return { ready: !blocked, route: { kind: "brand-route" }, checks, recovery: recovery(), ...(!blocked ? { reviewed: "schedule-reviewed-exact", preview: { text: SCHEDULE_PREVIEW_TEXT, firstComment: post.linkedinFirstComment, accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } } : {}) };
+    return { ready: !blocked, route: { kind: "brand-route" }, checks, recovery: recovery(), ...(!blocked ? { reviewed: "schedule-reviewed-exact", preview: { media: fixture.media?.map(image => ({ ...image, id: image._id, thumbnailUrl: image.url, width: 160, height: 100 })), text: post.content + "\n\n#Harbor #Together", firstComment: post.linkedinFirstComment, accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } } : {}) };
   };
+  await page.route("https://convex.test/post-media?**", async route => {
+    if (route.request().method() === "OPTIONS") { await route.fulfill({ status: 204, headers: {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type"} }); return; }
+    fixture.uploadCalls = (fixture.uploadCalls ?? 0) + 1;
+    if (fixture.upload === "progress") await new Promise<void>(resolve => { fixture.release = resolve; });
+    if (fixture.upload === "failed") { await route.fulfill({status:500,headers:{"Access-Control-Allow-Origin":"*"},json:{code:"NETWORK",message:"The upload connection failed. Try again."}}); return; }
+    const params = new URL(route.request().url()).searchParams;
+    fixture.media ??= [];
+    const n = fixture.media.length + 1;
+    fixture.media.push({_id:`invented-image-${n}`,order:n-1,fileName:params.get("fileName") || "harbor.png",url:"/lm02-invented-1.png",altText:"",decorative:false});
+    post.updatedAt++;
+    await route.fulfill({headers:{"Access-Control-Allow-Origin":"*"},json:{mediaId:`invented-image-${n}`,changed:true,saveVersion:`version-${post.updatedAt}`}});
+  });
   await page.route("**/api/providers/validate", r => r.fulfill({ json: { platforms: [], checkedAt: new Date(now).toISOString() } }));
   return { fixture, handlers: {
     value(path) {
+      if (path === "postMedia:list") return fixture.mode === "viewer" ? [] : fixture.media ?? [];
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }];
       if (path === "publishing:listCalendarItems") return [item()];
       if (path === "publishing:getCalendarItem") return item();
@@ -73,6 +89,14 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
     },
     mutation(path, args) {
       fixture.calls.push({ path, args });
+      if (path.startsWith("postMedia:")) {
+        const row = fixture.media?.find(image => image._id === args.mediaId);
+        if (path === "postMedia:setAltText" && row) row.altText = String(args.altText);
+        if (path === "postMedia:setDecorative" && row) row.decorative = Boolean(args.decorative);
+        if (path === "postMedia:remove") fixture.media = fixture.media?.filter(image => image._id !== args.mediaId);
+        if (path === "postMedia:reorder") fixture.media = (args.mediaIds as string[]).map(id => fixture.media!.find(image => image._id === id)!);
+        post.updatedAt++; return {changed:true,saveVersion:`version-${post.updatedAt}`};
+      }
       if (path === "publishing:settleUnknownSend") { settled = true; return null; }
       if (path === "publishing:updateContent") { Object.assign(post, args, { updatedAt: post.updatedAt + 1 }); return { changed: true, saveVersion: `version-${post.updatedAt}` }; }
       if (path === "bufferDestinations:bodyLinkAlternative") { post.content += `\n\n${post.linkedinFirstComment}`; post.linkedinFirstComment = ""; return null; }

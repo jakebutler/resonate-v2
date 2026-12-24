@@ -6,6 +6,17 @@ import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { localFixtureTokenUrl } from "@/lib/localFixtureAuth";
 
+const MediaToken = createContext<((options: { template: "convex" }) => Promise<string | null>)>(async () => null);
+export function usePostMediaToken() { return useContext(MediaToken); }
+function ClerkMediaToken({ children }: { children: React.ReactNode }) {
+  const { getToken } = useAuth();
+  return <MediaToken.Provider value={getToken}>{children}</MediaToken.Provider>;
+}
+function FixtureMediaToken({ children }: { children: React.ReactNode }) {
+  const { fetchAccessToken } = useE2EBypassAuth();
+  return <MediaToken.Provider value={fetchAccessToken}>{children}</MediaToken.Provider>;
+}
+
 const FixtureTokenUrl = createContext<string | undefined>(undefined);
 
 function useE2EBypassAuth() {
@@ -64,7 +75,7 @@ export function ConvexClientProvider({
         tokenUrl: process.env.NEXT_PUBLIC_VISUAL_FIXTURE_TOKEN_URL, vercel: Boolean(process.env.NEXT_PUBLIC_VERCEL_ENV || process.env.VERCEL),
       })}>
         <ConvexProviderWithAuth client={clientRef.current} useAuth={useE2EBypassAuth}>
-          {children}
+          <FixtureMediaToken>{children}</FixtureMediaToken>
         </ConvexProviderWithAuth>
       </FixtureTokenUrl.Provider>
     );
@@ -72,7 +83,7 @@ export function ConvexClientProvider({
 
   return (
     <ConvexProviderWithClerk client={clientRef.current} useAuth={useAuth}>
-      {children}
+      <ClerkMediaToken>{children}</ClerkMediaToken>
     </ConvexProviderWithClerk>
   );
 }

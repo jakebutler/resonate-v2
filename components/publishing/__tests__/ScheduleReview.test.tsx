@@ -197,3 +197,21 @@ it("names media when the reviewed images changed", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
   expect(await screen.findByText(/changed after you reviewed it: media/)).toBeVisible();
 });
+it('shows only the ordered readiness media and descriptions beside the exact text', async () => {
+  const media = [
+    { id: 'invented-image-2', thumbnailUrl: 'data:image/png;base64,', fileName: 'second.png', altText: 'A quiet harbor', decorative: false, width: 20, height: 20 },
+    { id: 'invented-image-1', thumbnailUrl: 'data:image/png;base64,', fileName: 'first.png', altText: 'Retained description', decorative: true, width: 20, height: 20 },
+  ];
+  fx.readiness = { ...ready, preview: { ...preview, media } }; fx.prepare.mockResolvedValue(fx.readiness);
+  show(); await screen.findByText('A quiet harbor');
+  expect(screen.getByText('Decorative, no description')).toBeVisible();
+  expect(screen.queryByText('Retained description')).toBeNull();
+  expect(screen.getByTestId('schedule-review-text').textContent).toBe(preview.text);
+  expect(screen.getByRole('list').textContent).toContain('Image 1A quiet harborImage 2Decorative, no description');
+});
+it('sends a failing media check through the existing fix target', async () => {
+  const fix = vi.fn(); fx.readiness = { ...blocked, checks: [{ id:'media', result:'fail', sentence:'Add alt text or mark this image as decorative.', fix:{kind:'field',target:'media'} }] };
+  fx.prepare.mockResolvedValue(fx.readiness);
+  render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={fix} />);
+  fireEvent.click(await screen.findByRole('button',{name:'Edit media'})); expect(fix).toHaveBeenCalledWith('media');
+});

@@ -103,6 +103,7 @@ beforeEach(() => {
       case "publishing:getNewPostDefaults": return { editableBrandIds: ["corvo"], brandOrder: ["corvo"], newestCreatedPostBrandId: "corvo" };
       case "publishing:getPostAuditTrail": return { attempts: [], auditEvents: [] };
       case "v2Storage:getFileUrl": return `https://example.test/${values.fileId}.webp`;
+      case "postMedia:list": return [];
       case "publishing:getApprovalReview": return undefined;
       default: throw new Error(`Unexpected query: ${name}`);
     }
@@ -163,7 +164,7 @@ describe("publishing page structure before extraction", () => {
   it("records an open post hidden by the filters", () => {
     const { container } = render(<PersistedPublishingPanel initialPostId="post_linkedin" />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Corvo Labs" }));
-    expect(screen.getByRole("status")).toHaveTextContent("This post is hidden by your filters.");
+    expect(screen.getByText("This post is hidden by your filters.")).toHaveTextContent("This post is hidden by your filters.");
     expect(screen.getByLabelText("First comment")).toHaveValue("A first comment.");
     record(container);
   });

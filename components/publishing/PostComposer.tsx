@@ -1,6 +1,7 @@
+import { PostMediaEditor } from "./PostMediaEditor";
 import { WritingFindings } from "@/components/WritingFindings";
 import type { ScheduleEditorState } from "./ScheduleReview";
-import { type ComposerValues, saveErrorCode } from "./usePublishingActions";
+import { type ComposerValues, type MediaEdit, saveErrorCode } from "./usePublishingActions";
 import { EditorialFigurePanel } from "@/components/EditorialFigurePanel";
 import { EditorialVisualPanel } from "@/components/EditorialVisualPanel";
 import { LinkedFigureEvidencePanel } from "@/components/LinkedFigureEvidencePanel";
@@ -24,7 +25,7 @@ import {
   slugifyTitle,
   visualPanelsEnabled,
 } from "./BlogFields";
-import { type PersistedCalendarItem, channelLabel, statusLabel } from "./calendarItem";
+import { type PersistedCalendarItem, channelLabel, statusLabel, hasLiveBufferProviderPost } from "./calendarItem";
 import { Badge } from "./PostDetail";
 
 // Adopt remote metadata only while this input still matches its previous saved value.
@@ -83,15 +84,29 @@ export function PersistedPostComposer(props: {
   const [content, setContent] = useState(post.content);
   const [linkedinFirstComment, setLinkedinFirstComment] = useState(post.linkedinFirstComment ?? "");
   const [savedArticle, setSavedArticle] = useState({ title: post.title, content: post.content, firstComment: post.linkedinFirstComment ?? "" });
+  const ownArticleSaves = useRef(new Set<string>());
   const [editorBaseSignature, setEditorBaseSignature] = useState(JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" }));
   const [externalConflict, setExternalConflict] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [mediaDirty, setMediaDirty] = useState(false);
+  const [pendingWrites, setPendingWrites] = useState(0);
+  const mediaFlush = useRef<(() => Promise<void>) | null>(null);
+  const writeQueue = useRef(Promise.resolve());
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const defaults = useQuery(api.publishing.getNewPostDefaults, post.channelId === "linkedin" ? {} : "skip");
+  const canEditMedia = Boolean(defaults?.editableBrandIds.includes(post.brandId));
+  const deliveryReadOnly = post.channelId === "linkedin" && (hasLiveBufferProviderPost(item.providerState) ||
+    ["submitted", "queued", "publishing", "published", "cancel-requested", "cancelled", "removed"].includes(item.providerState?.status ?? "") ||
+    ["pending", "sending", "unknown", "ambiguous"].includes(item.lastAttempt?.status ?? ""));
+
   const titleRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const [refusal, setRefusal] = useState<"stale" | "sent" | null>(null);
+  const readOnly = refusal === "sent" || Boolean(seriesReview?.readOnly) || deliveryReadOnly;
   const editVersion = useRef<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const answer = useRef<((accepted: boolean) => void) | null>(null);
@@ -114,7 +129,14 @@ export function PersistedPostComposer(props: {
     const clean = title === savedArticle.title && content === savedArticle.content && linkedinFirstComment === savedArticle.firstComment;
     const acknowledged = title.trim() === post.title && content === post.content && linkedinFirstComment.trim() === (post.linkedinFirstComment ?? "");
     setSavedArticle({ title: post.title, content: post.content, firstComment: post.linkedinFirstComment ?? "" });
-    if (clean || acknowledged) {
+    const incomingSignature = JSON.stringify({ title: post.title, content: post.content, linkedinFirstComment: post.linkedinFirstComment ?? "" });
+    const ownSave = ownArticleSaves.current.delete(incomingSignature);
+    if (ownSave && !clean && !acknowledged) {
+      // A queued media action can save text while the author keeps typing.
+      // Advance the saved base without replacing the newer local input.
+      setEditorBaseSignature(incomingSignature);
+      setExternalConflict(false);
+    } else if (clean || acknowledged) {
       setTitle(post.title);
       setContent(post.content);
       setLinkedinFirstComment(post.linkedinFirstComment ?? "");
@@ -221,8 +243,8 @@ export function PersistedPostComposer(props: {
 
   const notifyScheduleEditor = props.onScheduleEditorChange;
   const reportedScheduleEdit = useRef(false);
-  const scheduleSaveAllowed = canSave && !saving && !externalConflict && refusal === null && !seriesReview?.readOnly;
-  const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || externalConflict || Boolean(refusal);
+  const scheduleSaveAllowed = (canSave || mediaDirty) && !saving && !externalConflict && refusal === null && !readOnly;
+  const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || mediaDirty || pendingWrites > 0 || externalConflict || Boolean(refusal);
   useEffect(() => {
     if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
     reportedScheduleEdit.current = scheduleUnsaved;
@@ -231,9 +253,9 @@ export function PersistedPostComposer(props: {
   useEffect(() => () => { notifyScheduleEditor?.(null); }, [notifyScheduleEditor]);
 
   useEffect(() => {
-    if (!saving && !refusal && !externalConflict && !contentChanged && !scheduleChanged && !blogMetadataChanged && !heroUploading)
+    if (!saving && !refusal && !externalConflict && !contentChanged && !scheduleChanged && !blogMetadataChanged && !heroUploading && pendingWrites === 0 && !mediaDirty)
       editVersion.current = null;
-  }, [saving, refusal, externalConflict, contentChanged, scheduleChanged, blogMetadataChanged, heroUploading]);
+  }, [saving, refusal, externalConflict, contentChanged, scheduleChanged, blogMetadataChanged, heroUploading, pendingWrites, mediaDirty]);
 
   const notifyPublishSnapshot = props.onPublishSnapshotChange;
   useEffect(() => {
@@ -285,6 +307,69 @@ export function PersistedPostComposer(props: {
     }
   }
 
+  const latestSave = useRef<(mediaEdits?: MediaEdit[]) => Promise<boolean>>(async () => false);
+  latestSave.current = async (mediaEdits) => {
+    if (readOnly || refusal || externalConflict) return false;
+    setSaveError(null);
+    const ownSignature = JSON.stringify({ title: title.trim(), content, linkedinFirstComment: linkedinFirstComment.trim() });
+    if (contentChanged) ownArticleSaves.current.add(ownSignature);
+    try {
+      const complete = await props.onSave({
+        mediaEdits,
+        confirmApprovalReset,
+        expectedSaveVersion: editVersion.current ?? item.saveVersion,
+        advanceVersion: version => { editVersion.current = version; },
+        title,
+        content,
+        expectedArticleSignature: post.contentFingerprint === undefined ? undefined : editorBaseSignature,
+        linkedinFirstComment: post.channelId === "linkedin" ? linkedinFirstComment : undefined,
+        scheduledDate,
+        scheduledTime,
+        timezone,
+        blogMetadata: blogMetadataChanged
+          ? {
+              blogExcerpt: blogExcerpt.trim(),
+              blogAuthor: blogAuthor.trim(),
+              blogCategory: blogCategory.trim(),
+              blogTags: blogTags,
+              blogSlug: blogSlug.trim(),
+              heroImageUrl:
+                heroImageUrl.trim() || resolvedHeroUrl || undefined,
+              heroImageStorageId,
+              blogPublicationIntent, coverImageAlt,
+            }
+          : undefined,
+      });
+      if (!complete) ownArticleSaves.current.delete(ownSignature);
+      return complete;
+    } catch (error) {
+      ownArticleSaves.current.delete(ownSignature);
+      const code = saveErrorCode(error);
+      if (code === "SAVE_REFUSED_STALE") setRefusal("stale");
+      else if (code === "SAVE_REFUSED_SENT") setRefusal("sent");
+      else setSaveError(error instanceof Error ? error.message : "Composer changes could not be saved.");
+    }
+    return false;
+  };
+  function queueSave(mediaEdits?: MediaEdit[]): Promise<boolean> {
+    beginEdit();
+    setPendingWrites(count => count + 1);
+    const result = writeQueue.current.then(async () => {
+      if (!mounted.current) return false;
+      return latestSave.current(mediaEdits);
+    });
+    writeQueue.current = result.then(() => {}, () => {});
+    return result.finally(() => { if (mounted.current) setPendingWrites(count => count - 1); });
+  }
+  async function saveAll() {
+    setSaving(true);
+    try {
+      await mediaFlush.current?.();
+      if (mounted.current) await queueSave();
+    } catch { setSaveError("Save the image descriptions before scheduling."); }
+    finally { if (mounted.current) setSaving(false); }
+  }
+
   return (
     <section
       className={
@@ -307,7 +392,7 @@ export function PersistedPostComposer(props: {
         </div>
       </div>}
 
-      <fieldset disabled={saving || refusal === "sent" || seriesReview?.readOnly} onChangeCapture={beginEdit} className="contents">
+      <fieldset disabled={saving || readOnly} onChangeCapture={beginEdit} className="contents">
       {seriesReview ? (
         <div className="space-y-4">
           <FormField label="Post text">
@@ -458,6 +543,9 @@ export function PersistedPostComposer(props: {
       </div>}
 
       </fieldset>
+      {post.channelId === "linkedin" && <PostMediaEditor postId={post._id} readOnly={readOnly || externalConflict || refusal === "stale"} canEdit={canEditMedia}
+        onBeginEdit={beginEdit} run={queueSave} onDirty={setMediaDirty} registerFlush={flush => { mediaFlush.current = flush; }} />}
+
       {visualPanelsEnabled() && post.channelId === "corvo-blog" && <div className="mt-4">
         <EditorialVisualPanel key={`hero-${post._id}`} postId={post._id} brandId={post.brandId} savedContentChanged={contentChanged || externalConflict || saving} savedPostContext={{ title: post.title, blogSlug: post.blogSlug, channelId: post.channelId }} />
         {(post.sourceResearchBriefId || (post.sourceCampaignId && post.sourceExcerptIds?.length)) && <LinkedFigureEvidencePanel key={`linked-evidence-${post._id}`} postId={post._id} savedContentChanged={contentChanged || externalConflict || saving} />}
@@ -502,40 +590,7 @@ export function PersistedPostComposer(props: {
           ref={saveButton}
           disabled={!scheduleSaveAllowed}
           onClick={async () => {
-            setSaving(true); setSaveError(null);
-            try {
-              const complete = await props.onSave({
-                confirmApprovalReset,
-                expectedSaveVersion: editVersion.current ?? item.saveVersion,
-                advanceVersion: version => { editVersion.current = version; },
-                title,
-                content,
-                expectedArticleSignature: post.contentFingerprint === undefined ? undefined : editorBaseSignature,
-                linkedinFirstComment: post.channelId === "linkedin" ? linkedinFirstComment : undefined,
-                scheduledDate,
-                scheduledTime,
-                timezone,
-                blogMetadata: blogMetadataChanged
-                  ? {
-                      blogExcerpt: blogExcerpt.trim(),
-                      blogAuthor: blogAuthor.trim(),
-                      blogCategory: blogCategory.trim(),
-                      blogTags: blogTags,
-                      blogSlug: blogSlug.trim(),
-                      heroImageUrl:
-                        heroImageUrl.trim() || resolvedHeroUrl || undefined,
-                      heroImageStorageId,
-                      blogPublicationIntent, coverImageAlt,
-                    }
-                  : undefined,
-              });
-              if (complete) editVersion.current = null;
-            } catch (error) {
-              const code = saveErrorCode(error);
-              if (code === "SAVE_REFUSED_STALE") setRefusal("stale");
-              else if (code === "SAVE_REFUSED_SENT") setRefusal("sent");
-              else setSaveError(error instanceof Error ? error.message : "Composer changes could not be saved.");
-            } finally { setSaving(false); }
+            await saveAll();
           }}
           type="button"
         >
