@@ -96,7 +96,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const [note, setNote] = useState(request.note ?? "");
   const [all, setAll] = useState(false);
   /** The order that something else was chosen after. What was said about it does not go for that. */
-  const [changed, setChanged] = useState<string>();
+  const [changed, setChanged] = useState(() => (request.changed ? own?.args.requestId : undefined));
   const onChange = () => setChanged(own?.args.requestId);
   const { failed, options } = useOptions(brandId, articleId || undefined);
   const busy = own?.state === "writing";
@@ -105,7 +105,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const locked = busy || unclear;
 
   const article = find(articleId);
-  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note }, title: article?.title ?? "" }));
+  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note, changed: own !== undefined && changed === own.args.requestId }, title: article?.title ?? "" }));
   const open = openDays(page);
   const at = open.find((d) => d.day === day)?.at;
   const sections = options?.sections ?? [];

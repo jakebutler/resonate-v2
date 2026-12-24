@@ -6,7 +6,11 @@ import { api } from "@/convex/_generated/api";
 import { writingFailure } from "@/lib/feed/refusal";
 
 /** What the writing form opens with. */
-export type WriteRequest = { articleId?: string; day?: string; picked?: string; ideaId?: string; note?: string };
+export type WriteRequest = {
+  articleId?: string; day?: string; picked?: string; ideaId?: string; note?: string;
+  /** Something else was chosen since the last answer, so what was said then does not go for this. */
+  changed?: boolean;
+};
 type Stored = FunctionReturnType<typeof api.articlePosts.orders>[number];
 type Args = FunctionArgs<typeof api.articlePosts.write>;
 export type Order = {
@@ -73,10 +77,16 @@ export function useWriting(refreshKey: number) {
   }, [closed, given, stored, close]);
 
   const gone = [...closed, ...given.flatMap(replacedBy)];
-  const jobs: Job[] = [
+  const unordered: Job[] = [
     ...given.map((job) => withAnswer(job, stored.find(same(job.args.requestId)))),
     ...stored.filter(({ args }) => !given.some(same(args.requestId))),
   ].filter(({ args }) => !gone.includes(args.requestId));
+  // Two notices can look alike, so each keeps the place where it first was.
+  const [places, setPlaces] = useState<string[]>([]);
+  const added = unordered.map(({ args }) => args.requestId).filter((id) => !places.includes(id));
+  if (added.length) setPlaces([...places, ...added]);
+  const place = (job: Job) => places.indexOf(job.args.requestId);
+  const jobs = unordered.sort((a, b) => place(a) - place(b));
 
   const put = (old: Job[], job: Job) => [...old.filter((other) => !same(job.args.requestId)(other)), job];
   /** Once it is known what came of an order, a lost answer does not change that. */

@@ -443,7 +443,7 @@ test("a note that was typed for a post is still there after the form was closed"
   await note.fill("The crew was tired.");
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.getByText(/^You typed something for a post about/)).toBeVisible();
+  await expect(page.getByText(/^You typed “The crew was tired.” for a post about/)).toBeVisible();
   await shot(page, "writing-unsent");
   await page.getByRole("button", { name: "Go on writing" }).click();
   await expect(note).toHaveValue("The crew was tired.");

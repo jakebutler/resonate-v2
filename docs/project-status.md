@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 13:48:03 PST
+Last updated: 12/24/2026 14:03:38 PST
 
 ## State
 
@@ -16,19 +16,18 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3b69798 Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
+- 6c5cd8f Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
 
 ## Recent Commits
 
+- 6c5cd8f Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
+- 6b8a5a4 Keep what was typed for a post when its form is closed
+- 98fa4a7 Merge pull request #395 from jakebutler/fix/buffer-checks-when-due
 - 3b69798 Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
 - fcbc4e9 Keep a failed order until it is let go of or replaced
-- b9fba16 Merge pull request #396 from jakebutler/feat/article-post-orders
-- 69abc26 Follow ordered drafts through lost answers, reloads and other accounts
-- ffe16cc Merge the server part
 
 ## Local Working Tree
 
-- M  components/feed/FeedPage.tsx
 - M  components/feed/JobNotice.tsx
 - M  components/feed/WritePanel.tsx
 - M  components/feed/__tests__/FeedPage.test.tsx

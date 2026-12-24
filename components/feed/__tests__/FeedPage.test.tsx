@@ -1127,6 +1127,13 @@ describe("writing a new post", () => {
     expect(panel.getByRole("alert")).toHaveTextContent("Nothing was saved.");
     fireEvent.change(panel.getByLabelText("Day"), { target: { value: "" } });
     expect(panel.queryByRole("alert")).toBeNull();
+    // What was said about the old day does not come back with the form.
+    press("Cancel", panel);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    press("Open it again");
+    panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByLabelText("Day")).toHaveValue("");
+    expect(panel.queryByRole("alert")).toBeNull();
     expect(panel.getByLabelText("Something to add (optional)")).toHaveValue("A long thought.");
     expect(fx.close).not.toHaveBeenCalled();
     // As good as loading the page again: the order is there as it was.
@@ -1147,7 +1154,7 @@ describe("writing a new post", () => {
     how();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   };
-  const kept = () => screen.queryByText(/^You typed something for a post/);
+  const kept = () => screen.queryByText(/^You typed “/);
 
   it("keeps a note that was typed when the form is closed without an order", async () => {
     render(<FeedPage />);
@@ -1163,7 +1170,7 @@ describe("writing a new post", () => {
     fireEvent.change(panel.getByLabelText("Article"), { target: { value: "lamp" } });
     expect(panel.getByText("The article could not be read. Close this and open it again. Your note is kept.")).toBeVisible();
     await close(panel, () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
-    expect(kept()).toHaveTextContent("You typed something for a post about “About lamp”, and did not order it. It is kept until you leave this page.");
+    expect(kept()).toHaveTextContent("You typed “The crew was tired.” for a post about “About lamp”, and did not order it. It is kept until you leave this page.");
     // Another form does not touch it, and it says whose it is.
     panel = await start();
     expect(note(panel)).toHaveValue("");
@@ -1191,7 +1198,7 @@ describe("writing a new post", () => {
     fireEvent.click(panel.getByRole("radio", { name: "One of your ideas" }));
     fireEvent.change(panel.getByLabelText("Idea"), { target: { value: "idea" } });
     await close(panel);
-    expect(screen.getAllByText(/^You typed something/)).toHaveLength(1);
+    expect(screen.getAllByText(/^You typed “/)).toHaveLength(1);
     expect(kept()).toHaveTextContent("about “About tide”");
     press("Go on writing");
     panel = within(await screen.findByRole("dialog"));
@@ -1225,15 +1232,21 @@ describe("writing a new post", () => {
       await away();
       expect(kept()).toBeNull();
     }
-    // One of two goes. The other one stays.
-    for (const words of ["One thought.", "Another thought."]) {
+    // One of two goes. The other one stays, also when the first one was looked at before.
+    const long = "Another thought, and this one goes on for a good while before it comes to an end.";
+    for (const words of ["One thought.", long]) {
       panel = await start();
       fireEvent.change(note(panel), { target: { value: words } });
       await close(panel);
     }
+    fireEvent.click(screen.getAllByRole("button", { name: "Go on writing" })[0]);
+    panel = within(await screen.findByRole("dialog"));
+    expect(note(panel)).toHaveValue("One thought.");
+    await close(panel);
     fireEvent.click(screen.getAllByRole("button", { name: "Throw it away" })[0]);
+    expect(kept()).toHaveTextContent("You typed “Another thought, and this one goes on for a good while befor…” for a post");
     press("Go on writing");
-    expect(note(within(await screen.findByRole("dialog")))).toHaveValue("Another thought.");
+    expect(note(within(await screen.findByRole("dialog")))).toHaveValue(long);
     // The server never heard of any of them.
     expect(fx.close).not.toHaveBeenCalled();
   });
@@ -1246,12 +1259,17 @@ describe("writing a new post", () => {
       return within(await screen.findByRole("dialog"));
     };
     let panel = await reopen();
+    // Only looking at it changes nothing: what was said about the order still goes for it.
+    press("Cancel", panel);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    panel = await reopen();
+    expect(panel.getByRole("alert")).toHaveTextContent("Nothing was saved.");
     fireEvent.change(panel.getByLabelText("Article"), { target: { value: "lamp" } });
     fireEvent.change(panel.getByLabelText("Something to add (optional)"), { target: { value: "A longer thought." } });
     fireEvent.click(panel.getByRole("radio", { name: /Keel/ }));
     fireEvent.click(panel.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByText(/^You typed something/)).toBeNull();
+    expect(kept()).toBeNull();
     // It still says what was ordered, not what the form was changed to.
     expect(screen.getAllByText("The draft about “About tide”: Nothing was saved.")).toHaveLength(1);
     panel = await reopen();
@@ -1266,12 +1284,26 @@ describe("writing a new post", () => {
     press("Not now", panel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getAllByText(/^The draft about/)).toHaveLength(1);
-    expect(screen.queryByText(/^You typed something/)).toBeNull();
+    expect(kept()).toBeNull();
     fx.write.mockRejectedValueOnce(refused("Not now."));
     press("Try again");
     await screen.findByText("The draft about “About lamp”: Not now.");
     expect(fx.write.mock.calls[1]).toEqual(fx.write.mock.calls[0]);
     expect(fx.write.mock.calls[0][0]).toMatchObject({ articleId: "lamp", note: "A longer thought.", start: { kind: "section", key: "1:Keel" } });
+  });
+
+  it("keeps failed orders in their places when one of them was opened", async () => {
+    fx.orders = ["one", "two"].map((requestId) => order({ state: "failed", problem: `Problem ${requestId}.` }, { requestId }));
+    render(<FeedPage />);
+    const words = () => screen.getAllByText(/^The draft about/).map((notice) => notice.textContent);
+    const before = words();
+    for (const at of [1, 0]) {
+      fireEvent.click(screen.getAllByRole("button", { name: "Open it again" })[at]);
+      await close(within(await screen.findByRole("dialog")));
+      expect(words()).toEqual(before);
+    }
+    fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
+    expect(words()).toEqual([before[1]]);
   });
 
   it("keeps what is typed when a later read finds no articles", async () => {
