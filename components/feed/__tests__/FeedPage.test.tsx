@@ -257,9 +257,12 @@ it("stops saying a post is marked as soon as that is undone", async () => {
   await act(async () => {});
   change(ui, () => { fx.detail = detail({ status: "live", need: null, canMove: false, receipt: "r1" }); });
   expect(panel.getByText("Marked as posted. Resonate will never send it.")).toBeVisible();
+  let undone!: () => void;
+  fx.undo.mockReturnValueOnce(new Promise<void>((resolve) => { undone = resolve; }));
   fireEvent.click(panel.getByRole("button", { name: "It is not on LinkedIn" }));
-  await act(async () => {});
-  change(ui, () => { fx.detail = detail(); });
+  change(ui, () => { fx.detail = detail({ version: "v2" }); });
+  await act(async () => undone());
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
   expect(panel.queryByText("Marked as posted. Resonate will never send it.")).toBeNull();
 });
 
@@ -412,6 +415,8 @@ it("speaks of posting by hand on an account Resonate cannot send to", async () =
   const mine = fx.answer as object;
   change(ui, () => { fx.answer = { ...mine, canEdit: false }; });
   expect(screen.getByRole("button", { name: "Tuesday, Feb 6: an editor posts this" })).toBeVisible();
+  expect(screen.getAllByText("An editor posts this")).not.toHaveLength(0);
+  expect(screen.queryByText("You post this")).toBeNull();
   expect(screen.getByText("0 of 3 posted · 1 for an editor to post · 2 open")).toBeVisible();
   expect(screen.queryByText(/for you to post/)).toBeNull();
   change(ui, () => { fx.answer = mine; });
@@ -481,7 +486,7 @@ it("stays with a post until its save is settled", async () => {
   let refuse!: (error: unknown) => void;
   fx.mark.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
   fireEvent.click(panel.getByRole("button", { name: "Mark as posted", hidden: true }));
-  for (const name of [/^Next post/, "Its sister", "Set this date"]) expect(panel.getByRole("button", { name, hidden: true })).toBeDisabled();
+  for (const name of [/^Next post/, "Its sister", "Set this date", "Review and confirm"]) expect(panel.getByRole("button", { name, hidden: true })).toBeDisabled();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   fireEvent.click(panel.getByRole("button", { name: "Close" }));
   expect(fireEvent.click(panel.getByRole("link", { name: "Open in the editor" }))).toBe(false);
@@ -535,4 +540,106 @@ it("stays in the plan when the post that was opened from it is gone", async () =
   expect(title.isConnected).toBe(false);
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Four answers" }), { key: "Escape" });
   await waitFor(() => expect(plan.getByRole("heading", { name: "Plan new dates" })).toHaveFocus());
+});
+
+it("keeps what was typed while the owner has to compare two posts first", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  const address = "https://www.linkedin.com/feed/update/urn:li:share:9";
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  fireEvent.change(panel.getByLabelText("Time", { exact: false }), { target: { value: "11:30" } });
+  fireEvent.change(panel.getByLabelText("Its address on LinkedIn (optional)"), { target: { value: address } });
+  // An import finds a look-alike, and it turns out to be nothing.
+  const question = { id: "found", text: "What went out", at: now, url: null, impressions: null, coming: false, seen: "pair", from: null };
+  change(ui, () => { fx.detail = detail({ canMove: false, need: "answer", question }); });
+  expect(panel.queryByLabelText("New date")).toBeNull();
+  change(ui, () => { fx.detail = detail(); });
+  expect(panel.getByLabelText("New date")).toHaveValue("2035-02-20");
+  expect(panel.getByLabelText("Time", { exact: false })).toHaveValue("11:30");
+  expect(panel.getByLabelText("Its address on LinkedIn (optional)")).toHaveValue(address);
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  // Saving one of the two leaves the other as it is.
+  fx.accept.mockImplementationOnce(async () => { fx.detail = detail({ status: "not-confirmed", need: "send", at: Date.parse("2035-02-20T11:30:00Z"), version: "v2" }); return { moved: 1 }; });
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  expect(await panel.findByText(/^Moved to Tuesday, Feb 20/)).toBeVisible();
+  expect(panel.getByLabelText("Its address on LinkedIn (optional)")).toHaveValue(address);
+});
+
+it("asks to read a first comment that changed while a date was being saved, but not a post that failed before", async () => {
+  fx.detail = detail({ status: "failed", need: "retry" });
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  const save = async (over: Record<string, unknown>) => {
+    let done!: (value: unknown) => void;
+    fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    fireEvent.click(panel.getByRole("button", { name: "Set this date", hidden: true }));
+    change(ui, () => { fx.detail = detail({ status: "failed", need: "retry", at: Date.parse("2035-02-20T09:00:00Z"), ...over }); });
+    await act(async () => done({ moved: 1 }));
+  };
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  await save({ version: "v2" });
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  await save({ version: "v3", firstComment: "Another comment" });
+  expect(panel.getByText("This post changed while you had it open")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Set this date", hidden: true })).toBeDisabled();
+});
+
+it("says so when the clocks change at the chosen time", async () => {
+  const zone = { ...cadence, timezone: "America/Los_Angeles" };
+  fx.answer = page({ cadence: zone });
+  fx.detail = detail({ timezone: zone.timezone });
+  render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-03-11" } });
+  fireEvent.change(panel.getByLabelText("Time", { exact: false }), { target: { value: "02:30" } });
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  expect(panel.getByRole("alert")).toHaveTextContent("The clocks change on that day");
+  expect(fx.accept).not.toHaveBeenCalled();
+});
+
+it("does not close another account’s form when an earlier save is done", async () => {
+  let done!: () => void;
+  fx.other.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve; }));
+  render(<FeedPage />);
+  const rhythm = () => fireEvent.click(within(screen.getByText("Posting rhythm").closest("li")!).getByRole("button", { name: "Change" }));
+  rhythm();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // What is being saved cannot change under it.
+  expect(screen.getByLabelText("Posts a week")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "My profile" }));
+  rhythm();
+  fireEvent.change(screen.getByLabelText("Posts a week"), { target: { value: "5" } });
+  await act(async () => done());
+  expect(screen.getByLabelText("Posts a week")).toHaveValue(5);
+});
+
+it("lets the owner out when a save hangs", async () => {
+  fx.detail = detail();
+  render(<FeedPage />);
+  const plan = await openPlan();
+  fireEvent.click(plan.getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  vi.useFakeTimers();
+  fx.accept.mockReturnValue(new Promise(() => {}));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  act(() => { vi.advanceTimersByTime(9_000); });
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("dialog", { name: "Three questions" })).toBeVisible();
+  act(() => { vi.advanceTimersByTime(2_000); });
+  expect(panel.getByText(/takes longer than usual/)).toBeVisible();
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(screen.queryByRole("dialog", { name: "Three questions" })).toBeNull();
+  // The plan has the same way out.
+  fireEvent.click(plan.getByRole("button", { name: "Set 1 date" }));
+  expect(plan.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  act(() => { vi.advanceTimersByTime(11_000); });
+  fireEvent.click(plan.getByRole("button", { name: "Cancel" }));
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fx.accept.mockReset();
 });

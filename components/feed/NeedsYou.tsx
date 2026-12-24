@@ -27,7 +27,7 @@ export function NeedsYou({ page, onOpen, onReview, onPlan }: {
   const drafts = rows.filter((row) => row.status === "draft" && row.need !== "answer").length;
   const showMissed = missed > 0 && action.code !== "review-missed";
   const showWaiting = waiting.length > 0 && action.code !== "confirm";
-  const status = (row: PostRow) => statusFor(row.status as Parameters<typeof statusFor>[0], page.sendable);
+  const status = (row: PostRow) => statusFor(row.status as Parameters<typeof statusFor>[0], page.sendable, page.canEdit);
   if (!single.length && !showMissed && !showWaiting && !drafts) return null;
   return <section aria-labelledby="needs-you" className="space-y-2">
     <h2 id="needs-you" className="text-rs-lg font-semibold">Also waiting for you</h2>

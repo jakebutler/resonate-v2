@@ -156,7 +156,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}
       onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage(text); }} />}
     {post && <PostPanel id={post.id} brandId={brandId} page={page} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
-      onOpen={(id) => setPost({ id })} onLimits={() => { setPost(undefined); setPlan(undefined); setForm("limit"); }}
+      onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
   </PageContainer></main>;
 }

@@ -105,6 +105,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [read, setRead] = useState<{ base: typeof live; result: Readiness }>();
   const current = live === undefined || live instanceof Error ? live : read && read.base === live ? read.result : live;
   const [prepared, setPrepared] = useState<Readiness>();
+  const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [result, setResult] = useState<Confirmation>();
@@ -155,7 +156,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       preparing.current = false; if (mounted.current) setBusy(false);
     });
     // Preparation is once per open/fresh review. Reactive checks never send.
-  }, [current, postId, prepare, unsavedChanges]);
+  }, [current, postId, prepare, unsavedChanges, round]);
 
   const originalRecovery = current && !(current instanceof Error) ? current.recovery : undefined;
   const late = overdue && originalRecovery?.outcome === "scheduled";
@@ -204,6 +205,8 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
         answered = Boolean((await refresh({ postId, attemptId: recovery.attemptId }) as { updated?: boolean } | null)?.updated);
       await readStatus();
       if (mounted.current) setAsked(answered ? "answered" : "no-answer");
+      // The first check may be what failed. Now that the post can be read again, it gets another chance.
+      if (mounted.current && !prepared) { preparedOnce.current = false; setRound(count => count + 1); }
     } catch { setError(true); }
     finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   }
@@ -329,16 +332,23 @@ export function focusScheduleFix(root: ParentNode | null, target: string, brandI
   control.scrollIntoView?.({ block: "center" }); control.focus();
 }
 
-/** Everything the review lies on top of cannot be reached until it closes. */
+/** Everything in the panel under the review cannot be reached until it closes, also what appears there meanwhile. */
 function cover(review: HTMLElement) {
-  const covered: HTMLElement[] = [];
-  for (let layer = review; layer.parentElement && layer.getAttribute("role") !== "dialog"; layer = layer.parentElement)
-    for (const other of layer.parentElement.children)
-      if (other !== layer && other instanceof HTMLElement && !other.inert) { other.inert = true; covered.push(other); }
-  return () => covered.forEach((other) => { other.inert = false; });
+  const panel = review.closest('[role="dialog"], aside');
+  if (!panel) return;
+  const covered = new Set<HTMLElement>();
+  const apply = () => {
+    for (let layer = review; layer !== panel && layer.parentElement; layer = layer.parentElement)
+      for (const other of layer.parentElement.children)
+        if (other !== layer && other instanceof HTMLElement && !other.inert) { other.inert = true; covered.add(other); }
+  };
+  apply();
+  const watch = new MutationObserver(apply);
+  watch.observe(panel, { childList: true, subtree: true });
+  return () => { watch.disconnect(); covered.forEach((other) => { other.inert = false; }); };
 }
 
-export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
+export function ScheduleReviewTrigger({ postId, editor, embedded = false, disabled, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; disabled?: boolean; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
   const [waitingForSave, setWaitingForSave] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -357,7 +367,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
     setWaitingForSave(true); close(); editor?.save();
   }
   return <div className={embedded && open ? "w-full" : undefined}>
-    <Button ref={trigger} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
+    <Button ref={trigger} disabled={disabled && !open} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
     {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
       data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
       onKeyDown={event => {

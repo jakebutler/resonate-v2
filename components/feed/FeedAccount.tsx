@@ -33,7 +33,7 @@ function RhythmForm({ brandId, page, onDone }: { brandId: BrandId; page: Overvie
     const wrong = cadenceProblem(cadence);
     if (wrong) return setProblem(wrong);
     void save(() => saveCadence({ brandId, cadence })).then((ok) => ok && onDone());
-  }}>
+  }}><fieldset disabled={busy} className="min-w-0 space-y-3">
     <FormField label="Posts a week"><Input type="number" autoFocus required min={0} max={7} value={Number.isNaN(cadence.perWeek) ? "" : cadence.perWeek} onChange={(event) => change({ perWeek: event.target.valueAsNumber })} /></FormField>
     <fieldset className="space-y-1"><legend className="font-medium">Best days</legend>
       <div className="flex flex-wrap gap-1">{[1, 2, 3, 4, 5, 6, 7].map((day) => {
@@ -48,10 +48,11 @@ function RhythmForm({ brandId, page, onDone }: { brandId: BrandId; page: Overvie
       className="h-8 w-full rounded-control border border-rs-line-strong bg-rs-surface px-2 text-rs-md">{zones.map((zone) => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}</select></FormField>
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
     <div className="flex gap-2"><Button type="submit" loading={busy}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
-  </form>;
+  </fieldset></form>;
 }
 
-function LimitForm({ brandId, buffer, onDone }: { brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void }) {
+/** How many posts Buffer holds for this account. Also shown where a review asks for it. */
+export function LimitForm({ brandId, buffer, onDone }: { brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void }) {
   const confirmLimit = useMutation(api.queuePlanning.confirmConstraint);
   const { busy, problem, save } = useSave();
   const [limit, setLimit] = useState(buffer.limit ?? 10);
@@ -59,12 +60,12 @@ function LimitForm({ brandId, buffer, onDone }: { brandId: BrandId; buffer: NonN
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault();
     void save(() => confirmLimit({ brandId, identity: buffer.identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
-  }}>
+  }}><fieldset disabled={busy} className="min-w-0 space-y-3">
     <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10. With 0, Resonate sends nothing."><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
     <FormField label="Where you saw this number"><Input required maxLength={500} value={evidence} placeholder="Buffer’s plan page" onChange={(event) => setEvidence(event.target.value)} /></FormField>
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
     <div className="flex gap-2"><Button type="submit" loading={busy}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
-  </form>;
+  </fieldset></form>;
 }
 
 function Row({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {

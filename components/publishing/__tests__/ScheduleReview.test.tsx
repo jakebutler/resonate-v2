@@ -247,16 +247,36 @@ it("does not name server settings on a plain screen", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open Settings" })); expect(fix).toHaveBeenCalledWith("Settings");
 });
 it("puts everything under an embedded review out of reach until it closes", async () => {
-  render(<div role="dialog" aria-label="Post"><header>Title</header><main>Text</main><footer><div><ScheduleReviewTrigger embedded postId={postId} /><button>Next post</button></div></footer></div>);
+  // As in the calendar, where the panel lies beside other things.
+  const panel = (late?: boolean) => <div><nav>Elsewhere</nav><aside><header>Title</header><main>Text</main><footer><div><ScheduleReviewTrigger embedded postId={postId} /><button>Next post</button>{late && <button>Cancel in Buffer</button>}</div></footer></aside></div>;
+  const ui = render(panel());
   const trigger = screen.getByRole("button", { name: "Schedule…" });
   const inert = () => [screen.getByText("Title"), screen.getByText("Text"), screen.getByRole("button", { name: "Next post" }), trigger].map((el) => Boolean(el.inert));
   fireEvent.click(trigger);
   await screen.findByRole("button", { name: "Confirm and schedule" });
   expect(inert()).toEqual([true, true, true, true]);
+  expect(Boolean(screen.getByText("Elsewhere").inert)).toBe(false);
+  // What appears while the review is open is covered as well.
+  ui.rerender(panel(true));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Cancel in Buffer" }).inert).toBe(true));
   // Closing brings it back in time to take the focus.
   const focused: boolean[] = [];
   trigger.addEventListener("focus", () => focused.push(Boolean(trigger.inert)));
   fireEvent.keyDown(document.querySelector("[data-schedule-open]")!, { key: "Escape" });
   expect(inert()).toEqual([false, false, false, false]);
+  expect(screen.getByRole("button", { name: "Cancel in Buffer" }).inert).toBe(false);
   expect(focused).toEqual([false]);
+});
+it("gets on with the review once a check that failed works again", async () => {
+  fx.prepare.mockRejectedValueOnce(new Error("offline"));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Check status" }));
+  expect(await screen.findByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
+  expect(fx.prepare).toHaveBeenCalledTimes(2); expect(fx.confirm).not.toHaveBeenCalled();
+});
+it("does not open while its post is being saved", () => {
+  const ui = render(<ScheduleReviewTrigger embedded disabled postId={postId} />);
+  expect(screen.getByRole("button", { name: "Schedule…" })).toBeDisabled();
+  ui.rerender(<ScheduleReviewTrigger embedded postId={postId} />);
+  expect(screen.getByRole("button", { name: "Schedule…" })).toBeEnabled();
 });

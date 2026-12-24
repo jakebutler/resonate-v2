@@ -35,10 +35,18 @@ export function CompareCopies({ postId, post, sentence, onAnswered, onBusy }: Pr
   const { question, receipt } = post;
   // An answer is about these two texts. When either changes, it has to be given again.
   const pair = usePin(question && JSON.stringify([question.id, question.seen]));
-  // What the owner's own answer brings is no surprise.
-  const [answered, setAnswered] = useState(false);
-  if (answered) { setAnswered(false); pair.release(); }
-  const answer = async (run: () => Promise<unknown>) => { if (await save(run)) { setAnswered(true); onAnswered?.(); } };
+  // Another look-alike that the owner's own answer brings up is no surprise. The same one with other words is.
+  const [answered, setAnswered] = useState<string | null>(null);
+  if (answered !== null) {
+    setAnswered(null);
+    if (question?.id !== answered) pair.release();
+  }
+  // The answer often takes this comparison away, so what follows from it cannot wait for the form.
+  const answer = (run: () => Promise<unknown>) => save(async () => {
+    await run();
+    setAnswered(question?.id ?? null);
+    onAnswered?.();
+  });
   if (!question && !receipt) return null;
   const args = question && { postId, publishedId: question.id, seen: question.seen };
   return <div className="space-y-3">

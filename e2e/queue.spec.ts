@@ -211,6 +211,30 @@ test("the queue limit opens from its link, and a series is highlighted", async (
   ]);
 });
 
+test("the queue limit can be given in the middle of a plan", async ({ page }) => {
+  const fx = await open(page, (fx) => { fx.buffer.limit = null; });
+  await page.getByRole("button", { name: "Plan new dates" }).click();
+  const title = "Three questions before you leave the dock";
+  await dialog(page).getByRole("button", { name: title }).first().click();
+  const post = page.getByRole("dialog", { name: title });
+  await post.getByRole("button", { name: "Set this date" }).click();
+  await post.getByRole("button", { name: "Review and confirm" }).click();
+  await post.getByRole("button", { name: "Check queue limits" }).click();
+  await expect(post.getByLabel("Posts Buffer can hold for this account")).toBeFocused();
+  await post.getByLabel("Posts Buffer can hold for this account").fill("10");
+  await post.getByLabel("Where you saw this number").fill("Plan page");
+  await post.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(post.getByLabel("Where you saw this number")).toHaveCount(0);
+  await post.getByRole("button", { name: "Review and confirm" }).click();
+  await expect(post.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(post).toHaveCount(0);
+  // The plan is still there.
+  await expect(page.getByRole("dialog", { name: "Plan new dates" })).toBeVisible();
+  expect(sent(fx, "queuePlanning:confirmConstraint")).toHaveLength(1);
+});
+
 test("a viewer can read everything and change nothing", async ({ page }) => {
   await open(page, (fx) => { fx.role = "viewer"; });
   await expect(page.getByText("You can read this queue, but not change it.", { exact: false })).toBeVisible();

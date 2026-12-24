@@ -135,13 +135,13 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       if (path === "linkedInHistory:status")
         return { channelName: "Harbor team", kind: "page", running: false, completeAt: QUEUE_NOW - 5 * 3_600_000, problem: null };
       if (path === "publishReadiness:getPublishReadiness")
-        return { ready: true, route: { kind: "brand-route" }, checks: [], reviewed: "review-1", preview: reviewPreview(find(args.postId)) };
+        return readiness(find(args.postId));
       return null;
     },
     action(path, args) {
       fixture.calls.push({ path, args });
       if (path === "prepareForPublish:prepareForPublish")
-        return { ready: true, route: { kind: "brand-route" }, checks: [], reviewed: "review-1", preview: reviewPreview(find(args.postId)) };
+        return readiness(find(args.postId));
       if (path === "bufferLive:confirmAndSchedule") {
         Object.assign(find(args.postId), { status: "in-buffer", need: null });
         fixture.buffer.used = (fixture.buffer.used ?? 0) + 1;
@@ -181,6 +181,13 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       throw new Error(`Unexpected mutation: ${path}`);
     },
   } };
+  /** Without a known limit nothing can be sent, as on the server. */
+  function readiness(post: Post) {
+    const base = { route: { kind: "brand-route" }, preview: reviewPreview(post) };
+    return fixture.buffer.limit !== null ? { ...base, ready: true, checks: [], reviewed: "review-1" } : { ...base, ready: false, checks: [
+      { id: "plan-limit", result: "unknown", sentence: "The plan limit is unknown.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
+    ] };
+  }
   function reviewPreview(post: Post) {
     const local = new Date(post.at! - 8 * 3_600_000).toISOString();
     return { text: `${post.content}\n\n#Harbor`, accountLabel: "Harbor team", date: local.slice(0, 10), time: local.slice(11, 16), timezone: zone };

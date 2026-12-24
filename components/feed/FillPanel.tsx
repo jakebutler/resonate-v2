@@ -1,5 +1,5 @@
 "use client";
-import { useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { MOST_DATES } from "@/lib/feed/schedule";
 import { refusalPost, refusalText } from "@/lib/feed/refusal";
 import type { BrandId, Overview, PostRow } from "./types";
 import { useReturnFocus } from "./useReturnFocus";
+import { slowWords, useSlow } from "./useSave";
 
 const LEFT_OPEN = "";
 const postsOf = (page?: Overview) => new Map((page?.items ?? []).flatMap((item) => (item.kind === "post" ? [[item.id, item] as const] : [])));
@@ -46,6 +47,9 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
   const [changing, setChanging] = useState<string>();
   const [everyDay, setEveryDay] = useState(false);
   const [busy, setBusy] = useState(false);
+  const slow = useSlow(busy);
+  const there = useRef(true);
+  useEffect(() => { there.current = true; return () => { there.current = false; }; }, []);
   const [problem, setProblem] = useState<{ text: string; postId?: string }>();
 
   const rows = postsOf(page);
@@ -91,7 +95,8 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
           postId: d.postId as Id<"v2Posts">, expectedVersion: d.post!.version, scheduledDate: d.day, scheduledTime: page!.cadence.time,
         })),
       });
-      onDone(`${posts(moved)} now ${moved === 1 ? "has" : "have"} a new date, starting ${dayWords(moves[0].day, "long")}. ${afterDateWords(moved, page!.sendable)}`);
+      // One that was closed in the meantime must not close the plan that took its place.
+      if (there.current) onDone(`${posts(moved)} now ${moved === 1 ? "has" : "have"} a new date, starting ${dayWords(moves[0].day, "long")}. ${afterDateWords(moved, page!.sendable)}`);
     } catch (error) {
       const postId = refusalPost(error);
       const title = postId && rows.get(postId)?.title;
@@ -110,7 +115,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
   const write = <Button asChild><Link href="/">Write a post</Link></Button>;
   const ideas = <Button asChild variant="secondary"><Link href="/ideas">Look at your ideas</Link></Button>;
 
-  return <Sheet open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+  return <Sheet open onOpenChange={(next) => { if (!next && (!busy || slow)) onClose(); }}>
     <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
       <SheetHeader className="gap-1 border-b border-rs-line pr-12">
         <SheetTitle ref={title} tabIndex={-1} className="text-rs-xl font-semibold outline-none">{only ? `Fill ${dayWords(only, "long")}` : "Plan new dates"}</SheetTitle>
@@ -178,13 +183,14 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
         </details>}
       </div>
       <SheetFooter className="border-t border-rs-line">
+        {slow && <p role="status" className="text-rs-sm text-rs-attention">{slowWords}</p>}
         {problem && <p role="alert" className="text-rs-sm break-words text-rs-danger">{problem.text} No date was changed.</p>}
         {edited > 0 && <p className="text-rs-sm text-rs-attention">{posts(edited)} changed after this plan was made. Read {edited === 1 ? "it" : "them"} again, or choose another post first.</p>}
         <div className="flex flex-wrap gap-2">
           {canEdit && Boolean(page?.candidates.length) && plan.length > 0 && <Button disabled={!moves.length || edited > 0} loading={busy} onClick={() => void save()}>
             {moves.length === 1 ? "Set 1 date" : `Set ${moves.length} dates`}
           </Button>}
-          <Button variant="secondary" disabled={busy} onClick={onClose}>{canEdit ? "Cancel" : "Close"}</Button>
+          <Button variant="secondary" disabled={busy && !slow} onClick={onClose}>{canEdit ? "Cancel" : "Close"}</Button>
           {only && <Button variant="ghost" disabled={busy} onClick={() => setOnly(undefined)}>Show every open day</Button>}
         </div>
       </SheetFooter>

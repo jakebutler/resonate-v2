@@ -20,8 +20,8 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
 };
 
 /** An account Resonate cannot send to has nothing to confirm: its posts are the owner's to publish. */
-export const statusFor = (status: keyof typeof statusWords, sendable: boolean) =>
-  sendable || status !== "not-confirmed" ? statusWords[status] : { word: "You post this", tone: "yours" as const };
+export const statusFor = (status: keyof typeof statusWords, sendable: boolean, canEdit = true) =>
+  sendable || status !== "not-confirmed" ? statusWords[status] : { word: canEdit ? "You post this" : "An editor posts this", tone: "yours" as const };
 
 /** Who reads the words: can Resonate send to this account, and may this person change anything. */
 export type Reader = { sendable: boolean; canEdit?: boolean };

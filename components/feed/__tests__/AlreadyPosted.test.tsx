@@ -137,3 +137,15 @@ it("keeps the two texts when a read fails, and says so when there never was one"
   expect(screen.getByRole("alert")).toHaveTextContent("The other post could not be loaded. Close this and try again.");
   expect(document.body.textContent).not.toMatch(/secret/);
 });
+
+it("asks again when the same look-alike comes back with other words", async () => {
+  const ui = render(<AlreadyPosted postId={postId} />);
+  let done!: () => void;
+  fx.keep.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
+  fx.detail = { ...post, question: { ...post.question, text: "Edited since", seen: "pair 2" } };
+  ui.rerender(<AlreadyPosted postId={postId} />);
+  await act(async () => done());
+  expect(screen.getByText(/changed while you were looking/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Yes, it is already out" })).toBeDisabled();
+});
