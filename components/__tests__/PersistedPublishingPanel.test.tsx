@@ -1596,6 +1596,28 @@ describe("PersistedPublishingPanel", () => {
     expect(screen.queryByLabelText("Title")).toBeNull();
   });
 
+  it("keeps what was typed when the post is archived in another tab, and gives it back with the post", () => {
+    const item = (archivedAt?: number) => ({...unapprovedItem, post: {...unapprovedItem.post, archivedAt}});
+    let now = item();
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return now;
+      if (ref === "publishing:listCalendarItems") return now.post.archivedAt === undefined ? [now] : [];
+    });
+    const view = render(<PersistedPublishingPanel initialPostId="post_1" />);
+    fireEvent.change(screen.getByLabelText("Title"), {target:{value:"Words I did not save"}});
+    now = item(1);
+    view.rerender(<PersistedPublishingPanel initialPostId="post_1" />);
+    expect(screen.getByText("This post is archived")).toBeVisible();
+    expect(screen.getByLabelText("Title")).not.toBeVisible();
+    expect(screen.queryByRole("button", {name:/save/i})).toBeNull();
+    now = item();
+    view.rerender(<PersistedPublishingPanel initialPostId="post_1" />);
+    expect(screen.queryByText("This post is archived")).toBeNull();
+    expect(screen.getByLabelText("Title")).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Words I did not save");
+  });
+
   it("opens a cancelled composer link without changing filters", () => {
     const item = {...approvedItem, post: {...approvedItem.post, status: "cancelled"}};
     vi.mocked(useQuery).mockImplementation(ref => {

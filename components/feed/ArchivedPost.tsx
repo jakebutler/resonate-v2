@@ -14,7 +14,7 @@ export function ArchivedPost({ postId, canEdit = true, blocked = false, onBusy }
   const { busy, problem, save } = useSave(onBusy);
   return <Notice title="This post is archived" action={canEdit &&
     <Button size="sm" variant="secondary" loading={busy} disabled={blocked} onClick={() => void save(() => restore({ postId }))}>Restore</Button>}>
-    It is on no list and is never sent, until {canEdit ? "you restore it" : "an editor restores it"}.
+    It stays out of your queue and is not sent, until {canEdit ? "you restore it" : "an editor restores it"}.
     {problem && <span role="alert" className="block text-rs-danger">{problem}</span>}
   </Notice>;
 }

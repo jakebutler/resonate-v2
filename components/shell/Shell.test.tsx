@@ -146,6 +146,19 @@ describe("the count beside Queue", () => {
       await wait(61);
       expect(fx.count).toHaveBeenCalledTimes(3);
     });
+    it("does not ask again on coming back to the tab while the first answer is on its way", async () => {
+      const { now } = await open();
+      fx.count.mockReturnValue(new Promise(() => {}));
+      now(old);
+      await wait(6);
+      expect(fx.count).toHaveBeenCalledOnce();
+      hide(true);
+      hide(false);
+      await wait(50);
+      expect(fx.count).toHaveBeenCalledOnce();
+      await wait(10);
+      expect(fx.count).toHaveBeenCalledTimes(2);
+    });
     it("leaves it alone in a tab nobody looks at, and when the page is left", async () => {
       const { ui, now } = await open();
       hide(true);

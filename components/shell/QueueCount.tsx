@@ -34,9 +34,10 @@ function useFreshCount(old: Waiting) {
       if (!document.hidden) timer = window.setTimeout(ask, Math.max(QUIET_MS, asked + REST_MS - Date.now()));
     };
     const ask = () => {
+      // From the moment of asking, so that coming back to the tab does not ask again while the first answer is on its way.
+      setAsked(Date.now());
       const { timeZone: timezone } = Intl.DateTimeFormat().resolvedOptions();
-      void Promise.allSettled((brands.split(" ") as Waiting[number]["brandId"][]).map((brandId) => count({ brandId, timezone, onlyIfOld: true })))
-        .then(() => setAsked(Date.now()));
+      void Promise.allSettled((brands.split(" ") as Waiting[number]["brandId"][]).map((brandId) => count({ brandId, timezone, onlyIfOld: true })));
     };
     wait();
     document.addEventListener("visibilitychange", wait);

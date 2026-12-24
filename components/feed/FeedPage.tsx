@@ -169,7 +169,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
         <PublishedList page={page} onOpen={openPost} />
         <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
-        <Emails now={page.now} typed={address} onTyped={setAddress} />
+        <Emails now={page.now} linked={page.linked} typed={address} onTyped={setAddress} />
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}

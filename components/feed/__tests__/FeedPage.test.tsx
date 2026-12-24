@@ -533,10 +533,24 @@ it("keeps an address that is being typed while another account is looked at", ()
   expect(screen.getByLabelText("Send them to")).toHaveValue("robin@har");
 });
 
-it("offers no emails before they can be sent, or to someone without a linked account", () => {
+it("does not promise emails about an account that is not linked", () => {
+  fx.settings = { ready: true, on: false, address: null, sentAt: null, problem: null };
+  fx.answer = page();
+  const ui = render(<FeedPage />);
+  const about = "The account on this page is not linked, so no email is about it.";
+  expect(screen.queryByText(about)).toBeNull();
+  change(ui, () => { fx.answer = page({ linked: false }); });
+  expect(screen.getByText(about)).toBeVisible();
+  change(ui, () => { fx.settings = { ...fx.settings, on: true, address: "robin@harbor.example" }; });
+  expect(screen.getByText(/For all your linked accounts\.$/)).toBeVisible();
+  expect(screen.getByText(about)).toBeVisible();
+});
+
+it("says that emails cannot be sent yet, and shows nothing to someone without a linked account", () => {
   fx.settings = { ready: false, on: false, address: null, sentAt: null, problem: null };
   const ui = render(<FeedPage />);
-  expect(screen.queryByText("Emails")).toBeNull();
+  expect(screen.getByText(/email is not set up correctly/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
   // Once they are on, it has to be said that they stopped, also before one failed, and they can be turned off.
   change(ui, () => { fx.settings = { ready: false, on: true, address: "robin@harbor.example", sentAt: null, problem: null }; });
   expect(screen.queryByText("The first one is on its way.")).toBeNull();

@@ -34,6 +34,8 @@ export function PersistedPublishingPanel({
   const [scheduleEditor, setScheduleEditor] = useState<ScheduleEditorState | null>(null);
   const calendar = useCalendarState({ initialPostId, initialSeriesId });
   const actions = usePublishingActions(calendar, devMode);
+  /** The post whose editor was open before it was archived somewhere else. What was typed in it is still there. */
+  const [editing, setEditing] = useState<string>();
   const {
     unavailableSeries,
     defaults,
@@ -67,6 +69,10 @@ export function PersistedPublishingPanel({
     handleSimulate,
     handleSaveComposer,
   } = actions;
+
+  const archived = selectedItem?.post.archivedAt !== undefined;
+  const selectedId = selectedItem?.post._id;
+  if (selectedId !== editing && !archived) setEditing(selectedId);
 
   return (
     <WorkspaceLayout
@@ -113,10 +119,9 @@ export function PersistedPublishingPanel({
         <PublishingCalendar calendar={calendar} actions={actions} devMode={devMode} scheduleEditor={scheduleEditor} />
         {selectedItem?.archivedSeriesId ? (
           <Notice>This series is archived. <Link className="underline" href={`/series?seriesId=${selectedItem.archivedSeriesId}`}>Open series</Link></Notice>
-        ) : selectedItem?.post.archivedAt !== undefined ? (
-          <ArchivedPost key={selectedItem.post._id} postId={selectedItem.post._id} />
-        ) : selectedItem && (
-          <div className="order-1 min-w-0 lg:order-2">
+        ) : selectedItem && <>
+          {archived && <ArchivedPost key={selectedItem.post._id} postId={selectedItem.post._id} />}
+          {(!archived || editing === selectedItem.post._id) && <div hidden={archived} className="order-1 min-w-0 lg:order-2">
             {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
               scheduleEditor={scheduleEditor}
@@ -143,8 +148,8 @@ export function PersistedPublishingPanel({
               onSimulate={handleSimulate}
               onSaveComposer={(values) => handleSaveComposer(selectedItem, values)}
             />
-          </div>
-        )}
+          </div>}
+        </>}
       </div>
     </WorkspaceLayout>
   );
