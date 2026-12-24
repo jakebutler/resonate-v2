@@ -9,14 +9,17 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
-import { afterDateWords, dateWords, dayWords, excerptWords, posts, reasonWords, usualTime, weekWords } from "@/lib/feed/words";
+import { afterDateWords, dateWords, dayWords, excerptWords, lastWords, posts, reasonWords, usualTime, weekWords } from "@/lib/feed/words";
 import { MOST_DATES } from "@/lib/feed/schedule";
 import { refusalPost, refusalText } from "@/lib/feed/refusal";
 import type { BrandId, Overview, PostRow } from "./types";
 import { useReturnFocus } from "./useReturnFocus";
 import { slowWords, useSlow } from "./useSave";
+import type { WriteRequest } from "./WritePanel";
 
 const LEFT_OPEN = "";
+/** Writing far ahead only makes posts old before they go out. */
+const MOST_NEW = 3;
 const postsOf = (page?: Overview) => new Map((page?.items ?? []).flatMap((item) => (item.kind === "post" ? [[item.id, item] as const] : [])));
 const openDays = (page?: Overview) => (page?.weeks ?? []).flatMap((week, index) =>
   week.days.filter((day) => day.at !== null).map((day) => ({ ...day, week: weekWords(week, index) })));
@@ -27,12 +30,14 @@ function Title({ post, lost, onOpen }: { post: PostRow; lost?: boolean; onOpen: 
 }
 
 /** Several open days and a post for each, accepted in one step. */
-export function FillPanel({ brandId, live, failed, day, shown: seen, title, onClose, onDone, onOpen, home }: {
+export function FillPanel({ brandId, live, failed, day, shown: seen, title, onClose, onDone, onOpen, onWrite, home }: {
   brandId: BrandId; live: Overview | undefined; failed: boolean; day?: string; home: () => HTMLElement | null;
   /** The version of each post that was last opened and read. */
   shown: Readonly<Record<string, string>>;
   title: RefObject<HTMLHeadingElement | null>;
   onClose: () => void; onDone: (message: string) => void; onOpen: (id: string) => void;
+  /** Opens on top of the plan. */
+  onWrite: (request: WriteRequest) => void;
 }) {
   const accept = useMutation(api.feed.acceptDates);
   const returnFocus = useReturnFocus(home);
@@ -78,6 +83,12 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
   const unused = page?.candidates.filter((c) => !used.has(c.id) && stillWaiting.has(c.id) && rows.has(c.id)) ?? [];
   const choices = unused.filter((c) => c.hold !== "article");
   const canEdit = Boolean(page?.canEdit);
+  // Days that this plan leaves open and that no waiting post fits, each with an article to write about.
+  const writing = open.flatMap((d) => {
+    const idea = plan.some((p) => p.day === d.day && p.post) ? undefined : live?.writing.find((s) => s.at === d.at);
+    const article = idea && live!.articles.find(({ id }) => id === idea.candidateId);
+    return article ? [{ day: d.day, article }] : [];
+  });
   const choose = (target: string, postId: string) => {
     setChosen({ ...chosen, [target]: postId });
     setChanging(undefined);
@@ -112,7 +123,8 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
     {rows.get(candidate.id)!.title}{candidate.hold ? ` (${holdWords(candidate).toLowerCase()})` : ""}</option>;
   const group = (kind: "missed" | "undated", postId: string) =>
     page!.candidates.filter((c) => c.kind === kind && rows.has(c.id) && stillWaiting.has(c.id) && (c.id === postId || !used.has(c.id))).map(option);
-  const write = <Button asChild><Link href="/">Write a post</Link></Button>;
+  const write = writing.length ? <Button onClick={() => onWrite({ day: writing[0].day, articleId: writing[0].article.id })}>Write about an article</Button>
+    : <Button asChild><Link href="/">Write a post</Link></Button>;
   const ideas = <Button asChild variant="secondary"><Link href="/ideas">Look at your ideas</Link></Button>;
 
   return <Sheet open onOpenChange={(next) => { if (!next && (!busy || slow)) onClose(); }}>
@@ -130,7 +142,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
             : <p role="status" className="text-rs-ink-muted">Finding open days…</p>
           : plan.length === 0 ? <Notice>{only ? "This day is not open any more." : "There are no open days in the next nine weeks."}</Notice>
           : !page.candidates.length ? <EmptyState title="No post is waiting for a day" action={write} secondaryAction={ideas}
-              body={`${only ? "This day is" : plan.length === 1 ? "1 day is" : `${plan.length} days are`} open, but every post you have is dated, on its way or out. Write a new one, or start from an idea you saved.`} />
+              body={`${only ? "This day is" : plan.length === 1 ? "1 day is" : `${plan.length} days are`} open, but every post you have is dated, on its way or out. ${writing.length ? `A new post about “${writing[0].article.title}” would fit ${dayWords(writing[0].day, "long")}.` : "Write a new one, or start from an idea you saved."}`} />
           : <ol className="space-y-2">
             {shown.map((d, index) => {
               const pick = canEdit && (changing === d.day || (only && !d.post));
@@ -141,7 +153,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
                   <div className="grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 sm:grid-cols-[6rem_1fr_auto]">
                     <p className="font-medium">{dayWords(d.day)}</p>
                     <div className="col-span-2 row-start-2 min-w-0 space-y-0.5 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-                      {d.post ? <Title post={d.post} lost={Boolean(d.lost)} onOpen={onOpen} /> : <p className="text-rs-ink-muted">Left open</p>}
+                      {d.post ? <Title post={d.post} lost={Boolean(d.lost)} onOpen={onOpen} /> : <p className="text-rs-ink-muted">{stillOpen.has(d.day) || busy ? "Left open" : "Another post goes out on this day now."}</p>}
                       {d.post && !d.lost && <p className="line-clamp-2 text-rs-sm break-words text-rs-ink-muted">{excerptWords(d.post.title, d.post.excerpt)}</p>}
                       {d.lost ? <p className="text-rs-sm text-rs-ink-muted">{d.lost}</p>
                         : d.reason && <p className="text-rs-sm text-rs-ink-subtle">{reasonWords(d.reason, page.cadence.timezone)}</p>}
@@ -174,6 +186,16 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
           {!canEdit ? null : choices.length ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEveryDay(true)}>Choose posts for them</Button>
             : <span className="flex flex-wrap gap-2">{ideas}</span>}
         </div>}
+        {page && page.candidates.length > 0 && writing.length > 0 && <section aria-labelledby="new-posts" className="space-y-2">
+          <h3 id="new-posts" className="font-medium">New posts you could write</h3>
+          <ul className="space-y-2">{writing.slice(0, MOST_NEW).map(({ day, article }) => <li key={day} className="flex flex-wrap items-start justify-between gap-2 rounded-panel border border-dashed border-rs-line p-3">
+            <div className="min-w-48 flex-1">
+              <p className="break-words"><span className="font-medium">{dayWords(day)}</span> · {article.title}</p>
+              <p className="text-rs-sm text-rs-ink-subtle">{lastWords(article, page.now, page.cadence.timezone)}</p>
+            </div>
+            <Button size="sm" variant="secondary" disabled={busy} aria-label={`Write a post for ${dayWords(day, "long")}`} onClick={() => onWrite({ day, articleId: article.id })}>Write a post</Button>
+          </li>)}</ul>
+        </section>}
         {page && !only && unused.length > 0 && <details className="rounded-control border border-rs-line px-3 py-2">
           <summary className="cursor-pointer font-medium">{posts(unused.length)} still {unused.length === 1 ? "waits" : "wait"} for a day</summary>
           <ul className="space-y-2 pt-3">{unused.map((candidate) => <li key={candidate.id}>

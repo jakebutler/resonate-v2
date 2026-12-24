@@ -1,7 +1,7 @@
 import { feedAnswer } from "../../../lib/feed/answer";
 import { feedState, type FeedNeed, type FeedStatus } from "../../../lib/feed/classify";
 import { feedWeeks, MOST_DATES, type FeedCadence } from "../../../lib/feed/schedule";
-import { orderCandidates, suggestForDays, type Candidate } from "../../../lib/feed/suggest";
+import { orderCandidates, restHold, suggestForDays, type Candidate } from "../../../lib/feed/suggest";
 import { scheduleToUtcIso } from "../../../lib/schedules";
 import { SyncMutationFailure } from "../mockConvexSync";
 import { registerSyncFixture } from "./registry";
@@ -32,6 +32,10 @@ export type QueueFeedFixture = {
   /** What the last look counted, for the number in the menu, and whether something changed since. */
   counted: number; countOld: boolean;
   emails: { ready: boolean; on: boolean; address: string | null; sentAt: number | null; problem: string | null };
+  /** Holds back the answer to a draft that is being written. */
+  writing?: Promise<void>;
+  /** Why nothing can be written now. */
+  noWriting: string | null;
   refuse?: { message: string; postId?: string };
   push: () => void;
 };
@@ -50,6 +54,7 @@ export const queuePosts = (): Post[] => [
 ];
 const articles: Record<string, string> = {
   logbook: "How we keep a harbor logbook", dock: "Before you leave the dock", quiet: "A quiet harbor", checklist: "Checklists people use",
+  gulls: "What the gulls know about the weather", winter: "The harbor in winter, measured",
 };
 
 /** The page's own data, worked out by the same rules the server uses, from invented posts. */
@@ -65,6 +70,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone, saved: true },
     buffer: { used: 1, limit: 10 },
     role: "editor", sendable: true, linkAgain: false, complete: true, counted: 9, countOld: false,
+    noWriting: null,
     emails: { ready: true, on: false, address: null, sentAt: null, problem: null },
     push: () => {},
   };
@@ -95,16 +101,27 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       id: post.id, kind: post.status === "missed" ? "missed" : "undated", articleIds: post.article ? [post.article] : [],
       approved: Boolean(post.approved), at: post.at ?? QUEUE_NOW - DAY,
     })), promotions, QUEUE_NOW).map((candidate) => ({ ...candidate, hold: null }));
+    const openAt = weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES);
+    const toWrite = Object.entries(articles).map(([id, title], index) => {
+      const candidate: Candidate = { id, kind: "promote", articleIds: [id], approved: true, at: at("2034-10-01") + index * DAY };
+      const before = promotions.filter(({ articleId }) => articleId === id).map((p) => p.at);
+      return {
+        candidate, id, title, lastAt: before.length ? Math.max(...before) : null,
+        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days: openAt.filter((day) => restHold(candidate, day, promotions) === null),
+      };
+    });
+    const all = suggestForDays({ openAt, promotions, now: QUEUE_NOW, candidates: [
+      ...candidates.filter((c) => c.approved || c.kind === "missed"),
+      ...orderCandidates(toWrite.filter(({ waiting }) => !waiting).map(({ candidate }) => candidate), promotions, QUEUE_NOW),
+    ] });
     return {
       now: QUEUE_NOW, accountName: args.brandId === "personal" ? "Robin Harbor" : "Harbor team", linked: true,
       archived: fixture.posts.filter((post) => post.archivedAt).map(({ id, title }) => ({ id, title })),
       linkAgain: fixture.linkAgain, complete: fixture.complete, sendable: fixture.sendable, canEdit: fixture.role === "editor",
       cadence: fixture.cadence, weeks, items, candidates,
       answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks, sendable: fixture.sendable }),
-      suggestions: suggestForDays({
-        openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
-        candidates: candidates.filter((c) => c.approved || c.kind === "missed"), promotions, now: QUEUE_NOW,
-      }),
+      suggestions: all.filter(({ kind }) => kind !== "promote"), writing: all.filter(({ kind }) => kind === "promote"),
+      articles: fixture.role === "viewer" ? [] : toWrite.map(({ candidate, ...article }) => ({ ...article, id: candidate.id })),
       buffer: fixture.sendable ? { identity: "harbor-org:harbor-page", ...fixture.buffer, checkedAt: QUEUE_NOW - 12 * 60_000, certain: true } : null,
     };
   };
@@ -137,6 +154,15 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       if (path === "feedWatch:waiting") return [{ brandId: "corvo", waiting: fixture.counted, old: fixture.countOld }];
       if (path === "feedWatch:settings") return fixture.emails;
       if (path === "feed:detail") return detail(String(args.id));
+      if (path === "articlePosts:options") return {
+        refusal: fixture.noWriting,
+        sections: [["The first storm", false], ["What the log missed", false], ["A quiet week", false], ["Who read it", false], ["The new pier", false], ["Why we log at all", true]].map(([heading, told], index) => ({
+          key: `${index + 1}:${heading}`, heading, told, excerpt: "We wrote down what we saw at the end of the pier, every morning before the boats went out, and compared it with the plan we had made in the fall.",
+        })),
+        newer: args.articleId === "logbook" ? [{ id: "winter", title: articles.winter }] : [],
+        ideas: [{ id: "idea-1", title: "The harbor master still uses paper" }, { id: "idea-2", title: "Ask the crew what they skip" }],
+        cost: { estimate: 8, used: 16, limit: 100 },
+      };
       if (["series:list", "publishing:listCalendarItems"].includes(path)) return [];
       if (path === "linkedInHistory:published")
         return { partial: false, posts: fixture.history.filter((f) => f.at >= Number(args.from) && f.at < Number(args.to)).map((f) => ({
@@ -158,6 +184,19 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
         return { outcome: "scheduled", sentence: "Scheduled." };
       }
       if (path === "bufferLive:refreshCapacity") return {};
+      if (path === "articlePosts:write") {
+        const save = () => {
+          if (fixture.refuse) throw new SyncMutationFailure("refused", { code: "FEED_REFUSED", ...fixture.refuse } as { code: string });
+          const id = `written-${fixture.posts.length}`;
+          const day = args.day as string | undefined;
+          fixture.posts = [...fixture.posts, {
+            id, title: "Nobody read the log until the storm", content: words("Nobody read the log until the storm"), article: String(args.articleId),
+            ...(day ? { status: "not-confirmed" as const, need: "approve" as const, at: at(day) } : { status: "draft" as const, need: "date" as const, at: null }),
+          }];
+          return { postId: id, dated: Boolean(day) };
+        };
+        return fixture.writing ? fixture.writing.then(save) : save();
+      }
       if (path === "linkedInImport:importNow") return { ok: true, added: 0 };
       throw new Error(`Unexpected action: ${path}`);
     },

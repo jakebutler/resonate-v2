@@ -10,7 +10,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { api } from "@/convex/_generated/api";
 import { BRANDS } from "@/lib/domain";
-import { timeWords } from "@/lib/feed/words";
+import { timeWords, writtenLaterWords, writtenWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
 import { ArchivedList } from "./ArchivedList";
 import { Emails } from "./Emails";
@@ -20,14 +20,17 @@ import { dayId, FeedWeeks } from "./FeedWeeks";
 import { FillPanel } from "./FillPanel";
 import { NeedsYou } from "./NeedsYou";
 import { PostPanel } from "./PostPanel";
+import { PromoteArticles } from "./PromoteArticles";
 import { PublishedList } from "./PublishedList";
 import type { BrandId, Overview } from "./types";
+import { WritePanel, type WriteRequest } from "./WritePanel";
 
 const REFRESH_MS = 5 * 60_000;
 const FILL_WEEKS = 9;
 /** The pages first. The personal profile is copied and posted by hand. */
 const accounts = [...BRANDS].sort((a, b) => Number(a.id === "personal") - Number(b.id === "personal"));
-type OpenPost = { id: string; then?: string[] };
+type OpenPost = { id: string; then?: string[]; note?: string };
+type Message = { text: string; lost?: boolean };
 
 /** One account's feed, and whether the newest read of it failed. What was read before stays on the page. */
 function useOverview(args: { brandId: BrandId; weeks: number; refreshKey: number } | null) {
@@ -63,7 +66,9 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [plan, setPlan] = useState<{ day?: string }>();
   /** Opens on top of the plan, so looking at a post does not lose it. */
   const [post, setPost] = useState<OpenPost>();
-  const [message, setMessage] = useState<string>();
+  /** Opens on top of both. A post that is being written goes on without it. */
+  const [writing, setWriting] = useState<WriteRequest>();
+  const [message, setMessage] = useState<Message>();
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
   /** Where emails should go, while that is being typed. */
   const [address, setAddress] = useState<string>();
@@ -89,7 +94,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   }, []);
 
   const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
-  const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
+  const far = useOverview(brandId && (plan || writing) ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
   // This page and the menu should say the same. Either can be the old one, so the server counts again.
   // Once for every read: two pages that do not agree must not keep each other busy.
   const count = useMutation(api.feedWatch.count);
@@ -106,12 +111,14 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };
   const openPost = (id: string, then?: string[]) => { setMessage(undefined); setPost({ id, then }); };
+  const openWriting = (request: WriteRequest) => { setMessage(undefined); setWriting(request); };
   const switchTo = (id: string) => {
     setWanted(id);
     setSeriesId(undefined);
     setWeeks(3);
     setPlan(undefined);
     setPost(undefined);
+    setWriting(undefined);
     setMessage(undefined);
     setForm(undefined);
   };
@@ -147,7 +154,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   return <main><PageContainer>
     {header}
     {message && <div ref={messageRef} tabIndex={-1} className="outline-none">
-      <Notice tone="success">{message}</Notice>
+      <Notice tone={message.lost ? "attention" : "success"}>{message.text}</Notice>
     </div>}
     {failed && <Notice tone="attention" action={again}>This page could not be refreshed. It shows your queue as it was at {timeWords(page.now, page.cadence.timezone)}.</Notice>}
     {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
@@ -162,10 +169,11 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
         <NeedsYou page={page} onOpen={openPost} onReview={(ids) => openPost(ids[0], ids.slice(1))} onPlan={() => openPlan()} />
       </div>
       <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-        <FeedWeeks page={page} more={weeks > 3} seriesId={seriesId} onOpen={openPost} onFill={openPlan}
+        <FeedWeeks page={page} more={weeks > 3} seriesId={seriesId} onOpen={openPost} onFill={openPlan} onWrite={openWriting}
           onMore={weeks < FILL_WEEKS ? () => setWeeks(Math.min(FILL_WEEKS, weeks + 2)) : undefined} />
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
+        <PromoteArticles page={page} onWrite={(articleId) => openWriting({ articleId })} />
         <PublishedList page={page} onOpen={openPost} />
         <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
@@ -173,9 +181,17 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}
-      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage(text); }} />}
-    {post && <PostPanel id={post.id} brandId={brandId} page={page} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
+      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage({ text }); }} onWrite={openWriting} />}
+    {post && <PostPanel id={post.id} brandId={brandId} page={page} note={post.note} onWrite={(articleId) => openWriting({ articleId })} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
       onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
+    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={() => setWriting(undefined)}
+      onOpen={(id) => { setWriting(undefined); setPost({ id }); }}
+      onWritten={(written, open) => {
+        if (!open) return setMessage({ text: writtenLaterWords(written) });
+        setWriting(undefined);
+        setPost({ id: written.postId, note: writtenWords(written) });
+      }}
+      onLost={(text) => setMessage({ text, lost: true })} />}
   </PageContainer></main>;
 }

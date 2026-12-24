@@ -11,7 +11,7 @@ const fx = vi.hoisted(() => ({
   brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
   asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
   waiting: undefined as unknown, settings: null as unknown, count: vi.fn(), settle: vi.fn(), archive: vi.fn(), restore: vi.fn(),
-  readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(),
+  readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(), options: undefined as unknown, write: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: async () => fx.readiness }),
@@ -20,6 +20,7 @@ vi.mock("convex/react", () => ({
   useQueries: (queries: Record<string, Query>) => Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => {
     if (getFunctionName(query) === "feed:detail") return [key, fx.detail];
     if (getFunctionName(query) === "feedWatch:waiting") return [key, fx.waiting];
+    if (getFunctionName(query) === "articlePosts:options") return [key, typeof fx.options === "function" ? fx.options(args) : fx.options];
     if (getFunctionName(query) === "publishReadiness:getPublishReadiness") return [key, fx.readiness];
     fx.asked.push(args);
     return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
@@ -27,7 +28,7 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:count": fx.count, "feedWatch:saveSettings": fx.settle,
     "postArchive:archive": fx.archive, "postArchive:restore": fx.restore,
     "queuePlanning:confirmConstraint": fx.limit, "feed:keepSeparate": fx.keep })[getFunctionName(ref) as string] ?? fx.other,
-  useAction: (ref: Ref) => (getFunctionName(ref) === "prepareForPublish:prepareForPublish" ? async () => fx.readiness : fx.other),
+  useAction: (ref: Ref) => (getFunctionName(ref) === "prepareForPublish:prepareForPublish" ? async () => fx.readiness : getFunctionName(ref) === "articlePosts:write" ? fx.write : fx.other),
 }));
 
 const now = Date.parse("2035-02-05T17:00:00Z");
@@ -42,7 +43,7 @@ const page = (over: Record<string, unknown> = {}, items: Record<string, unknown>
     now, accountName: "Harbor team", linked: true, linkAgain: false, complete: true, sendable: true, canEdit: true, cadence, weeks, items,
     candidates: items.map((item) => ({ id: item.id, kind: "missed", articleIds: [], approved: true, at: item.at, hold: null })),
     suggestions: items.map((item) => ({ candidateId: item.id, at: weeks[0].days.find((day) => day.state === "open")!.at!, reason: { code: "missed", at: item.at } })),
-    answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, archived: [], ...over,
+    answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, archived: [], articles: [], writing: [], ...over,
   };
 };
 beforeEach(() => {
@@ -901,3 +902,242 @@ it("asks nothing else while a date is saved, and remembers what was compared", a
   fireEvent.click(panel.getByRole("button", { name: "I have compared them" }));
   expect(no()).toBeEnabled();
 });
+
+describe("writing a new post", () => {
+  const article = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `About ${id}`, lastAt: null, waiting: 0, days: [] as number[], ...over });
+  const offered = {
+    refusal: null, sections: [{ key: "1:Keel", heading: "Keel", excerpt: "The keel.", told: false }, { key: "2:Sail", heading: "Sail", excerpt: "The sail.", told: true }],
+    newer: [{ id: "newer", title: "A newer one" }], ideas: [{ id: "idea", title: "An idea" }], cost: { estimate: 8, used: 0, limit: 100 },
+  };
+  /** Two articles for the open days. The second one was promoted not long before the first days. */
+  const withArticles = (over: Record<string, unknown> = {}) => {
+    const base = page({}, []);
+    const days = base.weeks.flatMap((week) => week.days.flatMap(({ at }) => (at === null ? [] : [at])));
+    return { ...base, articles: [article("tide", { days }), article("lamp", { days: days.slice(4), lastAt: now - 57 * 86_400_000 })],
+      writing: [{ candidateId: "tide", kind: "promote", at: days[1], reason: { code: "no-known-post" } }], ...over };
+  };
+  const start = async (name = "Write a post for Wednesday, Feb 7") => {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    return within(await screen.findByRole("dialog"));
+  };
+  const lost = () => new Error("Connection lost while action was in flight");
+  const refused = (message: string, more = {}) => ({ data: { code: "FEED_REFUSED", message, ...more } });
+  beforeEach(() => { fx.answer = withArticles(); fx.options = offered; fx.write.mockReset(); });
+
+  it("repeats the same click while nobody knows what came of it, and makes a new one after an answer", async () => {
+    render(<FeedPage />);
+    const panel = await start();
+    const go = () => fireEvent.click(panel.getByRole("button", { name: "Write a draft" }));
+    fx.write.mockRejectedValueOnce(lost()).mockRejectedValueOnce(refused("Still being written.", { running: true })).mockRejectedValueOnce(refused("Nothing was saved."))
+      .mockRejectedValueOnce(lost()).mockResolvedValueOnce({ postId: "new", dated: true });
+    go();
+    expect(await panel.findByRole("alert")).toHaveTextContent(/not clear whether the draft was saved/);
+    expect(panel.queryByText(/in flight/)).toBeNull();
+    go();
+    await waitFor(() => expect(panel.getByRole("alert")).toHaveTextContent("Still being written."));
+    go();
+    await waitFor(() => expect(panel.getByRole("alert")).toHaveTextContent("Nothing was saved."));
+    go();
+    await waitFor(() => expect(panel.getByRole("alert")).toHaveTextContent(/not clear/));
+    // Something else is asked for now, so it is another click.
+    fireEvent.change(panel.getByLabelText("Something to add (optional)"), { target: { value: "More." } });
+    fx.detail = null;
+    go();
+    await waitFor(() => expect(fx.write).toHaveBeenCalledTimes(5));
+    const ids = fx.write.mock.calls.map(([args]) => args.requestId);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).toBe(ids[0]);
+    expect(new Set(ids).size).toBe(3);
+    expect(fx.write.mock.calls[0][0]).toMatchObject({ brandId: "corvo", articleId: "tide", day: "2035-02-07", start: { kind: "section", key: "1:Keel" }, note: "" });
+    expect(fx.write.mock.calls[4][0]).toMatchObject({ note: "More." });
+  });
+
+  it("opens the draft, and says so when its day was taken", async () => {
+    render(<FeedPage />);
+    const panel = await start();
+    fireEvent.click(panel.getByRole("radio", { name: /A newer one/ }));
+    fx.write.mockResolvedValueOnce({ postId: "one", dated: false });
+    fx.detail = { ...missed, status: "draft", need: "date", at: null, text: "The new words.", others: [], archivedAt: null, canArchive: false, seen: "s", firstComment: null, receipt: null, articleUrl: null, canEdit: true, timezone: "UTC" };
+    fireEvent.click(panel.getByRole("button", { name: "Write a draft" }));
+    expect(await screen.findByText("The draft is written")).toBeVisible();
+    expect(screen.getByText(/^Wednesday, Feb 7 was taken while it was being written, so it has no date yet\. Read it first\./)).toBeVisible();
+    expect(screen.getByText("The new words.")).toBeVisible();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(fx.write.mock.calls[0][0].start).toEqual({ kind: "article", articleId: "newer" });
+  });
+
+  it("goes on when it is closed, and says on the page what came of it", async () => {
+    render(<FeedPage />);
+    let settle!: (value: unknown) => void, fail!: (error: unknown) => void;
+    fx.write.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    let panel = await start();
+    fireEvent.click(panel.getByRole("button", { name: "Write a draft" }));
+    fireEvent.click(await panel.findByRole("button", { name: "Continue in the background" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => settle({ postId: "new", dated: true }));
+    expect(screen.getByText("The draft about “About tide” is written. It is planned for Wednesday, Feb 7.")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fx.write.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    panel = await start();
+    expect(screen.queryByText(/is written/)).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "Write a draft" }));
+    fireEvent.click(await panel.findByRole("button", { name: "Continue in the background" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => fail(refused("The writing service is busy. Nothing was saved.")));
+    const notice = screen.getByText("The draft about “About tide”: The writing service is busy. Nothing was saved.");
+    expect(notice.closest("[data-tone]")).toHaveAttribute("data-tone", "attention");
+  });
+
+  it("keeps the 60 days between two posts about an article", async () => {
+    const ui = render(<FeedPage />);
+    const panel = await start();
+    const day = panel.getByLabelText("Day") as HTMLSelectElement;
+    const soon = () => [...day.options].filter(({ disabled }) => disabled).length;
+    expect(soon()).toBe(0);
+    fireEvent.click(panel.getByRole("radio", { name: /Sail/ }));
+    fireEvent.change(panel.getByLabelText("Article"), { target: { value: "lamp" } });
+    // Its first day that is free, and the first part of this article.
+    expect(day).toHaveValue("2035-02-14");
+    expect(soon()).toBe(4);
+    expect(panel.getByRole("radio", { name: /Keel/ })).toBeChecked();
+    // Something else gets a date in another tab.
+    const base = withArticles();
+    fx.answer = { ...base, articles: [base.articles[0], { ...base.articles[1], days: [], lastAt: now + 86_400_000 }] };
+    ui.rerender(<FeedPage />);
+    expect(panel.getByText(/less than 60 days from this day/)).toBeVisible();
+    expect(panel.getByText(/^Next post planned for Feb 6\. No open day is 60 days away/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
+    fireEvent.change(day, { target: { value: "" } });
+    expect(panel.getByRole("button", { name: "Write a draft" })).toBeEnabled();
+  });
+
+  const detail = (over: Record<string, unknown>) => ({ ...missed, text: "Words.", others: [], archivedAt: null, canArchive: false, seen: "s", firstComment: null, receipt: null,
+    articleUrl: null, canEdit: true, timezone: "UTC", ...over });
+  const choices = (panel: ReturnType<typeof within>) => panel.getAllByRole("radio").map((radio) => radio.closest("label")!.textContent);
+
+  it("lists the articles that need it most first, and plans around what is already meant for a day", async () => {
+    const base = withArticles();
+    const [first, second, third] = base.articles[0].days;
+    fx.answer = { ...base, writing: [], articles: [
+      article("waits", { waiting: 2, days: [first] }), article("recent", { days: [second, third], lastAt: now - 90 * 86_400_000 }),
+      article("old", { days: [first], lastAt: now - 200 * 86_400_000 }), article("fresh", { days: [first] }), article("later", { days: [first], lastAt: now - 70 * 86_400_000 }), article("rests", { lastAt: now - 1 }),
+    ], items: [missed], candidates: [{ id: "one", kind: "missed", articleIds: [], approved: true, at: missed.at, hold: null }], suggestions: [{ candidateId: "one", at: second, reason: { code: "missed", at: missed.at } }] };
+    render(<FeedPage />);
+    expect(within(screen.getByRole("region", { name: "Articles to promote" })).getAllByText(/^About/).map((title) => title.textContent)).toEqual(["About fresh", "About old", "About recent"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 4" }));
+    const panel = await start("Write a post about About recent");
+    const select = panel.getByLabelText("Article") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["About fresh (no known post yet)", "About old (last known post Jul 20)",
+      "About recent (last known post Nov 7)", "About later (last known post Nov 27)", "About rests (last known post Feb 5)", "About waits (2 posts waiting)"]);
+    expect(select).toHaveValue("recent");
+    // The missed post is meant for the day before it.
+    expect(panel.getByLabelText("Day")).toHaveValue("2035-02-08");
+  });
+
+  it("offers another post about the article of one that is out, on the day meant for it", async () => {
+    fx.answer = { ...withArticles(), items: [{ ...missed, status: "live", need: null, article: { id: "tide", title: "About tide", live: true } }] };
+    fx.detail = detail({ status: "not-confirmed", need: "send", article: { id: "tide", title: "About tide", live: true } });
+    const ui = render(<FeedPage />);
+    fireEvent.click(within(screen.getByRole("region", { name: "Already out" })).getByRole("button"));
+    await screen.findByRole("dialog");
+    expect(screen.queryByRole("button", { name: "Write another post about it" })).toBeNull();
+    fx.detail = detail({ status: "live", need: null, article: { id: "tide", title: "About tide", live: true } });
+    ui.rerender(<FeedPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Write another post about it" }));
+    const panel = within(await screen.findByRole("dialog", { name: "Write a post about an article" }));
+    expect(panel.getByLabelText("Article")).toHaveValue("tide");
+    expect(panel.getByLabelText("Day")).toHaveValue("2035-02-07");
+  });
+
+  it("keeps the form through a failed read, but never uses a choice that is gone", async () => {
+    const ui = render(<FeedPage />);
+    expect(screen.queryByRole("button", { name: "Fill Wednesday, Feb 7" })).toBeNull();
+    const panel = await start();
+    const go = panel.getByRole("button", { name: "Write a draft" });
+    expect(choices(panel)).toEqual(["KeelThe keel.", "SailThe sail.Another post already tells this", "A newer one", "One of your ideas"]);
+    fireEvent.click(panel.getByRole("radio", { name: "One of your ideas" }));
+    expect(go).toBeDisabled();
+    fireEvent.change(panel.getByLabelText("Idea"), { target: { value: "idea" } });
+    expect(go).toBeEnabled();
+    fireEvent.click(panel.getByRole("radio", { name: /Sail/ }));
+    fx.options = new Error("secret");
+    ui.rerender(<FeedPage />);
+    expect(choices(panel)).toHaveLength(4);
+    // The article was changed meanwhile. What was picked stays in sight, or stops the button when it is gone.
+    const more = ["A", "B", "C"].map((heading) => ({ key: `9:${heading}`, heading, excerpt: heading, told: false }));
+    fx.options = { ...offered, sections: [...more, offered.sections[1]] };
+    ui.rerender(<FeedPage />);
+    expect(panel.getByRole("radio", { name: /Sail/ })).toBeChecked();
+    expect(go).toBeEnabled();
+    fx.options = { ...offered, sections: more };
+    ui.rerender(<FeedPage />);
+    expect(go).toBeDisabled();
+    // Another article never shows the parts of the last one.
+    fx.options = ({ articleId }: { articleId: string }) => (articleId === "tide" ? offered : undefined);
+    ui.rerender(<FeedPage />);
+    fireEvent.change(panel.getByLabelText("Article"), { target: { value: "lamp" } });
+    expect(panel.getByText("Reading the article…")).toBeVisible();
+    expect(panel.queryByRole("radio")).toBeNull();
+    // Its day was taken in another tab.
+    fx.options = offered;
+    const base = withArticles();
+    fx.answer = { ...base, weeks: base.weeks.map((week) => ({ ...week, days: week.days.map((day) => (day.day === "2035-02-14" ? { ...day, at: null, state: "taken" } : day)) })) };
+    ui.rerender(<FeedPage />);
+    expect(panel.getByText("This day is not open any more. Choose another one.")).toBeVisible();
+    expect(go).toBeDisabled();
+  });
+
+  it("fits new posts around the plan", async () => {
+    const base = withArticles();
+    fx.answer = { ...base, items: [missed], candidates: [{ id: "one", kind: "missed", articleIds: [], approved: true, at: missed.at, hold: null }],
+      suggestions: [{ candidateId: "one", at: base.articles[0].days[0], reason: { code: "missed", at: missed.at } }] };
+    const ui = render(<FeedPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Plan new dates" }));
+    const panel = within(await screen.findByRole("dialog"));
+    const offers = () => panel.queryAllByRole("button", { name: /^Write a post for/ }).length;
+    expect(offers()).toBe(1);
+    // The owner puts the waiting post on that day.
+    fireEvent.click(panel.getByRole("button", { name: "Change Tuesday, Feb 6" }));
+    fireEvent.change(panel.getByLabelText("Post for Tuesday, Feb 6"), { target: { value: "" } });
+    fireEvent.click(panel.getByRole("button", { name: "Choose posts for them" }));
+    fireEvent.click(panel.getByRole("button", { name: "Change Wednesday, Feb 7" }));
+    fireEvent.change(panel.getByLabelText("Post for Wednesday, Feb 7"), { target: { value: "one" } });
+    expect(offers()).toBe(0);
+    // A draft that was written meanwhile took the day that was left open.
+    const answer = fx.answer as typeof base;
+    fx.answer = { ...answer, weeks: answer.weeks.map((week) => ({ ...week, days: week.days.map((day) => (day.day === "2035-02-06" ? { ...day, at: null, state: "taken" } : day)) })) };
+    ui.rerender(<FeedPage />);
+    expect(panel.getByText("Another post goes out on this day now.")).toBeVisible();
+  });
+
+  it("says why nothing can be written, before anything is typed for nothing", async () => {
+    fx.options = { ...offered, refusal: "This account has no voice yet." };
+    render(<FeedPage />);
+    const panel = await start();
+    expect(panel.getByText("This account has no voice yet.")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
+    expect(panel.queryByText(/Costs up to/)).toBeNull();
+  });
+
+  it("points to a post that already waits, and to nothing that is offered twice", async () => {
+    const base = withArticles();
+    fx.answer = { ...base, writing: [], items: [missed], candidates: [{ id: "one", kind: "missed", articleIds: ["tide"], approved: true, at: missed.at, hold: null }],
+      articles: [{ ...base.articles[0], waiting: 1 }, base.articles[1]] };
+    const ui = render(<FeedPage />);
+    const list = screen.getByRole("region", { name: "Articles to promote" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["About lampLast known post Dec 10Write a post"]);
+    const panel = await start("Write a post about About lamp");
+    expect(panel.getByLabelText("Day")).toHaveValue("2035-02-14");
+    fireEvent.change(panel.getByLabelText("Article"), { target: { value: "tide" } });
+    expect(panel.getByText(/1 post about this article is already waiting for a day/)).toBeVisible();
+    fx.detail = null;
+    fireEvent.click(panel.getByRole("button", { name: "Read it" }));
+    expect(await screen.findByText("This post is not there any more.")).toBeVisible();
+    ui.unmount();
+    fx.answer = { ...base, writing: base.weeks.flatMap((week) => week.days.flatMap(({ at }) => (at === null ? [] : [at]))).slice(0, 2).map((at, index) => ({ candidateId: ["tide", "lamp"][index], kind: "promote", at, reason: { code: "no-known-post" } })) };
+    render(<FeedPage />);
+    expect(screen.getAllByRole("button", { name: /^Write a post for/ })).toHaveLength(2);
+    expect(screen.queryByRole("region", { name: "Articles to promote" })).toBeNull();
+  });
+});
+

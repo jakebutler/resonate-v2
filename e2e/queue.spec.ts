@@ -101,7 +101,8 @@ test("a post can be read, and marked as posted, without losing the plan", async 
 test("an account with nothing waiting is shown where to start", async ({ page }) => {
   await open(page, (fx) => { fx.posts = fx.posts.filter((post) => post.status === "live"); });
   await answer(page).getByRole("button", { name: "Fill open days" }).click();
-  await expect(dialog(page).getByRole("link", { name: "Write a post" })).toBeVisible();
+  await expect(dialog(page).getByText(/A new post about “Before you leave the dock” would fit Tuesday, Feb 6\./)).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: "Write about an article" })).toBeVisible();
   await expect(dialog(page).getByRole("link", { name: "Look at your ideas" })).toBeVisible();
   await still(page);
   await page.screenshot({ path: "test-results/queue-empty.png" });
@@ -316,4 +317,65 @@ test("the calendar shows what was posted outside Resonate, and opens it on Linke
   // Only what the filters still allow.
   await page.getByRole("checkbox", { name: "LinkedIn", exact: true }).press("Space");
   await expect(outside).toHaveCount(0);
+});
+
+for (const width of [1360, 390])
+  test(`a new post is written about an article at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let finish = () => {};
+    // Nothing is waiting any more, so every open day needs a new post.
+    const fx = await open(page, (fx) => {
+      fx.posts = fx.posts.filter((post) => !/^(missed|draft|part)/.test(post.id));
+      fx.writing = new Promise((resolve) => { finish = () => resolve(); });
+    });
+    await expect(page.getByText("You could write about “Before you leave the dock”. No known post yet.")).toBeVisible();
+    await shot(page, `writing-overview-${width}`);
+    await page.getByRole("button", { name: "Write a post for Wednesday, Feb 7" }).click();
+    await expect(dialog(page).getByLabel("Article")).toHaveValue("dock");
+    await expect(dialog(page).getByLabel("Day")).toHaveValue("2035-02-07");
+    await expect(dialog(page).getByRole("radio", { name: /The first storm/ })).toBeChecked();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-write-${width}.png` });
+    await dialog(page).getByRole("radio", { name: "One of your ideas" }).check();
+    await expect(dialog(page).getByRole("button", { name: "Write a draft" })).toBeDisabled();
+    await dialog(page).getByLabel("Idea", { exact: true }).selectOption({ label: "Ask the crew what they skip" });
+    await dialog(page).getByLabel("Something to add (optional)").fill("The crew skipped the same 2 lines every night.");
+    await page.screenshot({ path: `test-results/queue-write-idea-${width}.png` });
+    expect(sent(fx, "articlePosts:write")).toEqual([]);
+    await dialog(page).getByRole("button", { name: "Write a draft" }).click();
+    await expect(dialog(page).getByText(/Writing\. This can take a minute or two\./)).toBeVisible();
+    await page.screenshot({ path: `test-results/queue-write-busy-${width}.png` });
+    finish();
+    await expect(dialog(page).getByText("The draft is written")).toBeVisible();
+    await expect(dialog(page).getByText("Read it first. You can change it in the editor.")).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Review and confirm" })).toBeVisible();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-written-${width}.png` });
+    expect(sent(fx, "articlePosts:write")).toEqual([{
+      brandId: "corvo", articleId: "dock", start: { kind: "idea", ideaId: "idea-2" }, note: "The crew skipped the same 2 lines every night.",
+      day: "2035-02-07", timezone: "America/Los_Angeles", requestId: expect.any(String),
+    }]);
+    await page.keyboard.press("Escape");
+    await expect(row(page, "Nobody read the log until the storm").first()).toBeVisible();
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(wide).toBeLessThanOrEqual(0);
+  });
+
+test("the plan offers new posts for the days that are left, and keeps its choices meanwhile", async ({ page }) => {
+  const fx = await open(page, (fx) => { fx.posts = fx.posts.filter((post) => !/^(part|missed-3)/.test(post.id)); });
+  await answer(page).getByRole("button", { name: "Plan new dates" }).click();
+  await expect(dialog(page).getByRole("button", { name: "Set 2 dates" })).toBeEnabled();
+  await dialog(page).getByRole("button", { name: "Change Thursday, Feb 8" }).click();
+  await dialog(page).getByLabel("Post for Thursday, Feb 8").selectOption({ label: "A note on borrowed boats" });
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-fill-writing.png" });
+  await dialog(page).getByRole("button", { name: /^Write a post for/ }).first().click();
+  const panel = page.getByRole("dialog", { name: "Write a post about an article" });
+  await expect(panel.getByRole("radio").first()).toBeChecked();
+  await panel.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByText("The draft is written")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // The plan is still there, with what was chosen in it.
+  await expect(page.getByRole("dialog", { name: "Plan new dates" }).getByText("A note on borrowed boats")).toBeVisible();
+  expect(sent(fx, "articlePosts:write")).toHaveLength(1);
 });

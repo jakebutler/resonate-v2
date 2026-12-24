@@ -58,6 +58,18 @@ export const timeWords = (at: number, timezone: string) =>
   new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone }).format(at);
 /** Some posts only have a day. Their moment is never shown as a time. */
 type When = { at: number; noTime?: boolean };
+/** The last post about an article, or the one that is planned. Something posted by hand can be unknown. */
+export const lastWords = ({ lastAt }: { lastAt: number | null }, now: number, timezone: string) =>
+  lastAt === null ? "No known post yet" : `${lastAt > now ? "Next post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
+/** About a draft that was just written. Its day can be taken while it is being written. */
+const takenWords = (wanted?: string, dated?: boolean) =>
+  wanted && !dated ? `${dayWords(wanted, "long")} was taken while it was being written, so it has no date yet.` : null;
+export const writtenWords = ({ wanted, dated }: { wanted?: string; dated: boolean }) =>
+  [takenWords(wanted, dated), "Read it first. You can change it in the editor."].filter(Boolean).join(" ");
+/** The same, for someone who is looking at something else by now. */
+export const writtenLaterWords = ({ title, wanted, dated }: { title: string; wanted?: string; dated: boolean }) =>
+  `The draft about “${title}” is written. ${takenWords(wanted, dated) ?? (wanted ? `It is planned for ${dayWords(wanted, "long")}.` : "It has no date yet.")}`;
+export const dollarWords = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 export const clockWords = ({ at, noTime }: When, timezone: string) => (noTime ? "No time yet" : timeWords(at, timezone));
 export const whenWords = ({ at, noTime }: When, timezone: string) =>
   `${dayWords(localDay(at, timezone), "long")}${noTime ? ", no time yet" : ` at ${timeWords(at, timezone)}`}`;

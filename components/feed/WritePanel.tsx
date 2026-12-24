@@ -1,0 +1,226 @@
+"use client";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAction, useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/field";
+import { Notice } from "@/components/ui/notice";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { NOTE_LENGTH } from "@/lib/feed/newPost";
+import { writingFailure } from "@/lib/feed/refusal";
+import { MOST_DATES } from "@/lib/feed/schedule";
+import { dayWords, dollarWords, lastWords, posts, weekWords } from "@/lib/feed/words";
+import { cn } from "@/lib/utils";
+import type { Article, BrandId, Overview } from "./types";
+import { useReturnFocus } from "./useReturnFocus";
+
+export type WriteRequest = { articleId?: string; day?: string };
+export type Written = { postId: string; title: string; wanted?: string; dated: boolean };
+type Options = FunctionReturnType<typeof api.articlePosts.options>;
+
+const FEW = 3;
+const select = "h-8 w-full rounded-control border border-rs-line-strong bg-rs-surface px-2 text-rs-md text-rs-ink disabled:opacity-60";
+
+/** Without a known post first, then the longest ago. An article with a post that still waits comes last. */
+export const byRest = (articles: readonly Article[]) =>
+  [...articles].sort((a, b) => Number(a.waiting > 0) - Number(b.waiting > 0) || (a.lastAt ?? 0) - (b.lastAt ?? 0));
+const lowerFirst = (text: string) => text[0].toLowerCase() + text.slice(1);
+
+const openDays = (page: Overview) => page.weeks.flatMap((week, index) =>
+  week.days.flatMap(({ day, at }) => (at === null ? [] : [{ day, at, week: weekWords(week, index) }]))).slice(0, MOST_DATES);
+
+/** The day this article is suggested for, or else the first one that nothing else is meant for. */
+function firstDay(page: Overview, article?: Article) {
+  const days = openDays(page).filter(({ at }) => article?.days.includes(at));
+  const suggested = page.writing.find(({ candidateId }) => candidateId === article?.id)?.at;
+  return (days.find(({ at }) => at === suggested) ?? days.find(({ at }) => !page.suggestions.some((s) => s.at === at)))?.day ?? "";
+}
+
+/** What a post about one article can start from. A read that fails for a moment does not empty the form. */
+function useOptions(brandId: BrandId, articleId?: string) {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const queries = useMemo((): RequestForQueries => (articleId
+    ? { options: { query: api.articlePosts.options, args: { brandId, articleId: articleId as Id<"v2Posts">, timezone } } } : {}), [brandId, articleId, timezone]);
+  const live = useQueries(queries).options as Options | Error | undefined;
+  const failed = live instanceof Error;
+  const read = failed ? undefined : live;
+  const [kept, setKept] = useState<{ articleId?: string; value: Options }>();
+  if (read && kept?.value !== read) setKept({ articleId, value: read });
+  return { failed, options: read ?? (kept && kept.articleId === articleId ? kept.value : undefined) };
+}
+
+function Choice({ name, value, checked, disabled, onPick, title, tag, children }: {
+  name: string; value: string; checked: boolean; disabled: boolean; onPick: (value: string) => void; title: string; tag?: string; children?: ReactNode;
+}) {
+  return <label className={cn("flex cursor-pointer items-start gap-3 rounded-control border border-rs-line px-3 py-2 hover:bg-rs-sunken has-focus-visible:outline-2 has-focus-visible:outline-rs-action",
+    checked && "border-rs-action bg-rs-action-soft")}>
+    <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={() => onPick(value)} className="mt-1 accent-rs-action outline-none" />
+    <span className="min-w-0 flex-1 space-y-0.5">
+      <span className="block font-medium break-words">{title}</span>
+      {children}
+      {tag && <span className="block text-rs-sm text-rs-ink-subtle">{tag}</span>}
+    </span>
+  </label>;
+}
+
+type FormProps = {
+  brandId: BrandId; page: Overview; request: WriteRequest;
+  busy: boolean; onBusy: (busy: boolean) => void;
+  onWritten: (written: Written, open: boolean) => void;
+  /** Writing went wrong after the panel was closed. */
+  onLost: (message: string) => void;
+  onOpen: (id: string) => void; onClose: () => void;
+};
+
+function WriteForm({ brandId, page, request, busy, onBusy, onWritten, onLost, onOpen, onClose }: FormProps) {
+  const write = useAction(api.articlePosts.write);
+  const articles = byRest(page.articles);
+  const find = (id: string) => page.articles.find((article) => article.id === id);
+  const [articleId, setArticleId] = useState(() =>
+    request.articleId ?? page.writing.find(({ at }) => openDays(page).some((d) => d.at === at && d.day === request.day))?.candidateId ?? articles[0]?.id ?? "");
+  const [day, setDay] = useState(() => request.day ?? firstDay(page, find(articleId)));
+  const [picked, setPicked] = useState<string>();
+  const [ideaId, setIdeaId] = useState("");
+  const [note, setNote] = useState("");
+  const [all, setAll] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const { failed, options } = useOptions(brandId, articleId || undefined);
+  const there = useRef(true);
+  useEffect(() => { there.current = true; return () => { there.current = false; }; }, []);
+  /** One click has one number. As long as it is unclear what came of it, a second click repeats it and is not paid for twice. */
+  const click = useRef<{ inputs: string; id: string }>(undefined);
+
+  const article = find(articleId);
+  const open = openDays(page);
+  const at = open.find((d) => d.day === day)?.at;
+  const sections = options?.sections ?? [];
+  const choices = [...sections.map(({ key }) => `section:${key}`), ...(options?.newer ?? []).map(({ id }) => `article:${id}`), ...(options?.ideas.length ? ["idea"] : [])];
+  const start = picked ?? choices[0];
+  const idea = start === "idea" ? options?.ideas.find(({ id }) => id === ideaId) : undefined;
+  const ready = start !== undefined && choices.includes(start) && (start !== "idea" || idea);
+  const dayProblem = !day ? undefined : at === undefined ? "This day is not open any more. Choose another one."
+    : article && !article.days.includes(at) ? "Another post about this article is less than 60 days from this day. Choose another day." : undefined;
+  const waiting = page.candidates.filter((candidate) => candidate.articleIds.includes(articleId));
+  // What was picked stays in sight when only a few are shown.
+  const shown = sections.filter(({ key }, index) => all || index < FEW || `section:${key}` === start);
+
+  const choose = (id: string) => {
+    const next = find(id);
+    setArticleId(id);
+    setPicked(undefined);
+    setAll(false);
+    setProblem(undefined);
+    if (day && !(at !== undefined && next?.days.includes(at))) setDay(firstDay(page, next));
+  };
+
+  async function save() {
+    if (!article || !ready) return;
+    const [kind, id] = [start.slice(0, start.indexOf(":")), start.slice(start.indexOf(":") + 1)];
+    const from = idea ? { kind: "idea" as const, ideaId: idea.id }
+      : kind === "article" ? { kind: "article" as const, articleId: id as Id<"v2Posts"> } : { kind: "section" as const, key: id };
+    const inputs = JSON.stringify([articleId, from, note, day]);
+    if (click.current?.inputs !== inputs) click.current = { inputs, id: crypto.randomUUID() };
+    onBusy(true);
+    setProblem(undefined);
+    try {
+      const { postId, dated } = await write({
+        brandId, articleId: article.id, start: from, note, requestId: click.current.id,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}),
+      });
+      onWritten({ postId, title: article.title, dated, ...(day ? { wanted: day } : {}) }, there.current);
+    } catch (error) {
+      const { message, settled } = writingFailure(error);
+      if (settled) click.current = undefined;
+      if (there.current) setProblem(message);
+      else onLost(`The draft about “${article.title}”: ${message}`);
+    } finally {
+      onBusy(false);
+    }
+  }
+
+  const cost = options?.cost;
+  return <>
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <FormField label="Article">
+        <select className={select} disabled={busy} value={article ? articleId : ""} onChange={(event) => choose(event.target.value)}>
+          {!article && <option value="">Choose an article</option>}
+          {articles.map((other) => <option key={other.id} value={other.id}>
+            {other.title} ({other.waiting ? `${posts(other.waiting)} waiting` : lowerFirst(lastWords(other, page.now, page.cadence.timezone))})</option>)}
+        </select>
+      </FormField>
+      {waiting.length > 0 && <Notice action={<Button size="sm" variant="secondary" disabled={busy} onClick={() => onOpen(waiting[0].id)}>Read {waiting.length === 1 ? "it" : "the first one"}</Button>}>
+        {posts(waiting.length)} about this article {waiting.length === 1 ? "is" : "are"} already waiting for a day. Using {waiting.length === 1 ? "it" : "one of them"} costs nothing.</Notice>}
+      <FormField label="Day" error={dayProblem} hint={article && !article.days.length && open.length > 0 && article.lastAt !== null
+        ? `${lastWords(article, page.now, page.cadence.timezone)}. No open day is 60 days away from that, so the draft waits without a date.` : undefined}>
+        <select className={select} disabled={busy} value={day} onChange={(event) => { setDay(event.target.value); setProblem(undefined); }}>
+          <option value="">No date yet</option>
+          {day && at === undefined && <option value={day}>{dayWords(day, "long")}</option>}
+          {[...new Set(open.map(({ week }) => week))].map((week) => <optgroup key={week} label={week}>
+            {open.filter((d) => d.week === week).map((d) => {
+              const tooSoon = !article?.days.includes(d.at);
+              return <option key={d.day} value={d.day} disabled={tooSoon}>{dayWords(d.day, "long")}{tooSoon ? " (too soon for this article)" : ""}</option>;
+            })}
+          </optgroup>)}
+        </select>
+      </FormField>
+      {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and try again.</Notice>
+          : <p role="status" className="text-rs-ink-muted">Reading the article…</p>
+        : options.refusal && !choices.length ? null : <fieldset className="space-y-2">
+          <legend className="font-medium">Start from</legend>
+          {sections.length > 0 && <p className="text-rs-sm text-rs-ink-muted">A part of the article. Parts that no post has told yet come first.</p>}
+          {shown.map(({ key, heading, excerpt, told }) => <Choice key={key} name="start" value={`section:${key}`} checked={start === `section:${key}`} disabled={busy} onPick={setPicked}
+            title={heading} tag={told ? "Another post already tells this" : undefined}>
+            <span className="line-clamp-2 text-rs-sm break-words text-rs-ink-muted">{excerpt}</span></Choice>)}
+          {!all && shown.length < sections.length && <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {sections.length} parts</Button>}
+          {options.newer.length > 0 && <p className="pt-1 text-rs-sm text-rs-ink-muted">Something newer you published on the same subject.</p>}
+          {options.newer.map(({ id, title }) => <Choice key={id} name="start" value={`article:${id}`} checked={start === `article:${id}`} disabled={busy} onPick={setPicked} title={title} />)}
+          {options.ideas.length > 0 && <>
+            <p className="pt-1 text-rs-sm text-rs-ink-muted">Something you saved.</p>
+            <Choice name="start" value="idea" checked={start === "idea"} disabled={busy} onPick={setPicked} title="One of your ideas">
+              {start === "idea" && <select aria-label="Idea" className={cn(select, "mt-1")} disabled={busy} value={idea ? ideaId : ""} onChange={(event) => setIdeaId(event.target.value)}>
+                <option value="">Choose an idea</option>
+                {options.ideas.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+              </select>}
+            </Choice>
+          </>}
+        </fieldset>}
+      <FormField label="Something to add (optional)" hint="A new insight, a result or a detail that is not in the article. The post is built around it.">
+        <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={busy} value={note} onChange={(event) => setNote(event.target.value)} />
+      </FormField>
+    </div>
+    <SheetFooter className="border-t border-rs-line">
+      {busy ? <p role="status" className="text-rs-sm text-rs-ink-muted">Writing. This can take a minute or two.</p>
+        : options?.refusal ? <p className="text-rs-sm text-rs-attention">{options.refusal}</p>
+        : cost && <p className="text-rs-sm text-rs-ink-muted">Costs up to {dollarWords(cost.estimate)}. {dollarWords(cost.used)} of {dollarWords(cost.limit)} was used in the last 24 hours.</p>}
+      {problem && <p role="alert" className="text-rs-sm break-words text-rs-danger">{problem}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button loading={busy} disabled={!article || !ready || Boolean(dayProblem) || !options || options.refusal !== null} onClick={() => void save()}>Write a draft</Button>
+        <Button variant="secondary" onClick={onClose}>{busy ? "Continue in the background" : "Cancel"}</Button>
+      </div>
+    </SheetFooter>
+  </>;
+}
+
+/** A new post about an article that is already live. It is a draft: nothing goes out before the owner confirms it. */
+export function WritePanel({ page, failed, home, ...form }: Omit<FormProps, "page" | "busy" | "onBusy"> & {
+  page: Overview | undefined; failed: boolean; home: () => HTMLElement | null;
+}) {
+  const returnFocus = useReturnFocus(home);
+  const [busy, setBusy] = useState(false);
+  return <Sheet open onOpenChange={(next) => { if (!next) form.onClose(); }}>
+    <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+      <SheetHeader className="gap-1 border-b border-rs-line pr-12">
+        <SheetTitle className="text-rs-xl font-semibold">Write a post about an article</SheetTitle>
+        <SheetDescription className="text-rs-ink-muted">In your account’s voice, with the article’s link in it. You get a draft to read. Nothing is sent.</SheetDescription>
+        {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
+      </SheetHeader>
+      {page ? page.articles.length ? <WriteForm {...form} page={page} busy={busy} onBusy={setBusy} />
+          : <div className="p-4"><Notice>None of this account’s articles is confirmed as live.</Notice></div>
+        : <div className="p-4">{failed ? <Notice tone="danger">Your articles could not be loaded. Close this and try again.</Notice>
+          : <p role="status" className="text-rs-ink-muted">Finding your articles…</p>}</div>}
+    </SheetContent>
+  </Sheet>;
+}

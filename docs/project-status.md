@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 12:28:43 PST
+Last updated: 12/24/2026 12:29:04 PST
 
 ## State
 
@@ -16,21 +16,30 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 056d037 Say only what is known about earlier posts of an article
+- e2afbeb Count everything that went out about an article, however long ago
 
 ## Recent Commits
 
+- e2afbeb Count everything that went out about an article, however long ago
 - 056d037 Say only what is known about earlier posts of an article
 - c4c611d Say never promoted only when it is known, and read 12 million as one number
 - e04ca09 Keep repeats 60 days apart in the plan too, and read short amounts of money
 - d253ae5 Keep a click, a rested article and an idea true, and use the second call to repair
-- 9fb639f Merge remote-tracking branch 'origin/main' into feat/article-posts
 
 ## Local Working Tree
 
-- M  convex/__tests__/articlePosts.test.ts
-- M  convex/articlePosts.ts
-- M  convex/feedModel.ts
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/PostPanel.tsx
+- A  components/feed/PromoteArticles.tsx
+- A  components/feed/WritePanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/types.ts
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/refusal.ts
+- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 
@@ -39,4 +48,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-posts
+- feat/article-posts-screen
