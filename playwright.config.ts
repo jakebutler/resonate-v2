@@ -1,7 +1,9 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const port = process.env.PORT || '3000'
-const hostname = process.env.PLAYWRIGHT_HOST || '127.0.0.1'
+// Not 127.0.0.1: with real Clerk auth, /sign-in is proxied to localhost and
+// hangs when the server is bound to 127.0.0.1.
+const hostname = process.env.PLAYWRIGHT_HOST || 'localhost'
 const baseURL = process.env.BASE_URL || `http://${hostname}:${port}`
 
 export default defineConfig({
