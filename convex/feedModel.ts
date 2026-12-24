@@ -234,7 +234,7 @@ export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): P
     ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
       at !== null && !skip.has(post._id) && (status === "failed" ? at > feed.now
         : ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status))
-        ? articles.map((articleId) => ({ articleId, at })) : []),
+        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle })) : []),
     ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];
 }

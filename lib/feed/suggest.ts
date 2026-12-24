@@ -3,7 +3,11 @@ export const REPEAT_REST_DAYS = 60;
 const DAY = 86_400_000;
 
 /** One time an article was promoted, or will be: published, in Buffer, or dated. */
-export type Promotion = { articleId: string; at: number };
+export type Promotion = {
+  articleId: string; at: number;
+  /** By a post that was written to promote it once more. */
+  repeat?: boolean;
+};
 export type Candidate = {
   id: string;
   /** missed and undated: an existing post. promote: an article that needs a new draft. */
@@ -13,6 +17,8 @@ export type Candidate = {
   approved: boolean;
   /** Written to promote an article once more, so it keeps the long distance to its other posts. */
   repeat?: boolean;
+  /** An article without a known promotion that may have had one, longer ago than anyone looked. */
+  unsure?: boolean;
   /** The missed date, the day an undated post was written, or the day the article went live. */
   at: number;
 };
@@ -22,6 +28,7 @@ export type Suggestion = {
   kind: Candidate["kind"];
   reason:
     | { code: "never-promoted" }
+    | { code: "not-lately" }
     | { code: "missed"; at: number }
     | { code: "undated" }
     | { code: "last-promoted"; days: number };
@@ -35,27 +42,30 @@ function lastBefore(promotions: readonly Promotion[], { articleIds }: Pick<Candi
     .reduce<number | null>((latest, p) => (latest === null || p.at > latest ? p.at : latest), null);
 }
 
-/** Null when its articles are rested enough on that day, otherwise the first day they will be. */
+/**
+ * Null when its articles are rested enough on that day, otherwise the first day
+ * they will be. The long rest counts when either of two posts is a repeat.
+ */
 export function restHold(
   candidate: Pick<Candidate, "kind" | "articleIds" | "repeat">,
   at: number,
   promotions: readonly Promotion[],
 ): number | null {
-  const rest = (candidate.kind === "promote" || candidate.repeat ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
+  const rest = ({ repeat }: Promotion) => (repeat || candidate.kind === "promote" || candidate.repeat ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
   // Look both ways: a post already dated for next week counts too. The half day
   // of slack keeps another time of day, or a clock change, from adding a day.
-  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest - DAY / 2);
-  return near.length ? Math.max(...near.map((p) => p.at)) + rest : null;
+  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest(p) - DAY / 2);
+  return near.length ? Math.max(...near.map((p) => p.at + rest(p))) : null;
 }
 
 /** Existing posts first, then articles. Inside each: never promoted, then longest ago, then oldest. */
 export function orderCandidates(candidates: readonly Candidate[], promotions: readonly Promotion[], now: number) {
-  const last = (c: Candidate) => lastBefore(promotions, c, now);
+  const last = (c: Candidate) => lastBefore(promotions, c, now) ?? (c.unsure ? 1 : 0);
   return [...candidates].sort(
     (a, b) =>
       rank[a.kind] - rank[b.kind] ||
       Number(b.approved) - Number(a.approved) ||
-      (last(a) ?? 0) - (last(b) ?? 0) ||
+      last(a) - last(b) ||
       a.at - b.at ||
       a.id.localeCompare(b.id),
   );
@@ -91,10 +101,11 @@ export function suggestForDays(input: {
           : candidate.kind === "undated"
             ? { code: "undated" }
             : last === null
-              ? { code: "never-promoted" }
+              ? { code: candidate.unsure ? "not-lately" : "never-promoted" }
               : { code: "last-promoted", days: Math.floor((input.now - last) / DAY) },
     });
-    promotions.push(...candidate.articleIds.map((articleId) => ({ articleId, at })));
+    const repeat = candidate.kind === "promote" || candidate.repeat;
+    promotions.push(...candidate.articleIds.map((articleId) => ({ articleId, at, repeat })));
   }
   return suggestions;
 }

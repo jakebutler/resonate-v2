@@ -116,14 +116,17 @@ function candidatesFor(feed: Feed) {
 /** Live articles that a new post could be written about, and the open days on which that is not too soon. */
 function articlesToWriteAbout(feed: Feed, openAt: readonly number[], waiting: readonly Candidate[], before: readonly Promotion[]) {
   return [...feed.articles.values()].filter(({ _id }) => feed.live.has(_id)).map((article) => {
-    const candidate: Candidate = { id: article._id, kind: "promote", articleIds: [article._id], approved: true, at: dueAt(article) ?? dayAt(article) ?? article.createdAt };
     const promoted = before.filter(({ articleId }) => articleId === article._id).map(({ at }) => at);
+    const at = dueAt(article) ?? dayAt(article) ?? article.createdAt;
+    // Posts from LinkedIn itself are only read for half a year, and only for a linked account.
+    const unsure = !promoted.length && (feed.account === null || at <= feed.now - MATCH_MS);
+    const candidate: Candidate = { id: article._id, kind: "promote", articleIds: [article._id], approved: true, at, unsure };
     return {
       candidate, id: article._id, title: article.title,
       /** The last time it was promoted, or will be. */
       lastAt: promoted.length ? Math.max(...promoted) : null,
-      /** Posts from LinkedIn itself are only read for half a year, and only for a linked account. */
-      never: !promoted.length && feed.account !== null && candidate.at > feed.now - MATCH_MS,
+      /** Known for certain. */
+      never: !promoted.length && !unsure,
       /** Posts about it that have no day yet. Using those costs nothing. */
       waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
       days: openAt.filter((at) => restHold(candidate, at, before) === null),
@@ -333,8 +336,11 @@ export const acceptDates = mutation({
         ...planned.flatMap((other) =>
           other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
-      if (restHold({ kind: "missed", articleIds: articles, repeat: post.repeatsArticle }, row.at, near) !== null)
-        throw refuse(`Another post promotes the same article within ${post.repeatsArticle ? "60 days" : "two weeks"} of that day.`, post._id);
+      const own = { kind: "missed" as const, articleIds: articles, repeat: post.repeatsArticle };
+      if (restHold(own, row.at, near) !== null) {
+        const close = restHold({ ...own, repeat: false }, row.at, near.map((other) => ({ ...other, repeat: false }))) !== null;
+        throw refuse(`Another post promotes the same article within ${close ? "two weeks" : "60 days"} of that day.`, post._id);
+      }
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {
           const place = other.series.find((s) => s.id === own.id);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountsIn, isAmong, numbersIn } from "../numbers";
+import { amountsIn, claimsIn, isAmong, numbersIn } from "../numbers";
 
 const digits = (text: string) => [...numbersIn(text)];
 const amounts = (text: string) => [...amountsIn(text)];
@@ -17,6 +17,15 @@ describe("numbers in digits", () => {
     expect(numbersIn("12k").has("12")).toBe(false);
     expect(digits("5 meters, 5 kilos, 5 b")).toEqual(["5"]);
   });
+  it("know short amounts of money", () => {
+    expect(digits("$12m, $12 m, €12M, £12 million, USD 12m and 12mn")).toEqual(["12000000", "12"]);
+    expect(digits("€3.5b and 3,500,000,000")).toEqual(["3500000000"]);
+    expect(digits("$12")).toEqual(["12"]);
+    // Without money it may be a length or a time. In the material it counts as both.
+    expect(digits("12m deep")).toEqual(["12"]);
+    expect(amounts("12m users")).toEqual(["12", "12000000"]);
+    expect(isAmong("12", amountsIn("a round of $12m"))).toBe(false);
+  });
   it("are no facts in a saying", () => expect(digits("open 24/7, and 1:1")).toEqual([]));
 });
 
@@ -31,7 +40,10 @@ describe("numbers in words", () => {
     expect(amounts("one, two")).toEqual(["1", "2"]);
     expect(amounts("tension, someone, often, stone")).toEqual([]);
   });
-  it("are only read in the material", () => expect(digits("twelve weeks")).toEqual([]));
+  it("are a claim only when they are large and exact", () => {
+    expect([...claimsIn("Three things, the first of twelve, a thousand cuts, a hundred times, dozens")]).toEqual([]);
+    expect([...claimsIn("seventy-five weeks, two hundred boats, thirteen, and 3")]).toEqual(["3", "75", "200", "13"]);
+  });
 });
 
 it("may be rounded, but not made more exact or changed", () => {

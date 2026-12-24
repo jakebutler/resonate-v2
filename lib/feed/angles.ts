@@ -27,7 +27,7 @@ export function plainText(markdown: string) {
     .replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim();
 }
 
-/** The parts of an article under its main headings, in order. What comes before them only counts when there is nothing else. */
+/** The parts of an article under its main headings, in order. What comes before them only counts when there is nothing else, and an article of short parts is one part. */
 export function articleSections(markdown: string): Section[] {
   const body = markdown.replace(/^---\n[\s\S]*?\n---\n/, "");
   const parts: { heading: string; lines: string[] }[] = [{ heading: "The article", lines: [] }];
@@ -43,7 +43,10 @@ export function articleSections(markdown: string): Section[] {
     return !heading || NOT_CONTENT.test(heading) || text.split(/\s+/).length < LEAST_WORDS ? [] : [{ key: `${index}:${heading}`, heading, text }];
   });
   const named = sections.filter(({ key }) => !key.startsWith("0:"));
-  return named.length ? named : sections;
+  if (sections.length) return named.length ? named : sections;
+  // Many short parts can still be a whole article.
+  const text = plainText(parts.filter(({ heading }) => !NOT_CONTENT.test(heading)).map(({ lines }) => lines.join("\n")).join("\n"));
+  return text.split(/\s+/).length < LEAST_WORDS ? [] : [{ key: "0:The article", heading: "The article", text }];
 }
 
 /** The words that say what a text is about. */

@@ -39,6 +39,10 @@ describe("the parts of an article", () => {
     const twice = articleSections(`## Limits\n${words("one")}\n## Limits\n${words("two")}`);
     expect(new Set(twice.map(({ key }) => key)).size).toBe(2);
     expect(articleSections("No headings, and short.")).toEqual([]);
+    // Many short parts are still something to write about. Its sources are not.
+    const short = articleSections(`## One\n${words("one", 25)}\n## Two\n${words("two", 25)}\n## Sources\n${words("cited", 25)}`);
+    expect(short).toEqual([{ key: "0:The article", heading: "The article", text: expect.stringMatching(/^one[\s\S]*two/) }]);
+    expect(short[0].text).not.toContain("cited");
     expect(articleSections(`# Title\n${words("tide")}`).map(({ heading }) => heading)).toEqual(["The article"]);
   });
   it("keeps underscores and stars that are not marks", () => {
@@ -75,6 +79,9 @@ describe("what came back", () => {
   it("is used when it only says what its material says", () => {
     const text = `${body} That was 1204 tides, 17% of them missed, in 10.5 minutes. Now 42 more.\n\n1. Look twice\n2. Write once\n\n#Harbor2035`;
     expect(check(`\u200b${text} `)).toEqual({ ok: true, content: text });
+    // A name with a dot is no address, and small counts are the writer's own.
+    const own = `${body} Three things helped, and a thousand small ones, with Node.js/Bun and Booking.com.`;
+    expect(check(own)).toEqual({ ok: true, content: own });
     // The material writes them in words, or as a date in figures.
     const said = { ...material, note: "It took twelve weeks, from 2025-03-04, and the first try failed." };
     const same = `${body} It took 12 weeks, from March 4, 2025, and the 1st try failed.`;
@@ -84,6 +91,8 @@ describe("what came back", () => {
     ["a number from nowhere", `${body} It was 18% better.`, "number", "18"],
     ["a number that was only close", `${body} That was 1,205 tides.`, "number", "1205"],
     ["an address", `${body} Read https://example.com/log`, "link"],
+    ["an address without its start", `${body} See example.org/harbor for more.`, "link"],
+    ["a large number in words", `${body} It took seventy-five weeks.`, "number", "75"],
     ["a short address", `${body} Read lnkd.in/abc`, "link"],
     ["a gap to fill", `${body} [LINK: article]`, "unfinished"],
     ["a gap in words", `${body} Ask [NAME] about it.`, "unfinished"],

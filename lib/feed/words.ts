@@ -91,6 +91,7 @@ export function reasonWords(reason: Suggestion["reason"], timezone: string) {
     case "missed": return `Missed its date, ${dateWords(reason.at, timezone)}`;
     case "undated": return "Approved, but never got a date";
     case "never-promoted": return "This article was never promoted";
+    case "not-lately": return "No known post about this article in the last 6 months";
     case "last-promoted": return `Its article was last promoted ${reason.days} days ago`;
   }
 }

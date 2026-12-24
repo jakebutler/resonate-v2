@@ -245,6 +245,24 @@ describe("a draft that cannot be used", () => {
     await expect(move(original, "2026-02-03")).resolves.toEqual({ moved: 1 });
     await expect(move(postId, "2026-04-28")).resolves.toEqual({ moved: 1 });
   });
+  it("never proposes a plan that is refused, also when a repeat and an original both missed their day", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const again = await f.post(tide, "The repeat.", "2026-01-13");
+    await f.t.run((ctx) => ctx.db.patch(again, { repeatsArticle: true }));
+    const original = await f.post(tide, "The original.", "2026-01-20");
+    const { suggestions } = await f.overview();
+    expect(suggestions.map(({ candidateId }) => candidateId)).toEqual([again]);
+    const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+    const moves = async (days: [Id<"v2Posts">, string][]) => f.user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves: await Promise.all(days.map(async ([id, scheduledDate]) => ({
+      postId: id, expectedVersion: (await f.user.query(api.feed.detail, { id }))!.version!, scheduledDate, scheduledTime: "09:00",
+    }))) });
+    await expect(moves([[again, "2026-02-03"], [original, "2026-02-24"]])).rejects.toEqual(refusal(/within 60 days/));
+    await expect(moves([[again, day(suggestions[0].at)]])).resolves.toEqual({ moved: 1 });
+    // The original has to stay away from it too, now that it has a date.
+    await expect(moves([[original, "2026-02-24"]])).rejects.toEqual(refusal(/within 60 days/));
+    await expect(moves([[original, "2026-04-14"]])).resolves.toEqual({ moved: 1 });
+  });
   it("reads the newest words of a long idea, and notices new ones", async () => {
     const f = await setup();
     const tide = await f.article("tide");
@@ -417,15 +435,18 @@ describe("what is offered", () => {
     const f = await setup();
     const [tide, lamp] = [await f.article("tide"), await f.article("lamp", { day: "2026-01-20" })];
     await f.article("dark", { live: false });
+    const link = () => f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
     let page = await f.overview();
-    expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "never-promoted"], [lamp, "never-promoted"]]);
+    expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "not-lately"], [lamp, "not-lately"]]);
     expect(page.suggestions).toEqual([]);
     expect(page.articles.map(({ id, waiting, lastAt, days }) => [id, waiting, lastAt, days.length > 5])).toEqual([[tide, 0, null, true], [lamp, 0, null, true]]);
     // Without a linked account, nobody knows what went out on LinkedIn itself.
     expect(page.articles.map(({ never }) => never)).toEqual([false, false]);
-    await f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
+    await link();
     const old = await f.article("old", { day: "2025-07-01" });
     expect(Object.fromEntries((await f.overview()).articles.map(({ id, never }) => [id, never]))).toEqual({ [tide]: true, [lamp]: true, [old]: false });
+    // Older than anyone looked back, so it may well have been promoted. The certain ones come first.
+    expect((await f.overview()).writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "never-promoted"], [lamp, "never-promoted"], [old, "not-lately"]]);
     await f.t.run((ctx) => ctx.db.patch(old, { status: "draft", blogArtifact: undefined }));
     for (const row of await f.t.run((ctx) => ctx.db.query("articlePublications").collect())) if (row.postId === old) await f.t.run((ctx) => ctx.db.delete(row._id));
     // A missed post about it is used first.

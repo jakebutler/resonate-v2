@@ -3,7 +3,7 @@ import { corvoEditorialDirection } from "../corvoWriting";
 import { cleanInvisibles } from "../humanizer/invisible";
 import { extractSourceMarkers, findUnpublishable } from "../publishableText";
 import { looksAlreadyPosted } from "./alreadyPosted";
-import { amountsIn, isAmong, numbersIn } from "./numbers";
+import { amountsIn, claimsIn, isAmong } from "./numbers";
 
 export const NOTE_LENGTH = 1_000;
 /** LinkedIn takes 3,000 characters. The address and a small edit have to fit too. */
@@ -59,7 +59,7 @@ export function newPostBody(input: Material & {
 }
 
 const HASHTAG = /#[\p{L}\p{N}_]+/gu;
-const LINK = /\b(?:https?:\/\/|www\.)\S+|\blnkd\.in\/\S+/giu;
+const LINK = /\b(?:https?:\/\/|www\.)\S+|\blnkd\.in\/\S+|\b(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|ai|dev|app|co|me)\/\S+/giu;
 /** Text without the digits that say nothing: in addresses, in hashtags and in front of a list. */
 const spoken = (text: string) => text.replace(LINK, " ").replace(HASHTAG, " ").replace(/^\s*\d{1,2}[.)]\s+/gm, "");
 /** Nobody writes a finished post with these. They are gaps to fill, or notes about sources. */
@@ -79,7 +79,7 @@ export function checkNewPost(value: unknown, { article, start, note, earlier }: 
   if (content.match(LINK)) return { ok: false, problem: "link" };
   if (content.length < SHORTEST || content.length > LONGEST) return { ok: false, problem: "length" };
   const known = amountsIn(spoken([article.title, article.text, start.title, start.text, note].join("\n")));
-  const unknown = [...numbersIn(spoken(content))].find((number) => !isAmong(number, known));
+  const unknown = [...claimsIn(spoken(content))].find((number) => !isAmong(number, known));
   if (unknown) return { ok: false, problem: "number", detail: unknown };
   if (earlier.some((post) => looksAlreadyPosted(content, post))) return { ok: false, problem: "repeat" };
   return { ok: true, content };
