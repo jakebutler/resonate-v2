@@ -90,10 +90,48 @@ export function readBufferControl(ctx: QueryCtx) {
   return ctx.db.query("bufferPollControl").withIndex("by_key", q => q.eq("key", "buffer")).first();
 }
 export const control=internalQuery({args:{},returns:v.any(),handler:readBufferControl});
-export const claimPoll=internalMutation({args:{},returns:v.boolean(),handler:async(ctx)=>{
- const row=await ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first();const now=Date.now();if((row?.backoffUntil??0)>now||(row?.claimedUntil??0)>now)return false;if(row)await ctx.db.patch(row._id,{claimedUntil:now+600000});else await ctx.db.insert("bufferPollControl",{key:"buffer",claimedUntil:now+600000});return true;
-}});
-export const finishPoll=internalMutation({args:{backoffUntil:v.optional(v.number())},returns:v.null(),handler:async(ctx,args)=>{const row=await ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first();if(row)await ctx.db.patch(row._id,{claimedUntil:undefined,backoffUntil:Math.max(row.backoffUntil??0,args.backoffUntil??0)});return null;}});
+/** Take the one Buffer reading lock. Only the holder of the same token can release it. */
+export async function claimPollLock(ctx: MutationCtx, token?: string) {
+  const row = await readBufferControl(ctx);
+  const now = Date.now();
+  if ((row?.backoffUntil ?? 0) > now || (row?.claimedUntil ?? 0) > now) return false;
+  const claim = { claimedUntil: now + 600_000, claimToken: token };
+  if (row) await ctx.db.patch(row._id, claim);
+  else await ctx.db.insert("bufferPollControl", { key: "buffer", ...claim });
+  return true;
+}
+// ponytail: `token` is optional only for checks that were already running when
+// this was deployed. Make it required in the next cleanup.
+export const claimPoll = internalMutation({
+  args: { token: v.optional(v.string()) },
+  returns: v.boolean(),
+  handler: (ctx, { token }) => claimPollLock(ctx, token),
+});
+export const finishPoll = internalMutation({
+  args: {
+    token: v.optional(v.string()),
+    backoffUntil: v.optional(v.number()),
+    requests: v.optional(v.number()),
+    monthly: v.optional(v.object({ remaining: v.number(), resetsAt: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, { token, backoffUntil, requests, monthly }) => {
+    const row = await readBufferControl(ctx);
+    if (!row) return null;
+    const holder = row.claimToken === token;
+    const known = row.monthly && { ...row.monthly, remaining: Math.max(0, row.monthly.remaining - (requests ?? 0)) };
+    // A late finish still reports the wait and the count, but it must not
+    // release a lock that someone else has taken since. Until its window ends,
+    // the remembered number only goes down: an old report never raises it.
+    const counting = known && monthly && known.resetsAt > Date.now();
+    await ctx.db.patch(row._id, {
+      ...(holder ? { claimedUntil: undefined, claimToken: undefined } : {}),
+      backoffUntil: Math.max(row.backoffUntil ?? 0, backoffUntil ?? 0),
+      monthly: counting ? { ...known, remaining: Math.min(known.remaining, monthly.remaining) } : (monthly ?? known),
+    });
+    return null;
+  },
+});
 export const refreshContext=internalQuery({
  args:{postId:v.id("v2Posts"),userId:v.string(),attemptId:v.optional(v.id("v2PublishAttempts"))},
  returns:v.any(),handler:async(ctx,args)=>{

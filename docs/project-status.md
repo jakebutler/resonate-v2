@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 17:02:01 PST
+Last updated: 12/24/2026 00:55:50 PST
 
 ## State
 
@@ -16,20 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 39ef0eb Merge remote-tracking branch 'origin/main' into codex/series-archive
+- 3d50fed fix: never read Buffer without a known request balance
 
 ## Recent Commits
 
-- 39ef0eb Merge remote-tracking branch 'origin/main' into codex/series-archive
-- f21f7e8 Archive and restore unsent series without changing their posts
-- 5853f41 Merge pull request #383 from jakebutler/codex/humanizer-upstream-5-0-2
-- 7a869f5 Merge main into codex/humanizer-upstream-5-0-2
-- 92508a2 Flag single em dashes in short Corvo posts and review humanizer 5.0.2
+- 3d50fed fix: never read Buffer without a known request balance
+- 9166f9d fix: count every Buffer request against the monthly reserve
+- f079a53 fix: harden the LinkedIn import after review
+- 6e183b1 feat: import published LinkedIn posts through Buffer
+- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
 
 ## Local Working Tree
 
-- M  convex/__tests__/seriesDrafting.test.ts
-- M  convex/seriesArchive.ts
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/linkedInImport.ts
 
 ## Next Agent Pickup
 
@@ -38,4 +39,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- codex/series-archive
+- feat/linkedin-history
