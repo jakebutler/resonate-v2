@@ -1,3 +1,4 @@
+import { feedAlertTables } from "./feedAlertTables";
 import { feedTables } from "./feedTables";
 import { linkedInHistoryTables } from "./linkedInHistoryTables";
 import { humanizerValidator } from "../lib/humanizer/validator";
@@ -223,6 +224,7 @@ export default defineSchema({
   ...aeoTables,
   ...linkedInHistoryTables,
   ...feedTables,
+  ...feedAlertTables,
   articlePublications:defineTable({userId:v.string(),postId:v.id("v2Posts"),key:v.string(),evidence:publicationEvidenceValidator}).index("by_post_and_time",["postId","evidence.checkedAt"]).index("by_post_and_key",["postId","key"]),
   preparedImportPackages:defineTable({userId:v.string(),brandId:v2BrandId,packageKey:v.string(),title:v.string(),seriesId:v.optional(v.id("postSeries")),reviewBytes:v.optional(v.number()),createdAt:v.number()}).index("by_user_and_key",["userId","packageKey"]),
   preparedImportReviews:defineTable({userId:v.string(),brandId:v2BrandId,packageId:v.id("preparedImportPackages"),packageKey:v.string(),entryKey:v.string(),sourceHash:v.string(),items:v.any(),hero:v.any(),heroSourceHash:v.string(),attachedHeroStorageId:v.optional(v.id("_storage")),actions:v.array(v.string()),reason:v.optional(v.string()),checkedAt:v.number()}).index("by_user_entry_hash",["userId","packageKey","entryKey","sourceHash"]).index("by_user_package",["userId","packageKey"]),

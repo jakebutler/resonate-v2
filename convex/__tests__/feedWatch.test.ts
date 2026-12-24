@@ -1,0 +1,331 @@
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import type { BrandId } from "../campaignAccess";
+import schema from "../schema";
+
+const modules = import.meta.glob("../**/*.ts");
+const zone = "America/Los_Angeles";
+const HOUR = 3_600_000;
+const la = (day: string, time = "09:00") => Date.parse(`${day}T${time}:00-08:00`);
+// The first check after a Tuesday night.
+const NOW = la("2026-03-04", "00:25");
+
+type Sent = { key: string; to: string[]; from: string; subject: string; text: string; html: string };
+async function setup({ on = true } = {}) {
+  const t = convexTest(schema, modules);
+  const user = t.withIdentity({ subject: "owner" });
+  await user.mutation(api.publishing.seedMvpWorkspace, {});
+  const link = async (brandId: BrandId, channelName = "fixture") => {
+    await t.mutation(internal.linkedInHistory.bind, {
+      userId: "owner", brandId, organizationId: "org", channelId: brandId, channelName, kind: "page",
+    });
+    await user.mutation(api.feed.saveCadence, { brandId, cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone } });
+  };
+  await link("corvo");
+  const sent: Sent[] = [];
+  const answer = { next: () => Response.json({ id: "one" }) as Response | Promise<Response> };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer key");
+    sent.push({ key: new Headers(init.headers).get("Idempotency-Key")!, ...JSON.parse(String(init.body)) });
+    return answer.next();
+  });
+  let count = 0;
+  const add = async (title: string, day?: string, { time = "09:00", brandId = "corvo" as BrandId, blog = false } = {}) => {
+    const { postId } = await user.mutation(api.publishing.createPostWithIntent, {
+      brandId, channelId: blog ? "corvo-blog" : "linkedin", title, content: `Words of number ${++count} about ${title}`,
+      ...(day ? { scheduledDate: day, ...(time ? { scheduledTime: time } : {}) } : {}), timezone: zone,
+    });
+    return postId;
+  };
+  const run = async (at?: number) => {
+    if (at !== undefined) vi.setSystemTime(at);
+    await t.action(internal.feedWatch.run, {});
+  };
+  const due = async (at: number) => {
+    vi.setSystemTime(at);
+    return (await t.query(internal.feedWatch.due, {})).accounts.length;
+  };
+  const save = (over: Partial<{ on: boolean; address: string; timezone: string }> = {}, who = user) =>
+    who.mutation(api.feedWatch.saveSettings, { on: true, address: "me@example.com", timezone: zone, ...over });
+  const settle = () => t.finishAllScheduledFunctions(vi.runAllTimers);
+  const intentOf = (postId: Id<"v2Posts">) => t.run(async (ctx) =>
+    (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first())!._id);
+  /** Buffer took this post. */
+  const inBuffer = async (postId: Id<"v2Posts">, dueAt: number) => {
+    const intentId = await intentOf(postId);
+    await t.run((ctx) => ctx.db.insert("v2ProviderStates", {
+      postId, intentId, providerId: "buffer", status: "queued", providerPostId: `real-${postId}`, createdAt: NOW, updatedAt: NOW,
+      dueAt: new Date(dueAt).toISOString(),
+    }));
+  };
+  /** Resonate asked Buffer to take this post. */
+  const send = async (postId: Id<"v2Posts">, status: "pending" | "permanent-failure", createdAt: number, brandId: BrandId = "corvo") => {
+    const intentId = await intentOf(postId);
+    await t.run(async (ctx) => {
+      if (status === "pending") await ctx.db.patch(intentId, { activeBufferClaimKey: "claim" });
+      await ctx.db.insert("v2PublishAttempts", {
+        postId, intentId, userId: "owner", providerId: "buffer", status, idempotencyKey: `${postId}-${brandId}`, retryCount: 0, sanitizedResponse: {},
+        createdAt, updatedAt: createdAt, submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
+      });
+    });
+  };
+  if (on) {
+    await save();
+    await settle();
+    sent.length = 0;
+  }
+  return { t, user, link, add, run, due, save, settle, sent, answer, inBuffer, send };
+}
+const refusal = (message: RegExp) => expect.objectContaining({ data: { code: "FEED_REFUSED", message: expect.stringMatching(message) } });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout"], now: NOW });
+  vi.stubEnv("RESEND_API_KEY", "key");
+  vi.stubEnv("FEED_EMAIL_FROM", "Resonate <queue@example.com>");
+  vi.stubEnv("APP_URL", "https://app.example.com");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("emails about problems", () => {
+  it("tells about a post once, on the day it misses its date, and never about what was there before", async () => {
+    const f = await setup();
+    await f.add("Long gone", "2026-02-10");
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    await f.run(la("2026-03-04", "08:25"));
+    expect(f.sent).toEqual([]);
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toEqual([expect.objectContaining({
+      to: ["me@example.com"], from: "Resonate <queue@example.com>", subject: "“Today” missed its date",
+      text: expect.stringMatching(/fixture[\s\S]*“Today”: Wednesday, Mar 4 at 9:00 AM[\s\S]*https:\/\/app\.example\.com\/queue\?brandId=corvo/),
+    })]);
+    for (const time of ["10:25", "11:25"]) await f.run(la("2026-03-04", time));
+    await f.run(la("2026-03-05", "10:25"));
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("puts everything that went wrong at once in one email", async () => {
+    const f = await setup();
+    const [refused, late] = [await f.add("Refused", "2026-03-20"), await f.add("Late", "2026-03-04", { time: "09:10" })];
+    await f.inBuffer(late, la("2026-03-04", "09:10"));
+    await f.run();
+    // Buffer gets an hour before a post counts as late.
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toEqual([]);
+    await f.send(refused, "permanent-failure", la("2026-03-04", "10:20"));
+    await f.run(la("2026-03-04", "10:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["2 posts need you"]);
+    expect(f.sent[0].text).toMatch(/“Late”[^\n]*could not confirm[\s\S]*“Refused”[^\n]*Sending failed/);
+  });
+
+  it("says that a post on an account Resonate cannot send to is the owner's to publish", async () => {
+    const f = await setup();
+    await f.link("personal", "Me");
+    await f.add("By hand", "2026-03-04", { brandId: "personal" });
+    await f.run();
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent[0].text).toMatch(/Me[\s\S]*yours to publish/);
+  });
+
+  it("sends nothing while emails are off, and does not catch up afterwards", async () => {
+    const f = await setup({ on: false });
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    await f.run(la("2026-03-04", "09:25"));
+    await f.save();
+    await f.settle();
+    await f.run(la("2026-03-04", "10:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on"]);
+  });
+
+  it("still tells about a problem that the page counted first", async () => {
+    const f = await setup();
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    vi.setSystemTime(la("2026-03-04", "09:05"));
+    await f.user.mutation(api.feedWatch.recount, { brandId: "corvo", waiting: 1 });
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 1 }]);
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toHaveLength(1);
+  });
+});
+
+describe("when to look", () => {
+  it("leaves an account alone while nothing can have changed", async () => {
+    const f = await setup();
+    await f.add("Later", "2026-03-04");
+    await f.add("No time", "2026-03-06", { time: "" });
+    await f.add("Article", "2026-03-04", { time: "03:00", blog: true });
+    await f.add("Elsewhere", "2026-03-04", { time: "04:00", brandId: "lower-db" });
+    expect(await f.due(NOW)).toBe(1);
+    await f.run();
+    for (const time of ["01:25", "05:25", "08:25"]) expect(await f.due(la("2026-03-04", time))).toBe(0);
+    expect(await f.due(la("2026-03-04", "09:25"))).toBe(1);
+    await f.run();
+    // Once more when Buffer’s hour is over, and then it is quiet again.
+    expect(await f.due(la("2026-03-04", "10:25"))).toBe(1);
+    await f.run();
+    expect(await f.due(la("2026-03-04", "11:25"))).toBe(0);
+    expect(await f.due(la("2026-03-05", "10:25"))).toBe(1);
+    await f.run(la("2026-03-06", "22:25"));
+    expect(await f.due(la("2026-03-06", "23:25"))).toBe(0);
+    expect(await f.due(la("2026-03-07", "00:25"))).toBe(1);
+  });
+
+  it("looks after a send, and again when its answer is overdue", async () => {
+    const f = await setup();
+    const postId = await f.add("Sent", "2026-04-01");
+    await f.run();
+    await f.send(await f.add("Elsewhere", undefined, { brandId: "lower-db" }), "pending", NOW + HOUR - 60_000, "lower-db");
+    expect(await f.due(NOW + HOUR)).toBe(0);
+    await f.send(postId, "pending", NOW + HOUR - 60_000);
+    expect(await f.due(NOW + HOUR)).toBe(1);
+    await f.run();
+    expect(f.sent).toEqual([]);
+    await f.run(NOW + 2 * HOUR);
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Sent” needs a check"]);
+    expect(await f.due(NOW + 3 * HOUR)).toBe(0);
+  });
+});
+
+describe("the weekly email", () => {
+  const monday = (time: string) => la("2026-03-09", time) - HOUR; // The clocks changed the day before.
+  it("goes out once every Monday at seven where the person lives, with all accounts in it", async () => {
+    const f = await setup();
+    await f.link("personal", "Me");
+    await f.add("Coming", "2026-03-11");
+    await f.t.run((ctx) => ctx.db.insert("linkedInPosts", {
+      userId: "owner", brandId: "corvo", organizationId: "org", channelId: "corvo", providerPostId: "p", origin: "linkedin",
+      text: "What went out", sentAt: la("2026-03-05"), links: [], linksPending: false, metrics: { impressions: 1200 },
+    }));
+    for (const time of ["05:25", "06:25"]) await f.run(monday(time));
+    expect(f.sent).toEqual([]);
+    for (const time of ["07:25", "08:25", "20:25"]) await f.run(monday(time));
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].subject).toMatch(/^Your week: /);
+    expect(f.sent[0].text).toMatch(
+      /fixture[\s\S]*Last week\n- “What went out”, Thu, Mar 5, 1,200 views[\s\S]*This week\n- Wednesday, Mar 11, 9:00 AM: “Coming”[\s\S]*Open days\n- Tuesday, Mar 10[\s\S]*\nMe\n/);
+    await f.run(monday("07:25") + 7 * 24 * HOUR);
+    expect(f.sent.filter((mail) => mail.subject.startsWith("Your week"))).toHaveLength(2);
+  });
+
+  it("says so when one account cannot be read, and still tells about the other", async () => {
+    const f = await setup();
+    await f.link("personal", "Me");
+    await f.add("Coming", "2026-03-11");
+    await f.t.run(async (ctx) => {
+      const row = (await ctx.db.query("feedCadences").collect()).find((cadence) => cadence.brandId === "personal")!;
+      await ctx.db.patch(row._id, { cadence: { ...row.cadence, timezone: "Nowhere/Else" } });
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await f.run(monday("07:25"));
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].text).toMatch(/“Coming”[\s\S]*Me\nResonate could not read this account’s queue/);
+  });
+});
+
+describe("sending", () => {
+  it("tries again with the same key, and stops after five times", async () => {
+    const f = await setup();
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    f.answer.next = () => Response.json({ name: "internal_server_error" }, { status: 500 });
+    await f.run(la("2026-03-04", "09:25"));
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: "500 internal_server_error" });
+    f.answer.next = () => Promise.reject(new Error("The connection dropped"));
+    await f.run(la("2026-03-04", "10:25"));
+    f.answer.next = () => Response.json({ id: "one" });
+    await f.run(la("2026-03-04", "11:25"));
+    expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(1);
+    expect(f.sent).toHaveLength(3);
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: null, sentAt: la("2026-03-04", "11:25") });
+    await f.run(la("2026-03-04", "12:25"));
+    expect(f.sent).toHaveLength(3);
+
+    await f.add("Tomorrow", "2026-03-05");
+    f.answer.next = () => Response.json({ name: "validation_error" }, { status: 403 });
+    for (let hour = 9; hour < 18; hour++) await f.run(la("2026-03-05", `${String(hour).padStart(2, "0")}:25`));
+    expect(f.sent).toHaveLength(3 + 5);
+    expect(await f.t.run((ctx) => ctx.db.query("feedEmails").collect())).toEqual([]);
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: "403 validation_error" });
+  });
+
+  it("keeps an email when sending is not set up, and says why", async () => {
+    const f = await setup();
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    vi.stubEnv("RESEND_API_KEY", " ");
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toEqual([]);
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ ready: false, problem: "not set up" });
+    vi.stubEnv("RESEND_API_KEY", "key");
+    await f.run(la("2026-03-04", "10:25"));
+    expect(f.sent).toHaveLength(1);
+  });
+});
+
+describe("settings", () => {
+  it("says hello to a new address, and forgets unsent emails when turned off", async () => {
+    const f = await setup({ on: false });
+    expect(await f.user.query(api.feedWatch.settings, {})).toEqual({ ready: true, on: false, address: null, sentAt: null, problem: null });
+    await f.save({ address: " me@example.com " });
+    await f.settle();
+    await f.save({ timezone: "Europe/Amsterdam" });
+    await f.settle();
+    expect(f.sent.map((mail) => [mail.to, mail.subject])).toEqual([[["me@example.com"], "Emails from your queue are on"]]);
+    await f.save({ address: "new@example.com" });
+    await f.settle();
+    expect(f.sent.map((mail) => mail.to[0])).toEqual(["me@example.com", "new@example.com"]);
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: true, address: "new@example.com" });
+    await f.save({ address: "third@example.com" });
+    await f.save({ on: false });
+    await f.settle();
+    await f.run(NOW + HOUR);
+    expect(f.sent).toHaveLength(2);
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: false, address: "third@example.com" });
+  });
+
+  it("refuses what cannot work", async () => {
+    const f = await setup({ on: false });
+    for (const address of ["", "me", "me@example", "me@example.com, you@example.com", "Me <me@example.com>", `${"a".repeat(250)}@example.com`])
+      await expect(f.save({ address })).rejects.toEqual(refusal(/valid email/));
+    await expect(f.save({ timezone: "Nowhere/Else" })).rejects.toEqual(refusal(/time zone/));
+    vi.stubEnv("APP_URL", "");
+    await expect(f.save()).rejects.toEqual(refusal(/not set up/));
+    expect(await f.t.run((ctx) => ctx.db.query("feedAlerts").collect())).toEqual([]);
+  });
+
+  it("is only there for someone an account is linked for", async () => {
+    const f = await setup();
+    await f.run();
+    const other = f.t.withIdentity({ subject: "other" });
+    await other.mutation(api.publishing.seedMvpWorkspace, {});
+    expect(await other.query(api.feedWatch.settings, {})).toBeNull();
+    expect(await other.query(api.feedWatch.waiting, {})).toEqual([]);
+    await other.mutation(api.feedWatch.recount, { brandId: "corvo", waiting: 9 });
+    for (const waiting of [-1, 1.5, NaN]) await f.user.mutation(api.feedWatch.recount, { brandId: "corvo", waiting });
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 0 }]);
+    await expect(f.save({}, other)).rejects.toEqual(refusal(/nothing to email about/));
+    for (const read of [api.feedWatch.settings, api.feedWatch.waiting] as const) await expect(f.t.query(read, {})).rejects.toThrow();
+    // A link that was made with an earlier membership shows and sends nothing any more.
+    await f.add("Today", "2026-03-04");
+    await f.t.run(async (ctx) => {
+      const row = (await ctx.db.query("v2BrandMemberships").collect()).find((m) => m.userId === "owner" && m.brandId === "corvo")!;
+      const { _id, _creationTime, ...rest } = row;
+      await ctx.db.delete(_id);
+      await ctx.db.insert("v2BrandMemberships", rest);
+    });
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toEqual([]);
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([]);
+  });
+});

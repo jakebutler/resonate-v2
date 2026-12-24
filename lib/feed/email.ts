@@ -1,0 +1,116 @@
+import { localDay } from "../cadence";
+import type { FeedAnswer } from "./answer";
+import type { FeedNeed, FeedStatus } from "./classify";
+import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
+import { answerWords, clockWords, dayWords, needWords, posts, statusFor, viewsWords, whenWords } from "./words";
+
+/** One account in an email: a title, a few sentences and some lists. */
+export type MailPart = { title: string; text: string[]; lists: { title: string; lines: string[] }[] };
+export type Mail = { subject: string; parts: MailPart[]; button: string; path: string };
+
+type Item = {
+  id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null;
+  noTime?: boolean; impressions: number | null;
+};
+type Page = {
+  now: number; accountName: string | null; sendable: boolean; cadence: FeedCadence; answer: FeedAnswer; weeks: readonly FeedWeek[];
+  items: readonly Item[]; suggestions: readonly { candidateId: string; at: number }[];
+};
+export type Problem = { key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
+
+const quoted = (title: string) => `“${title}”`;
+
+/** Everything that went wrong with a post, each with a key that changes when it goes wrong again. */
+export function problemsOf({ items, cadence, sendable }: Page): Problem[] {
+  return items.flatMap(({ id, title, status, need, at, noTime }) => {
+    if (status !== "failed" && status !== "needs-check" && status !== "missed") return [];
+    const why = need === "new-date" && !sendable
+      ? "It is yours to publish. Copy the text and post it, or mark it as posted if it is out."
+      : needWords(need);
+    const when = at === null ? "" : ` ${whenWords({ at, noTime }, cadence.timezone)}.`;
+    return [{ key: `${id}:${status}:${at}`, title, status, line: `${quoted(title)}:${when} ${why}` }];
+  });
+}
+
+const happened = { failed: "could not be sent", "needs-check": "needs a check", missed: "missed its date" };
+export function problemsMail(problems: readonly Problem[], account: { name: string; brandId: string }): Mail {
+  const [first] = problems;
+  return {
+    subject: problems.length === 1 ? `${quoted(first.title)} ${happened[first.status]}` : `${posts(problems.length)} need you`,
+    parts: [{ title: account.name, text: [], lists: [{ title: "What happened", lines: problems.map(({ line }) => line) }] }],
+    button: "Open the queue", path: `/queue?brandId=${account.brandId}`,
+  };
+}
+
+/** What Monday's email says about one account, or null when there is nothing to tell. */
+export function weekPart(page: Page, name: string): MailPart | null {
+  const { answer, cadence, items, sendable, suggestions, weeks: [week] } = page;
+  const { timezone } = cadence;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const title = (id: string) => byId.get(id)?.title;
+  const { sentence, detail } = answerWords(answer, title, { sendable, perWeek: cadence.perWeek });
+  const onDay = (day: string) => dayWords(day, "long");
+  const last = items.filter(({ status, at }) => {
+    const day = status === "live" && at !== null ? localDay(at, timezone) : "";
+    return day >= addDays(week.start, -7) && day < week.start;
+  });
+  const days = week.days.filter((day) => !day.past);
+  const coming = days.flatMap((day) => day.itemIds.map((id) => byId.get(id)).flatMap((item) => (!item || item.at === null ? [] : [
+    `${onDay(day.day)}, ${clockWords({ at: item.at, noTime: item.noTime }, timezone)}: ${quoted(item.title)}. ${
+      statusFor(item.status as Parameters<typeof statusFor>[0], sendable).word}.`,
+  ])));
+  const open = days.filter((day) => day.state === "open").map((day) => {
+    const idea = title(suggestions.find(({ at }) => at === day.at)?.candidateId ?? "");
+    return `${onDay(day.day)}${idea ? `. You could use ${quoted(idea)}.` : ""}`;
+  });
+  const { missed } = answer.counts;
+  // The page asks for a rhythm. Asking again every Monday would only be in the way.
+  const quiet = !cadence.perWeek && answer.action.code === "none" && !answer.action.through;
+  const lists = [
+    { title: "Last week", lines: last.map((item) =>
+      [`${quoted(item.title)}, ${dayWords(localDay(item.at!, timezone))}`, viewsWords(item.impressions)].filter(Boolean).join(", ")) },
+    { title: "This week", lines: coming },
+    { title: "Open days", lines: open },
+  ].filter(({ lines }) => lines.length);
+  if (!lists.length && !missed && !cadence.perWeek) return null;
+  return {
+    title: name,
+    text: [...(quiet ? ["Nothing is planned for the next two weeks"] : [sentence, ...(detail ? [detail] : [])]),
+      ...(missed && answer.action.code !== "review-missed" ? [`${posts(missed)} missed ${missed === 1 ? "its" : "their"} date and can still fill open days.`] : [])],
+    lists,
+  };
+}
+
+export const unreadPart = (title: string): MailPart =>
+  ({ title, text: ["Resonate could not read this account’s queue just now. Open the queue to see your week."], lists: [] });
+export const weekMail = (parts: MailPart[]): Mail => ({
+  subject: `Your week: ${parts[0].text[0]}`, parts, button: "Open the queue", path: "/queue",
+});
+export const helloMail = (): Mail => ({
+  subject: "Emails from your queue are on",
+  parts: [{ title: "You will hear from Resonate", text: [
+    "Every Monday at 7 AM: what went out, what is coming, and which days are open.",
+    "Within about an hour when a post fails, may not have gone out, or misses its date.",
+  ], lists: [] }],
+  button: "Open the queue", path: "/queue",
+});
+
+const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const footer = "You turned these emails on in the queue. You can turn them off there.";
+
+/** The same words as plain text and as a simple page. */
+export function renderMail({ subject, parts, button, path }: Mail, site: string) {
+  const url = new URL(path, site).toString();
+  const text = [
+    ...parts.flatMap((part) => [part.title, ...part.text, ...part.lists.flatMap((list) => ["", list.title, ...list.lines.map((line) => `- ${line}`)]), ""]),
+    `${button}: ${url}`, "", footer,
+  ].join("\n");
+  const p = (words: string, style = "") => `<p style="margin:0 0 8px;${style}">${escape(words)}</p>`;
+  const html = `<div style="max-width:560px;margin:0 auto;padding:24px;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#1a1f2b">${parts.map((part) =>
+    `<h1 style="margin:0 0 8px;font-size:20px;line-height:1.3">${escape(part.title)}</h1>${part.text.map((words) => p(words)).join("")}${part.lists.map((list) =>
+      `<h2 style="margin:20px 0 4px;font-size:15px">${escape(list.title)}</h2><ul style="margin:0;padding-left:20px">${
+        list.lines.map((line) => `<li style="margin:0 0 6px">${escape(line)}</li>`).join("")}</ul>`).join("")}`)
+    .join(`<hr style="margin:24px 0;border:0;border-top:1px solid #dfe3e6">`)}<p style="margin:24px 0"><a href="${escape(url)}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#15616d;color:#fff;text-decoration:none">${
+    escape(button)}</a></p>${p(footer, "color:#5d6673;font-size:13px")}</div>`;
+  return { subject, text, html };
+}

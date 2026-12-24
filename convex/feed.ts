@@ -11,7 +11,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
-import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
+import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
 import {
   ARCHIVED_POST, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
@@ -109,6 +109,54 @@ function candidatesFor(feed: Feed) {
 }
 
 /** One account's feed: what is out, what is coming, what is stuck and what could fill the open days. */
+export async function readOverview(
+  ctx: QueryCtx | MutationCtx, userId: string, args: { brandId: BrandId; weeks?: number; timezone?: string },
+) {
+  const feed = await loadFeed(ctx, userId, args.brandId, args.timezone);
+  // Three whole weeks always contain the next fourteen days.
+  const weeks = feedWeeks({
+    cadence: feed.cadence, now: feed.now, items: feedItems(feed),
+    weeks: Math.min(9, Math.max(3, Math.floor(args.weeks ?? 3))),
+  });
+  const posts = await Promise.all(feed.entries
+    .filter(({ place }) => place.status !== "hidden" && place.status !== "cancelled")
+    .map(async (entry) => ({ ...postRow(feed, entry), version: await moveVersion(feed, entry) })));
+  const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const { ordered, before } = candidatesFor(feed);
+  const suggestions = suggestForDays({
+    openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
+    candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+    promotions: before,
+    now: feed.now,
+  });
+  const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
+  return {
+    now: feed.now,
+    accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
+    linked: feed.account !== null,
+    /** The link was made with an earlier membership. Nothing is sent until it is made again. */
+    linkAgain: feed.lapsed,
+    /** False when this account has more posts than one page can check. */
+    complete: feed.complete,
+    sendable: feed.sendable,
+    canEdit: feed.membership.role !== "viewer",
+    cadence: { ...feed.cadence, saved: feed.cadenceSaved },
+    answer: feedAnswer({ now: feed.now, items, weeks, sendable: feed.sendable }),
+    weeks,
+    items,
+    candidates: ordered,
+    suggestions,
+    buffer: capacity && {
+      identity: feed.identity,
+      used: capacity.snapshot ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
+      limit: currentChannelLimit(capacity.constraint) ?? null,
+      checkedAt: capacity.snapshot?.checkedAt ?? null,
+      certain: !capacity.projection.unknown,
+    },
+  };
+}
+
 export const overview = query({
   args: {
     brandId: brandIdValidator,
@@ -118,52 +166,7 @@ export const overview = query({
     /** Changes when time alone makes the last answer old. */
     refreshKey: v.optional(v.number()),
   },
-  handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
-    const feed = await loadFeed(ctx, userId, args.brandId, args.timezone);
-    // Three whole weeks always contain the next fourteen days.
-    const weeks = feedWeeks({
-      cadence: feed.cadence, now: feed.now, items: feedItems(feed),
-      weeks: Math.min(9, Math.max(3, Math.floor(args.weeks ?? 3))),
-    });
-    const posts = await Promise.all(feed.entries
-      .filter(({ place }) => place.status !== "hidden" && place.status !== "cancelled")
-      .map(async (entry) => ({ ...postRow(feed, entry), version: await moveVersion(feed, entry) })));
-    const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
-      .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
-    const { ordered, before } = candidatesFor(feed);
-    const suggestions = suggestForDays({
-      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
-      candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
-      promotions: before,
-      now: feed.now,
-    });
-    const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
-    return {
-      now: feed.now,
-      accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
-      linked: feed.account !== null,
-      /** The link was made with an earlier membership. Nothing is sent until it is made again. */
-      linkAgain: feed.lapsed,
-      /** False when this account has more posts than one page can check. */
-      complete: feed.complete,
-      sendable: feed.sendable,
-      canEdit: feed.membership.role !== "viewer",
-      cadence: { ...feed.cadence, saved: feed.cadenceSaved },
-      answer: feedAnswer({ now: feed.now, items, weeks }),
-      weeks,
-      items,
-      candidates: ordered,
-      suggestions,
-      buffer: capacity && {
-        identity: feed.identity,
-        used: capacity.snapshot ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
-        limit: currentChannelLimit(capacity.constraint) ?? null,
-        checkedAt: capacity.snapshot?.checkedAt ?? null,
-        certain: !capacity.projection.unknown,
-      },
-    };
-  },
+  handler: async (ctx, args) => readOverview(ctx, await requireUserId(ctx), args),
 });
 
 /** Everything about one post, for the side panel. Works for Resonate posts and imported ones. */

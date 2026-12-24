@@ -16,6 +16,8 @@ export type FeedAnswer = {
     sending: number;
     /** Posts that the weeks up to the promised day stay behind, with no good day left for them. */
     short: number;
+    /** Posts that ask something of the owner now. Old missed ones can wait. */
+    waiting: number;
   };
 };
 
@@ -33,8 +35,12 @@ export function nextFortnight(weeks: readonly FeedWeek[]) {
  * comes before anything about empty days, and only posts that will go out by
  * themselves count as covered.
  */
-export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; weeks: readonly FeedWeek[] }): FeedAnswer {
-  const { now, items, weeks } = input;
+export function feedAnswer(input: {
+  now: number; items: readonly AnswerItem[]; weeks: readonly FeedWeek[];
+  /** Without this, nothing has to be confirmed: posts are the owner's to publish. */
+  sendable?: boolean;
+}): FeedAnswer {
+  const { now, items, weeks, sendable = true } = input;
   const days = weeks.flatMap((week) => week.days);
   const fortnight = nextFortnight(weeks);
   const near = new Set(fortnight.flatMap((day) => day.itemIds));
@@ -58,6 +64,7 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
     missed: missed.length,
     sending: items.filter((i) => i.status === "sending").length,
     short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
+    waiting: problems.length + (sendable ? unconfirmed.length : 0) + missed.filter((i) => i.at !== null && i.at > now - 7 * DAY).length,
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };

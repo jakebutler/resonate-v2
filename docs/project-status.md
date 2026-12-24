@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:15:13 PST
+Last updated: 12/24/2026 06:35:23 PST
 
 ## State
 
@@ -16,19 +16,30 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- eae1933 Read the queue again only while someone looks at it
+- d00c6bc Leave room for a timer that fires a little early
 
 ## Recent Commits
 
+- d00c6bc Leave room for a timer that fires a little early
 - eae1933 Read the queue again only while someone looks at it
 - 2329438 Merge branch 'feat/queue-feed' into feat/queue-screen
 - bb09f53 Close the gaps the sixth review found
 - f514ade Make setting the time the main step on a post that needs one
-- 5c505ca Ask for the time of a post that only has a day
 
 ## Local Working Tree
 
-- M  components/feed/FeedPage.tsx
+- A  convex/__tests__/feedWatch.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/crons.ts
+- M  convex/feed.ts
+- A  convex/feedAlertTables.ts
+- A  convex/feedWatch.ts
+- M  convex/schema.ts
+- A  lib/__tests__/sendEmail.test.ts
+- A  lib/feed/__tests__/email.test.ts
+- M  lib/feed/answer.ts
+- A  lib/feed/email.ts
+- A  lib/sendEmail.ts
 
 ## Next Agent Pickup
 
@@ -37,4 +48,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-screen
+- feat/queue-alerts
