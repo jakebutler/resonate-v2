@@ -57,11 +57,12 @@ type Progress = {
 };
 
 /** Sends in the order of their times, for as long as there is a place. True when Buffer has to be read again before it can go on. */
-async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Progress, { destination, ids, leastRequests }: Count, budget: BufferRequestBudget) {
+async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Progress, { destination, queue, leastRequests }: Count, budget: BufferRequestBudget) {
   const { refreshed, uploaded, sent } = progress;
   const done: Id<"sendConfirmations">[] = [];
   const enough = () => budget.remaining >= leastRequests && (budget.backoffUntil ?? 0) <= Date.now();
-  const others = (queue: string[]) => queue.filter((id) => !sent.includes(id)).sort().join();
+  const print = ({ dueAt, text }: Count["queue"][number]) => JSON.stringify([dueAt, text]);
+  const known = new Map(queue.map((post) => [post.id, print(post)]));
   while (enough()) {
     const next = await ctx.runMutation(internal.topUp.next, { accountId, refreshed, done });
     if (next.step === "stop") break;
@@ -73,8 +74,10 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
     let moved = false, stopped = false;
     const beforeClaim = async () => {
       // The import and other posts came after the count. Whatever the owner did in Buffer meanwhile counts too.
-      const now = await readBufferQueue(destination, bufferAdapterContext(budget));
-      moved = now.complete && others(now.providerPosts.map(({ id }) => id)) !== others(ids);
+      const now = await readBufferQueue(destination, bufferAdapterContext(budget), true);
+      // What this run sent is no surprise the first time it is there.
+      for (const post of now.providerPosts) if (sent.includes(post.id) && !known.has(post.id)) known.set(post.id, print(post));
+      moved = now.complete && (now.providerPosts.length !== known.size || now.providerPosts.some((post) => known.get(post.id) !== print(post)));
       // The claim uses the confirmation up, so what follows must not fail for want of requests.
       stopped = !now.complete || moved || !enough();
       return !stopped;

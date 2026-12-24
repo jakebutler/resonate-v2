@@ -7595,7 +7595,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/article-posts-screen
 
-## 12/24/2026 15:12:03 PST
+## 12/24/2026 15:28:58 PST
 
 ### Summary
 
@@ -7603,100 +7603,14 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	convex/__tests__/linkedInHistory.test.ts
-- M	convex/__tests__/queuePlanning.test.ts
-- M	convex/__tests__/topUp.test.ts
-- M	convex/__tests__/topUpRuns.test.ts
-- M	convex/bufferLive.ts
-- M	convex/publishReview.ts
-- M	convex/queueDispatch.ts
-- M	convex/topUp.ts
-- M	convex/topUpRun.ts
-- M	lib/__tests__/bufferHistory.test.ts
-- M	lib/bufferMediaUpload.ts
-- M	lib/readBufferHistory.ts
-- M	plans/2026-12-24-queue-keep-the-feed-full.md
+- M	convex/__tests__/prepareForPublish.test.ts
+- M	convex/prepareForPublish.ts
 
 ### Working Tree Snapshot
 
-- M  convex/__tests__/linkedInHistory.test.ts
-- M  convex/__tests__/queuePlanning.test.ts
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
-- M  convex/bufferLive.ts
-- M  convex/publishReview.ts
-- M  convex/queueDispatch.ts
-- M  convex/topUp.ts
-- M  convex/topUpRun.ts
-- M  lib/__tests__/bufferHistory.test.ts
-- M  lib/bufferMediaUpload.ts
-- M  lib/readBufferHistory.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/prepareForPublish.ts
 
 ### Branch
 
-- feat/send-confirmations
-
-## 12/24/2026 15:24:55 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	convex/__tests__/topUp.test.ts
-- M	convex/__tests__/topUpAlerts.test.ts
-- M	convex/__tests__/topUpMonth.test.ts
-- M	convex/bufferLive.ts
-- M	convex/confirmationModel.ts
-- M	convex/feedModel.ts
-- M	convex/sendConfirmations.ts
-- M	convex/topUpRun.ts
-- M	lib/feed/__tests__/classify.test.ts
-- M	lib/feed/classify.ts
-- M	plans/2026-12-24-queue-keep-the-feed-full.md
-
-### Working Tree Snapshot
-
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpAlerts.test.ts
-- M  convex/__tests__/topUpMonth.test.ts
-- M  convex/bufferLive.ts
-- M  convex/confirmationModel.ts
-- M  convex/feedModel.ts
-- M  convex/sendConfirmations.ts
-- M  convex/topUpRun.ts
-- M  lib/feed/__tests__/classify.test.ts
-- M  lib/feed/classify.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
-
-### Branch
-
-- feat/send-confirmations
-
-## 12/24/2026 15:39:08 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	convex/__tests__/topUp.test.ts
-- M	convex/__tests__/topUpRuns.test.ts
-- M	convex/bufferLive.ts
-- M	convex/topUpRun.ts
-- M	plans/2026-12-24-queue-keep-the-feed-full.md
-
-### Working Tree Snapshot
-
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
-- M  convex/bufferLive.ts
-- M  convex/topUpRun.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
-
-### Branch
-
-- feat/send-confirmations
+- fix/check-article-in-review

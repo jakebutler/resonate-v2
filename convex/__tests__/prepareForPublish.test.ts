@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { defineSchema } from "convex/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../../lib/articleContracts";
 import { blogEditorialFingerprint } from "../../lib/blogContract";
 import { destinationIdentity } from "../../lib/bufferContracts";
@@ -8,6 +8,10 @@ import { socialReleaseVersion } from "../../lib/socialPayload";
 import { seedCapacity } from "../../test-support/queueCapacityFixture";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
+
+/** GitHub and the site. Neither is asked for real. */
+const site = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("../../lib/articlePublication", async (original) => ({ ...(await original<object>()), readArticlePublication: site.read }));
 
 const modules = import.meta.glob("../**/*.ts");
 const userId = "editor";
@@ -267,37 +271,94 @@ it("accepts newer service evidence for first comments on the same account", asyn
   expect(check(await f.read(), "first-comment")).toMatchObject({ result: "pass" });
 });
 
-it("leaves a stale article to its own check", async () => {
-  const f = await fixture();
-  const { postId } = await f.user.mutation(api.publishing.createPostWithIntent, {
-    brandId, channelId: "corvo-blog", title: "Garden", content: "Garden notes.",
-  });
-  const artifact = {
-    repository: "fixture/site", prNumber: 1, branchName: "fixture",
-    mdxPath: "content/blog/garden.mdx", canonicalUrl: "https://corvolabs.com/blog/garden",
-  };
-  const article = await f.t.run(async ({ db }) => {
-    await db.patch(postId, { blogArtifact: artifact });
-    await db.patch(f.postId, {
-      content: artifact.canonicalUrl,
-      companionLink: { articlePostId: postId, canonicalUrl: artifact.canonicalUrl, placement: "body", resolvedPlacement: "body" },
+describe("a post that links to an article", () => {
+  /** The article was seen live, `minutes` ago. `now` is what GitHub and the site say when they are asked again. */
+  async function linked(minutes: number, now: Record<string, unknown> = {}) {
+    const f = await fixture();
+    const { postId } = await f.user.mutation(api.publishing.createPostWithIntent, {
+      brandId, channelId: "corvo-blog", title: "Garden", content: "Garden notes.",
     });
-    return (await db.get(postId))!;
+    const artifact = {
+      repository: "fixture/site", prNumber: 1, branchName: "fixture",
+      mdxPath: "content/blog/garden.mdx", canonicalUrl: "https://corvolabs.com/blog/garden",
+    };
+    const article = await f.t.run(async ({ db }) => {
+      await db.patch(postId, { blogArtifact: artifact, prUrl: "https://github.com/fixture/site/pull/1" });
+      await db.patch(f.postId, {
+        content: artifact.canonicalUrl,
+        companionLink: { articlePostId: postId, canonicalUrl: artifact.canonicalUrl, placement: "body", resolvedPlacement: "body" },
+      });
+      return (await db.get(postId))!;
+    });
+    const evidence = () => ({
+      checkedAt: Date.now(), editorialVersion: blogEditorialFingerprint(article),
+      artifactVersion: articleArtifactVersion(artifact), prState: "merged" as const, mergeSha: "merge", deploymentSha: "merge",
+      deploymentState: "success" as const, deploymentContainsArticle: true, articleBlobSha: "blob", availability: "verified" as const,
+    });
+    await f.t.mutation(internal.articleDependencies.record, {
+      postId, userId, expectedArtifactVersion: articleArtifactVersion(artifact), key: "fixture",
+      expectedSourceVersion: articlePublicationSourceVersion(article), evidence: { ...evidence(), checkedAt: Date.now() - minutes * minute },
+    });
+    site.read.mockReset().mockImplementation(async () => ({ evidence: { ...evidence(), ...now } }));
+    return f;
+  }
+
+  it("is checked together with its article when the last look at it is too old", async () => {
+    const f = await linked(16);
+    expect(check(await f.read(), "article")).toMatchObject({ result: "fail", fix: { target: "articlePublication.refresh" } });
+    f.serve(...success);
+    const result = await f.prepare();
+    expect(site.read).toHaveBeenCalledTimes(1);
+    expect(check(result, "article")).toMatchObject({ result: "pass" });
+    expect(result.checks.filter(({ result }) => result === "fail" || result === "unknown")).toEqual([]);
+    expect(f.calls()).toEqual(orderedReads);
+    expect((await f.evidence()).attempts).toEqual([]);
   });
-  await f.t.mutation(internal.articleDependencies.record, {
-    postId, userId, expectedArtifactVersion: articleArtifactVersion(artifact), key: "fixture",
-    expectedSourceVersion: articlePublicationSourceVersion(article),
-    evidence: {
-      checkedAt: Date.now() - 16 * minute, editorialVersion: blogEditorialFingerprint(article),
-      artifactVersion: articleArtifactVersion(artifact), prState: "merged", mergeSha: "merge", deploymentSha: "merge",
-      deploymentState: "success", deploymentContainsArticle: true, articleBlobSha: "blob", availability: "verified",
-    },
+
+  it("waits for a slow site, while Buffer is asked at the same time", async () => {
+    const f = await linked(16);
+    const answer = await site.read();
+    let arrive = () => {};
+    site.read.mockReset().mockReturnValue(new Promise((resolve) => { arrive = () => resolve(answer); }));
+    f.serve(...success);
+    let over = false;
+    const prepared = f.prepare().finally(() => { over = true; });
+    await vi.waitFor(() => expect(f.calls()).toEqual(orderedReads));
+    expect(over).toBe(false);
+    arrive();
+    expect(check(await prepared, "article")).toMatchObject({ result: "pass" });
   });
-  f.serve(...success);
-  const result = await f.prepare();
-  expect(check(result, "article")).toMatchObject({ fix: { target: "articlePublication.refresh" } });
-  expect(result.ready).toBe(false);
-  expect(f.calls()).toEqual(orderedReads);
+
+  it("does not look at the article again within a few minutes", async () => {
+    const f = await linked(5);
+    f.serve(...success);
+    expect(check(await f.prepare(), "article")).toMatchObject({ result: "pass" });
+    expect(site.read).not.toHaveBeenCalled();
+  });
+
+  it("says so when the article is not live any more, or could not be checked", async () => {
+    let f = await linked(16, { availability: "unverified" });
+    f.serve(...success);
+    expect(check(await f.prepare(), "article")).toMatchObject({ result: "unknown", sentence: "The article could not be verified as live." });
+
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    f = await linked(16);
+    site.read.mockRejectedValue(new Error(secret));
+    f.serve(...success);
+    const result = await f.prepare();
+    expect(check(result, "article")).toMatchObject({ result: "fail", fix: { target: "articlePublication.refresh" } });
+    // Buffer was asked all the same, and nothing private is written down.
+    expect(f.calls()).toEqual(orderedReads);
+    expect(check(result, "capacity")).toMatchObject({ result: "pass" });
+    expect(JSON.stringify(said.mock.calls)).not.toContain(secret);
+  });
+
+  it("still tells about its article when Buffer cannot be read", async () => {
+    const f = await linked(16);
+    const result = await f.prepare();
+    expect(check(result, "account")).toMatchObject({ result: "unknown" });
+    expect(check(result, "article")).toMatchObject({ result: "pass" });
+  });
 });
 
 it("does not substitute a month-old plan limit for an unreported live organisation limit", async () => {

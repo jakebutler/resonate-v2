@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:39:08 PST
+Last updated: 12/24/2026 15:28:58 PST
 
 ## State
 
@@ -16,23 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
+- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
 
 ## Recent Commits
 
-- 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
-- 2bbc204 fix(queue): read Buffer again after images, and compare changed posts exactly
-- a81e238 Merge main into feat/send-confirmations
-- ac8e6fe Count Buffer's queue before reading what is out, and compare what it says now
 - 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
+- 634b2e9 Run the queue's browser tests in one time zone on every machine
+- 368bec6 Show a typed note in full before it is thrown away
+- b6fb890 Keep a retried order in its place, and tell orders apart by their note
+- 3b76511 Merge main into feat/article-posts-screen
 
 ## Local Working Tree
 
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
-- M  convex/bufferLive.ts
-- M  convex/topUpRun.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/prepareForPublish.ts
 
 ## Next Agent Pickup
 
@@ -41,4 +38,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/send-confirmations
+- fix/check-article-in-review
