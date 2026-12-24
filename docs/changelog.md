@@ -7167,7 +7167,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/post-archive
 
-## 12/24/2026 11:04:17 PST
+## 12/24/2026 10:55:04 PST
 
 ### Summary
 
@@ -7175,18 +7175,48 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/__tests__/PersistedPublishingPanel.test.tsx
-- M	components/feed/FeedPage.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	e2e/queue.spec.ts
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/feedWatch.ts
+- M	convex/postArchive.ts
+- M	lib/feed/__tests__/answer.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/classify.ts
 
 ### Working Tree Snapshot
 
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  e2e/queue.spec.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedWatch.ts
+- M  convex/postArchive.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
 
 ### Branch
 
-- feat/queue-alerts-screen
+- feat/post-archive
+
+## 12/24/2026 11:04:01 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	lib/cadence.ts
+- M	lib/feed/__tests__/answer.test.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  lib/cadence.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/post-archive

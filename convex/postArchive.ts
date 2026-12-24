@@ -44,8 +44,10 @@ export async function archiveProblem(ctx: QueryCtx, post: Post, evidence: Eviden
   const attempts = evidence.attempts.map((attempt) => (attempt.status === "success" && !attempt.providerPostId && attempt._id === state?.lastAttemptId
     ? { ...attempt, providerPostId: state.providerPostId } : attempt));
   const rows = attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
-  const over = ["unsent", "failed", "simulated", "withdrawn"].includes(dispatchClass({ ...evidence, attempts })) &&
-    !scheduleHold(state ?? null, { rows, overflow: false });
+  // Buffer took it and says now that it could not send it. For this, that is as final as taking it back.
+  const providerStates = evidence.providerStates.map((row) => (row.status === "failed" && !row.simulated && row.providerPostId ? { ...row, status: "cancelled" as const } : row));
+  const over = ["unsent", "failed", "simulated", "withdrawn"].includes(dispatchClass({ ...evidence, attempts, providerStates })) &&
+    !scheduleHold(providerStates[0] ?? null, { rows, overflow: false });
   return over && !(await wentOut(ctx, post, evidence)) ? null : "This post went out, or may still go out, so it cannot be archived.";
 }
 

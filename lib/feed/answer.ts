@@ -103,7 +103,8 @@ export function nextTurn({ now, items, timezone }: {
     // be waiting then, where it is a day earlier.
     return [1 - NEAR_DAYS, 1].map((days) => {
       const day = { scheduledDate: addDays(localDay(at, timezone), days), timezone };
-      return dueAt({ ...day, scheduledTime: "00:00" }) ?? dayAt(day)!;
+      // In some places the clocks change at midnight, and that day begins at one.
+      return dueAt({ ...day, scheduledTime: "00:00" }) ?? dueAt({ ...day, scheduledTime: "01:00" }) ?? dayAt(day)!;
     });
   }).filter((at) => at > now);
   return turns.length ? Math.min(...turns) : null;

@@ -14,13 +14,17 @@ export class CadenceError extends Error {
   }
 }
 
+/** Making one takes far longer than using it, and a calendar needs hundreds of days. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
 export function localDay(ms: number, timezone: string) {
   try {
     if (timezone !== "UTC" && !/^[A-Za-z_+-]+(?:\/[A-Za-z0-9_+-]+)+$/.test(timezone))
       throw new RangeError();
-    return new Intl.DateTimeFormat("sv-SE", {
+    let format = dayFormats.get(timezone);
+    if (!format) dayFormats.set(timezone, (format = new Intl.DateTimeFormat("sv-SE", {
       timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
-    }).format(ms);
+    })));
+    return format.format(ms);
   } catch {
     throw new CadenceError("timezone", "Choose a valid time zone.");
   }

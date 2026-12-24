@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 11:04:17 PST
+Last updated: 12/24/2026 11:04:01 PST
 
 ## State
 
@@ -16,22 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- d88b2e9 Merge the last server fixes
+- f5001cf Let a post go that Buffer took and could not send
 
 ## Recent Commits
 
-- d88b2e9 Merge the last server fixes
-- 65a5bb1 Archive a post from the Queue, and let the server keep the menu number right
+- f5001cf Let a post go that Buffer took and could not send
 - f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
-- 4748d89 Merge the server side of archiving and counting
 - 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
+- 9fa37cd Archive only what was never out, and leave it out of its series too
 
 ## Local Working Tree
 
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  e2e/queue.spec.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  lib/cadence.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/schedules.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts-screen
+- feat/post-archive
