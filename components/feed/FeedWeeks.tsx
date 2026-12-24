@@ -1,0 +1,84 @@
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { cn } from "@/lib/utils";
+import { dayWords, posts, reasonWords, statusFor, timeWords, weekWords } from "@/lib/feed/words";
+import type { FeedRow, Overview } from "./types";
+
+function DateBlock({ day }: { day: string }) {
+  const [weekday, date] = dayWords(day).split(", ");
+  return <span className="w-14 shrink-0"><span className="block font-medium">{weekday}</span><span className="block text-rs-sm text-rs-ink-muted">{date}</span></span>;
+}
+
+function PostLine({ row, day, timezone, sendable, marked, onOpen }: {
+  row: FeedRow; day: string; timezone: string; sendable: boolean; marked: boolean; onOpen: () => void;
+}) {
+  // Cancelled and archived posts never reach this list.
+  const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable);
+  const where = row.kind === "linkedin" ? "Posted on LinkedIn"
+    : row.series.length ? row.series.map((s) => (s.kind === "sequence" ? `Part ${s.order} of ${s.title}` : s.title)).join(" · ") : null;
+  return <button type="button" onClick={onOpen}
+    className={cn("flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left hover:bg-rs-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-rs-action", marked && "bg-rs-action-soft")}>
+    <DateBlock day={day} />
+    <span className="min-w-0 flex-1 space-y-0.5">
+      <span className="line-clamp-2 block font-medium break-words">{row.title}</span>
+      <span className="line-clamp-1 block text-rs-sm break-words text-rs-ink-muted">{row.excerpt}</span>
+      <span className="block text-rs-sm text-rs-ink-subtle">{[row.at === null ? null : timeWords(row.at, timezone), where].filter(Boolean).join(" · ")}</span>
+    </span>
+    <StatusPill tone={tone} className="shrink-0">{word}</StatusPill>
+  </button>;
+}
+
+function OpenLine({ day, suggestion, title, timezone, canEdit, onFill }: {
+  day: string; suggestion?: Overview["suggestions"][number]; title?: string; timezone: string; canEdit: boolean; onFill: () => void;
+}) {
+  return <div className="flex flex-wrap items-start gap-3 px-4 py-3">
+    <DateBlock day={day} />
+    <div className="min-w-48 flex-1 space-y-0.5">
+      <p className="font-medium">Open day</p>
+      {suggestion && title
+        ? <p className="text-rs-sm break-words text-rs-ink-muted">You could use “{title}”. {reasonWords(suggestion.reason, timezone)}.</p>
+        : <p className="text-rs-sm text-rs-ink-muted">No waiting post fits this day.</p>}
+    </div>
+    {canEdit && <Button size="sm" variant="secondary" aria-label={`Fill ${dayWords(day, "long")}`} onClick={onFill}>Fill this day</Button>}
+  </div>;
+}
+
+export const dayId = (day: string) => `day-${day}`;
+
+/** Every day that holds something or could, week by week. */
+export function FeedWeeks({ page, seriesId, onOpen, onFill, onMore }: {
+  page: Overview; seriesId?: string; onOpen: (id: string) => void; onFill: (day: string) => void; onMore?: () => void;
+}) {
+  const rows = new Map(page.items.map((item) => [item.id, item]));
+  const { timezone, perWeek } = page.cadence;
+  return <div className="space-y-6">
+    {page.weeks.map((week, index) => {
+      const days = week.days.filter((day) => day.itemIds.length || day.state === "open");
+      const label = weekWords(week, index);
+      return <section key={week.start} aria-label={label} className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 className="text-rs-lg font-semibold">{label}</h2>
+          <p className="text-rs-sm text-rs-ink-muted">
+            {perWeek ? `${week.covered} of ${posts(perWeek)} going out` : `${posts(week.covered)} going out`}
+            {week.needsYou > 0 && ` · ${week.needsYou} not confirmed`}
+          </p>
+        </div>
+        {days.length === 0
+          ? <p className="rounded-panel border border-rs-line px-4 py-3 text-rs-ink-muted">Nothing planned{week.short ? ", and no good days are left" : ""}.</p>
+          : <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
+            {days.map((day) => {
+              const suggestion = page.suggestions.find((s) => s.at === day.at);
+              return <li key={day.day} id={dayId(day.day)} tabIndex={-1} className="scroll-mt-4 divide-y divide-rs-line outline-none focus:bg-rs-action-soft">
+                {day.itemIds.map((id) => rows.get(id)).filter((row) => row !== undefined).map((row) =>
+                  <PostLine key={row.id} row={row} day={day.day} timezone={timezone} sendable={page.sendable} onOpen={() => onOpen(row.id)}
+                    marked={Boolean(seriesId && row.kind === "post" && row.series.some((s) => s.id === seriesId))} />)}
+                {day.state === "open" && <OpenLine day={day.day} suggestion={suggestion} timezone={timezone} canEdit={page.canEdit}
+                  title={suggestion && rows.get(suggestion.candidateId)?.title} onFill={() => onFill(day.day)} />}
+              </li>;
+            })}
+          </ul>}
+      </section>;
+    })}
+    {onMore && <Button variant="secondary" onClick={onMore}>Show two more weeks</Button>}
+  </div>;
+}

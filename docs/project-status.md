@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 01:19:14 PST
+Last updated: 12/24/2026 01:37:11 PST
 
 ## State
 
@@ -16,50 +16,30 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- d05bc50 feat: one shared picture of each LinkedIn feed
+- f12814a fix: only count what Buffer accepted, and only accept answers for the text shown
 
 ## Recent Commits
 
+- f12814a fix: only count what Buffer accepted, and only accept answers for the text shown
 - d05bc50 feat: one shared picture of each LinkedIn feed
 - 84ae971 fix: spend at most two Buffer requests while the balance is unknown
 - 3d50fed fix: never read Buffer without a known request balance
 - 9166f9d fix: count every Buffer request against the monthly reserve
-- f079a53 fix: harden the LinkedIn import after review
 
 ## Local Working Tree
 
-- M  components/__tests__/calendarView.test.ts
-- A  components/feed/AlreadyPosted.tsx
-- A  components/feed/__tests__/AlreadyPosted.test.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/PublishingCalendar.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/calendarItem.ts
-- M  components/publishing/calendarView.ts
-- M  components/publishing/useCalendarState.ts
-- M  convex/__tests__/feed.test.ts
-- M  convex/__tests__/queueRelease.test.ts
-- M  convex/bufferAttempts.ts
-- M  convex/bufferLive.ts
-- M  convex/feed.ts
-- M  convex/feedModel.ts
-- M  convex/feedTables.ts
-- M  convex/linkedInHistory.ts
-- M  convex/publicationHold.ts
-- M  convex/publishReadiness.ts
-- M  convex/publishing.ts
-- M  lib/feed/__tests__/classify.test.ts
-- M  lib/feed/__tests__/suggest.test.ts
-- M  lib/feed/answer.ts
-- M  lib/feed/classify.ts
-- A  lib/feed/refusal.ts
-- M  lib/feed/schedule.ts
-- M  lib/feed/suggest.ts
-- A  lib/feed/words.ts
-- ?? components/feed/FeedAnswer.tsx
-- ?? components/feed/FeedWeeks.tsx
-- ?? components/feed/FillPanel.tsx
-- ?? components/feed/types.ts
+- M  app/queue/page.tsx
+- A  components/feed/FeedAccount.tsx
+- A  components/feed/FeedAnswer.tsx
+- A  components/feed/FeedPage.tsx
+- A  components/feed/FeedWeeks.tsx
+- A  components/feed/FillPanel.tsx
+- A  components/feed/NeedsYou.tsx
+- A  components/feed/PostPanel.tsx
+- A  components/feed/PublishedList.tsx
+- A  components/feed/types.ts
+- A  components/feed/useSave.ts
+- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 
@@ -68,4 +48,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-feed
+- feat/queue-screen

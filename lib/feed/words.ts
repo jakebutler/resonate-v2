@@ -18,15 +18,20 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
   failed: { word: "Failed", tone: "danger" },
 };
 
+/** An account Resonate cannot send to has nothing to confirm: its posts are the owner's to publish. */
+export const statusFor = (status: keyof typeof statusWords, sendable: boolean) =>
+  sendable || status !== "not-confirmed" ? statusWords[status] : { word: "You post this", tone: "yours" as const };
+
 /** What the next step does for the owner, or null when nothing is needed. */
-export function needWords(need: FeedNeed | null): string | null {
+export function needWords(need: FeedNeed | null, sendable = true): string | null {
   switch (need) {
     case "check": return "We could not confirm this went out. Check it before doing anything else.";
     case "retry": return "Sending failed. Nothing was published.";
     case "answer": return "This looks like a post that is already on LinkedIn.";
     case "new-date": return "Its date passed and it was never sent.";
     case "approve":
-    case "send": return "It has a date, but it will not go out until you confirm it.";
+    case "send": return sendable ? "It has a date, but it will not go out until you confirm it."
+      : "Resonate cannot send to this account. Copy the text, publish it on LinkedIn, then mark it as posted.";
     case "date": return "It has no date yet.";
     default: return null;
   }
@@ -40,6 +45,8 @@ export const dateWords = (at: number, timezone: string) =>
 export const timeWords = (at: number, timezone: string) =>
   new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone }).format(at);
 export const posts = (count: number) => `${count} ${count === 1 ? "post" : "posts"}`;
+export const viewsWords = (impressions: number | null) =>
+  impressions === null ? null : `${impressions.toLocaleString("en-US")} ${impressions === 1 ? "view" : "views"}`;
 const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
 
 export function agoWords(at: number, now: number) {
@@ -76,7 +83,7 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
 }
 
 /** The one sentence at the top of the page, and what its button does. */
-export function answerWords(answer: FeedAnswer, title: (id: string) => string | undefined): {
+export function answerWords(answer: FeedAnswer, title: (id: string) => string | undefined, account = { sendable: true, perWeek: 3 }): {
   sentence: string;
   detail: string | null;
   button: string | null;
@@ -91,6 +98,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     case "answer":
       return { sentence: "Is this post already on LinkedIn?", detail: named(action.id), button: "Compare the two" };
     case "confirm":
+      if (!account.sendable)
+        return { sentence: `${posts(counts.notConfirmed)} for you to publish in the next two weeks`, detail: named(action.ids[0]), button: "Open the first one" };
       return {
         sentence: `${posts(counts.notConfirmed)} will not go out until you confirm ${counts.notConfirmed === 1 ? "it" : "them"}`,
         detail: counts.open ? `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} still open.` : null,
@@ -109,6 +118,7 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     case "none":
       return action.through
         ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: null, button: null }
-        : { sentence: "Nothing is planned for the next two weeks", detail: null, button: null };
+        : !account.perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: "Set a rhythm" }
+          : { sentence: "Nothing is planned for the next two weeks", detail: null, button: null };
   }
 }
