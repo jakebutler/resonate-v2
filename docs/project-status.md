@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 16:50:46 PST
+Last updated: 12/23/2026 16:01:59 PST
 
 ## State
 
@@ -16,30 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 550c772 Merge branch 'main' into feat/linkedin-media-editor
+- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
 
 ## Recent Commits
 
-- 550c772 Merge branch 'main' into feat/linkedin-media-editor
-- 991ff12 fix: protect descriptions and text from stale saves in the image editor
-- ec30fb9 fix: keep image edits separate from unsaved text and dates
-- 4b4ffea feat: add images and alt text in the LinkedIn post editor
-- ad77726 fix: detect image type, retry expired sign-ins and explain animated images
+- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
+- 65e2188 Keep emoji sequences intact and soften typographic space findings
+- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
+- 526e919 Flag invisible characters and clean generated series copy before review
+- 8625d1e Pin LinkedIn humanizer and add advisory specificity, voice and sentence CV checks
 
 ## Local Working Tree
 
-- M  components/__tests__/__snapshots__/PersistedPublishingPanel.structure.test.tsx.snap
-- M  components/publishing/PostMediaEditor.tsx
-- M  components/publishing/__tests__/PostMediaEditor.test.tsx
-- M  convex/__tests__/postMedia.test.ts
-- M  convex/postMedia.ts
-- M  docs/post-media-storage.md
-- M  docs/verification/reports/evidence/lm-02/failed-upload-1360.png
-- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
-- M  docs/verification/reports/lm-02.md
-- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
-- M  lib/uploadPostMedia.test.ts
-- M  lib/uploadPostMedia.ts
+- M  convex/__tests__/seriesDrafting.test.ts
+- M  lib/humanizer/__tests__/corvoOverlay.test.ts
+- M  lib/humanizer/patterns.ts
+- M  lib/humanizer/upstream.json
 
 ## Next Agent Pickup
 
@@ -48,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/linkedin-media-editor
+- codex/humanizer-upstream-5-0-2

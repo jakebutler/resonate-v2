@@ -47,9 +47,15 @@ it("flags a contrastive reframe as an opener but only notes it mid-piece", () =>
 });
 
 it("allows about one em dash per 200 words for Corvo", () => {
-  const words = Array.from({ length: 150 }, (_, i) => "word" + i).join(" ");
+  const words = Array.from({ length: 200 }, (_, i) => "word" + i).join(" ");
   const text = words + " — one. Two — three.";
   expect(detect(text, corvo).filter(f => f.ruleId === "dash-density")).toHaveLength(1);
+  expect(detect(text, { brand: "personal" }).filter(f => f.ruleId === "dash-density")).toHaveLength(0);
+});
+
+it("flags a single em dash in a short Corvo post", () => {
+  const text = "The new kiln fires faster—it also uses more gas.";
+  expect(hit(text, "dash-density")).toMatchObject({ severity: "revise", excerpt: "—" });
   expect(detect(text, { brand: "personal" }).filter(f => f.ruleId === "dash-density")).toHaveLength(0);
 });
 
