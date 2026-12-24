@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { linkKey, plainLinks, shortLinks } from "../lib/linkedInLinks";
+import { shortLinks } from "../lib/linkedInLinks";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,

@@ -6532,3 +6532,21 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 01:56:46 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/linkedInHistory.ts
+
+### Working Tree Snapshot
+
+- M  convex/linkedInHistory.ts
+
+### Branch
+
+- feat/queue-feed
