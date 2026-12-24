@@ -32,7 +32,8 @@ export type FeedEntry = {
   evidence: Awaited<ReturnType<typeof loadDispatchEvidence>>;
   intent: Doc<"v2PublishingIntents"> | null;
   place: FeedPlace;
-  articleId: Id<"v2Posts"> | null;
+  /** Every article it belongs to or links to, the one it was written for first. */
+  articles: Id<"v2Posts">[];
   series: SeriesPlace[];
   /** In more series than were read, so its place in them is not known. */
   crowded: boolean;
@@ -65,16 +66,16 @@ async function seriesPlaces(ctx: Reader, post: Post) {
     .withIndex("by_post", (q) => q.eq("postId", post._id))
     .take(MOST_SERIES + 1);
   const places: SeriesPlace[] = [];
-  let articleId: Id<"v2Posts"> | null = null;
+  const articles: Id<"v2Posts">[] = [];
   for (const link of links.slice(0, MOST_SERIES)) {
     const [series, entry] = await Promise.all([ctx.db.get(link.seriesId), ctx.db.get(link.entryId)]);
     if (!series || !entry || series.userId !== post.userId || series.brandId !== post.brandId) continue;
     const parsed = readEntry(series, entry);
     if (parsed.kind === "malformed") continue;
-    if (parsed.kind === "article") articleId ??= parsed.articlePostId;
+    if (parsed.kind === "article") articles.push(parsed.articlePostId);
     places.push({ id: series._id, title: series.title, kind: parsed.kind, order: entry.sequence, revision: series.revision });
   }
-  return { places, articleId, crowded: links.length > MOST_SERIES };
+  return { places, articles, crowded: links.length > MOST_SERIES };
 }
 
 export async function readCadence(ctx: Reader, userId: string, brandId: BrandId) {
@@ -113,18 +114,17 @@ export async function loadFeed(
     const key = linkKey(article.blogArtifact?.canonicalUrl);
     if (key) articleByLink.set(key, article._id);
   }
-  const articleFor = (keys: (string | null)[]) =>
-    keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
+  const articlesFor = (keys: (string | null)[]) => [...new Set(keys.flatMap((key) => (key && articleByLink.get(key)) || []))];
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
-  const { known } = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
+  const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
     linkedIn.filter((post, index) => index < MOST_POSTS || post._id === also).map(async (post): Promise<FeedEntry> => {
-      const [evidence, { places, articleId, crowded }] = await Promise.all([
+      const [evidence, { places, articles: planned, crowded }] = await Promise.all([
         loadDispatchEvidence(ctx, post), seriesPlaces(ctx, post),
       ]);
       const dispatch = dispatchClass(evidence);
@@ -141,9 +141,11 @@ export async function loadFeed(
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
       return {
         post, evidence, intent, published, marked, question, series: places, crowded, archived, held,
-        articleId: post.companionLink?.articlePostId ?? articleId ??
-          articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))) ??
-          articleFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
+        articles: [...new Set([
+          ...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned,
+          ...articlesFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
+          ...articlesFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
+        ])],
         place: classifyPost({
           now,
           // A repeat of a post that is listed anyway has nothing left to do.
@@ -170,7 +172,7 @@ export async function loadFeed(
   return {
     now, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
-    cadenceSaved: saved !== null, articles, live, articleFor, entries, history, recent, complete,
+    cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, recent, complete,
   };
 }
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;
@@ -188,11 +190,11 @@ export function moveHold({ place, intent, evidence, question, held, crowded, arc
 
 /**
  * Everything a proposed date was based on: the saved post, its calendar entry,
- * its places in a series, its article and the account.
+ * its places in a series, its articles and the account it would go to.
  */
-export const moveVersion = (feed: Feed, { post, intent, series, articleId }: FeedEntry) =>
+export const moveVersion = (feed: Feed, { post, intent, series, articles }: FeedEntry) =>
   sha256(JSON.stringify([
-    postSaveVersion({ post, intent }), intent?._id, articleId, feed.account?._id,
+    postSaveVersion({ post, intent }), intent?._id, articles, feed.account?._id, feed.identity,
     series.map(({ id, order, revision }) => [id, order, revision]),
   ]));
 
@@ -214,14 +216,10 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
  */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [
-    ...feed.entries.flatMap(({ post, place, articleId }) =>
-      articleId && place.at !== null && !skip.has(post._id) &&
-      ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(place.status)
-        ? [{ articleId: articleId as string, at: place.at }] : []),
-    ...feed.recent.flatMap((row) => {
-      const articleId = feed.articleFor(historyLinkKeys(row));
-      return articleId ? [{ articleId: articleId as string, at: row.sentAt }] : [];
-    }),
+    ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
+      at !== null && !skip.has(post._id) && ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status)
+        ? articles.map((articleId) => ({ articleId, at })) : []),
+    ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];
 }
 

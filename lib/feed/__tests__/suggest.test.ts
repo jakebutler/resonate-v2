@@ -5,7 +5,7 @@ import { orderCandidates, restHold, suggestForDays, type Candidate } from "../su
 const DAY = 86_400_000;
 const now = 1000 * DAY;
 const candidate = (id: string, over: Partial<Candidate> = {}): Candidate =>
-  ({ id, kind: "missed", articleId: id, approved: true, at: now - 50 * DAY, ...over });
+  ({ id, kind: "missed", articleIds: [id], approved: true, at: now - 50 * DAY, ...over });
 const days = (...offsets: number[]) => offsets.map((d) => now + d * DAY);
 const pick = (openAt: number[], candidates: Candidate[], promotions: { articleId: string; at: number }[] = []) =>
   suggestForDays({ openAt, candidates: orderCandidates(candidates, promotions, now), promotions, now }).map((s) => s.candidateId);
@@ -26,9 +26,13 @@ describe("what goes on an open day", () => {
     ]);
   });
   it("keeps two posts for one article two weeks apart, counting its own earlier suggestions", () => {
-    const list = [candidate("one", { articleId: "x" }), candidate("two", { articleId: "x", at: now - 49 * DAY })];
+    const list = [candidate("one", { articleIds: ["x"] }), candidate("two", { articleIds: ["x"], at: now - 49 * DAY })];
     expect(pick(days(1, 3, 14, 15), list)).toEqual(["one", "two"]);
     expect(suggestForDays({ openAt: days(1, 3, 14, 15), candidates: list, promotions: [], now }).map((s) => s.at)).toEqual(days(1, 15));
+  });
+  it("rests every article of a post that promotes more than one", () => {
+    const list = [candidate("both", { articleIds: ["x", "y"] }), candidate("other", { articleIds: ["y"], at: now - 49 * DAY })];
+    expect(suggestForDays({ openAt: days(1, 3, 15), candidates: list, promotions: [], now }).map((s) => s.at)).toEqual(days(1, 15));
   });
   it("rests an article 60 days before a new angle", () => {
     const list = [candidate("a", { kind: "promote" })];
@@ -37,11 +41,11 @@ describe("what goes on an open day", () => {
   });
   it("also looks ahead: a post dated for next week blocks its article this week", () => {
     const dated = [{ articleId: "a", at: now + 9 * DAY }];
-    expect(pick(days(2), [candidate("p", { articleId: "a" })], dated)).toEqual([]);
-    expect(restHold(candidate("p", { articleId: "a" }), now + 2 * DAY, dated)).toBe(now + 23 * DAY);
+    expect(pick(days(2), [candidate("p", { articleIds: ["a"] })], dated)).toEqual([]);
+    expect(restHold(candidate("p", { articleIds: ["a"] }), now + 2 * DAY, dated)).toBe(now + 23 * DAY);
   });
   it("leaves a day open when nothing is rested, and still fills the next one", () => {
-    const list = [candidate("one", { articleId: "x" }), candidate("free", { articleId: null, kind: "undated" })];
+    const list = [candidate("one", { articleIds: ["x"] }), candidate("free", { articleIds: [], kind: "undated" })];
     expect(suggestForDays({ openAt: days(1, 20), candidates: list, promotions: [{ articleId: "x", at: now }], now })
       .map((s) => [s.candidateId, s.at])).toEqual([["free", now + DAY], ["one", now + 20 * DAY]]);
   });
