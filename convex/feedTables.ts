@@ -13,7 +13,36 @@ export const feedCadenceValidator = v.object({
 /** A post that is out: found on LinkedIn, marked by the owner, or sent by Resonate. */
 export const publishedIdValidator = v.union(v.id("linkedInPosts"), v.id("manualPublications"), v.id("v2PublishAttempts"));
 
+/** What a new post about an article is built on. */
+export const startValidator = v.union(
+  v.object({ kind: v.literal("section"), key: v.string() }),
+  v.object({ kind: v.literal("article"), articleId: v.id("v2Posts") }),
+  v.object({ kind: v.literal("idea"), ideaId: v.id("capturedIdeas") }),
+);
+
 export const feedTables = {
+  /** Each time a draft about an article was written, or was meant to be. It is there before anything is paid for. */
+  articlePostRuns: defineTable({
+    userId: v.string(),
+    brandId: brandIdValidator,
+    articleId: v.id("v2Posts"),
+    start: startValidator,
+    note: v.string(),
+    day: v.optional(v.string()),
+    timezone: v.optional(v.string()),
+    requestId: v.string(),
+    /** Everything it is written from. */
+    snapshot: v.string(),
+    status: v.union(v.literal("running"), v.literal("stored"), v.literal("failed")),
+    startedAt: v.number(),
+    leaseUntil: v.number(),
+    spentCents: v.number(),
+    calls: v.number(),
+    problem: v.optional(v.string()),
+    postId: v.optional(v.id("v2Posts")),
+    dated: v.optional(v.boolean()),
+  }).index("by_user_and_start", ["userId", "startedAt"]).index("by_user_and_request", ["userId", "requestId"]),
+
   /** How often one LinkedIn account should post. */
   feedCadences: defineTable({
     userId: v.string(),

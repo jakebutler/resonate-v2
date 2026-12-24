@@ -3,7 +3,13 @@ export const REPEAT_REST_DAYS = 60;
 const DAY = 86_400_000;
 
 /** One time an article was promoted, or will be: published, in Buffer, or dated. */
-export type Promotion = { articleId: string; at: number };
+export type Promotion = {
+  articleId: string; at: number;
+  /** By a post that was written to promote it once more. */
+  repeat?: boolean;
+  /** It was sent, but nobody has seen it published. It keeps its distance and is never called the last post. */
+  unsure?: boolean;
+};
 export type Candidate = {
   id: string;
   /** missed and undated: an existing post. promote: an article that needs a new draft. */
@@ -11,6 +17,8 @@ export type Candidate = {
   /** A post can promote more than one article. */
   articleIds: readonly string[];
   approved: boolean;
+  /** Written to promote an article once more, so it keeps the long distance to its other posts. */
+  repeat?: boolean;
   /** The missed date, the day an undated post was written, or the day the article went live. */
   at: number;
 };
@@ -19,7 +27,8 @@ export type Suggestion = {
   candidateId: string;
   kind: Candidate["kind"];
   reason:
-    | { code: "never-promoted" }
+    /** Something posted by hand can be unknown, so this is not the same as never. */
+    | { code: "no-known-post" }
     | { code: "missed"; at: number }
     | { code: "undated" }
     | { code: "last-promoted"; days: number };
@@ -29,31 +38,34 @@ const rank = { missed: 0, undated: 1, promote: 2 } as const;
 
 function lastBefore(promotions: readonly Promotion[], { articleIds }: Pick<Candidate, "articleIds">, at: number) {
   return promotions
-    .filter((p) => articleIds.includes(p.articleId) && p.at <= at)
+    .filter((p) => !p.unsure && articleIds.includes(p.articleId) && p.at <= at)
     .reduce<number | null>((latest, p) => (latest === null || p.at > latest ? p.at : latest), null);
 }
 
-/** Null when its articles are rested enough on that day, otherwise the first day they will be. */
+/**
+ * Null when its articles are rested enough on that day, otherwise the first day
+ * they will be. The long rest counts when either of two posts is a repeat.
+ */
 export function restHold(
-  candidate: Pick<Candidate, "kind" | "articleIds">,
+  candidate: Pick<Candidate, "kind" | "articleIds" | "repeat">,
   at: number,
   promotions: readonly Promotion[],
 ): number | null {
-  const rest = (candidate.kind === "promote" ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
+  const rest = ({ repeat }: Promotion) => (repeat || candidate.kind === "promote" || candidate.repeat ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
   // Look both ways: a post already dated for next week counts too. The half day
   // of slack keeps another time of day, or a clock change, from adding a day.
-  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest - DAY / 2);
-  return near.length ? Math.max(...near.map((p) => p.at)) + rest : null;
+  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest(p) - DAY / 2);
+  return near.length ? Math.max(...near.map((p) => p.at + rest(p))) : null;
 }
 
-/** Existing posts first, then articles. Inside each: never promoted, then longest ago, then oldest. */
+/** Existing posts first, then articles. Inside each: no known promotion, then longest ago, then oldest. */
 export function orderCandidates(candidates: readonly Candidate[], promotions: readonly Promotion[], now: number) {
-  const last = (c: Candidate) => lastBefore(promotions, c, now);
+  const last = (c: Candidate) => lastBefore(promotions, c, now) ?? 0;
   return [...candidates].sort(
     (a, b) =>
       rank[a.kind] - rank[b.kind] ||
       Number(b.approved) - Number(a.approved) ||
-      (last(a) ?? 0) - (last(b) ?? 0) ||
+      last(a) - last(b) ||
       a.at - b.at ||
       a.id.localeCompare(b.id),
   );
@@ -89,10 +101,11 @@ export function suggestForDays(input: {
           : candidate.kind === "undated"
             ? { code: "undated" }
             : last === null
-              ? { code: "never-promoted" }
+              ? { code: "no-known-post" }
               : { code: "last-promoted", days: Math.floor((input.now - last) / DAY) },
     });
-    promotions.push(...candidate.articleIds.map((articleId) => ({ articleId, at })));
+    const repeat = candidate.kind === "promote" || candidate.repeat;
+    promotions.push(...candidate.articleIds.map((articleId) => ({ articleId, at, repeat })));
   }
   return suggestions;
 }

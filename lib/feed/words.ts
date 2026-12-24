@@ -90,8 +90,8 @@ export function reasonWords(reason: Suggestion["reason"], timezone: string) {
   switch (reason.code) {
     case "missed": return `Missed its date, ${dateWords(reason.at, timezone)}`;
     case "undated": return "Approved, but never got a date";
-    case "never-promoted": return "This article was never promoted";
-    case "last-promoted": return `Its article was last promoted ${reason.days} days ago`;
+    case "no-known-post": return "No known post about this article yet";
+    case "last-promoted": return `The last known post about this article was ${reason.days} days ago`;
   }
 }
 

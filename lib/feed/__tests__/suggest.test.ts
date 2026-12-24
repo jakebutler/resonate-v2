@@ -22,7 +22,7 @@ describe("what goes on an open day", () => {
     const list = ["a", "b", "c"].map((id) => candidate(id, { kind: "promote" }));
     expect(pick(days(1, 2, 3), list, promotions)).toEqual(["c", "b", "a"]);
     expect(suggestForDays({ openAt: days(1, 2), candidates: orderCandidates(list, promotions, now), promotions, now }).map((s) => s.reason)).toEqual([
-      { code: "never-promoted" }, { code: "last-promoted", days: 90 },
+      { code: "no-known-post" }, { code: "last-promoted", days: 90 },
     ]);
   });
   it("keeps two posts for one article two weeks apart, counting its own earlier suggestions", () => {

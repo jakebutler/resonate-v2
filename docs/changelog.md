@@ -7318,3 +7318,157 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts-screen
+
+## 12/24/2026 11:46:29 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feed.ts
+- M	convex/feedTables.ts
+- M	convex/schema.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- A	lib/feed/__tests__/numbers.test.ts
+- M	lib/feed/newPost.ts
+- A	lib/feed/numbers.ts
+- M	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  convex/feedTables.ts
+- M  convex/schema.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- A  lib/feed/__tests__/numbers.test.ts
+- M  lib/feed/newPost.ts
+- A  lib/feed/numbers.ts
+- M  lib/feed/suggest.ts
+
+### Branch
+
+- feat/article-posts
+
+## 12/24/2026 11:55:19 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- M	lib/feed/__tests__/numbers.test.ts
+- M	lib/feed/angles.ts
+- M	lib/feed/newPost.ts
+- M	lib/feed/numbers.ts
+- M	lib/feed/suggest.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/__tests__/numbers.test.ts
+- M  lib/feed/angles.ts
+- M  lib/feed/newPost.ts
+- M  lib/feed/numbers.ts
+- M  lib/feed/suggest.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/article-posts
+
+## 12/24/2026 12:03:38 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feed.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- M	lib/feed/__tests__/numbers.test.ts
+- M	lib/feed/newPost.ts
+- M	lib/feed/numbers.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/__tests__/numbers.test.ts
+- M  lib/feed/newPost.ts
+- M  lib/feed/numbers.ts
+
+### Branch
+
+- feat/article-posts
+
+## 12/24/2026 12:15:15 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/suggest.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/suggest.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/article-posts
+
+## 12/24/2026 12:28:43 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feedModel.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feedModel.ts
+
+### Branch
+
+- feat/article-posts

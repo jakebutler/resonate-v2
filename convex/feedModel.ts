@@ -1,5 +1,5 @@
 import { localDay } from "../lib/cadence";
-import { classifyPost, feedState, type FeedPlace } from "../lib/feed/classify";
+import { classifyPost, feedState, type FeedFacts, type FeedPlace } from "../lib/feed/classify";
 import { defaultCadence, type FeedCadence, type FeedItem } from "../lib/feed/schedule";
 import type { Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, linkKey, plainLinks } from "../lib/linkedInLinks";
@@ -12,9 +12,10 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { latestPublication } from "./articleDependencies";
 import { scheduleHold } from "./bufferAttempts";
 import { requireBrandAccess, type BrandId } from "./campaignAccess";
+import { historyRows } from "./linkedInHistory";
 import { matchMarked, resolveReceipt, type Known } from "./markedByHand";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { feedAccount, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
+import { feedAccount, MATCH_MS, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
 import { sha256 } from "./queueDispatch";
 import { readEntry } from "./series";
 import { archiveVisibility, ARCHIVED_MESSAGE, ARCHIVED_POST_MESSAGE, blockedMessage } from "./seriesArchive";
@@ -32,6 +33,7 @@ function distance(post: Post, now: number) {
   return at === null ? Number.MAX_VALUE : Math.abs(at - now);
 }
 const MOST_SERIES = 20;
+const OLDER_ROWS = 1000;
 /** How often to post until the owner saves a rhythm. The page asks for one on every other account. */
 const FIRST_RHYTHM: Partial<Record<BrandId, number>> = { corvo: defaultCadence.perWeek };
 
@@ -40,6 +42,8 @@ export type FeedEntry = {
   evidence: Awaited<ReturnType<typeof loadDispatchEvidence>>;
   intent: Doc<"v2PublishingIntents"> | null;
   place: FeedPlace;
+  /** The same, also when the list hides it. */
+  real: FeedPlace;
   /** Every article it belongs to or links to, the one it was written for first. */
   articles: Id<"v2Posts">[];
   series: SeriesPlace[];
@@ -125,7 +129,9 @@ export async function loadFeed(
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
   const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
-  const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
+  // What an article was promoted with counts for as long as it is kept, not only while it could be a repeat.
+  const out = account ? [...recent, ...(await historyRows(ctx, account, 0, now - MATCH_MS).take(OLDER_ROWS))] : recent;
+  const joined = new Map(out.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
   const all = mine.filter((post) => post.channelId === "linkedin");
   // What the owner put away takes no room here. Only its own panel still reads it.
@@ -149,6 +155,23 @@ export async function loadFeed(
       const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
+      const facts: FeedFacts = {
+        now,
+        // A repeat of a post that is listed anyway has nothing left to do.
+        hidden: Boolean(marked?.repeat) || archive.hidden.has(post._id) ||
+          (!marked && (["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced")),
+        approved: post.approvalState === "approved",
+        postStatus: post.status,
+        dispatch,
+        provider,
+        dueAt: dueAt(post),
+        dayAt: dayAt(post),
+        // An imported post is joined by Buffer's own id, so it proves this one is out.
+        publishedAt: marked?.at ?? published?.sentAt ?? null,
+        asked: question !== null,
+        held,
+        sendingSince: running.length ? Math.max(...running) : null,
+      };
       return {
         post, evidence, intent, published, marked, question, series: places, crowded, archived, held,
         articles: [...new Set([
@@ -156,23 +179,7 @@ export async function loadFeed(
           ...articlesFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
           ...articlesFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
         ])],
-        place: classifyPost({
-          now,
-          // A repeat of a post that is listed anyway has nothing left to do.
-          hidden: Boolean(marked?.repeat) || archive.hidden.has(post._id) ||
-            (!marked && (["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced")),
-          approved: post.approvalState === "approved",
-          postStatus: post.status,
-          dispatch,
-          provider,
-          dueAt: dueAt(post),
-          dayAt: dayAt(post),
-          // An imported post is joined by Buffer's own id, so it proves this one is out.
-          publishedAt: marked?.at ?? published?.sentAt ?? null,
-          asked: question !== null,
-          held,
-          sendingSince: running.length ? Math.max(...running) : null,
-        }),
+        place: classifyPost(facts), real: classifyPost({ ...facts, hidden: false }),
       };
     }),
   );
@@ -182,7 +189,7 @@ export async function loadFeed(
   return {
     now, userId, brandId, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
-    cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, recent, complete,
+    cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, out, complete,
     /** Put away one by one, the last one first. */
     archived: all.filter((post) => post.archivedAt !== undefined).sort((a, b) => b.archivedAt! - a.archivedAt!),
   };
@@ -223,19 +230,24 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
   ];
 }
 
+/** It is out, on its way, or may be. */
+export const wasSent = (status: FeedPlace["status"]) => ["live", "in-buffer", "sending", "needs-check"].includes(status);
+
 /**
  * Every time an article was promoted here, or is about to be. Missed and
  * undated posts never were. A refused one keeps its date until it passes,
  * because it can be sent again. Every imported post counts, also one that the list
  * shows as the same as a marked post: only its own text may name the article.
+ * One that was sent and never seen may be out, so it counts, but not as known.
  */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [
-    ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
-      at !== null && !skip.has(post._id) && (status === "failed" ? at > feed.now
-        : ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status))
-        ? articles.map((articleId) => ({ articleId, at })) : []),
-    ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
+    ...feed.entries.flatMap(({ post, place, real: { at, status }, articles }) =>
+      at !== null && !skip.has(post._id) && (wasSent(status) ||
+        // What the list hides gets no date any more, but it can be out all the same.
+        (place.status !== "hidden" && (status === "not-confirmed" || (status === "failed" && at > feed.now))))
+        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, unsure: at <= feed.now && status !== "live" })) : []),
+    ...feed.out.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];
 }
 

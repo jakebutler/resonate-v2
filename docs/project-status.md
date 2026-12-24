@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 11:24:18 PST
+Last updated: 12/24/2026 12:28:43 PST
 
 ## State
 
@@ -16,23 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- c1381cc Only hide an open editor while its post is archived
+- 056d037 Say only what is known about earlier posts of an article
 
 ## Recent Commits
 
-- c1381cc Only hide an open editor while its post is archived
-- b99c67d Merge remote-tracking branch 'origin/main' into feat/queue-alerts-screen
-- 68d4794 Keep unsaved words when a post is archived elsewhere, and say which accounts emails cover
-- bb146f2 Merge pull request #392 from jakebutler/feat/post-archive
-- 533c08c Let the composer tests know the restore action
+- 056d037 Say only what is known about earlier posts of an article
+- c4c611d Say never promoted only when it is known, and read 12 million as one number
+- e04ca09 Keep repeats 60 days apart in the plan too, and read short amounts of money
+- d253ae5 Keep a click, a rested article and an idea true, and use the second call to repair
+- 9fb639f Merge remote-tracking branch 'origin/main' into feat/article-posts
 
 ## Local Working Tree
 
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
-- M  components/feed/ArchivedPost.tsx
-- M  components/feed/Emails.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feedModel.ts
 
 ## Next Agent Pickup
 
@@ -41,4 +39,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts-screen
+- feat/article-posts

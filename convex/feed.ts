@@ -2,11 +2,11 @@ import { ConvexError, v } from "convex/values";
 import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
-import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
+import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { currentChannelLimit } from "../lib/queueCapacity";
-import { dueAt } from "../lib/schedules";
+import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
@@ -100,6 +100,7 @@ function candidatesFor(feed: Feed) {
       articleIds: articles,
       approved: post.approvalState === "approved",
       at: place.at ?? post.createdAt,
+      ...(post.repeatsArticle ? { repeat: true } : {}),
     };
     return [{ candidate, hold }];
   });
@@ -110,6 +111,27 @@ function candidatesFor(feed: Feed) {
     ordered: orderCandidates(list.map(({ candidate }) => candidate), before, feed.now)
       .map((candidate) => ({ ...candidate, hold: holds.get(candidate.id) ?? null })),
   };
+}
+
+/** Live articles that a new post could be written about, and the open days on which that is not too soon. */
+function articlesToWriteAbout(feed: Feed, openAt: readonly number[], waiting: readonly Candidate[], before: readonly Promotion[]) {
+  // Something that is not in this picture may have gone out last week.
+  if (feed.membership.role === "viewer" || !feed.complete) return [];
+  return [...feed.articles.values()].filter(({ _id }) => feed.live.has(_id)).map((article) => {
+    const known = before.filter(({ articleId, unsure }) => articleId === article._id && !unsure).map(({ at }) => at);
+    const candidate: Candidate = {
+      id: article._id, kind: "promote", articleIds: [article._id], approved: true,
+      at: dueAt(article) ?? dayAt(article) ?? article.createdAt,
+    };
+    return {
+      candidate, id: article._id, title: article.title,
+      /** The last time it is known to have been promoted, or will be. */
+      lastAt: known.length ? Math.max(...known) : null,
+      /** Posts about it that have no day yet. Using those costs nothing. */
+      waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
+      days: openAt.filter((at) => restHold(candidate, at, before) === null),
+    };
+  });
 }
 
 /** One account's feed: what is out, what is coming, what is stuck and what could fill the open days. */
@@ -125,12 +147,19 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
   const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   const { ordered, before } = candidatesFor(feed);
-  const suggestions = suggestForDays({
-    openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
-    candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+  const openAt = weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES);
+  const articles = articlesToWriteAbout(feed, openAt, ordered, before);
+  // A post that exists is always used first. An article only gets a new one when none is left.
+  const all = suggestForDays({
+    openAt,
+    candidates: [
+      ...ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+      ...orderCandidates(articles.filter(({ waiting }) => !waiting).map(({ candidate }) => candidate), before, feed.now),
+    ],
     promotions: before,
     now: feed.now,
   });
+  const suggestions = all.filter(({ kind }) => kind !== "promote");
   const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(feed.userId, feed.brandId)) : null;
   return {
     now: feed.now,
@@ -150,6 +179,9 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     archived: feed.archived.map((post) => ({ id: post._id as string, title: titleOf(post) })),
     candidates: ordered,
     suggestions,
+    /** Open days that no waiting post fits, and an article to write about. */
+    writing: all.filter(({ kind }) => kind === "promote"),
+    articles: articles.map(({ id, title, lastAt, waiting, days }) => ({ id, title, lastAt, waiting, days })),
     buffer: capacity && {
       identity: feed.identity,
       // A check that stopped halfway leaves an empty count behind. That is not zero.
@@ -304,8 +336,11 @@ export const acceptDates = mutation({
         ...planned.flatMap((other) =>
           other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
-      if (restHold({ kind: "missed", articleIds: articles }, row.at, near) !== null)
-        throw refuse("Another post promotes the same article within two weeks of that day.", post._id);
+      const own = { kind: "missed" as const, articleIds: articles, repeat: post.repeatsArticle };
+      if (restHold(own, row.at, near) !== null) {
+        const close = restHold({ ...own, repeat: false }, row.at, near.map((other) => ({ ...other, repeat: false }))) !== null;
+        throw refuse(`Another post promotes the same article within ${close ? "two weeks" : "60 days"} of that day.`, post._id);
+      }
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {
           const place = other.series.find((s) => s.id === own.id);
