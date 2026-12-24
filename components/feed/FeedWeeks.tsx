@@ -65,7 +65,7 @@ export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
       return <section key={week.start} aria-label={label} className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 className="text-rs-lg font-semibold">{label}</h2>
-          <p className="text-rs-sm text-rs-ink-muted">{weekLine(week, perWeek, page.sendable)}</p>
+          <p className="text-rs-sm text-rs-ink-muted">{weekLine(week, perWeek, page)}</p>
         </div>
         {days.length === 0
           ? <p className="rounded-panel border border-rs-line px-4 py-3 text-rs-ink-muted">Nothing planned.</p>

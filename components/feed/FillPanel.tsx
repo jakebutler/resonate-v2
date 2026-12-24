@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import Link from "next/link";
 import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
@@ -26,8 +26,11 @@ function Title({ post, lost, onOpen }: { post: PostRow; lost?: boolean; onOpen: 
 }
 
 /** Several open days and a post for each, accepted in one step. */
-export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen, home }: {
+export function FillPanel({ brandId, live, failed, day, shown: seen, title, onClose, onDone, onOpen, home }: {
   brandId: BrandId; live: Overview | undefined; failed: boolean; day?: string; home: () => HTMLElement | null;
+  /** The version of each post that was last opened and read. */
+  shown: Readonly<Record<string, string>>;
+  title: RefObject<HTMLHeadingElement | null>;
   onClose: () => void; onDone: (message: string) => void; onOpen: (id: string) => void;
 }) {
   const accept = useMutation(api.feed.acceptDates);
@@ -38,8 +41,8 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
   const [only, setOnly] = useState(day);
   /** What the owner changed. Everything else follows the suggestions. */
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  /** Newer versions the owner has looked at. */
-  const [read, setRead] = useState<Record<string, string>>({});
+  /** Newer versions that the owner has read and wants to keep. */
+  const [kept, setKept] = useState<Record<string, PostRow>>({});
   const [changing, setChanging] = useState<string>();
   const [everyDay, setEveryDay] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,11 +58,11 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
     const suggestion = page!.suggestions.find((s) => s.at === d.at);
     const suggested = suggestion && !taken.has(suggestion.candidateId) ? suggestion.candidateId : LEFT_OPEN;
     const postId = chosen[d.day] ?? suggested;
-    const post = rows.get(postId);
+    const post = kept[postId] ?? rows.get(postId);
+    const now = newest.get(postId);
     const lost = !post ? null : !stillOpen.has(d.day) ? "This day is not open any more." : !stillWaiting.has(postId) ? "This post does not need a date any more." : null;
-    const version = read[postId] ?? post?.version;
     return {
-      ...d, postId, post, lost, version, edited: Boolean(post && !lost && !busy && newest.get(postId)?.version !== version),
+      ...d, postId, post, lost, now, edited: Boolean(post && !lost && !busy && now?.version !== post.version),
       reason: postId === suggestion?.candidateId ? suggestion.reason : null,
     };
   });
@@ -85,7 +88,7 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
         brandId,
         timezone: page!.cadence.timezone,
         moves: moves.map((d) => ({
-          postId: d.postId as Id<"v2Posts">, expectedVersion: d.version!, scheduledDate: d.day, scheduledTime: page!.cadence.time,
+          postId: d.postId as Id<"v2Posts">, expectedVersion: d.post!.version, scheduledDate: d.day, scheduledTime: page!.cadence.time,
         })),
       });
       onDone(`${posts(moved)} now ${moved === 1 ? "has" : "have"} a new date, starting ${dayWords(moves[0].day, "long")}. ${afterDateWords(moved, page!.sendable)}`);
@@ -110,7 +113,7 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
   return <Sheet open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
       <SheetHeader className="gap-1 border-b border-rs-line pr-12">
-        <SheetTitle className="text-rs-xl font-semibold">{only ? `Fill ${dayWords(only, "long")}` : "Plan new dates"}</SheetTitle>
+        <SheetTitle ref={title} tabIndex={-1} className="text-rs-xl font-semibold outline-none">{only ? `Fill ${dayWords(only, "long")}` : "Plan new dates"}</SheetTitle>
         <SheetDescription className="text-rs-ink-muted">
           {page && !page.candidates.length ? "Every open day needs a post first."
             : `${only ? "Choose a post for this day." : "One post for each open day. Change what you like, then accept all of it at once."} This only sets dates. Nothing is sent.`}
@@ -143,7 +146,7 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
                   </div>
                   {pick && <label className="block space-y-1 text-rs-sm text-rs-ink-muted">
                     <span>Post for {dayWords(d.day, "long")}</span>
-                    <select value={d.lost ? LEFT_OPEN : d.postId} onChange={(event) => choose(d.day, event.target.value)}
+                    <select disabled={busy} value={d.lost ? LEFT_OPEN : d.postId} onChange={(event) => choose(d.day, event.target.value)}
                       className="h-8 w-full rounded-control border border-rs-line-strong bg-rs-surface px-2 text-rs-md text-rs-ink">
                       <option value={LEFT_OPEN}>Leave this day open</option>
                       <optgroup label="Missed their date">{group("missed", d.postId)}</optgroup>
@@ -151,8 +154,11 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
                     </select>
                   </label>}
                   {d.edited && <div className="flex flex-wrap items-center justify-between gap-2 text-rs-sm text-rs-attention">
-                    <p>This post changed after the plan was made. Open it to read it again.</p>
-                    <Button size="sm" variant="secondary" onClick={() => setRead({ ...read, [d.postId]: newest.get(d.postId)!.version })}>Keep it</Button>
+                    {d.now && seen[d.postId] === d.now.version
+                      ? <><p>You have read the newest version.</p>
+                        <Button size="sm" variant="secondary" onClick={() => setKept({ ...kept, [d.postId]: d.now! })}>Keep it</Button></>
+                      : <><p>This post changed after the plan was made.</p>
+                        <Button size="sm" variant="secondary" onClick={() => onOpen(d.postId)}>Read it again</Button></>}
                   </div>}
                 </div>
               </li>;
@@ -160,7 +166,7 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
           </ol>}
         {page && page.candidates.length > 0 && shown.length < plan.length && <div className="flex flex-wrap items-center justify-between gap-2 text-rs-ink-muted">
           <p>{plan.length - shown.length === 1 ? "1 open day has" : `${plan.length - shown.length} open days have`} no post that fits yet.</p>
-          {!canEdit ? null : choices.length ? <Button size="sm" variant="secondary" onClick={() => setEveryDay(true)}>Choose posts for them</Button>
+          {!canEdit ? null : choices.length ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEveryDay(true)}>Choose posts for them</Button>
             : <span className="flex flex-wrap gap-2">{ideas}</span>}
         </div>}
         {page && !only && unused.length > 0 && <details className="rounded-control border border-rs-line px-3 py-2">
@@ -173,7 +179,7 @@ export function FillPanel({ brandId, live, failed, day, onClose, onDone, onOpen,
       </div>
       <SheetFooter className="border-t border-rs-line">
         {problem && <p role="alert" className="text-rs-sm break-words text-rs-danger">{problem.text} No date was changed.</p>}
-        {edited > 0 && <p className="text-rs-sm text-rs-attention">{posts(edited)} changed after this plan was made. Keep {edited === 1 ? "it" : "them"} or choose another post first.</p>}
+        {edited > 0 && <p className="text-rs-sm text-rs-attention">{posts(edited)} changed after this plan was made. Read {edited === 1 ? "it" : "them"} again, or choose another post first.</p>}
         <div className="flex flex-wrap gap-2">
           {canEdit && Boolean(page?.candidates.length) && plan.length > 0 && <Button disabled={!moves.length || edited > 0} loading={busy} onClick={() => void save()}>
             {moves.length === 1 ? "Set 1 date" : `Set ${moves.length} dates`}

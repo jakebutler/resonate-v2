@@ -13,9 +13,9 @@ const dayMark = {
   empty: "text-rs-ink-subtle",
 } as const;
 
-function Fortnight({ days, sendable, onDay }: { days: Day[]; sendable: boolean; onDay: (day: string) => void }) {
+function Fortnight({ days, sendable, canEdit, onDay }: { days: Day[]; sendable: boolean; canEdit: boolean; onDay: (day: string) => void }) {
   const words = {
-    covered: sendable ? "going out" : "posted", "needs-you": sendable ? "not confirmed" : "you post this", open: "open", empty: "nothing planned",
+    covered: sendable ? "going out" : "posted", "needs-you": sendable ? "not confirmed" : canEdit ? "you post this" : "an editor posts this", open: "open", empty: "nothing planned",
   };
   const legend = (["covered", "needs-you", "open"] as const).map((state) => ({ state, count: days.filter((day) => day.state === state).length }));
   return <div className="space-y-3">
@@ -39,7 +39,7 @@ function Fortnight({ days, sendable, onDay }: { days: Day[]; sendable: boolean; 
     </ol>
     <ul aria-label="These 14 days, counted" className="flex flex-wrap gap-x-4 gap-y-1 text-rs-xs text-rs-ink-muted">
       {legend.map(({ state, count }) => <li key={state} className="flex items-center gap-1.5">
-        <span aria-hidden="true" className={cn("size-3 rounded-sm", dayMark[state])} />{count} {state === "needs-you" && !sendable ? "for you to post" : words[state]}</li>)}
+        <span aria-hidden="true" className={cn("size-3 rounded-sm", dayMark[state])} />{count} {state === "needs-you" && !sendable ? `for ${canEdit ? "you" : "an editor"} to post` : words[state]}</li>)}
     </ul>
   </div>;
 }
@@ -56,6 +56,6 @@ export function FeedAnswer({ page, onAct, onDay }: { page: Overview; onAct: () =
       </div>
       {words.button && <Button size="lg" className="self-start" onClick={onAct}>{words.button}</Button>}
     </div>
-    <Fortnight days={nextFortnight(page.weeks)} sendable={page.sendable} onDay={onDay} />
+    <Fortnight days={nextFortnight(page.weeks)} sendable={page.sendable} canEdit={page.canEdit} onDay={onDay} />
   </section>;
 }

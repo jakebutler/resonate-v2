@@ -6870,3 +6870,61 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-screen
+
+## 12/24/2026 07:19:31 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/feed/usePin.ts
+- A	components/feed/usePostDetail.ts
+- M	components/feed/useSave.ts
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	components/publishing/useCalendarState.ts
+- M	docs/verification/reports/evidence/lm-02/empty-390.png
+- M	docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M	docs/verification/reports/evidence/lm-02/three-images-390.png
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/usePin.ts
+- A  components/feed/usePostDetail.ts
+- M  components/feed/useSave.ts
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  components/publishing/useCalendarState.ts
+- M  docs/verification/reports/evidence/lm-02/empty-390.png
+- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M  docs/verification/reports/evidence/lm-02/three-images-390.png
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen

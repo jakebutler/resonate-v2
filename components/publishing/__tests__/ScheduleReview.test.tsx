@@ -221,9 +221,17 @@ it("does not call a post scheduled when its time passed without an answer, and a
   const ui = render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} plain overdue />);
   expect(await screen.findByText(/Buffer accepted this post, but has not said that it went out/)).toBeVisible();
   expect(screen.queryByText(/^Scheduled for/)).toBeNull(); expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  // A check that was refused has not told us anything.
+  fx.refresh.mockResolvedValueOnce({ updated: false, reason: "Live provider gate is off." });
+  fireEvent.click(screen.getByRole("button", { name: "Ask Buffer again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Buffer gave no new answer just now. Try again in a few minutes.");
+  expect(screen.queryByText(/still has not said/)).toBeNull(); expect(document.body.textContent).not.toMatch(/gate/);
+  expect(fx.refresh).toHaveBeenCalledExactlyOnceWith({ postId, attemptId: "attempt-1" });
+  fx.refresh.mockResolvedValueOnce({ updated: true });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ask Buffer again" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Ask Buffer again" }));
   expect(await screen.findByText(/still has not said that it went out/)).toBeVisible();
-  expect(fx.refresh).toHaveBeenCalledExactlyOnceWith({ postId, attemptId: "attempt-1" }); expect(fx.confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull(); expect(fx.confirm).not.toHaveBeenCalled();
   // Nothing on this screen is for finding faults.
   expect(document.body.textContent).not.toMatch(/attempt-1|original-org|original-account|reference/i);
   ui.unmount();
@@ -237,4 +245,18 @@ it("does not name server settings on a plain screen", async () => {
   expect(await screen.findByText("The Buffer connection needs to be set up.")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/BUFFER_API_KEY/);
   fireEvent.click(screen.getByRole("button", { name: "Open Settings" })); expect(fix).toHaveBeenCalledWith("Settings");
+});
+it("puts everything under an embedded review out of reach until it closes", async () => {
+  render(<div role="dialog" aria-label="Post"><header>Title</header><main>Text</main><footer><div><ScheduleReviewTrigger embedded postId={postId} /><button>Next post</button></div></footer></div>);
+  const trigger = screen.getByRole("button", { name: "Schedule…" });
+  const inert = () => [screen.getByText("Title"), screen.getByText("Text"), screen.getByRole("button", { name: "Next post" }), trigger].map((el) => Boolean(el.inert));
+  fireEvent.click(trigger);
+  await screen.findByRole("button", { name: "Confirm and schedule" });
+  expect(inert()).toEqual([true, true, true, true]);
+  // Closing brings it back in time to take the focus.
+  const focused: boolean[] = [];
+  trigger.addEventListener("focus", () => focused.push(Boolean(trigger.inert)));
+  fireEvent.keyDown(document.querySelector("[data-schedule-open]")!, { key: "Escape" });
+  expect(inert()).toEqual([false, false, false, false]);
+  expect(focused).toEqual([false]);
 });

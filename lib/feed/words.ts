@@ -109,10 +109,10 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
 }
 
 /** One week in a line. It never leaves out what the week can no longer reach. */
-export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, sendable: boolean) {
+export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, { sendable, canEdit = true }: Reader) {
   return [
     sendable ? `${perWeek ? `${covered} of ${posts(perWeek)}` : posts(covered)} going out` : `${covered}${perWeek ? ` of ${perWeek}` : ""} posted`,
-    needsYou && `${needsYou} ${sendable ? "not confirmed" : "for you to post"}`,
+    needsYou && `${needsYou} ${sendable ? "not confirmed" : `for ${canEdit ? "you" : "an editor"} to post`}`,
     open && `${open} open`,
     short && `no good day left for ${short}`,
   ].filter(Boolean).join(" · ");
@@ -132,13 +132,15 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     ? `${posts(counts.short)} short of your rhythm, with no good days left for ${counts.short === 1 ? "it" : "them"}.` : null;
   const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ") || null;
   const named = (id: string) => (title(id) ? `“${title(id)}”` : null);
+  /** The post in question. What the feed falls short of is said beside it, whatever comes first. */
+  const about = (id: string) => (short && named(id) ? `${named(id)}. ${short}` : named(id) ?? short);
   switch (action.code) {
     case "check":
-      return { sentence: `${posts(counts.problems)} may not have gone out`, detail: named(action.id), button: "See what happened" };
+      return { sentence: `${posts(counts.problems)} may not have gone out`, detail: about(action.id), button: "See what happened" };
     case "retry":
-      return { sentence: `${posts(counts.problems)} could not be sent`, detail: named(action.id), button: "See what happened" };
+      return { sentence: `${posts(counts.problems)} could not be sent`, detail: about(action.id), button: "See what happened" };
     case "answer":
-      return { sentence: "Does this repeat another post?", detail: named(action.id), button: "Compare the two" };
+      return { sentence: "Does this repeat another post?", detail: about(action.id), button: "Compare the two" };
     case "confirm": {
       const one = counts.notConfirmed === 1;
       const open = counts.open ? `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} still open.` : null;
@@ -167,7 +169,7 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
       return action.through
         ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, short), button: null }
         : sending
-          ? { sentence: "Your next post is on its way to Buffer", detail: "It counts as covered once Buffer accepts it.", button: null }
+          ? { sentence: "Your next post is on its way to Buffer", detail: join("It counts as covered once Buffer accepts it.", short), button: null }
           : !perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: canEdit ? "Set a rhythm" : null }
             : { sentence: "Nothing is planned for the next two weeks", detail: short, button: null };
   }

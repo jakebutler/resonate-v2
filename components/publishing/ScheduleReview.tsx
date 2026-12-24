@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useAction, useConvex, useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -107,7 +108,8 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [result, setResult] = useState<Confirmation>();
-  const [asked, setAsked] = useState(false);
+  /** Whether the last check brought an answer from Buffer. */
+  const [asked, setAsked] = useState<"answered" | "no-answer">();
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const preparing = useRef(false);
@@ -195,11 +197,13 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   }
   async function checkStatus() {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(false); setSettlement(undefined);
+    inFlight.current = true; setBusy(true); setError(false); setSettlement(undefined); setAsked(undefined);
     try {
-      if (recovery?.providerPostId && (recovery.nextAction === "refresh" || late)) await refresh({ postId, attemptId: recovery.attemptId });
+      let answered = true;
+      if (recovery?.providerPostId && (recovery.nextAction === "refresh" || late))
+        answered = Boolean((await refresh({ postId, attemptId: recovery.attemptId }) as { updated?: boolean } | null)?.updated);
       await readStatus();
-      if (mounted.current) setAsked(true);
+      if (mounted.current) setAsked(answered ? "answered" : "no-answer");
     } catch { setError(true); }
     finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   }
@@ -230,8 +234,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     body = <ReviewText preview={prepared.preview} />;
     controls = <><Button disabled>Confirm and schedule</Button>{cancel}</>;
   } else if (recovery) {
-    const sentence = late ? `Buffer accepted this post, but ${asked ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" && !late ? "success" : "attention"}>{sentence}</Notice>
+      {asked === "no-answer" && <p role="alert" className="text-rs-danger">Buffer gave no new answer just now. Try again in a few minutes.</p>}
       {published && <AlreadyPosted postId={postId} sentence={published.sentence} />}
       <ReviewAccount preview={{ ...recovery, text: "" }} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">{plain ? "Open it in Buffer" : "Open original account"}</a>
@@ -324,6 +329,15 @@ export function focusScheduleFix(root: ParentNode | null, target: string, brandI
   control.scrollIntoView?.({ block: "center" }); control.focus();
 }
 
+/** Everything the review lies on top of cannot be reached until it closes. */
+function cover(review: HTMLElement) {
+  const covered: HTMLElement[] = [];
+  for (let layer = review; layer.parentElement && layer.getAttribute("role") !== "dialog"; layer = layer.parentElement)
+    for (const other of layer.parentElement.children)
+      if (other !== layer && other instanceof HTMLElement && !other.inert) { other.inert = true; covered.push(other); }
+  return () => covered.forEach((other) => { other.inert = false; });
+}
+
 export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
   const [waitingForSave, setWaitingForSave] = useState(false);
@@ -333,7 +347,9 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
   if (waitingForSave && editor?.postId === postId && !editor.unsavedChanges) {
     setWaitingForSave(false); setOpen(true);
   }
-  function close() { setOpen(false); trigger.current?.focus(); }
+  useLayoutEffect(() => (embedded && open && dialog.current ? cover(dialog.current) : undefined), [embedded, open]);
+  // What it covered has to be back before it can take the focus.
+  function close() { flushSync(() => setOpen(false)); trigger.current?.focus(); }
   function saveThenReview() {
     // The editor owns approval acknowledgement, stale-save errors and refusals.
     // Reveal it during saving so those controls remain reachable, then reopen

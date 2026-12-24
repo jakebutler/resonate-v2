@@ -57,6 +57,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
     visibleDates,
     itemsByDate,
     outsideByDate,
+    noOutside,
     today,
     setManualSelectedPostId,
     unscheduledItems,
@@ -159,7 +160,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               <p className="p-4 text-sm text-gray-600">Loading your publishing calendar...</p>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && !Object.keys(outsideByDate).length && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && noOutside && (
               <div className="p-4 text-center">
                 <p>No posts match your filters.</p>
                 <button type="button" className="mt-2 rounded-md border px-3 py-2 text-sm" onClick={resetFilters}>
@@ -168,7 +169,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               </div>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && !filtersChanged && !Object.keys(outsideByDate).length && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && !filtersChanged && noOutside && (
               <div className="p-8 text-center">
                 <h3 className="text-lg font-semibold text-gray-900">Your calendar is empty</h3>
                 <p className="mx-auto mt-2 max-w-md text-sm text-gray-600">

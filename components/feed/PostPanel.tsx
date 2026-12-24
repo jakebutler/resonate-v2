@@ -1,8 +1,7 @@
 "use client";
-import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
-import { useMutation, useQueries, type RequestForQueries } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
+import { useMutation } from "convex/react";
 import { ScheduleReviewTrigger } from "@/components/publishing/ScheduleReview";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/field";
@@ -15,13 +14,13 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { localDay } from "@/lib/cadence";
 import { afterDateWords, dateWords, dayWords, needWords, placeWords, statusFor, viewsWords, whenWords } from "@/lib/feed/words";
 import { scheduleToUtcIso } from "@/lib/schedules";
-import { AlreadyPosted } from "./AlreadyPosted";
+import { CompareCopies } from "./AlreadyPosted";
 import type { BrandId, Overview } from "./types";
 import { usePin } from "./usePin";
+import { usePostDetail, type Detail } from "./usePostDetail";
 import { useReturnFocus } from "./useReturnFocus";
 import { useSave } from "./useSave";
 
-type Detail = NonNullable<FunctionReturnType<typeof api.feed.detail>>;
 type Saving = ReturnType<typeof useSave>;
 /** What was just saved, and how to tell from the post itself that it is still true. */
 type Saved = { text: string; holds: (post: Detail) => boolean };
@@ -54,11 +53,12 @@ function DateForm({ id, version, brandId, page, own, saving, blocked, onSaved }:
   const [time, setTime] = useState(cadence.time);
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault();
+    const at = Date.parse(scheduleToUtcIso({ scheduledDate: day, scheduledTime: time, timezone }));
     void save(() => accept({ brandId, timezone, moves: [{
       postId: id as Id<"v2Posts">, expectedVersion: version, scheduledDate: day, scheduledTime: time,
     }] })).then((ok) => ok && onSaved({
       text: `${day === own ? "Set for" : "Moved to"} ${dayWords(day, "long")}. ${afterDateWords(1, sendable)}`,
-      holds: (post) => post.status === "not-confirmed" && post.at !== null && localDay(post.at, timezone) === day,
+      holds: (post) => post.status === "not-confirmed" && post.at === at,
     }));
   }}>
     <div className="grid grid-cols-2 gap-3">
@@ -103,32 +103,45 @@ function CopyButton({ text, primary }: { text: string; primary: boolean }) {
   }}>{now ? (now.ok ? "Copied" : "Select the text to copy it") : "Copy the text"}</Button>;
 }
 
-function PostBody({ post, brandId, page, onOpen }: { post: Detail; brandId: BrandId; page: Overview; onOpen: (id: string) => void }) {
+type BodyProps = Pick<PanelProps, "brandId" | "page" | "onOpen" | "onRead"> & {
+  post: Detail;
+  /** A save is running. Until it ends, nothing else may start and the panel stays. */
+  busy: boolean; onBusy: (busy: boolean) => void;
+};
+
+function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyProps) {
   const { timezone } = page.cadence;
   const { sendable } = page;
   const unsent = post.kind === "post" && ["missed", "draft", "not-confirmed", "failed"].includes(post.status) && !post.question;
   const movable = post.kind === "post" && post.canMove;
   const version = usePin(movable ? post.version : null);
-  const seen = usePin(unsent && post.canEdit ? post.seen : null);
-  const date = useSave();
-  const posted = useSave();
+  const seen = usePin(post.canEdit ? post.seen : null);
+  const date = useSave(onBusy);
+  const posted = useSave(onBusy);
   const [saved, setSaved] = useState<Saved>();
-  const changed = (version.changed || seen.changed) && !date.busy && !posted.busy;
-  const settle = () => { version.release(); seen.release(); };
-  const onSaved = (saved: Saved) => { settle(); setSaved(saved); };
+  const [own, setOwn] = useState<Saved["holds"]>();
+  // The owner's own save is no surprise. Everything else that came with it is, and so is another text.
+  if (own) {
+    setOwn(undefined);
+    if (own(post)) version.release();
+  }
+  const changed = !busy && ((movable && version.changed) || ((movable || unsent) && seen.changed));
+  const onSaved = (saved: Saved) => { setOwn(() => saved.holds); setSaved(saved); };
+  const shown = movable && !version.changed && !seen.changed ? post.version : null;
+  useEffect(() => { if (shown) onRead?.(post.id, shown); }, [post.id, shown, onRead]);
   // On an account Resonate cannot send to, the owner picks the moment. Only the day matters there.
   const needsTime = post.need === "time" && sendable;
   const need = post.kind === "post" ? needWords(post.need, sendable, post.canEdit) : null;
   return <>
     {saved?.holds(post) && <Notice tone="success">{saved.text}</Notice>}
-    {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={settle}>I have read it</Button>}>
+    {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={() => { version.release(); seen.release(); }}>I have read it</Button>}>
       What you see now is the newest version. Read it again before you go on.</Notice>}
     {need && <Notice tone={post.need === "check" || post.need === "retry" ? "danger" : "attention"}>{need}</Notice>}
-    {post.kind === "post" && (post.question || post.receipt) && <AlreadyPosted postId={post.id as Id<"v2Posts">}
+    {post.kind === "post" && (post.question || post.receipt) && <CompareCopies postId={post.id as Id<"v2Posts">} post={post} onBusy={onBusy} onAnswered={() => setOwn(() => () => true)}
       sentence={post.receipt ? "You marked this as posted, so Resonate never sends it." : undefined} />}
     {movable && version.value && <More summary={needsTime ? "Choose a time" : ["missed", "draft"].includes(post.status) ? "Choose a new date" : "Change the date"}
       open={needsTime || ["missed", "draft"].includes(post.status)}>
-      <DateForm id={post.id} version={version.value} brandId={brandId} page={page} saving={date} blocked={changed} onSaved={onSaved}
+      <DateForm id={post.id} version={version.value} brandId={brandId} page={page} saving={date} blocked={changed || busy} onSaved={onSaved}
         own={needsTime && post.at !== null ? localDay(post.at, timezone) : undefined} /></More>}
     <Section title="Text"><p className="rounded-control border border-rs-line p-3 break-words whitespace-pre-wrap">{post.text}</p></Section>
     {post.firstComment && <Section title="First comment"><p className="break-words whitespace-pre-wrap">{post.firstComment}</p></Section>}
@@ -142,27 +155,25 @@ function PostBody({ post, brandId, page, onOpen }: { post: Detail; brandId: Bran
     </Section>}
     {post.others.length > 0 && <Section title="Other posts about this article">
       <ul className="space-y-1">{post.others.map((other) => <li key={other.id} className="break-words">
-        <button type="button" className="max-w-full text-left break-words text-rs-action underline" onClick={() => onOpen(other.id)}>{other.title}</button>
+        <button type="button" disabled={busy} className="max-w-full text-left break-words text-rs-action underline" onClick={() => onOpen(other.id)}>{other.title}</button>
         <span className="text-rs-sm text-rs-ink-muted"> · {[other.status === "cancelled" || other.status === "hidden" ? null : statusFor(other.status, sendable).word,
           other.at === null ? null : dateWords(other.at, timezone)].filter(Boolean).join(", ")}</span>
       </li>)}</ul>
     </Section>}
-    {seen.value && <More summary="I posted this myself" open={!sendable}><PostedForm id={post.id} seen={seen.value} page={page} saving={posted} blocked={changed} onSaved={onSaved} /></More>}
+    {unsent && seen.value && <More summary="I posted this myself" open={!sendable}><PostedForm id={post.id} seen={seen.value} page={page} saving={posted} blocked={changed || busy} onSaved={onSaved} /></More>}
   </>;
 }
 
 type PanelProps = {
   id: string; brandId: BrandId; page: Overview; left: number;
   onOpen: (id: string) => void; onNext?: () => void; onLimits: () => void;
+  /** This version of a post was on the screen. */
+  onRead?: (id: string, version: string) => void;
 };
 
-function PostContent({ id, brandId, page, left, onOpen, onNext, onLimits, panel }: PanelProps & { panel: RefObject<HTMLDivElement | null> }) {
-  const queries = useMemo<RequestForQueries>(() => ({ post: { query: api.feed.detail, args: { id } } }), [id]);
-  const live = useQueries(queries).post as Detail | null | Error | undefined;
-  // A read that fails for a moment must not throw away what was typed.
-  const [kept, setKept] = useState<Detail>();
-  if (live && !(live instanceof Error) && live !== kept) setKept(live);
-  const found = live === null ? null : live && !(live instanceof Error) ? live : (kept ?? null);
+function PostContent({ id, brandId, page, left, onOpen, onNext, onLimits, onRead, busy, onBusy, panel }:
+  PanelProps & Pick<BodyProps, "busy" | "onBusy"> & { panel: RefObject<HTMLDivElement | null> }) {
+  const { failed, post: found } = usePostDetail(id);
   const { timezone } = page.cadence;
   const status = found && found.status !== "hidden" && found.status !== "cancelled" ? statusFor(found.status, page.sendable) : null;
   const editor = `/?postId=${encodeURIComponent(id)}`;
@@ -192,17 +203,18 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onLimits, panel 
       </div></SheetDescription>
     </SheetHeader>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-      {found && live instanceof Error && <Notice tone="attention">This post could not be read again. You see it as it was a moment ago.</Notice>}
-      {found ? <PostBody post={found} brandId={brandId} page={page} onOpen={onOpen} />
-        : live === undefined ? <p role="status" className="text-rs-ink-muted">Opening the post…</p>
-        : <Notice tone="danger">{live === null ? "This post is not there any more." : "This post could not be loaded. Close it and try again."}</Notice>}
+      {found && failed && <Notice tone="attention">This post could not be read again. You see it as it was a moment ago.</Notice>}
+      {found ? <PostBody post={found} brandId={brandId} page={page} onOpen={onOpen} onRead={onRead} busy={busy} onBusy={onBusy} />
+        : found === null ? <Notice tone="danger">This post is not there any more.</Notice>
+        : failed ? <Notice tone="danger">This post could not be loaded. Close it and try again.</Notice>
+        : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
       <div className="flex flex-wrap items-center gap-2">
         {canReview && <ScheduleReviewTrigger embedded plain overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel} onFix={fix} />}
         {byHand && <><CopyButton primary text={found.text} />
           <Button asChild variant="secondary"><a href="https://www.linkedin.com/feed/" target="_blank" rel="noreferrer">Open LinkedIn</a></Button></>}
-        {onNext && <Button variant={!found || found.status === "not-confirmed" ? "secondary" : "primary"} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
+        {onNext && <Button variant={!found || found.status === "not-confirmed" ? "secondary" : "primary"} disabled={busy} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
         {found?.url && <Button asChild variant="secondary"><a href={found.url} target="_blank" rel="noreferrer">Open on LinkedIn</a></Button>}
         {found?.kind === "post" && <Button asChild variant="ghost"><Link href={editor}>Open in the editor</Link></Button>}
         {found && !byHand && <CopyButton primary={false} text={found.text} />}
@@ -215,12 +227,15 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onLimits, panel 
 export function PostPanel({ onClose, home, ...props }: PanelProps & { onClose: () => void; home: () => HTMLElement | null }) {
   const panel = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(home);
+  const [busy, setBusy] = useState(false);
   // The review covers this panel. Escape or a click outside must not hide a send that is still running.
   const guard = (event: Event) => { if (panel.current?.querySelector("[data-schedule-open]")) event.preventDefault(); };
-  return <Sheet open onOpenChange={(next) => { if (!next) onClose(); }}>
+  return <Sheet open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <SheetContent ref={panel} onEscapeKeyDown={guard} onInteractOutside={guard} onCloseAutoFocus={returnFocus}
+      // A refusal has to find the form it is about, so a link in here waits for a running save too.
+      onClickCapture={(event) => { if (busy && (event.target as Element).closest('a[href^="/"]')) event.preventDefault(); }}
       className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
-      <PostContent key={props.id} {...props} panel={panel} />
+      <PostContent key={props.id} {...props} busy={busy} onBusy={setBusy} panel={panel} />
     </SheetContent>
   </Sheet>;
 }
