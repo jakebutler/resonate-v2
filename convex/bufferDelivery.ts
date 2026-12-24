@@ -11,7 +11,7 @@ import {v} from "convex/values";
 import {internalMutation,internalQuery,type MutationCtx,type QueryCtx,query} from "./_generated/server";
 import type {Doc,Id} from "./_generated/dataModel";
 import {audit,requireBrandAccess,requireUserId} from "./campaignAccess";
-import {ACTIVE_BUFFER_STATES,mayApplyDelivery} from "../lib/bufferContracts";
+import {ACTIVE_BUFFER_STATES,mayApplyDelivery,worthAsking} from "../lib/bufferContracts";
 import {sanitizeProviderResponse} from "../lib/sanitize";
 export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
  const state=await ctx.db.get(args.providerStateId);const post=await ctx.db.get(args.postId);const checkedAt=args.checkedAt??Date.now();
@@ -77,14 +77,14 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
  await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_refresh",summary:`Verified Buffer ${args.providerStateStatus}; editorial approval retained.`,metadata:{receipt,checkedAt,attemptId:state.lastAttemptId}});return {updated:true};
 }
 export const oldestActive=internalQuery({args:{limit:v.number()},returns:v.any(),handler:async(ctx,args)=>{
- const limit=Math.min(50,Math.max(1,args.limit));const rows=[];
+ const limit=Math.min(50,Math.max(1,args.limit));const now=Date.now();const rows=[];
  for(const status of ACTIVE_BUFFER_STATES){
   const page=await ctx.db.query("v2ProviderStates").withIndex("by_provider_status_and_last_checked",q=>q.eq("providerId","buffer").eq("status",status)).filter(q=>q.and(
    q.neq(q.field("simulated"),true),q.neq(q.field("providerPostId"),undefined),q.neq(q.field("providerPostId"),""),
    // The lexical interval [mock-, mock.) contains every mock- prefixed ID.
    q.or(q.lt(q.field("providerPostId"),"mock-"),q.gte(q.field("providerPostId"),"mock.")),
-  )).take(limit);
-  rows.push(...page);
+  )).take(200);
+  rows.push(...page.filter((state) => worthAsking(state, now)));
  }
  return rows.sort((a,b)=>(a.lastCheckedAt??0)-(b.lastCheckedAt??0)||a._creationTime-b._creationTime).slice(0,limit);
 }});

@@ -131,7 +131,8 @@ export async function loadFeed(
   const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   // What an article was promoted with counts for as long as it is kept, not only while it could be a repeat.
   const out = account ? [...recent, ...(await historyRows(ctx, account, 0, now - MATCH_MS).take(OLDER_ROWS))] : recent;
-  const joined = new Map(out.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
+  // The newest one, should a post have gone out twice.
+  const joined = new Map([...out].reverse().flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
   const all = mine.filter((post) => post.channelId === "linkedin");
   // What the owner put away takes no room here. Only its own panel still reads it.
