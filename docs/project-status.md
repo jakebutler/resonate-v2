@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:35:05 PST
+Last updated: 12/24/2026 06:40:53 PST
 
 ## State
 
@@ -16,21 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 0995cb4 Answer the seventh review of the feed backend
+- 0252a0f Answer the eighth review of the feed backend
 
 ## Recent Commits
 
+- 0252a0f Answer the eighth review of the feed backend
 - 0995cb4 Answer the seventh review of the feed backend
 - bb09f53 Close the gaps the sixth review found
 - 2529377 Answer the fifth review of the feed backend
 - c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
-- 016b0a2 Merge pull request #385 from jakebutler/codex/series-archive
 
 ## Local Working Tree
 
 - M  convex/__tests__/feed.test.ts
-- M  convex/_generated/api.d.ts
-- M  convex/feedModel.ts
+- M  convex/__tests__/queueRelease.test.ts
 - M  convex/publishReadiness.ts
 - M  lib/__tests__/bufferReceipt.test.ts
 - M  lib/providerAdapters.ts
