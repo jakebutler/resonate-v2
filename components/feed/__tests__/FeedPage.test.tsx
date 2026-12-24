@@ -10,16 +10,18 @@ type Query = { query: Ref; args: Record<string, unknown> };
 const fx = vi.hoisted(() => ({
   brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
   asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
+  waiting: undefined as unknown, settings: null as unknown, recount: vi.fn(), settle: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-  useQuery: (ref: Ref) => ({ "publishing:listBrands": fx.brands, "feed:detail": fx.detail })[getFunctionName(ref) as string] ?? null,
+  useQuery: (ref: Ref) => ({ "publishing:listBrands": fx.brands, "feed:detail": fx.detail, "feedWatch:settings": fx.settings })[getFunctionName(ref) as string] ?? null,
   useQueries: (queries: Record<string, Query>) => Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => {
     if (getFunctionName(query) === "feed:detail") return [key, fx.detail];
+    if (getFunctionName(query) === "feedWatch:waiting") return [key, fx.waiting];
     fx.asked.push(args);
     return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
   })),
-  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo })[getFunctionName(ref) as string] ?? fx.other,
+  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:recount": fx.recount, "feedWatch:saveSettings": fx.settle })[getFunctionName(ref) as string] ?? fx.other,
   useAction: () => fx.other,
 }));
 
@@ -44,6 +46,8 @@ beforeEach(() => {
   fx.brands = [{ brandId: "corvo" }, { brandId: "personal" }];
   fx.answer = page();
   fx.detail = undefined;
+  Object.assign(fx, { waiting: undefined, settings: null });
+  fx.recount.mockResolvedValue(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -400,4 +404,61 @@ it("lets a viewer look at what went wrong without asking them to fix it", async 
   const panel = within(await screen.findByRole("dialog"));
   expect(panel.getByText("Sending failed. Nothing was published.")).toBeVisible();
   expect(panel.queryByRole("button", { name: /Review|Set|Mark/ })).toBeNull();
+});
+
+it("corrects the number in the menu once, and only when it differs", () => {
+  const base = page();
+  const count = base.answer.counts.waiting;
+  fx.waiting = [{ brandId: "corvo", waiting: count + 2 }, { brandId: "personal", waiting: 9 }];
+  const ui = render(<FeedPage />);
+  expect(fx.recount).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", waiting: count });
+  change(ui, () => { fx.answer = page(); });
+  expect(fx.recount).toHaveBeenCalledOnce();
+  change(ui, () => { fx.waiting = [{ brandId: "corvo", waiting: count }]; });
+  expect(fx.recount).toHaveBeenCalledOnce();
+  ui.unmount();
+  // An account that is not linked has no number, and a failed read is no count.
+  fx.waiting = [];
+  render(<FeedPage />).unmount();
+  fx.waiting = new Error("offline");
+  render(<FeedPage />);
+  expect(fx.recount).toHaveBeenCalledOnce();
+});
+
+it("turns emails on for the address that was typed, and off again", async () => {
+  const off = { ready: true, on: false, address: null, sentAt: null, problem: null };
+  fx.settings = off;
+  const ui = render(<FeedPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  const address = screen.getByLabelText("Send them to");
+  expect(address).toHaveValue("");
+  fireEvent.change(address, { target: { value: "robin@harbor.example" } });
+  fx.settle.mockRejectedValueOnce({ data: { code: "FEED_REFUSED", message: "Enter one valid email address." } });
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter one valid email address.");
+  expect(address).toHaveValue("robin@harbor.example");
+  fx.settle.mockResolvedValueOnce(null);
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(fx.settle).toHaveBeenLastCalledWith({ on: true, address: "robin@harbor.example", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  await waitFor(() => expect(screen.queryByLabelText("Send them to")).toBeNull());
+  const on = { ...off, on: true, address: "robin@harbor.example" };
+  change(ui, () => { fx.settings = on; });
+  expect(screen.getByText("The first one is on its way.")).toBeVisible();
+  change(ui, () => { fx.settings = { ...on, sentAt: now - 3 * 60_000 }; });
+  expect(screen.getByText("Last sent 3 min ago.")).toBeVisible();
+  change(ui, () => { fx.settings = { ...on, sentAt: now, problem: "422 validation_error" }; });
+  expect(screen.getByText("The last email was refused. Check the address.")).toBeVisible();
+  expect(screen.queryByText(/422|validation/)).toBeNull();
+  fx.settle.mockResolvedValueOnce(null);
+  fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+  expect(fx.settle).toHaveBeenLastCalledWith(expect.objectContaining({ on: false }));
+  await act(async () => {});
+});
+
+it("offers no emails before they can be sent, or to someone without a linked account", () => {
+  fx.settings = { ready: false, on: false, address: null, sentAt: null, problem: null };
+  const ui = render(<FeedPage />);
+  expect(screen.queryByText("Emails")).toBeNull();
+  change(ui, () => { fx.settings = null; });
+  expect(screen.queryByText("Emails")).toBeNull();
 });

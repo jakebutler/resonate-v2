@@ -6870,3 +6870,37 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-screen
+
+## 12/24/2026 07:01:47 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	app/__tests__/page.test.tsx
+- M	components/__tests__/ShellAeoNav.test.tsx
+- M	components/feed/FeedAccount.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- A	components/shell/QueueCount.tsx
+- M	components/shell/Shell.test.tsx
+- M	components/shell/Shell.tsx
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  app/__tests__/page.test.tsx
+- M  components/__tests__/ShellAeoNav.test.tsx
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- A  components/shell/QueueCount.tsx
+- M  components/shell/Shell.test.tsx
+- M  components/shell/Shell.tsx
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-alerts-screen

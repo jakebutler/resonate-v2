@@ -24,6 +24,12 @@ vi.mock(
     }) as const
 );
 
+const fx = vi.hoisted(() => ({ signedIn: true, waiting: undefined as unknown }));
+vi.mock("convex/react", () => ({
+  useConvexAuth: () => ({ isAuthenticated: fx.signedIn }),
+  useQueries: (queries: Record<string, unknown>) => Object.fromEntries(Object.keys(queries).map((key) => [key, fx.waiting])),
+}));
+
 async function importShell() {
   return await import("@/components/shell/Shell");
 }
@@ -72,5 +78,26 @@ describe("Shell E2E_BYPASS_AUTH failsafe", () => {
     const { Shell } = await importShell();
     render(<Shell activeSurface="calendar">content</Shell>);
     expect(screen.queryByLabelText("Signed in (E2E bypass)")).toBeNull();
+  });
+});
+
+describe("the count beside Queue", () => {
+  const link = async (waiting: unknown, signedIn = true) => {
+    Object.assign(fx, { waiting, signedIn });
+    const { Shell } = await importShell();
+    const ui = render(<Shell activeSurface="calendar">content</Shell>);
+    const found = screen.getByRole("link", { name: /^Queue/ });
+    const said = [found.getAttribute("href"), found.textContent];
+    ui.unmount();
+    return said;
+  };
+  it("adds up every account, and says it in words too", async () => {
+    expect(await link([{ brandId: "corvo", waiting: 3 }, { brandId: "personal", waiting: 2 }])).toEqual(["/queue", "Queue5, 5 posts need you"]);
+    expect(await link([{ brandId: "corvo", waiting: 1 }])).toEqual(["/queue", "Queue1, 1 post needs you"]);
+    expect((await link([{ brandId: "corvo", waiting: 240 }]))[1]).toBe("Queue99+, 240 posts need you");
+  });
+  it("shows no number when there is nothing to do, or nobody knows", async () => {
+    for (const waiting of [[], [{ brandId: "corvo", waiting: 0 }], undefined, new Error("offline")]) expect((await link(waiting))[1]).toBe("Queue");
+    expect((await link([{ brandId: "corvo", waiting: 3 }], false))[1]).toBe("Queue");
   });
 });

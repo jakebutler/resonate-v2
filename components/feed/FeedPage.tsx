@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useConvexAuth, useQueries, useQuery, type RequestForQueries } from "convex/react";
+import { useConvexAuth, useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
+import { useWaiting } from "@/components/shell/QueueCount";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
@@ -79,6 +80,13 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
   const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
+  // The menu shows what the last hourly look counted. This page just counted again.
+  const recount = useMutation(api.feedWatch.recount);
+  const counted = useWaiting()?.find((account) => account.brandId === brandId)?.waiting;
+  const count = failed ? undefined : page?.answer.counts.waiting;
+  useEffect(() => {
+    if (brandId && count !== undefined && counted !== undefined && counted !== count) recount({ brandId, waiting: count }).catch(() => {});
+  }, [brandId, count, counted, recount]);
   const again = <Button size="sm" variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>;
 
   const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };

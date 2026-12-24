@@ -108,6 +108,13 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
   return `${posts(perWeek)} a week, on ${list} at ${usualTime({ time, timezone })}.`;
 }
 
+/** Why the last email did not arrive, without the words of the service that sends it. */
+export function mailProblemWords(problem: string) {
+  if (problem.startsWith("422")) return "The last email was refused. Check the address.";
+  if (/^40[13]/.test(problem) || problem === "not set up") return "The last email could not be sent, because email is not set up correctly.";
+  return "The last email could not be sent.";
+}
+
 /** One week in a line. It never leaves out what the week can no longer reach. */
 export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, sendable: boolean) {
   return [
