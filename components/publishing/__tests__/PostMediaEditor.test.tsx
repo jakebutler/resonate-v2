@@ -40,3 +40,68 @@ it('finishes an upload only after the new image appears, so the next edit is not
 });
 it('lets the server decide when the browser reports no file type', async () => { show(); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'harbor.webp')] } }); await waitFor(() => expect(fx.upload).toHaveBeenCalledOnce()); });
 it('offers a retry when the person keeps the approval', async () => { run.mockResolvedValueOnce(false); show(); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } }); expect(await screen.findByText('This image was not added. Try again.')).toBeVisible(); });
+
+/** Runs edits one at a time, as the composer does. */
+function queue(answer = async (edits: any[]) => { for (const edit of edits) await edit({ expectedSaveVersion: 'v' }); return true; }) {
+  let last: Promise<unknown> = Promise.resolve();
+  return vi.fn((edits: any[]) => { const result = last.then(() => answer(edits)); last = result; return result; });
+}
+const editor = (props: Record<string, unknown> = {}) => <PostMediaEditor postId={'invented-post' as Id<'v2Posts'>} canEdit readOnly={false} run={run} onDirty={vi.fn()} registerFlush={vi.fn()} {...props} />;
+const alt = (n: number) => screen.getByLabelText(`Alt text for image ${n}`);
+const descriptions = () => fx.mutation.mock.calls.filter(call => call[0] === 'postMedia:setAltText').map(call => call[1].altText);
+it('drops typed descriptions on Reload instead of saving them over another change', async () => {
+  vi.useFakeTimers(); fx.rows = [row(1)]; const ui = render(editor());
+  fireEvent.change(alt(1), { target: { value: 'local draft' } });
+  ui.rerender(editor({ readOnly: true })); fx.rows = [{ ...row(1), altText: 'other tab text' }]; ui.rerender(editor({ readOnly: true }));
+  expect(alt(1)).toHaveValue('local draft');
+  ui.rerender(editor({ reloads: 1 })); expect(alt(1)).toHaveValue('other tab text');
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); }); expect(descriptions()).toEqual([]);
+  ui.unmount(); vi.useRealTimers();
+});
+it('shows a description changed somewhere else after a local one was saved', async () => {
+  fx.rows = [row(1)]; const ui = render(editor()); fireEvent.change(alt(1), { target: { value: 'mine' } }); fireEvent.blur(alt(1));
+  await waitFor(() => expect(descriptions()).toEqual(['mine'])); expect(alt(1)).toHaveValue('mine');
+  fx.rows = [{ ...row(1), altText: 'mine' }]; ui.rerender(editor()); expect(alt(1)).toHaveValue('mine');
+  fx.rows = [{ ...row(1), altText: 'theirs' }]; ui.rerender(editor()); expect(alt(1)).toHaveValue('theirs');
+});
+it('keeps a trailing space while the person is still typing', async () => {
+  vi.useFakeTimers(); fx.rows = [row(1)]; const ui = render(editor()); act(() => alt(1).focus()); fireEvent.change(alt(1), { target: { value: 'A quiet ' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); }); expect(descriptions()).toEqual(['A quiet']);
+  fx.rows = [{ ...row(1), altText: 'A quiet' }]; ui.rerender(editor()); expect(alt(1)).toHaveValue('A quiet '); ui.unmount(); vi.useRealTimers();
+});
+it('ignores a second move until the first one is saved', async () => {
+  let finish!: (value: unknown) => void; fx.mutation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fx.rows = [row(1), row(2), row(3)]; const ui = render(editor({ run: queue() })); const second = screen.getByRole('button', { name: 'Move image 2 earlier' });
+  fireEvent.click(screen.getByRole('button', { name: 'Move image 3 earlier' })); fireEvent.click(second); fireEvent.click(screen.getByRole('button', { name: 'Remove image 1' }));
+  await waitFor(() => expect(finish).toBeDefined()); expect(second).toHaveAttribute('aria-disabled', 'true'); expect(screen.getByText('Saving…')).toBeVisible();
+  fx.rows = [row(1), row(3), row(2)]; ui.rerender(editor()); await act(async () => { finish({ changed: true, saveVersion: 'v2' }); });
+  expect(fx.mutation.mock.calls.map(call => call[1].mediaIds)).toEqual([['image-1', 'image-3', 'image-2']]);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Move image 2 earlier' })).toHaveFocus());
+  fireEvent.click(screen.getByRole('button', { name: 'Move image 2 earlier' })); await waitFor(() => expect(fx.mutation).toHaveBeenCalledTimes(2)); expect(fx.mutation.mock.calls[1][1].mediaIds).toEqual(['image-3', 'image-1', 'image-2']);
+});
+it('moves an image within the order that an upload ahead of it just changed', async () => {
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; }); fx.rows = [row(1), row(2)];
+  const later = queue(async edits => { await gate; for (const edit of edits) await edit({ expectedSaveVersion: 'v' }); return true; }); const ui = render(editor({ run: later }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move image 2 earlier' })); fx.rows = [row(1), row(2), row(3)]; ui.rerender(editor({ run: later })); await act(async () => { release(); });
+  await waitFor(() => expect(fx.mutation).toHaveBeenCalledWith('postMedia:reorder', expect.objectContaining({ mediaIds: ['image-2', 'image-1', 'image-3'] })));
+});
+it('asks about approval once per description and not again after the person keeps it', async () => {
+  vi.useFakeTimers(); fx.rows = [row(1)]; const ask = queue(async () => { await new Promise(resolve => setTimeout(resolve, 3000)); return false; }); const ui = render(editor({ run: ask }));
+  fireEvent.change(alt(1), { target: { value: 'harbor' } }); await act(async () => { await vi.advanceTimersByTimeAsync(300); }); fireEvent.blur(alt(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); }); fireEvent.blur(alt(1)); await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(ask).toHaveBeenCalledTimes(1); expect(alt(1)).toHaveValue('harbor');
+  fireEvent.change(alt(1), { target: { value: 'harbor wall' } }); await act(async () => { await vi.advanceTimersByTimeAsync(10000); }); expect(ask).toHaveBeenCalledTimes(2); ui.unmount(); vi.useRealTimers();
+});
+it('says an image was not added when the person keeps the approval, and lets them dismiss it', async () => {
+  const { ConvexError } = await import('convex/values'); fx.upload.mockRejectedValue(new ConvexError({ code: 'SAVE_NEEDS_ACKNOWLEDGEMENT' }));
+  render(editor({ run: queue(async edits => { await edits[0]({ expectedSaveVersion: 'v' }).catch(() => {}); return false; }) }));
+  fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } });
+  expect(await screen.findByText('This image was not added. Try again.')).toBeVisible(); expect(screen.queryByText(/The post changed/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss one.png' })); expect(screen.queryByText('one.png')).toBeNull();
+});
+it('keeps other images and an unsaved description when an upload fails', async () => {
+  fx.rows = [row(1)]; fx.upload.mockRejectedValue(new Error('The upload connection failed. Try again.')); render(editor());
+  fireEvent.change(alt(1), { target: { value: 'typed before' } }); fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } });
+  expect(await screen.findByText('The upload connection failed. Try again.')).toBeVisible(); expect(alt(1)).toHaveValue('typed before'); expect(screen.getByRole('button', { name: 'Remove image 1' })).toBeEnabled();
+});
+it('does not say access is missing while it is still being checked', () => { render(editor({ canEdit: undefined })); expect(screen.queryByText(/Editor access is needed/)).toBeNull(); });

@@ -96,7 +96,8 @@ export function PersistedPostComposer(props: {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const defaults = useQuery(api.publishing.getNewPostDefaults, post.channelId === "linkedin" ? {} : "skip");
-  const canEditMedia = Boolean(defaults?.editableBrandIds.includes(post.brandId));
+  const canEditMedia = defaults?.editableBrandIds.includes(post.brandId);
+  const [mediaReloads, setMediaReloads] = useState(0);
   const titleRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const commentRef = useRef<HTMLTextAreaElement>(null);
@@ -108,6 +109,8 @@ export function PersistedPostComposer(props: {
   const answer = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(() => () => { answer.current?.(false); }, []);
   function confirmApprovalReset() {
+    // Nobody can answer once this editor has closed, so the approval stays.
+    if (!mounted.current) return Promise.resolve(false);
     return new Promise<boolean>(resolve => {
       answer.current = resolve;
       setConfirming(true);
@@ -167,6 +170,7 @@ export function PersistedPostComposer(props: {
 
   function reload() {
     editVersion.current = null;
+    setMediaReloads(count => count + 1);
     setTitle(post.title);
     setContent(post.content);
     setLinkedinFirstComment(post.linkedinFirstComment ?? "");
@@ -232,7 +236,7 @@ export function PersistedPostComposer(props: {
 
   const notifyScheduleEditor = props.onScheduleEditorChange;
   const reportedScheduleEdit = useRef(false);
-  const scheduleSaveAllowed = (canSave || mediaDirty) && !saving && !externalConflict && refusal === null && !readOnly;
+  const scheduleSaveAllowed = (canSave || (mediaDirty && title.trim().length > 0)) && !saving && !externalConflict && refusal === null && !readOnly;
   const scheduleUnsaved = contentChanged || scheduleChanged || blogMetadataChanged || saving || mediaDirty || pendingWrites > 0 || externalConflict || Boolean(refusal);
   useEffect(() => {
     if (!scheduleUnsaved && !reportedScheduleEdit.current) return;
@@ -340,10 +344,8 @@ export function PersistedPostComposer(props: {
   function queueSave(mediaEdits?: MediaEdit[]): Promise<boolean> {
     beginEdit();
     setPendingWrites(count => count + 1);
-    const result = writeQueue.current.then(async () => {
-      if (!mounted.current) return false;
-      return latestSave.current(mediaEdits);
-    });
+    // A save already asked for still runs if the person opens another post. Uploads stop themselves.
+    const result = writeQueue.current.then(() => latestSave.current(mediaEdits));
     writeQueue.current = result.then(() => {}, () => {});
     return result.finally(() => { if (mounted.current) setPendingWrites(count => count - 1); });
   }
@@ -351,8 +353,8 @@ export function PersistedPostComposer(props: {
     setSaving(true);
     try {
       await mediaFlush.current?.();
-      if (mounted.current) await queueSave();
-    } catch { setSaveError("Save the image descriptions before scheduling."); }
+      await queueSave();
+    } catch { setSaveError(current => current ?? "The image descriptions were not saved, so nothing else was saved."); }
     finally { if (mounted.current) setSaving(false); }
   }
 
@@ -530,7 +532,7 @@ export function PersistedPostComposer(props: {
 
       </fieldset>
       {post.channelId === "linkedin" && <PostMediaEditor postId={post._id} readOnly={readOnly || externalConflict || refusal === "stale"} canEdit={canEditMedia}
-        onBeginEdit={beginEdit} run={queueSave} onDirty={setMediaDirty} registerFlush={flush => { mediaFlush.current = flush; }} />}
+        onBeginEdit={beginEdit} run={queueSave} reloads={mediaReloads} onDirty={setMediaDirty} registerFlush={flush => { mediaFlush.current = flush; }} />}
 
       {visualPanelsEnabled() && post.channelId === "corvo-blog" && <div className="mt-4">
         <EditorialVisualPanel key={`hero-${post._id}`} postId={post._id} brandId={post.brandId} savedContentChanged={contentChanged || externalConflict || saving} savedPostContext={{ title: post.title, blogSlug: post.blogSlug, channelId: post.channelId }} />
@@ -567,7 +569,7 @@ export function PersistedPostComposer(props: {
             ? "Content or metadata changed: saving will clear approval."
             : scheduleChanged
               ? "Schedule-only change: approval is preserved."
-              : "No unsaved composer changes."}
+              : mediaDirty ? "Image descriptions have unsaved changes." : "No unsaved composer changes."}
         </p>}
         <button
           className={seriesReview
