@@ -211,13 +211,15 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
 
 /**
  * Every time an article was promoted here, or is about to be. Missed and
- * undated posts never were. Every imported post counts, also one that the list
+ * undated posts never were. A refused one keeps its date until it passes,
+ * because it can be sent again. Every imported post counts, also one that the list
  * shows as the same as a marked post: only its own text may name the article.
  */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [
     ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
-      at !== null && !skip.has(post._id) && ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status)
+      at !== null && !skip.has(post._id) && (status === "failed" ? at > feed.now
+        : ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status))
         ? articles.map((articleId) => ({ articleId, at })) : []),
     ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];

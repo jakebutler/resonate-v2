@@ -6745,7 +6745,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 06:26:56 PST
+## 12/24/2026 06:35:05 PST
 
 ### Summary
 
@@ -6753,12 +6753,22 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/__tests__/FeedPage.test.tsx
+- M	convex/__tests__/feed.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feedModel.ts
+- M	convex/publishReadiness.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
 
 ### Working Tree Snapshot
 
-- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feedModel.ts
+- M  convex/publishReadiness.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
 
 ### Branch
 
-- feat/queue-screen
+- feat/queue-feed

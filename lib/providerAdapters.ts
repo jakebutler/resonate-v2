@@ -290,6 +290,11 @@ export function createBufferGraphqlClient(context: ProviderAdapterContext) {
   };
 }
 
+/** What GraphQL says when a request was turned down before any of it ran. */
+const NOT_RUN = new Set([
+  "GRAPHQL_PARSE_FAILED", "GRAPHQL_VALIDATION_FAILED", "BAD_USER_INPUT", "UNAUTHENTICATED", "UNAUTHORIZED", "FORBIDDEN",
+  "RATE_LIMITED", "RATE_LIMIT_EXCEEDED",
+]);
 function bufferGraphqlErrors(data: Record<string, unknown>) {
   return Array.isArray(data.errors) ? (data.errors as Array<Record<string, unknown>>) : [];
 }
@@ -1233,16 +1238,20 @@ export const bufferProviderAdapter: ProviderAdapter = {
       };
     }
 
-    // Only two answers prove that there is no post: Buffer refused the request, or the change itself said no.
+    // Only this proves that there is no post: Buffer refused the request before running it, or the change itself said no.
     const { status } = createResult.response;
-    const refused = !payload?.post &&
-      ((status >= 400 && status < 500 && status !== 408) || (Boolean(mutationError?.trim()) && !errors.length));
+    const codes = errors.map(({ path, extensions }) => (path ? "" : String((extensions as { code?: unknown } | undefined)?.code ?? "")));
+    const refused = !payload?.post && ((status >= 400 && status < 500 && status !== 408) ||
+      (errors.length ? !payload && codes.every((code) => NOT_RUN.has(code)) : Boolean(mutationError?.trim())));
     if (!createResult.response.ok || errors.length || mutationError || !providerPostId || !post) {
       const reason = mutationError ?? errors[0]?.message ?? "Buffer createPost failed.";
       const capacityHold = !providerPostId && createResult.response.status < 500 && Boolean(mutationError) && /queue|scheduled.{0,20}posts|post.{0,20}limit/i.test(String(reason)) && /full|capacity|limit|maximum|exceed/i.test(String(reason));
+      const kind = capacityHold || codes.some((code) => code.startsWith("RATE_LIMIT")) ? "retryable-failure"
+        : classifyProviderError({ status, message: String(reason) });
       return {
         ok: false,
-        status: !refused ? "ambiguous" : capacityHold ? "retryable-failure" : classifyProviderError({status:createResult.response.status,message:String(reason)}),
+        // Its words can sound unsure ("Unknown channel"), but a refusal is certain.
+        status: !refused ? "ambiguous" : kind === "ambiguous" ? "permanent-failure" : kind,
         providerPostId,
         providerStateStatus: "failed",
         reason: String(reason),
