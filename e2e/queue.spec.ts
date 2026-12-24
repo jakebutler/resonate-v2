@@ -180,6 +180,9 @@ test("a confirmed post that cannot go says why, and another date asks for a new 
   await open(page, (fx) => { Object.assign(fx.posts.find(({ id }) => id === "part-1")!, { status: "confirmed", need: "held", hold }); });
   await expect(answer(page).getByRole("heading")).toHaveText("1 post cannot go out as it is");
   await expect(row(page, "Reading the tide, part 1")).toContainText("Cannot go out");
+  // It was confirmed, so no day may say that this is what is missing.
+  await expect(answer(page).getByRole("button", { name: "Wednesday, Feb 7: cannot go out" })).toBeVisible();
+  await expect(answer(page).getByText("not confirmed")).toHaveCount(0);
   await shot(page, "ahead-held");
   await answer(page).getByRole("button", { name: "See why" }).click();
   await expect(dialog(page).getByText(hold, { exact: false })).toBeVisible();

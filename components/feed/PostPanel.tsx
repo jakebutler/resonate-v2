@@ -279,7 +279,8 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
     <SheetFooter className="border-t border-rs-line">
       {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel} onFix={fix} onOutcome={() => setReviews((count) => count + 1)} />}
+        {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel}
+          variant={found.status === "confirmed" && found.need !== "held" ? "secondary" : undefined} onFix={fix} onOutcome={() => setReviews((count) => count + 1)} />}
         {byHand && <><CopyButton primary text={found.text} />
           <Button asChild variant="secondary"><a href="https://www.linkedin.com/feed/" target="_blank" rel="noreferrer">Open LinkedIn</a></Button></>}
         {onNext && <Button variant={!found || found.status === "not-confirmed" ? "secondary" : "primary"} disabled={busy} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}

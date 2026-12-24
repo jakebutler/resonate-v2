@@ -382,7 +382,7 @@ function cover(review: HTMLElement) {
   return () => { watch.disconnect(); covered.forEach((other) => { other.inert = false; }); };
 }
 
-export function ScheduleReviewTrigger({ postId, editor, embedded = false, disabled, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; disabled?: boolean; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
+export function ScheduleReviewTrigger({ postId, editor, embedded = false, disabled, onFix, onOutcome, plain, overdue, label = "Schedule…", variant }: { label?: string; variant?: "secondary"; disabled?: boolean; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
   const [waitingForSave, setWaitingForSave] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -401,7 +401,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, disabl
     setWaitingForSave(true); close(); editor?.save();
   }
   return <div className={embedded && open ? "w-full" : undefined}>
-    <Button ref={trigger} disabled={disabled && !open} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
+    <Button ref={trigger} variant={variant} disabled={disabled && !open} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
     {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
       data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
       onKeyDown={event => {

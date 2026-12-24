@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:50:11 PST
+Last updated: 12/24/2026 15:53:46 PST
 
 ## State
 
@@ -16,22 +16,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 031a2b1 Merge main into feat/send-confirmations
+- 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
 
 ## Recent Commits
 
+- 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
+- 8f7ad73 fix(queue): also notice when a post that was just sent is edited in Buffer
+- 429d6d4 Merge feat/send-confirmations into feat/confirm-ahead-screen, with stronger tests for the article check
 - 031a2b1 Merge main into feat/send-confirmations
 - b54639d Merge pull request #399 from jakebutler/fix/check-article-in-review
-- 9e6e88b fix(queue): notice an edited post in the look before an automatic send
-- 2446892 fix(queue): read Buffer's queue once more right before each automatic send
-- 812c012 fix(review): check the linked article when a review is opened
 
 ## Local Working Tree
 
-- M  convex/__tests__/topUp.test.ts
-- M  convex/topUp.ts
-- M  convex/topUpRun.ts
-- M  lib/feed/alreadyPosted.ts
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  e2e/queue.spec.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +42,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/send-confirmations
+- feat/confirm-ahead-screen
