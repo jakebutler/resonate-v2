@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:14:25 PST
+Last updated: 12/24/2026 06:15:13 PST
 
 ## State
 
@@ -16,20 +16,19 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 2329438 Merge branch 'feat/queue-feed' into feat/queue-screen
+- eae1933 Read the queue again only while someone looks at it
 
 ## Recent Commits
 
+- eae1933 Read the queue again only while someone looks at it
 - 2329438 Merge branch 'feat/queue-feed' into feat/queue-screen
 - bb09f53 Close the gaps the sixth review found
 - f514ade Make setting the time the main step on a post that needs one
 - 5c505ca Ask for the time of a post that only has a day
-- 463137f Merge branch 'feat/queue-feed' into feat/queue-screen
 
 ## Local Working Tree
 
 - M  components/feed/FeedPage.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
 
 ## Next Agent Pickup
 

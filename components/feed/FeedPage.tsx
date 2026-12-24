@@ -61,7 +61,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   useEffect(() => {
     let read = Date.now();
     const refresh = () => {
-      if (document.hidden || Date.now() - read < REFRESH_MS) return;
+      if (document.hidden || Date.now() - read < REFRESH_MS - 5_000) return;
       read = Date.now();
       setRefreshKey((key) => key + 1);
     };
