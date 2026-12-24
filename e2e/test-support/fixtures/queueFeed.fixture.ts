@@ -106,11 +106,13 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     const post = fixture.posts.find((p) => p.id === id);
     const found = fixture.history.find((f) => f.id === id);
     if (!post && !found) return null;
-    const asked = post?.asks ? fixture.history.find((f) => f.id === post.asks) : undefined;
+    const other = post?.asks ? fixture.posts.find((p) => p.id === post.asks) : undefined;
+    const asked = other ? { id: other.id, text: other.content, at: other.at, url: other.url ?? null, impressions: null }
+      : fixture.history.find((f) => f.id === post?.asks);
     const key = post?.article ?? found?.article;
     return {
       ...(post ? row(post) : foundRow(found!)),
-      question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: null } : null,
+      question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,
       seen: post ? `seen:${id}` : null, version: post ? `${post.id}:${post.at}` : null, timezone: fixture.cadence.timezone,
       canEdit: fixture.role === "editor", text: post ? `${post.content}\n\n#Harbor` : found!.text,
       firstComment: null, receipt: post?.receipt ?? null, articleUrl: key ? `https://example.com/${key}` : null,
@@ -120,11 +122,16 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
   const find = (id: unknown) => fixture.posts.find((post) => post.id === id)!;
   return { fixture, handlers: {
     connect(send) { fixture.push = send; },
-    onQuery: (path, args) => { if (path === "feed:overview") fixture.calls.push({ path, args }); },
+    onQuery: (path, args) => { if (["feed:overview", "linkedInHistory:published"].includes(path)) fixture.calls.push({ path, args }); },
     value(path, args) {
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }, { brandId: "personal", name: "Personal" }];
       if (path === "feed:overview") return overview(args);
       if (path === "feed:detail") return detail(String(args.id));
+      if (["series:list", "publishing:listCalendarItems"].includes(path)) return [];
+      if (path === "linkedInHistory:published")
+        return { partial: false, posts: fixture.history.filter((f) => f.at >= Number(args.from) && f.at < Number(args.to)).map((f) => ({
+          id: f.id, brandId: "corvo", text: f.text, sentAt: f.at, url: f.url, impressions: f.impressions,
+        })) };
       if (path === "linkedInHistory:status")
         return { channelName: "Harbor team", kind: "page", running: false, completeAt: QUEUE_NOW - 5 * 3_600_000, problem: null };
       if (path === "publishReadiness:getPublishReadiness")

@@ -40,6 +40,7 @@ vi.mock("@/convex/_generated/api", () => ({
     postMedia: {list:"postMedia:list",setAltText:"postMedia:setAltText",setDecorative:"postMedia:setDecorative",remove:"postMedia:remove",reorder:"postMedia:reorder"},
     articlePublication:{refresh:"articlePublication:refresh"},
     series: {list:"series:list"},
+    linkedInHistory: {published:"linkedInHistory:published"},
     publishing: {
       getApprovalReview: "publishing:getApprovalReview",
       listBrands: "publishing:listBrands",

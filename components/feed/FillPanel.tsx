@@ -70,7 +70,7 @@ export function FillPanel({ brandId, page, failed, day, onClose, onDone }: {
   const option = (candidate: Overview["candidates"][number]) => {
     const post = rows.get(candidate.id);
     if (!post) return null;
-    const note = candidate.hold === "article" ? " (its article is not live yet)" : candidate.hold === "sequence" ? " (part of a series)" : "";
+    const note = candidate.hold === "article" ? " (its article is not confirmed as live)" : candidate.hold === "sequence" ? " (part of a series)" : "";
     return <option key={candidate.id} value={candidate.id} disabled={candidate.hold === "article"}>{post.title}{note}</option>;
   };
 

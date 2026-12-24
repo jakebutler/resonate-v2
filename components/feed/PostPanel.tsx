@@ -106,7 +106,7 @@ function PostBody({ post, brandId, page, onOpen, onSaved }: {
     {post.article && <Section title="Article">
       <p className="break-words">{post.articleUrl && post.article.live
         ? <a className="text-rs-action underline" href={post.articleUrl} target="_blank" rel="noreferrer">{post.article.title}</a> : post.article.title}
-        {!post.article.live && <span className="text-rs-ink-muted"> · Not live yet</span>}</p>
+        {!post.article.live && <span className="text-rs-ink-muted"> · Not confirmed as live</span>}</p>
     </Section>}
     {post.kind === "post" && post.series.length > 0 && <Section title="Series">
       {post.series.map((series) => <p key={series.id}><Link className="text-rs-action underline" href={`/series?seriesId=${encodeURIComponent(series.id)}`}>{series.title}</Link>{series.kind === "sequence" && `, part ${series.order}`}</p>)}

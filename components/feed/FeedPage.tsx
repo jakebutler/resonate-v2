@@ -93,18 +93,18 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   </div>} />;
 
   if (brands && !mine.length)
-    return <PageContainer>{header}<EmptyState title="No account to show" body="You are not a member of any brand yet." action={<Button asChild><Link href="/#connections">Open Connections</Link></Button>} /></PageContainer>;
+    return <main><PageContainer>{header}<EmptyState title="No account to show" body="You are not a member of any brand yet." action={<Button asChild><Link href="/#connections">Open Connections</Link></Button>} /></PageContainer></main>;
   if (page instanceof Error)
-    return <PageContainer>{header}<Notice tone="danger" title="The queue could not be loaded"
-      action={<Button variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>}>Nothing was changed. Your posts and dates are safe.</Notice></PageContainer>;
+    return <main><PageContainer>{header}<Notice tone="danger" title="The queue could not be loaded"
+      action={<Button variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>}>Nothing was changed. Your posts and dates are safe.</Notice></PageContainer></main>;
   if (!page || !brandId)
-    return <PageContainer>{header}<p role="status" className="text-rs-ink-muted">Reading your feed…</p></PageContainer>;
+    return <main><PageContainer>{header}<p role="status" className="text-rs-ink-muted">Reading your feed…</p></PageContainer></main>;
 
   const series = seriesId ? page.items.flatMap((item) => (item.kind === "post" ? item.series : [])).find((s) => s.id === seriesId) : undefined;
   const openPost = (id: string) => setOpen({ panel: "post", id });
   const next = open?.panel === "post" ? open.then?.[0] : undefined;
 
-  return <PageContainer>
+  return <main><PageContainer>
     {header}
     {message && <div ref={messageRef} tabIndex={-1} className="outline-none">
       <Notice tone="success" action={<Button size="sm" variant="secondary" onClick={() => setMessage(undefined)}>Close</Button>}>{message}</Notice>
@@ -134,5 +134,5 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {open?.panel === "post" && <PostPanel key={open.id} id={open.id} brandId={brandId} page={page}
       onClose={() => setOpen(undefined)} onOpen={openPost} onLimits={() => { setOpen(undefined); setForm("limit"); }}
       onNext={next ? () => setOpen({ panel: "post", id: next, then: open.then!.slice(1) }) : undefined} left={open.then?.length ?? 0} />}
-  </PageContainer>;
+  </PageContainer></main>;
 }

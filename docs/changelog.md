@@ -6550,3 +6550,45 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 02:02:59 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.structure.test.tsx
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/PostPanel.tsx
+- A	components/feed/PostedOutside.tsx
+- A	components/feed/__tests__/FeedPage.test.tsx
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/useCalendarState.ts
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	e2e/test-support/fixtures/seriesUrlFilters.fixture.ts
+- A	lib/feed/__tests__/words.test.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.structure.test.tsx
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/PostPanel.tsx
+- A  components/feed/PostedOutside.tsx
+- A  components/feed/__tests__/FeedPage.test.tsx
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/useCalendarState.ts
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  e2e/test-support/fixtures/seriesUrlFilters.fixture.ts
+- A  lib/feed/__tests__/words.test.ts
+
+### Branch
+
+- feat/queue-screen

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockSyncFixture, type QueueFeedFixture } from "./test-support/fixtures";
-import { barredPublishingCopy, readPublishingCopy } from "./test-support/publishingWords";
+import { readPublishingCopy } from "./test-support/publishingWords";
 
 const open = async (page: Page, set?: (fx: QueueFeedFixture) => void, url = "/queue") => {
   const fx = await mockSyncFixture<QueueFeedFixture>(page, "queue-feed");
@@ -102,7 +102,7 @@ test("a post is confirmed from the queue, and only then counts as going out", as
 
 test("a look-alike is compared, answered, and the answer can be taken back", async ({ page }) => {
   const fx = await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "missed-1")!, { asks: "found-1", need: "answer" }); });
-  await expect(answer(page).getByRole("heading")).toHaveText("Is this post already on LinkedIn?");
+  await expect(answer(page).getByRole("heading")).toHaveText("Does this repeat another post?");
   await answer(page).getByRole("button", { name: "Compare the two" }).click();
   await expect(dialog(page).getByText("On LinkedIn, Jan 30")).toBeVisible();
   await still(page);
@@ -113,6 +113,17 @@ test("a look-alike is compared, answered, and the answer can be taken back", asy
   await dialog(page).getByRole("button", { name: "It is not on LinkedIn" }).click();
   await expect(dialog(page).getByRole("button", { name: "Set this date" })).toBeVisible();
   expect(sent(fx, "feed:undoPosted")).toEqual([{ postId: "missed-1", receipt: "mark:missed-1" }]);
+});
+
+test("a repeat of a post that is still waiting in Buffer is never called out", async ({ page }) => {
+  const fx = await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "missed-2")!, { asks: "queued-1", need: "answer" }); });
+  await answer(page).getByRole("button", { name: "Compare the two" }).click();
+  await expect(dialog(page).getByText("On its way, Feb 6")).toBeVisible();
+  await expect(dialog(page).getByText(/already sending that one, from “The logbook that saved a season”/)).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: "Yes, it is already out" })).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "No, a different post" }).click();
+  await expect(dialog(page).getByRole("button", { name: "Set this date" })).toBeVisible();
+  expect(sent(fx, "feed:keepSeparate")).toEqual([{ postId: "missed-2", publishedId: "queued-1", seen: "missed-2+queued-1" }]);
 });
 
 test("a post published by hand is marked with its day and address", async ({ page }) => {
@@ -141,7 +152,7 @@ test("the personal profile is for copying, and starts without a rhythm", async (
   await answer(page).getByRole("button", { name: "Set a rhythm" }).click();
   await page.getByLabel("Posts a week").fill("4");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Choose at least as many weekdays as posts a week.");
+  await expect(page.getByText("Choose at least as many weekdays as posts a week.")).toBeVisible();
   await page.getByRole("button", { name: "Friday", exact: true }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(answer(page).getByRole("heading")).toContainText("days in the next two weeks are open");
@@ -173,8 +184,22 @@ test("a viewer can read everything and change nothing", async ({ page }) => {
 test("the page speaks plainly", async ({ page }) => {
   const fx = await open(page);
   const own = [...fx.posts.flatMap((post) => [post.title, post.content]), ...fx.history.map((found) => found.text), "Reading the tide"];
-  expect(barredPublishingCopy(await readPublishingCopy(page.getByRole("main"), own), own)).toEqual([]);
+  expect(await readPublishingCopy(page.getByRole("main"), own)).toEqual([]);
   await answer(page).getByRole("button", { name: "Review the first one" }).click();
   await expect(dialog(page).getByText("#Harbor")).toBeVisible();
-  expect(barredPublishingCopy(await readPublishingCopy(dialog(page), own), own)).toEqual([]);
+  expect(await readPublishingCopy(dialog(page), own)).toEqual([]);
+});
+
+test("the calendar shows what was posted outside Resonate, and opens it on LinkedIn", async ({ page }) => {
+  await mockSyncFixture<QueueFeedFixture>(page, "queue-feed");
+  await page.goto("/");
+  const outside = page.getByRole("list", { name: "Posted on LinkedIn" });
+  await expect(outside).toHaveCount(1);
+  await expect(outside.getByRole("link", { name: /Low tide at dawn/ })).toHaveAttribute("href", "https://www.linkedin.com/feed/update/urn:li:share:11");
+  await page.screenshot({ path: "test-results/calendar-outside.png", fullPage: true });
+  await page.getByRole("button", { name: "Previous month" }).click();
+  await expect(outside).toHaveCount(2);
+  // Only what the filters still allow.
+  await page.getByRole("checkbox", { name: "LinkedIn", exact: true }).press("Space");
+  await expect(outside).toHaveCount(0);
 });
