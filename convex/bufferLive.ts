@@ -6,7 +6,7 @@ import { stopGuidance } from "../lib/publishRecovery";
 import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
-import { type BufferRequestBudget, BufferRequestBudgetError } from "../lib/bufferContracts";
+import { type BufferRequestBudget, BufferRequestBudgetError, pollResult } from "../lib/bufferContracts";
 import { brandIdValidator } from "./campaignAccess";
 import {readBufferQueue} from "../lib/readBufferQueue";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
@@ -351,7 +351,7 @@ export const cancelOrUnpublish = action({
 /** Existing hourly cron target: oldest checked first; request budget and persisted backoff. */
 export const refreshSubmittedStatuses = internalAction({
   args:{},returns:v.object({refreshed:v.number()}),handler:async(ctx):Promise<{refreshed:number}>=>{
-    if(!isBufferLiveGateOn()||!await ctx.runMutation(internal.bufferDelivery.claimPoll,{}))return {refreshed:0};
+    const token=crypto.randomUUID();if(!isBufferLiveGateOn()||!await ctx.runMutation(internal.bufferDelivery.claimPoll,{token}))return {refreshed:0};
     const budget:BufferRequestBudget={remaining:Math.min(20,Math.max(1,Number(process.env.BUFFER_POLL_REQUEST_BUDGET)||6))};const context=bufferAdapterContext(budget);let refreshed=0;
     try {
       const states=await ctx.runQuery(internal.bufferDelivery.oldestActive,{limit:Math.min(50,budget.remaining)});
@@ -361,19 +361,19 @@ export const refreshSubmittedStatuses = internalAction({
         try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,context);}catch(error){if(error instanceof BufferRequestBudgetError)break;result=providerFailureFromError(error);}
         const applied = await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{poll:true,bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(applied.updated)refreshed++;
       }
-    }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
+    }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,pollResult(token,budget));}
     return {refreshed};
   },
 });
 export const refreshStatus = action({args:{postId:v.id("v2Posts"),attemptId:v.optional(v.id("v2PublishAttempts"))},returns:v.any(),handler:async(ctx,args):Promise<{updated:boolean;reason?:string}>=>{
   const userId=await requireActionUserId(ctx);const state: import("./_generated/dataModel").Doc<"v2ProviderStates"> = await ctx.runQuery(internal.bufferDelivery.refreshContext,{...args,userId});
   if(!isBufferLiveGateOn())return {updated:false,reason:"Live provider gate is off."};
-  if(!await ctx.runMutation(internal.bufferDelivery.claimPoll,{}))return {updated:false,reason:"Provider check is already running or rate limited; wait before checking again."};
+  const token=crypto.randomUUID();if(!await ctx.runMutation(internal.bufferDelivery.claimPoll,{token}))return {updated:false,reason:"Provider check is already running or rate limited; wait before checking again."};
   const budget:BufferRequestBudget={remaining:1};try{
     if(state.status==="cancel-intent-recorded")return {updated:await ctx.runMutation(internal.bufferDelivery.reconcileLegacyCancellation,{providerStateId:state._id})};
     const checkedAt=Date.now();let result:ProviderResult;try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,bufferAdapterContext(budget));}catch(error){result=providerFailureFromError(error);}
     return await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});
-  }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,{backoffUntil:budget.backoffUntil});}
+  }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,pollResult(token,budget));}
 }});
 type RefreshTarget = { brandId: BrandId } | { postId: Id<"v2Posts"> };
 type DestinationResult = { verified: boolean; reason?: string };

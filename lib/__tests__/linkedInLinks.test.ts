@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { linkKey, plainLinks, resolveShortLink, shortLinks } from "../linkedInLinks";
+import { linkKey, plainLinks, shortLinks } from "../linkedInLinks";
+import { resolveShortLink } from "../linkedInShortLink";
 
 describe("links in published posts", () => {
   it("finds each short link once and leaves punctuation out", () => {
@@ -38,6 +39,23 @@ describe("reading a short link", () => {
     expect(await resolveShortLink(link, html("<p>Sign in</p>"))).toBeNull();
     expect(await resolveShortLink(link, html('<a data-tracking-control-name="external_url_click" href="javascript:x">'))).toBeNull();
     expect(await resolveShortLink(link, vi.fn().mockRejectedValue(new Error("offline")))).toBeNull();
+  });
+  it("is not fooled by comments, scripts or look-alike attributes", async () => {
+    const attr = 'data-tracking-control-name="external_url_click"';
+    const page = `<!-- <a ${attr} href="https://evil.example/1"> --><script>"<a ${attr} href='https://evil.example/2'>"</script>
+      <a data-href="https://evil.example/3" ${attr} href='https://example.com/real'>`;
+    expect(await resolveShortLink(link, html(page))).toBe("https://example.com/real");
+    expect(await resolveShortLink(link, html(`<a data-href="https://evil.example/3" ${attr}>`))).toBeNull();
+  });
+  it("stops reading an endless page", async () => {
+    let sent = 0;
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      pull(controller) { sent += 65_536; controller.enqueue(new Uint8Array(65_536)); }, cancel,
+    });
+    expect(await resolveShortLink(link, vi.fn().mockResolvedValue(new Response(body)))).toBeNull();
+    expect(cancel).toHaveBeenCalled();
+    expect(sent).toBeLessThan(1_000_000);
   });
   it("never requests an address that is not a short link", async () => {
     const fetchImpl = vi.fn();

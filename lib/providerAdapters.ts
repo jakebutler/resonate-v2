@@ -272,7 +272,7 @@ export function createBufferGraphqlClient(context: ProviderAdapterContext) {
     async graphql(query: string, variables?: Record<string, unknown>) {
       const budget=context.requestBudget;
       if(budget && (budget.remaining<=0 || (budget.backoffUntil??0)>Date.now()))throw new BufferRequestBudgetError(budget.backoffUntil);
-      if(budget)budget.remaining-=1;
+      if(budget){budget.remaining-=1;budget.requests=(budget.requests??0)+1;}
       const response = await fetchImpl("https://api.buffer.com", {
         method: "POST",
         signal:AbortSignal.timeout(15000),

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 00:36:07 PST
+Last updated: 12/24/2026 00:42:00 PST
 
 ## State
 
@@ -16,34 +16,33 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
+- 6e183b1 feat: import published LinkedIn posts through Buffer
 
 ## Recent Commits
 
+- 6e183b1 feat: import published LinkedIn posts through Buffer
 - 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
 - 726931a test: give browser tests the placeholder upload address in CI
 - 32488b2 Merge branch 'main' into feat/linkedin-media-editor
 - d065c78 fix: never overwrite another change after an upload
-- 5853f41 Merge pull request #383 from jakebutler/codex/humanizer-upstream-5-0-2
 
 ## Local Working Tree
 
-- A  convex/__tests__/linkedInHistory.test.ts
-- M  convex/_generated/api.d.ts
-- A  convex/bufferContext.ts
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
 - M  convex/bufferLive.ts
-- M  convex/crons.ts
-- A  convex/linkedInHistory.ts
-- A  convex/linkedInHistoryTables.ts
-- A  convex/linkedInImport.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInHistoryTables.ts
+- M  convex/linkedInImport.ts
 - M  convex/schema.ts
-- A  docs/linkedin-history.md
-- A  lib/__tests__/bufferHistory.test.ts
-- A  lib/__tests__/linkedInLinks.test.ts
-- A  lib/historyChannels.ts
-- A  lib/linkedInLinks.ts
-- A  lib/readBufferHistory.ts
-- A  plans/2026-12-24-queue-keep-the-feed-full.md
+- M  docs/linkedin-history.md
+- M  lib/__tests__/bufferHistory.test.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/bufferContracts.ts
+- M  lib/linkedInLinks.ts
+- A  lib/linkedInShortLink.ts
+- M  lib/providerAdapters.ts
+- M  lib/readBufferHistory.ts
 - ?? lib/feed/
 
 ## Next Agent Pickup

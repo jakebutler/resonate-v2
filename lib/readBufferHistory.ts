@@ -2,7 +2,7 @@ import {
   createBufferGraphqlClient,
   type ProviderAdapterContext,
 } from "./providerAdapters";
-import { safeLinkedInUrl } from "./bufferContracts";
+import { BufferRequestBudgetError, safeLinkedInUrl } from "./bufferContracts";
 
 export const historyMetrics = [
   "impressions",
@@ -20,7 +20,8 @@ export type HistoryPost = {
   channelId: string;
   /** "linkedin": written on LinkedIn itself. "buffer": went out through Buffer. */
   origin: "linkedin" | "buffer";
-  text: string;
+  /** Missing when Buffer did not return it. An empty post has an empty text. */
+  text?: string;
   sentAt: number;
   url?: string;
   metrics?: HistoryMetrics;
@@ -30,7 +31,7 @@ export type HistoryRead = {
   /** True only when every page was read and every row was understood. */
   complete: boolean;
   posts: HistoryPost[];
-  error?: "provider" | "too-many" | "unreadable-rows";
+  error?: "provider" | "request-limit" | "too-many" | "unreadable-rows";
 };
 
 const query = `query BufferHistory($input: PostsInput!, $after: String) {
@@ -69,7 +70,7 @@ function readPost(node: Record<string, unknown> | undefined, channelIds: Readonl
     providerPostId: node.id,
     channelId: node.channelId,
     origin: node.via === "network" ? "linkedin" : "buffer",
-    text: typeof node.text === "string" ? node.text : "",
+    ...(typeof node.text === "string" ? { text: node.text } : {}),
     sentAt,
     ...(url ? { url } : {}),
     ...(metrics ? { metrics } : {}),
@@ -120,7 +121,7 @@ export async function readBufferHistory(
       for (const edge of result.edges) {
         const post = readPost(edge?.node, wanted);
         if (post) posts.set(post.providerPostId, post);
-        else unreadable = true;
+        if (post?.text === undefined) unreadable = true;
       }
       if (!result.pageInfo.hasNextPage) return stop(unreadable ? "unreadable-rows" : undefined);
       const cursor = result.pageInfo.endCursor;
@@ -129,7 +130,7 @@ export async function readBufferHistory(
       after = cursor;
     }
     return stop("too-many");
-  } catch {
-    return stop("provider");
+  } catch (error) {
+    return stop(error instanceof BufferRequestBudgetError ? "request-limit" : "provider");
   }
 }

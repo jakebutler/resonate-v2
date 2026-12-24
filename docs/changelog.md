@@ -6145,3 +6145,50 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-history
+
+## 12/24/2026 00:42:00 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/bufferLive.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInHistoryTables.ts
+- M	convex/linkedInImport.ts
+- M	convex/schema.ts
+- M	docs/linkedin-history.md
+- M	lib/__tests__/bufferHistory.test.ts
+- M	lib/__tests__/linkedInLinks.test.ts
+- M	lib/bufferContracts.ts
+- M	lib/linkedInLinks.ts
+- A	lib/linkedInShortLink.ts
+- M	lib/providerAdapters.ts
+- M	lib/readBufferHistory.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/bufferLive.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInHistoryTables.ts
+- M  convex/linkedInImport.ts
+- M  convex/schema.ts
+- M  docs/linkedin-history.md
+- M  lib/__tests__/bufferHistory.test.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/bufferContracts.ts
+- M  lib/linkedInLinks.ts
+- A  lib/linkedInShortLink.ts
+- M  lib/providerAdapters.ts
+- M  lib/readBufferHistory.ts
+- ?? lib/feed/
+
+### Branch
+
+- feat/linkedin-history

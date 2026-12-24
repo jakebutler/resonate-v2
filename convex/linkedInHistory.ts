@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { linkKey, plainLinks, shortLinks } from "../lib/linkedInLinks";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
   internalQuery,
@@ -8,14 +8,27 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { claimPollLock, readBufferControl } from "./bufferDelivery";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
 
 type Reader = QueryCtx | MutationCtx;
 const RUN_MS = 10 * 60_000;
 const LINK_TRIES = 3;
+/** Leave this many of Buffer's monthly requests for sending and checking posts. */
+export const MONTHLY_RESERVE = 300;
+const CALENDAR_ROWS = 300;
 
-/** The one real account this person is bound to for a brand, or null. Membership alone never binds. */
+/**
+ * True while the person still holds the membership the account was linked with.
+ * Anyone can join a brand again, so a new membership needs a new link.
+ */
+async function stillLinked(ctx: Reader, account: Doc<"linkedInAccounts">, edit = false) {
+  const access = await requireBrandAccess(ctx, account.userId, account.brandId).catch(() => null);
+  return access?._id === account.membershipId && !(edit && access.role === "viewer");
+}
+
+/** The one real account this person is linked to for a brand, or null. Membership alone never links. */
 export async function linkedInAccountFor(ctx: Reader, userId: string, brandId: BrandId) {
   await requireBrandAccess(ctx, userId, brandId);
   const rows = await ctx.db
@@ -23,7 +36,7 @@ export async function linkedInAccountFor(ctx: Reader, userId: string, brandId: B
     .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
     .take(2);
   if (rows.length > 1) throw new Error("More than one LinkedIn account is linked to this brand.");
-  return rows[0] ?? null;
+  return rows[0] && (await stillLinked(ctx, rows[0])) ? rows[0] : null;
 }
 
 export function historyRows(ctx: Reader, account: Doc<"linkedInAccounts">, from = 0, to = Infinity) {
@@ -47,6 +60,7 @@ export function historyLinkKeys(row: Pick<Doc<"linkedInPosts">, "links" | "text"
     .filter((key) => key !== null);
 }
 
+const unresolved = (link: Doc<"linkedInPosts">["links"][number]) => !link.target && link.tries < LINK_TRIES;
 const running = (account: Doc<"linkedInAccounts">, now: number) =>
   Boolean(account.runId && now - (account.startedAt ?? 0) < RUN_MS);
 
@@ -65,7 +79,11 @@ export const bind = internalMutation({
     const access = await requireBrandAccess(ctx, args.userId, args.brandId);
     if (access.role === "viewer") throw new Error("Editor access required");
     const [existing, taken] = await Promise.all([
-      linkedInAccountFor(ctx, args.userId, args.brandId),
+      // Not linkedInAccountFor: linking again is how an old membership is replaced.
+      ctx.db
+        .query("linkedInAccounts")
+        .withIndex("by_user_and_brand", (q) => q.eq("userId", args.userId).eq("brandId", args.brandId))
+        .unique(),
       ctx.db
         .query("linkedInAccounts")
         .withIndex("by_channel", (q) =>
@@ -76,10 +94,12 @@ export const bind = internalMutation({
       throw new Error("This LinkedIn account is already linked elsewhere.");
     if (existing) {
       if (!taken) throw new Error("A different LinkedIn account is already linked to this brand.");
-      await ctx.db.patch(existing._id, { importEnabled: true, channelName: args.channelName });
+      await ctx.db.patch(existing._id, {
+        importEnabled: true, channelName: args.channelName, membershipId: access._id,
+      });
       return existing._id;
     }
-    const id = await ctx.db.insert("linkedInAccounts", { ...args, importEnabled: true });
+    const id = await ctx.db.insert("linkedInAccounts", { ...args, membershipId: access._id, importEnabled: true });
     await audit(ctx, {
       userId: args.userId,
       brandId: args.brandId,
@@ -102,14 +122,23 @@ export const importUsers = internalQuery({
   },
 });
 
+const started = v.object({
+  accountId: v.id("linkedInAccounts"),
+  organizationId: v.string(),
+  channelId: v.string(),
+});
+
+/**
+ * Checks who is asking, then takes the shared Buffer lock, in one step. Someone
+ * without a linked account never touches the lock.
+ */
 export const begin = internalMutation({
   args: { userId: v.string(), brandId: v.optional(brandIdValidator), runId: v.string() },
-  returns: v.array(
+  returns: v.union(
+    v.object({ accounts: v.array(started) }),
     v.object({
-      accountId: v.id("linkedInAccounts"),
-      brandId: brandIdValidator,
-      organizationId: v.string(),
-      channelId: v.string(),
+      refused: v.union(
+        v.literal("not-linked"), v.literal("running"), v.literal("request-limit"), v.literal("busy")),
     }),
   ),
   handler: async (ctx, { userId, brandId, runId }) => {
@@ -119,35 +148,51 @@ export const begin = internalMutation({
       .withIndex("by_user_and_brand", (q) =>
         brandId ? q.eq("userId", userId).eq("brandId", brandId) : q.eq("userId", userId))
       .take(20);
-    const started = [];
-    for (const row of rows) {
-      if (!row.importEnabled || running(row, now)) continue;
-      // A removed member stops importing at once, even on the daily run.
-      const access = await requireBrandAccess(ctx, userId, row.brandId).catch(() => null);
-      if (!access || access.role === "viewer") continue;
-      await ctx.db.patch(row._id, { runId, startedAt: now });
-      started.push({
-        accountId: row._id,
-        brandId: row.brandId,
-        organizationId: row.organizationId,
-        channelId: row.channelId,
-      });
-    }
-    return started;
+    const linked = [];
+    for (const row of rows) if (row.importEnabled && (await stillLinked(ctx, row, true))) linked.push(row);
+    if (!linked.length) return { refused: "not-linked" as const };
+    const free = linked.filter((row) => !running(row, now));
+    if (!free.length) return { refused: "running" as const };
+    const monthly = (await readBufferControl(ctx))?.monthly;
+    if (monthly && monthly.resetsAt > now && monthly.remaining <= MONTHLY_RESERVE)
+      return { refused: "request-limit" as const };
+    if (!(await claimPollLock(ctx, runId))) return { refused: "busy" as const };
+    for (const row of free) await ctx.db.patch(row._id, { runId, startedAt: now });
+    return {
+      accounts: free.map((row) => ({
+        accountId: row._id, organizationId: row.organizationId, channelId: row.channelId,
+      })),
+    };
   },
 });
 
-/** The Resonate post this went out from, by Buffer's own id. Similar wording never links two posts. */
+/** The account, only while this run still owns it and the person still may import. */
+async function runAccount(ctx: MutationCtx, accountId: Id<"linkedInAccounts">, runId: string) {
+  const account = await ctx.db.get(accountId);
+  if (!account || account.runId !== runId) throw new Error("This import was replaced by a newer one.");
+  if (!(await stillLinked(ctx, account, true))) throw new Error("Access to this LinkedIn account was removed.");
+  return account;
+}
+
+/**
+ * The Resonate post this went out from, by Buffer's own id. Similar wording
+ * never links two posts, and neither do records that contradict each other.
+ */
 async function sentPost(ctx: MutationCtx, account: Doc<"linkedInAccounts">, providerPostId: string) {
   const states = await ctx.db
     .query("v2ProviderStates")
     .withIndex("by_provider_post", (q) => q.eq("providerId", "buffer").eq("providerPostId", providerPostId))
-    .take(5);
-  for (const state of states) {
-    if (state.simulated) continue;
-    const post = await ctx.db.get(state.postId);
-    if (post?.userId === account.userId && post.brandId === account.brandId) return post._id;
+    .take(21);
+  if (states.length > 20) return undefined;
+  const found = new Set<Id<"v2Posts">>();
+  for (const { simulated, destination, postId } of states) {
+    if (simulated) continue;
+    if (destination && (destination.channelId !== account.channelId || destination.organizationId !== account.organizationId))
+      continue;
+    const post = await ctx.db.get(postId);
+    if (post?.userId === account.userId && post.brandId === account.brandId) found.add(post._id);
   }
+  return found.size === 1 ? [...found][0] : undefined;
 }
 
 export const save = internalMutation({
@@ -159,7 +204,7 @@ export const save = internalMutation({
         providerPostId: v.string(),
         channelId: v.string(),
         origin: historyOrigin,
-        text: v.string(),
+        text: v.optional(v.string()),
         sentAt: v.number(),
         url: v.optional(v.string()),
         metrics: v.optional(historyMetricsValidator),
@@ -168,8 +213,7 @@ export const save = internalMutation({
   },
   returns: v.object({ added: v.number() }),
   handler: async (ctx, { accountId, runId, posts }) => {
-    const account = await ctx.db.get(accountId);
-    if (!account || account.runId !== runId) throw new Error("This import was replaced by a newer one.");
+    const account = await runAccount(ctx, accountId, runId);
     let added = 0;
     for (const post of posts) {
       if (post.channelId !== account.channelId) throw new Error("The post belongs to another account.");
@@ -182,13 +226,16 @@ export const save = internalMutation({
             .eq("providerPostId", post.providerPostId))
         .first();
       const known = new Map(old?.links.map((link) => [link.url, link]));
+      // Anything can be missing from a later answer. Keep the last value we saw.
+      const text = post.text ?? old?.text ?? "";
+      const links = shortLinks(text).map((url) => known.get(url) ?? { url, tries: 0 });
       const next = {
-        text: post.text,
+        text,
         sentAt: post.sentAt,
-        // Numbers and links can be missing from a later answer. Keep the last ones we saw.
         url: post.url ?? old?.url,
-        metrics: post.metrics ?? old?.metrics,
-        links: shortLinks(post.text).map((url) => known.get(url) ?? { url, tries: 0 }),
+        metrics: post.metrics || old?.metrics ? { ...old?.metrics, ...post.metrics } : undefined,
+        links,
+        linksPending: links.some(unresolved),
         postId: old?.postId ?? (await sentPost(ctx, account, post.providerPostId)),
       };
       if (!old) {
@@ -203,7 +250,8 @@ export const save = internalMutation({
           ...next,
         });
       } else if (JSON.stringify(next) !== JSON.stringify({
-        text: old.text, sentAt: old.sentAt, url: old.url, metrics: old.metrics, links: old.links, postId: old.postId,
+        text: old.text, sentAt: old.sentAt, url: old.url, metrics: old.metrics, links: old.links,
+        linksPending: old.linksPending, postId: old.postId,
       }))
         await ctx.db.patch(old._id, next);
     }
@@ -228,41 +276,44 @@ export const finish = internalMutation({
   },
 });
 
-export const unresolvedLinks = internalQuery({
-  args: { accountId: v.id("linkedInAccounts"), limit: v.number() },
-  returns: v.array(v.string()),
-  handler: async (ctx, { accountId, limit }) => {
+/** Posts whose links are looked up in one run. The rest follow the next day. */
+const PENDING_ROWS = 40;
+
+export const pendingLinks = internalQuery({
+  args: { accountId: v.id("linkedInAccounts") },
+  returns: v.array(v.object({ rowId: v.id("linkedInPosts"), urls: v.array(v.string()) })),
+  handler: async (ctx, { accountId }) => {
     const account = await ctx.db.get(accountId);
     if (!account) return [];
-    const urls = new Set<string>();
-    for await (const row of historyRows(ctx, account)) {
-      for (const link of row.links)
-        if (!link.target && link.tries < LINK_TRIES) urls.add(link.url);
-      if (urls.size >= limit) break;
-    }
-    return [...urls].slice(0, limit);
+    const rows = await ctx.db
+      .query("linkedInPosts")
+      .withIndex("by_links_pending", (q) =>
+        q.eq("organizationId", account.organizationId).eq("channelId", account.channelId).eq("linksPending", true))
+      .take(PENDING_ROWS);
+    return rows.map((row) => ({ rowId: row._id, urls: row.links.filter(unresolved).map((link) => link.url) }));
   },
 });
 
 export const saveLinks = internalMutation({
   args: {
     accountId: v.id("linkedInAccounts"),
+    runId: v.string(),
+    rowIds: v.array(v.id("linkedInPosts")),
     links: v.array(v.object({ url: v.string(), target: v.union(v.string(), v.null()) })),
   },
   returns: v.null(),
-  handler: async (ctx, { accountId, links }) => {
-    const account = await ctx.db.get(accountId);
-    if (!account) return null;
+  handler: async (ctx, { accountId, runId, rowIds, links }) => {
+    const account = await runAccount(ctx, accountId, runId);
     const found = new Map(links.map((link) => [link.url, link.target]));
-    for await (const row of historyRows(ctx, account)) {
-      if (!row.links.some((link) => !link.target && found.has(link.url))) continue;
-      await ctx.db.patch(row._id, {
-        links: row.links.map((link) => {
-          if (link.target || !found.has(link.url)) return link;
-          const target = found.get(link.url);
-          return { url: link.url, tries: link.tries + 1, ...(target ? { target } : {}) };
-        }),
+    for (const rowId of rowIds) {
+      const row = await ctx.db.get(rowId);
+      if (!row || row.organizationId !== account.organizationId || row.channelId !== account.channelId) continue;
+      const next = row.links.map((link) => {
+        if (!unresolved(link) || !found.has(link.url)) return link;
+        const target = found.get(link.url);
+        return { url: link.url, tries: link.tries + 1, ...(target ? { target } : {}) };
       });
+      await ctx.db.patch(rowId, { links: next, linksPending: next.some(unresolved) });
     }
     return null;
   },
@@ -299,16 +350,20 @@ export const status = query({
 /** Published posts between two moments, for the calendar. Posts Resonate already shows are left out. */
 export const published = query({
   args: { from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)) },
-  returns: v.array(
-    v.object({
-      id: v.id("linkedInPosts"),
-      brandId: brandIdValidator,
-      text: v.string(),
-      sentAt: v.number(),
-      url: v.union(v.string(), v.null()),
-      impressions: v.union(v.number(), v.null()),
-    }),
-  ),
+  returns: v.object({
+    posts: v.array(
+      v.object({
+        id: v.id("linkedInPosts"),
+        brandId: brandIdValidator,
+        text: v.string(),
+        sentAt: v.number(),
+        url: v.union(v.string(), v.null()),
+        impressions: v.union(v.number(), v.null()),
+      }),
+    ),
+    /** True when an account has more posts in this range than are listed. */
+    partial: v.boolean(),
+  }),
   handler: async (ctx, { from, to, brandIds }) => {
     const userId = await requireUserId(ctx);
     if (!(to > from) || to - from > 100 * 86_400_000) throw new Error("Choose a range of up to 100 days.");
@@ -317,21 +372,28 @@ export const published = query({
       .withIndex("by_user_and_brand", (q) => q.eq("userId", userId))
       .take(20);
     const rows = [];
+    let partial = false;
     for (const account of accounts) {
       if (brandIds?.length && !brandIds.includes(account.brandId)) continue;
-      if (!(await requireBrandAccess(ctx, userId, account.brandId).catch(() => null))) continue;
-      rows.push(...(await historyRows(ctx, account, from, to).take(300)));
+      if (!(await stillLinked(ctx, account))) continue;
+      const list = await historyRows(ctx, account, from, to)
+        .filter((q) => q.eq(q.field("postId"), undefined))
+        .take(CALENDAR_ROWS + 1);
+      partial ||= list.length > CALENDAR_ROWS;
+      rows.push(...list.slice(0, CALENDAR_ROWS));
     }
-    return rows
-      .filter((row) => !row.postId)
-      .sort((a, b) => a.sentAt - b.sentAt)
-      .map((row) => ({
-        id: row._id,
-        brandId: row.brandId,
-        text: row.text,
-        sentAt: row.sentAt,
-        url: row.url ?? null,
-        impressions: row.metrics?.impressions ?? null,
-      }));
+    return {
+      partial,
+      posts: rows
+        .sort((a, b) => a.sentAt - b.sentAt)
+        .map((row) => ({
+          id: row._id,
+          brandId: row.brandId,
+          text: row.text,
+          sentAt: row.sentAt,
+          url: row.url ?? null,
+          impressions: row.metrics?.impressions ?? null,
+        })),
+    };
   },
 });

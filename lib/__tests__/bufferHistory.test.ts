@@ -73,6 +73,12 @@ describe("reading what was published", () => {
     expect(result.posts.map((post) => post.providerPostId)).toEqual(["a"]);
     expect(result).toMatchObject({ complete: false, error: "unreadable-rows" });
   });
+  it("tells an empty post from one whose text did not come back", async () => {
+    expect(await readBufferHistory(target, context(page([node("a", { text: "" })])))).toMatchObject({ complete: true, posts: [{ text: "" }] });
+    const missing = await readBufferHistory(target, context(page([node("a", { text: null })])));
+    expect(missing).toMatchObject({ complete: false, error: "unreadable-rows" });
+    expect(missing.posts[0]).not.toHaveProperty("text");
+  });
   it("drops a link that is not LinkedIn", async () => {
     const result = await readBufferHistory(target, context(page([node("a", { externalLink: "https://evil.example/x" })])));
     expect(result.posts[0].url).toBeUndefined();

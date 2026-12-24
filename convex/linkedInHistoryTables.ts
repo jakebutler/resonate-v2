@@ -34,6 +34,8 @@ export const linkedInHistoryTables = {
    */
   linkedInAccounts: defineTable({
     userId: v.string(),
+    /** The exact membership it was linked with. Leaving and joining again does not bring access back. */
+    membershipId: v.id("v2BrandMemberships"),
     brandId: brandIdValidator,
     organizationId: v.string(),
     channelId: v.string(),
@@ -63,9 +65,12 @@ export const linkedInHistoryTables = {
     url: v.optional(v.string()),
     metrics: v.optional(historyMetricsValidator),
     links: v.array(historyLink),
+    /** True while a link still has to be looked up. */
+    linksPending: v.boolean(),
     postId: v.optional(v.id("v2Posts")),
   })
     .index("by_account_and_sent", ["userId", "organizationId", "channelId", "sentAt"])
     .index("by_provider_post", ["organizationId", "channelId", "providerPostId"])
+    .index("by_links_pending", ["organizationId", "channelId", "linksPending"])
     .index("by_post", ["postId"]),
 };
