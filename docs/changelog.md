@@ -7473,7 +7473,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/article-posts
 
-## 12/24/2026 12:55:58 PST
+## 12/24/2026 13:04:02 PST
 
 ### Summary
 
@@ -7482,45 +7482,15 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Staged Changes
 
 - M	convex/__tests__/articlePosts.test.ts
-- M	convex/bufferDelivery.ts
-- M	convex/feedModel.ts
-- A	lib/__tests__/worthAsking.test.ts
-- M	lib/bufferContracts.ts
+- M	convex/articlePosts.ts
+- M	convex/feedTables.ts
 
 ### Working Tree Snapshot
 
 - M  convex/__tests__/articlePosts.test.ts
-- M  convex/bufferDelivery.ts
-- M  convex/feedModel.ts
-- A  lib/__tests__/worthAsking.test.ts
-- M  lib/bufferContracts.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
 
 ### Branch
 
-- fix/buffer-checks-when-due
-
-## 12/24/2026 13:12:16 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	convex/__tests__/bufferFoundations.test.ts
-- M	convex/bufferDelivery.ts
-- A	lib/__tests__/askTurn.test.ts
-- D	lib/__tests__/worthAsking.test.ts
-- M	lib/bufferContracts.ts
-
-### Working Tree Snapshot
-
-- M  convex/__tests__/bufferFoundations.test.ts
-- M  convex/bufferDelivery.ts
-- A  lib/__tests__/askTurn.test.ts
-- D  lib/__tests__/worthAsking.test.ts
-- M  lib/bufferContracts.ts
-
-### Branch
-
-- fix/buffer-checks-when-due
+- feat/article-post-orders
