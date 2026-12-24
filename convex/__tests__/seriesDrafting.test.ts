@@ -1005,4 +1005,10 @@ it.each([true, false])("excludes archive and draft claims in both directions wit
   await user.mutation(api.series.restore, {seriesId});
   expect(await claim()).toMatchObject({ok:true});
   await expect(user.mutation(api.series.archive, {seriesId})).rejects.toThrow(/drafting/i);
+  // An interrupted run keeps its running status after its lease ends.
+  await t.run(async ctx => {
+    for (const run of await ctx.db.query("seriesDraftRuns").collect()) await ctx.db.patch(run._id, {leaseUntil: Date.now() - 1});
+  });
+  await user.mutation(api.series.archive, {seriesId});
+  expect((await user.query(api.series.get, {seriesId})).archivedAt).toEqual(expect.any(Number));
 });

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 16:01:59 PST
+Last updated: 12/23/2026 16:47:05 PST
 
 ## State
 
@@ -12,26 +12,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Updated repository documentation and handoff records.
+- Refreshed documentation for the current repository state.
 
 ## Last Completed Task
 
-- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
+- 39ef0eb Merge remote-tracking branch 'origin/main' into codex/series-archive
 
 ## Recent Commits
 
-- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
-- 65e2188 Keep emoji sequences intact and soften typographic space findings
-- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
-- 526e919 Flag invisible characters and clean generated series copy before review
-- 8625d1e Pin LinkedIn humanizer and add advisory specificity, voice and sentence CV checks
+- 39ef0eb Merge remote-tracking branch 'origin/main' into codex/series-archive
+- f21f7e8 Archive and restore unsent series without changing their posts
+- 5853f41 Merge pull request #383 from jakebutler/codex/humanizer-upstream-5-0-2
+- 7a869f5 Merge main into codex/humanizer-upstream-5-0-2
+- 92508a2 Flag single em dashes in short Corvo posts and review humanizer 5.0.2
 
 ## Local Working Tree
 
 - M  convex/__tests__/seriesDrafting.test.ts
-- M  lib/humanizer/__tests__/corvoOverlay.test.ts
-- M  lib/humanizer/patterns.ts
-- M  lib/humanizer/upstream.json
+- M  convex/seriesArchive.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +38,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- codex/humanizer-upstream-5-0-2
+- codex/series-archive

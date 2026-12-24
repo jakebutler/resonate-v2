@@ -139,7 +139,8 @@ export async function assertArchivable(ctx: QueryCtx, series: Series) {
       .withIndex("by_campaign", (q) => q.eq("campaignId", campaignId))
       .take(101);
     if (runs.length > 100) throw new ConvexError(overflow);
-    if (runs.some((r) => r.status === "running"))
+    // An interrupted run keeps this status, but cannot save after its lease.
+    if (runs.some((r) => r.status === "running" && r.leaseUntil > Date.now()))
       throw new ConvexError("Cannot archive this series while a drafting run is in progress.");
   }
   const links = await ctx.db
