@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 10:49:13 PST
+Last updated: 12/24/2026 10:47:02 PST
 
 ## State
 
@@ -16,34 +16,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 4748d89 Merge the server side of archiving and counting
+- 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
 
 ## Recent Commits
 
-- 4748d89 Merge the server side of archiving and counting
 - 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
 - 1490263 Count what waits on the server, and say what Buffer did only when it is sure
-- f312f38 test: read a page again before asking what an unlinked account gets
-- 6f1b32d test: cover the email row, the menu count and the limit question on their own
+- 9fa37cd Archive only what was never out, and leave it out of its series too
+- 373ddf3 test: cover what stops an archived post, down to the last check before sending
+- 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 
 ## Local Working Tree
 
-- M  components/PersistedPublishingPanel.tsx
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
-- A  components/feed/ArchivedList.tsx
-- A  components/feed/ArchivedPost.tsx
-- A  components/feed/Emails.tsx
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/calendarItem.ts
-- M  components/shell/QueueCount.tsx
-- M  components/shell/Shell.test.tsx
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- A  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/answer.ts
 
 ## Next Agent Pickup
 
@@ -52,4 +42,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts-screen
+- feat/post-archive

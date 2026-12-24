@@ -7139,7 +7139,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/post-archive
 
-## 12/24/2026 10:49:13 PST
+## 12/24/2026 10:47:02 PST
 
 ### Summary
 
@@ -7147,42 +7147,22 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/PersistedPublishingPanel.tsx
-- M	components/__tests__/PersistedPublishingPanel.test.tsx
-- A	components/feed/ArchivedList.tsx
-- A	components/feed/ArchivedPost.tsx
-- A	components/feed/Emails.tsx
-- M	components/feed/FeedAccount.tsx
-- M	components/feed/FeedPage.tsx
-- M	components/feed/PostPanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/calendarItem.ts
-- M	components/shell/QueueCount.tsx
-- M	components/shell/Shell.test.tsx
-- M	e2e/queue.spec.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	lib/feed/words.ts
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedWatch.ts
+- A	lib/feed/__tests__/answer.test.ts
+- M	lib/feed/answer.ts
 
 ### Working Tree Snapshot
 
-- M  components/PersistedPublishingPanel.tsx
-- M  components/__tests__/PersistedPublishingPanel.test.tsx
-- A  components/feed/ArchivedList.tsx
-- A  components/feed/ArchivedPost.tsx
-- A  components/feed/Emails.tsx
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/calendarItem.ts
-- M  components/shell/QueueCount.tsx
-- M  components/shell/Shell.test.tsx
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- A  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/answer.ts
 
 ### Branch
 
-- feat/queue-alerts-screen
+- feat/post-archive

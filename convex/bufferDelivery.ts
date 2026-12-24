@@ -72,7 +72,9 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
  }
 
  const status=!currentVersionMatches?"needs-review":args.providerStateStatus==="not-submitted"?post.status:args.providerStateStatus==="cancel-intent-recorded"?"needs-review":args.providerStateStatus;
- await ctx.db.patch(post._id,{status,updatedAt:Date.now()});await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_refresh",summary:`Verified Buffer ${args.providerStateStatus}; editorial approval retained.`,metadata:{receipt,checkedAt,attemptId:state.lastAttemptId}});return {updated:true};
+ // Hearing the same again is no change of the post.
+ if(status!==post.status)await ctx.db.patch(post._id,{status,updatedAt:Date.now()});
+ await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_refresh",summary:`Verified Buffer ${args.providerStateStatus}; editorial approval retained.`,metadata:{receipt,checkedAt,attemptId:state.lastAttemptId}});return {updated:true};
 }
 export const oldestActive=internalQuery({args:{limit:v.number()},returns:v.any(),handler:async(ctx,args)=>{
  const limit=Math.min(50,Math.max(1,args.limit));const rows=[];

@@ -22,6 +22,8 @@ export const feedAlertTables = {
     timezone: v.string(),
     /** When emails were turned on. What went wrong before that is on the page, not in an email. */
     since: v.number(),
+    /** When this address was given. It gets one greeting for that. */
+    givenAt: v.optional(v.number()),
     /** The address that was told that emails are on. */
     greeted: v.optional(v.string()),
     /** The Monday of the last week that needs no weekly email any more. */
