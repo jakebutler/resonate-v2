@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 08:30:56 PST
+Last updated: 12/24/2026 10:36:49 PST
 
 ## State
 
@@ -16,15 +16,15 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 9fa37cd Archive only what was never out, and leave it out of its series too
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
 
 ## Recent Commits
 
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
 - 9fa37cd Archive only what was never out, and leave it out of its series too
 - 373ddf3 test: cover what stops an archived post, down to the last check before sending
 - 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 - 0abbe9e Merge branch 'feat/queue-alerts' into the released page
-- 4049587 Tell what is new and true, once, whatever fails on the way
 
 ## Local Working Tree
 
@@ -32,9 +32,8 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 - M  convex/__tests__/postArchive.test.ts
 - M  convex/feedAlertTables.ts
 - M  convex/feedWatch.ts
-- M  convex/postArchive.ts
-- M  convex/publishing.ts
-- M  convex/schema.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/answer.ts
 
 ## Next Agent Pickup
 

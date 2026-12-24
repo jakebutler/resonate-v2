@@ -7110,3 +7110,31 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/post-archive
+
+## 12/24/2026 10:36:49 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedWatch.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/answer.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/answer.ts
+
+### Branch
+
+- feat/post-archive

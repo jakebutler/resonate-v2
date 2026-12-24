@@ -182,7 +182,8 @@ describe("an archived post of a series", () => {
     expect(await titles()).toEqual(["Article of Case", "Second"]);
     expect(await f.entry(seriesId)).toMatchObject({ kind: "article", companionPostIds: [second] });
     // What was prepared is old now, and the next one goes on without it.
-    expect(await f.user.query(api.seriesReview.packet, { seriesId })).toMatchObject({ stale: true });
+    // The review that was prepared before is old, and does not show the post any more.
+    expect(await f.user.query(api.seriesReview.packet, { seriesId })).toMatchObject({ stale: true, rows: [{ postId: second }] });
     expect(await f.user.query(api.seriesReview.selection, { seriesId })).toMatchObject({ postIds: [second], revision: 2 });
     await f.user.mutation(api.seriesReview.prepare, { seriesId, expectedRevision: 2 });
     expect(await f.user.query(api.seriesReview.packet, { seriesId })).toMatchObject({ stale: false, rows: [{ postId: second }] });

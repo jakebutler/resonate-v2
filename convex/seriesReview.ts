@@ -443,6 +443,8 @@ export const packet = query({
     const capacity = await queueCapacity(ctx, brandTarget(userId, series.brandId));
     const current = [];
     for (const row of rows) {
+      // It was archived by itself, so it is on no list. That already made this packet old.
+      if ((await ctx.db.get(row.postId))?.archivedAt !== undefined) continue;
       let reason: string | null = null;
       try {
         const post = await membership(ctx, userId, series, row.postId);
