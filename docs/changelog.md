@@ -5945,3 +5945,154 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - codex/humanizer-upstream-5-0-2
+
+## 12/23/2026 15:39:35 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/postMedia.test.ts
+- M	convex/_generated/api.d.ts
+- A	convex/http.ts
+- M	convex/ownedPost.ts
+- M	convex/postMedia.ts
+- M	convex/postMediaActions.ts
+- M	convex/postMediaOwnership.ts
+- M	convex/postSave.ts
+- M	convex/schema.ts
+- M	convex/v2Storage.ts
+- M	convex/visualStorageAccess.ts
+- M	docs/post-media-storage.md
+- A	lib/uploadPostMedia.test.ts
+- A	lib/uploadPostMedia.ts
+- A	scripts/measure-post-image.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/http.ts
+- M  convex/ownedPost.ts
+- M  convex/postMedia.ts
+- M  convex/postMediaActions.ts
+- M  convex/postMediaOwnership.ts
+- M  convex/postSave.ts
+- M  convex/schema.ts
+- M  convex/v2Storage.ts
+- M  convex/visualStorageAccess.ts
+- M  docs/post-media-storage.md
+- A  lib/uploadPostMedia.test.ts
+- A  lib/uploadPostMedia.ts
+- A  scripts/measure-post-image.ts
+
+### Branch
+
+- feat/linkedin-media-storage
+
+## 12/23/2026 16:16:06 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+- Touched auth or environment wiring.
+
+### Staged Changes
+
+- M	components/ConvexClientProvider.tsx
+- M	components/publishing/PostComposer.tsx
+- M	components/publishing/PostMediaEditor.tsx
+- M	components/publishing/__tests__/PostMediaEditor.test.tsx
+- M	components/publishing/__tests__/composerMediaQueue.test.tsx
+- M	components/publishing/__tests__/mediaSaveChain.test.tsx
+- M	components/publishing/usePublishingActions.ts
+- M	docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M	docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M	docs/verification/reports/lm-02.md
+- M	e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M	e2e/test-support/mockConvexSync.ts
+
+### Working Tree Snapshot
+
+- M  components/ConvexClientProvider.tsx
+- M  components/publishing/PostComposer.tsx
+- M  components/publishing/PostMediaEditor.tsx
+- M  components/publishing/__tests__/PostMediaEditor.test.tsx
+- M  components/publishing/__tests__/composerMediaQueue.test.tsx
+- M  components/publishing/__tests__/mediaSaveChain.test.tsx
+- M  components/publishing/usePublishingActions.ts
+- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M  docs/verification/reports/lm-02.md
+- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M  e2e/test-support/mockConvexSync.ts
+
+### Branch
+
+- feat/linkedin-media-editor
+
+## 12/23/2026 16:50:46 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	components/__tests__/__snapshots__/PersistedPublishingPanel.structure.test.tsx.snap
+- M	components/publishing/PostMediaEditor.tsx
+- M	components/publishing/__tests__/PostMediaEditor.test.tsx
+- M	convex/__tests__/postMedia.test.ts
+- M	convex/postMedia.ts
+- M	docs/post-media-storage.md
+- M	docs/verification/reports/evidence/lm-02/failed-upload-1360.png
+- M	docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M	docs/verification/reports/lm-02.md
+- M	e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M	lib/uploadPostMedia.test.ts
+- M	lib/uploadPostMedia.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/__snapshots__/PersistedPublishingPanel.structure.test.tsx.snap
+- M  components/publishing/PostMediaEditor.tsx
+- M  components/publishing/__tests__/PostMediaEditor.test.tsx
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/postMedia.ts
+- M  docs/post-media-storage.md
+- M  docs/verification/reports/evidence/lm-02/failed-upload-1360.png
+- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M  docs/verification/reports/lm-02.md
+- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M  lib/uploadPostMedia.test.ts
+- M  lib/uploadPostMedia.ts
+
+### Branch
+
+- feat/linkedin-media-editor
+
+## 12/23/2026 17:02:01 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	.github/workflows/feature-verification.yml
+- M	.github/workflows/test.yml
+- M	scripts/__tests__/e2e-bypass.test.ts
+- M	scripts/e2e-bypass.mjs
+
+### Working Tree Snapshot
+
+- M  .github/workflows/feature-verification.yml
+- M  .github/workflows/test.yml
+- M  scripts/__tests__/e2e-bypass.test.ts
+- M  scripts/e2e-bypass.mjs
+
+### Branch
+
+- feat/linkedin-media-editor

@@ -1,5 +1,7 @@
 "use node";
 
+import { uploadBufferMedia } from "../lib/bufferMediaUpload";
+import { mediaChanged, mediaRefusals } from "./bufferMedia";
 import { stopGuidance } from "../lib/publishRecovery";
 import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
@@ -45,6 +47,7 @@ function providerFailureFromError(_error: unknown): ProviderResult {
 type ConfirmationOutcome = ReviewedOutcome | "refused" | "stale-review";
 type SubmitResult = {
   outcome?: ConfirmationOutcome;
+  safeReason?: string;
   changed?: string[];
   submitted: boolean;
   liveGateOff: boolean;
@@ -74,12 +77,29 @@ export async function executeBufferSubmit(
       liveGateOff: false,
       reason: "Buffer API backoff is active; wait and prepare a fresh review.",
     };
+  let uploads;
+  if (args.reviewed !== undefined && !args.retry && !args.reviewRowId && !args.runId) {
+    const plan = await ctx.runQuery(internal.publishReadiness.reviewedUploads, {
+      postId: args.postId, userId, reviewed: args.reviewed,
+    });
+    if (plan) {
+      const result = await uploadBufferMedia(plan, process.env.BUFFER_API_KEY!.trim(), budget);
+      uploads = { organizationId: plan.organizationId, media: result.media };
+      if (result.reason) {
+        await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
+        if (budget.backoffUntil)
+          await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: budget.backoffUntil });
+        return { submitted: false, liveGateOff: false, outcome: "refused", safeReason: result.reason };
+      }
+    }
+  }
   const claimed = await ctx.runMutation(
     internal.publishing.claimBufferSubmission,
     {
       postId: args.postId,
       userId,
       reviewed: args.reviewed,
+      uploads,
       retry: args.retry,
       reviewRowId: args.reviewRowId,
       runId: args.runId,
@@ -87,6 +107,8 @@ export async function executeBufferSubmit(
   );
 
   if (!claimed.eligible) {
+    if (uploads)
+      await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
     if (args.reviewed === undefined && "brandId" in claimed && claimed.brandId) {
       await ctx.runMutation(internal.publishing.auditBufferSkip, {
         postId: args.postId,
@@ -103,6 +125,7 @@ export async function executeBufferSubmit(
       ...(args.reviewed !== undefined ? {
         outcome: "outcome" in claimed ? claimed.outcome : "refused" as const,
         changed: "changed" in claimed ? claimed.changed : undefined,
+        safeReason: mediaRefusals.has(claimed.reason) ? claimed.reason : undefined,
       } : {}),
     };
   }
@@ -156,6 +179,7 @@ export async function executeBufferSubmit(
           title: claimed.submission.title,
           content: claimed.submission.content,
           firstComment: claimed.submission.firstComment,
+          media: claimed.submission.media,
           scheduledDate: claimed.submission.scheduledDate,
           scheduledTime: claimed.submission.scheduledTime,
           timezone: claimed.submission.timezone,
@@ -199,6 +223,7 @@ export async function executeBufferSubmit(
     attemptId: recorded.attemptId,
     providerPostId: result.providerPostId,
     deliveryStatus: result.providerStateStatus,
+    ...(args.reviewed && result.dispatchProof === "preflight" && result.reason === mediaChanged ? { safeReason: mediaChanged } : {}),
     reason: recorded.submitted
       ? undefined
       : recorded.stale
@@ -232,9 +257,9 @@ export const confirmAndSchedule = action({
     const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
     return {
       outcome,
-      sentence: outcome === "cancelled-before-send" || outcome === "rejected"
+      sentence: result.safeReason ?? (outcome === "cancelled-before-send" || outcome === "rejected"
         ? stopGuidance(result.reason)
-        : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome],
+        : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome]),
       changed: result.changed,
       attemptId: result.attemptId,
       providerPostId: result.providerPostId,

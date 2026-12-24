@@ -45,6 +45,7 @@ describe("e2eBypassEnv", () => {
     const env = e2eBypassEnv({
       PATH: "/bin",
       NEXT_PUBLIC_CONVEX_URL: "https://real.convex.cloud",
+      NEXT_PUBLIC_CONVEX_SITE_URL: "https://real.convex.site",
       CLERK_SECRET_KEY: "real",
       CLERK_SECRET_KEY_DEV: "real",
       E2E_CLERK_USER_ID: "user_real",
@@ -54,6 +55,7 @@ describe("e2eBypassEnv", () => {
     expect(env).toMatchObject({
       PATH: "/bin",
       NEXT_PUBLIC_CONVEX_URL: "https://convex.test",
+      NEXT_PUBLIC_CONVEX_SITE_URL: "https://convex.test",
       E2E_BYPASS_AUTH: "1",
       NEXT_PUBLIC_E2E_BYPASS_AUTH: "1",
     });

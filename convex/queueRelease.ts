@@ -1,3 +1,4 @@
+import { scheduleMedia } from "./bufferMedia";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { brandTarget, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY } from "../lib/publishRoute";
@@ -332,7 +333,7 @@ export const begin = internalMutation({
       }
       if (row.status !== "ready") {
         reason ??=
-          "Selected rows include holds; prepare a review of eligible posts only.";
+          row.reason === scheduleMedia ? scheduleMedia : "Selected rows include holds; prepare a review of eligible posts only.";
         continue;
       }
       const post = await seriesPost(

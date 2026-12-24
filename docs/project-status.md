@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 16:01:59 PST
+Last updated: 12/23/2026 17:02:01 PST
 
 ## State
 
@@ -12,26 +12,26 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Updated repository documentation and handoff records.
+- Refreshed documentation for the current repository state.
 
 ## Last Completed Task
 
-- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
+- 32488b2 Merge branch 'main' into feat/linkedin-media-editor
 
 ## Recent Commits
 
-- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
-- 65e2188 Keep emoji sequences intact and soften typographic space findings
-- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
-- 526e919 Flag invisible characters and clean generated series copy before review
-- 8625d1e Pin LinkedIn humanizer and add advisory specificity, voice and sentence CV checks
+- 32488b2 Merge branch 'main' into feat/linkedin-media-editor
+- d065c78 fix: never overwrite another change after an upload
+- 5853f41 Merge pull request #383 from jakebutler/codex/humanizer-upstream-5-0-2
+- 550c772 Merge branch 'main' into feat/linkedin-media-editor
+- 991ff12 fix: protect descriptions and text from stale saves in the image editor
 
 ## Local Working Tree
 
-- M  convex/__tests__/seriesDrafting.test.ts
-- M  lib/humanizer/__tests__/corvoOverlay.test.ts
-- M  lib/humanizer/patterns.ts
-- M  lib/humanizer/upstream.json
+- M  .github/workflows/feature-verification.yml
+- M  .github/workflows/test.yml
+- M  scripts/__tests__/e2e-bypass.test.ts
+- M  scripts/e2e-bypass.mjs
 
 ## Next Agent Pickup
 
@@ -40,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- codex/humanizer-upstream-5-0-2
+- feat/linkedin-media-editor

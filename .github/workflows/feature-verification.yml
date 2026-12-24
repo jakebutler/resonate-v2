@@ -78,6 +78,7 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_CONVEX_URL: https://convex.test
+          NEXT_PUBLIC_CONVEX_SITE_URL: https://convex.test
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuYWNjb3VudHMuZGV2JA==
           CLERK_SECRET_KEY: sk_test_ci_placeholder
           CLERK_JWT_ISSUER_DOMAIN: https://clerk.test
@@ -137,6 +138,7 @@ jobs:
           CORTEX_API_KEY: test_key
           CORTEX_BASE_URL: https://cortex.test
           NEXT_PUBLIC_CONVEX_URL: https://convex.test
+          NEXT_PUBLIC_CONVEX_SITE_URL: https://convex.test
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuYWNjb3VudHMuZGV2JA==
           CLERK_SECRET_KEY: sk_test_ci_placeholder
           CLERK_JWT_ISSUER_DOMAIN: https://clerk.test

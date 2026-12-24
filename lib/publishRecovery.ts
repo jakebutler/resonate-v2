@@ -26,6 +26,7 @@ export function stopGuidance(reason?: string) {
   if (/queue|capacity|post.?limit/i.test(reason ?? "")) return "Check available queue space in Buffer.";
   if (/date|time has passed|schedule.*past/i.test(reason ?? "")) return "Choose a future date and time.";
   if (/disconnect|reconnect|locked/i.test(reason ?? "")) return "Reconnect or unlock this account in Buffer.";
+  if (/image|asset|media|photo/i.test(reason ?? "")) return "Buffer could not use an image. Check the images, then review again.";
   if (/account|channel|destination|organi[sz]ation/i.test(reason ?? "")) return "Check the LinkedIn account in Connections.";
   if (/approval|changed|version/i.test(reason ?? "")) return "Check the latest post and schedule.";
   return "Check the post and account, then review again.";

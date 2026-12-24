@@ -33,8 +33,11 @@ vi.mock("@/components/LinkedFigureEvidencePanel", () => ({
     <section aria-label="Linked research for figures">{savedContentChanged ? "Save article changes first" : "Linked evidence"}</section>,
 }));
 
+vi.mock("@/components/ConvexClientProvider", () => ({ usePostMediaToken: () => vi.fn() }));
+
 vi.mock("@/convex/_generated/api", () => ({
   api: {
+    postMedia: {list:"postMedia:list",setAltText:"postMedia:setAltText",setDecorative:"postMedia:setDecorative",remove:"postMedia:remove",reorder:"postMedia:reorder"},
     articlePublication:{refresh:"articlePublication:refresh"},
     series: {list:"series:list"},
     publishing: {
@@ -506,6 +509,11 @@ describe("PersistedPublishingPanel", () => {
     });
     vi.mocked(useMutation).mockImplementation((reference) => {
       switch (reference) {
+        case "postMedia:setAltText":
+        case "postMedia:setDecorative":
+        case "postMedia:remove":
+        case "postMedia:reorder":
+          return vi.fn();
         case "publishing:seedMvpWorkspace":
           return seedWorkspaceMock;
         case "publishing:createPostWithIntent":

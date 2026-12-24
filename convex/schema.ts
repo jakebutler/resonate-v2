@@ -2,7 +2,7 @@ import { humanizerValidator } from "../lib/humanizer/validator";
 import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator } from "./reviewedDispatch";
 import {companionLinkValidator,publicationEvidenceValidator} from "./articleValidators";
 import {queueObservationValidator} from "./queueValidators";
-import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
+import { snapshotMedia, destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { blogArtifactValidator, preparedHeroValidator } from "./blogValidators";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
@@ -273,7 +273,17 @@ export default defineSchema({
     .index("by_brand_and_channel", ["brandId", "channelId"])
     .index("by_provider", ["providerId"]),
 
+  postMedia: defineTable({
+    userId: v.string(), brandId: v2BrandId, postId: v.id("v2Posts"), order: v.number(),
+    kind: v.literal("image"), storageId: v.id("_storage"), sha256: v.string(), bytes: v.number(),
+    contentType: v.string(), fileName: v.string(), width: v.number(), height: v.number(),
+    altText: v.optional(v.string()), altTextSource: v.optional(v.union(v.literal("author"),v.literal("draft"))),
+    decorative: v.boolean(), bufferAssetId: v.optional(v.string()), bufferUploadedAt: v.optional(v.number()),
+    createdAt: v.number(), updatedAt: v.number(),
+  }).index("by_post", ["postId"]).index("by_storageId", ["storageId"]).index("by_user", ["userId"]),
   v2Posts: defineTable({
+    mediaVersion: v.optional(v.string()),
+    bufferAssetBindings: v.optional(v.array(v.string())),
     editedAt: v.optional(v.number()),
     userId: v.string(),
     brandId: v2BrandId,
@@ -328,6 +338,7 @@ export default defineSchema({
     sourceExcerptIds: v.optional(v.array(v.string())),
     humanizer: v.optional(humanizerValidator),
     contentFingerprint: v.string(),
+    approvedMediaVersion: v.optional(v.string()),
     platformSettings: v.optional(v2PlatformSettings),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -357,6 +368,7 @@ export default defineSchema({
     sourceIdeaId: v.optional(v.string()),
     sourceResearchBriefId: v.optional(v.string()),
     contentFingerprint: v.string(),
+    approvedMediaVersion: v.optional(v.string()),
     /** In-flight Buffer submit claim; patched on the intent doc so concurrent claims serialize. */
     activeBufferClaimKey: v.optional(v.string()),
     createdAt: v.number(),
@@ -407,6 +419,7 @@ export default defineSchema({
     providerPostId:v.optional(v.string()), observedDeliveryStatus:v.optional(v2ProviderStateStatus),
     retryCount: v.number(),
     submissionSnapshot: v.object({
+      media: v.optional(snapshotMedia),
       postId: v.string(),
       brandId: v2BrandId,
       channelId: v2ChannelId,

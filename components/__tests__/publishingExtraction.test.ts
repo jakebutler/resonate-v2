@@ -9,7 +9,7 @@ const panel = join(root, "components/PersistedPublishingPanel.tsx");
 const moduleNames = [
   "calendarView.ts", "calendarItem.ts", "filterOptions.ts", "PublishingFilters.tsx",
   "PublishingCalendar.tsx", "PostDetail.tsx", "PostComposer.tsx", "BlogFields.tsx",
-  "usePublishingActions.ts", "useCalendarState.ts",
+  "usePublishingActions.ts", "useCalendarState.ts", "PostMediaEditor.tsx",
 ];
 
 function sourceFiles(directory: string): string[] {
