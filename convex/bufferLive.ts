@@ -10,6 +10,7 @@ import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
 import { type BufferDestination, type BufferRequestBudget, BufferRequestBudgetError, pollResult } from "../lib/bufferContracts";
 import { brandIdValidator } from "./campaignAccess";
+import type { QueueObservation } from "../lib/queueCapacity";
 import {readBufferQueue} from "../lib/readBufferQueue";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
 import { routeRefusal } from "../lib/publishRoute";
@@ -412,7 +413,7 @@ type DestinationResult = { verified: boolean; reason?: string };
 type CapacityResult = {
   complete: boolean; reason?: string;
   /** For a run that goes on with what was counted. */
-  counted?: { destination: BufferDestination; ids: string[] };
+  counted?: { destination: BufferDestination; queue: QueueObservation["providerPosts"] };
 };
 
 export async function refreshDestinationFor(
@@ -499,7 +500,7 @@ export async function refreshCapacityFor(
       return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
     }
     await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
-    return { complete: true, ...(topUp && { counted: { destination: row.destination, ids: observation.providerPosts.map(({ id }) => id) } }) };
+    return { complete: true, ...(topUp && { counted: { destination: row.destination, queue: observation.providerPosts } }) };
   } catch {
     return { complete: false, reason: failure };
   } finally {

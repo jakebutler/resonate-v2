@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:39:08 PST
+Last updated: 12/24/2026 15:44:25 PST
 
 ## State
 
@@ -16,20 +16,19 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
+- 2446892 fix(queue): read Buffer's queue once more right before each automatic send
 
 ## Recent Commits
 
+- 2446892 fix(queue): read Buffer's queue once more right before each automatic send
 - 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
 - 2bbc204 fix(queue): read Buffer again after images, and compare changed posts exactly
 - a81e238 Merge main into feat/send-confirmations
 - ac8e6fe Count Buffer's queue before reading what is out, and compare what it says now
-- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
 
 ## Local Working Tree
 
 - M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
 - M  convex/bufferLive.ts
 - M  convex/topUpRun.ts
 - M  plans/2026-12-24-queue-keep-the-feed-full.md

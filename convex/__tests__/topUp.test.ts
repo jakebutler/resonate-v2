@@ -443,24 +443,37 @@ describe("while it is being sent", () => {
     expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: null });
   });
 
-  it.each([["while LinkedIn is read", "BufferHistory"], ["while the one before it is created", "BufferCreatePost"]])(
-    "sees what the owner schedules in Buffer %s", async (_, request) => {
-      const f = await topUpFixture();
-      f.fill();
-      await f.check();
-      const [first, second, third] = [await f.add(day(8)), await f.add(day(9)), await f.add(day(10))];
-      for (const postId of [first, second, third]) await f.confirm(postId);
-      await f.settle();
-      f.buffer.posts.splice(-5);
-      f.buffer.during[request] = async () => {
-        f.buffer.during = {};
-        f.buffer.byHand(await f.textOf(second), `${day(9)}T17:00:00Z`);
-      };
-      await f.run(NOW + DAY);
-      expect(f.buffer.created).toEqual([await f.textOf(first), await f.textOf(third)]);
-      expect(await f.shown(second)).toMatchObject({ status: "confirmed", need: "held" });
-      expect((await f.rowOf(second))!.attemptId).toBeUndefined();
-    });
+  it.each([
+    ["schedules", "while LinkedIn is read", "BufferHistory"], ["schedules", "while the one before it is created", "BufferCreatePost"],
+    ["changes", "while LinkedIn is read", "BufferHistory"], ["changes", "while the one before it is created", "BufferCreatePost"],
+  ])("sees what the owner %s in Buffer %s", async (does, _, request) => {
+    const f = await topUpFixture();
+    f.fill();
+    await f.check();
+    const [first, second, third] = [await f.add(day(8)), await f.add(day(9)), await f.add(day(10))];
+    for (const postId of [first, second, third]) await f.confirm(postId);
+    await f.settle();
+    f.buffer.posts.splice(-5);
+    f.buffer.during[request] = async () => {
+      f.buffer.during = {};
+      if (does === "schedules") f.buffer.byHand(await f.textOf(second), `${day(9)}T17:00:00Z`);
+      else f.buffer.posts[0].text = await f.textOf(second);
+    };
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([await f.textOf(first), await f.textOf(third)]);
+    expect(await f.shown(second)).toMatchObject({ status: "confirmed", need: "held" });
+    expect((await f.rowOf(second))!.attemptId).toBeUndefined();
+  });
+
+  it("reads LinkedIn again when a post left Buffer in the meantime, because it can be out now", async () => {
+    const f = await waiting();
+    f.buffer.posts.splice(-3);
+    f.buffer.asked.length = 0;
+    f.buffer.during.BufferHistory = () => { f.buffer.during = {}; f.buffer.posts.shift(); };
+    await f.run(NOW + DAY);
+    expect(f.buffer.asked.filter((name) => name === "BufferHistory")).toHaveLength(2);
+    expect(f.buffer.created).toHaveLength(1);
+  });
 
   it("leaves it to the next run when Buffer changes all the time, or does not answer", async () => {
     const f = await waiting();

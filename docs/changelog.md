@@ -7700,3 +7700,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/send-confirmations
+
+## 12/24/2026 15:44:25 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/topUp.test.ts
+- M	convex/bufferLive.ts
+- M	convex/topUpRun.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/topUp.test.ts
+- M  convex/bufferLive.ts
+- M  convex/topUpRun.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Branch
+
+- feat/send-confirmations
