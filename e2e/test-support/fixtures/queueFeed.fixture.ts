@@ -67,7 +67,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
   const row = (post: Post) => ({
     kind: "post", id: post.id, title: post.title, excerpt: post.content.replace(/\s+/g, " ").slice(0, 200), status: post.status,
     need: post.need, at: post.at, approved: Boolean(post.approved), article: article(post.article), series: post.series ?? [],
-    url: post.url ?? null, impressions: post.impressions ?? null, question: post.asks ?? null, version: `${post.id}:${post.at}`,
+    url: post.url ?? null, impressions: post.impressions ?? null, question: post.asks ?? null, noTime: post.need === "time", version: `${post.id}:${post.at}`,
     canMove: fixture.role === "editor" && ["missed", "draft", "not-confirmed"].includes(post.status) && !post.asks,
   });
   const foundRow = (found: Published) => ({

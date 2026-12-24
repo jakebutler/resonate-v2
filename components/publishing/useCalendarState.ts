@@ -107,6 +107,7 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
     platformFilters.includes("linkedin") && statusFilters.includes("published");
   const outside = useQuery(api.linkedInHistory.published, showOutside ? {
     from: new Date(visibleDates[0]).setHours(0, 0, 0, 0), to: addDays(visibleDates.at(-1)!, 1).setHours(0, 0, 0, 0), brandIds: effectiveBrandFilters,
+    timezone: displayTimezone,
   } : "skip");
   const outsideByDate = useMemo(() => {
     const days: Record<string, OutsidePost[]> = {};

@@ -125,3 +125,24 @@ it("says when a post is gone or cannot be loaded, and still closes", async () =>
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+it("keeps the day of a post without a time, asks for the time, and does not offer to confirm it yet", async () => {
+  const row = { ...missed, status: "not-confirmed", need: "time", at: Date.parse("2035-02-08T12:00:00Z"), noTime: true };
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });
+  fx.answer = page({ weeks, answer: feedAnswer({ now, items: [row] as never, weeks }), suggestions: [], candidates: [] }, [row]);
+  fx.detail = { ...row, text: "Three questions.", seen: "s", timezone: "UTC", canEdit: true, firstComment: null, receipt: null, articleUrl: null, others: [] };
+  fx.accept.mockResolvedValueOnce({ moved: 1 });
+  render(<FeedPage />);
+  expect(screen.getByText("No time yet")).toBeVisible();
+  expect(screen.queryByText(/12:00/)).toBeNull();
+  fireEvent.click(within(screen.getByRole("region", { name: "Is my feed covered?" })).getByRole("button", { name: "Review it" }));
+  const panel = await screen.findByRole("dialog");
+  expect(within(panel).getByText("Thursday, Feb 8, no time yet")).toBeVisible();
+  expect(within(panel).queryByRole("button", { name: "Review and confirm" })).toBeNull();
+  expect(within(panel).getByLabelText("Date")).toHaveValue("2035-02-08");
+  fireEvent.click(within(panel).getByRole("button", { name: "Set the time" }));
+  expect(fx.accept).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", timezone: "UTC", moves: [
+    { postId: "one", expectedVersion: "v1", scheduledDate: "2035-02-08", scheduledTime: "09:00" },
+  ] });
+  expect(await within(panel).findByText("Set for Thursday, Feb 8. It will not go out until you confirm it.")).toBeVisible();
+});

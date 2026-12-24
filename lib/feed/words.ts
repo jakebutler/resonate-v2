@@ -1,3 +1,4 @@
+import { localDay } from "../cadence";
 import type { FeedAnswer } from "./answer";
 import type { FeedNeed, FeedStatus } from "./classify";
 import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
@@ -30,10 +31,12 @@ export function needWords(need: FeedNeed | null, sendable = true): string | null
     case "answer": return "This looks like a post that is already out or on its way.";
     case "new-date": return "Its date passed and it was never sent.";
     case "approve":
-    case "send": return sendable ? "It has a date, but it will not go out until you confirm it."
-      : "Resonate cannot send to this account. Copy the text, publish it on LinkedIn, then mark it as posted.";
+    case "send":
+    case "time":
+      return !sendable ? "Resonate cannot send to this account. Copy the text, publish it on LinkedIn, then mark it as posted."
+        : need === "time" ? "It has a day but no time, so it cannot go out yet."
+          : "It has a date, but it will not go out until you confirm it.";
     case "date": return "It has no date yet.";
-    case "time": return "It has a day but no time, so it cannot go out yet.";
     default: return null;
   }
 }
@@ -45,6 +48,11 @@ export const dateWords = (at: number, timezone: string) =>
   new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: timezone }).format(at);
 export const timeWords = (at: number, timezone: string) =>
   new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone }).format(at);
+/** Some posts only have a day. Their moment is never shown as a time. */
+type When = { at: number; noTime?: boolean };
+export const clockWords = ({ at, noTime }: When, timezone: string) => (noTime ? "No time yet" : timeWords(at, timezone));
+export const whenWords = ({ at, noTime }: When, timezone: string) =>
+  `${dayWords(localDay(at, timezone), "long")}${noTime ? ", no time yet" : ` at ${timeWords(at, timezone)}`}`;
 export const posts = (count: number) => `${count} ${count === 1 ? "post" : "posts"}`;
 export const viewsWords = (impressions: number | null) =>
   impressions === null ? null : `${impressions.toLocaleString("en-US")} ${impressions === 1 ? "view" : "views"}`;

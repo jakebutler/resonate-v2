@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
-import { dayWords, excerptWords, posts, reasonWords, statusFor, timeWords, weekWords } from "@/lib/feed/words";
+import { clockWords, dayWords, excerptWords, posts, reasonWords, statusFor, weekWords } from "@/lib/feed/words";
 import type { FeedRow, Overview } from "./types";
 
 function DateBlock({ day }: { day: string }) {
@@ -24,7 +24,7 @@ function PostLine({ row, day, timezone, sendable, marked, onOpen }: {
       <span className="min-w-0 space-y-0.5">
         <span className="line-clamp-2 font-medium break-words">{row.title}</span>
         {excerpt && <span className="line-clamp-1 text-rs-sm break-words text-rs-ink-muted">{excerpt}</span>}
-        <span className="block text-rs-sm text-rs-ink-subtle">{[row.at === null ? null : timeWords(row.at, timezone), where].filter(Boolean).join(" · ")}</span>
+        <span className="block text-rs-sm text-rs-ink-subtle">{[row.at === null ? null : clockWords({ ...row, at: row.at }, timezone), where].filter(Boolean).join(" · ")}</span>
       </span>
       <StatusPill tone={tone} className="shrink-0">{word}</StatusPill>
     </span>

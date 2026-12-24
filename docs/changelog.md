@@ -6664,3 +6664,33 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 06:01:23 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/publishing/useCalendarState.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/publishing/useCalendarState.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen
