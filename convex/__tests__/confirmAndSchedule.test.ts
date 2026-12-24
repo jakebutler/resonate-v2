@@ -1,3 +1,4 @@
+import { attachSequencePart } from "../series";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import { destinationIdentity } from "../../lib/bufferContracts";
@@ -327,4 +328,27 @@ it("never promotes request data or a bare success flag to a reviewed result", as
   expect(attempts[0].status).toBe("ambiguous");
   expect(intent.activeBufferClaimKey).toBe(attempt.idempotencyKey);
   expect(post.status).toBe("needs-review");
+});
+
+it("refuses archived posts before a provider call and allows a fresh review after restore", async () => {
+  const f = await confirmFixture();
+  const { t, user, brandId, postId, userId } = f;
+  const seriesId = await user.mutation(api.series.create, {brandId, title:"Wind notes", kind:"sequence"});
+  await t.run(async ctx => {
+    await ctx.db.patch(postId, {status:"draft"});
+    await attachSequencePart(ctx, userId, seriesId, "gust", postId);
+  });
+  await user.mutation(api.series.archive, {seriesId});
+  const before = await f.state();
+  expect(await f.confirm()).toMatchObject({outcome:"refused", sentence:expect.stringMatching(/series is archived/i)});
+  expect(await user.action(api.bufferLive.submit, {postId})).toMatchObject({submitted:false, reason:expect.stringMatching(/series is archived/i)});
+  expect((await f.read()).ready).toBe(false);
+  expect(f.fetch).not.toHaveBeenCalled();
+  expect(await f.state()).toStrictEqual(before);
+  await user.mutation(api.series.restore, {seriesId});
+  const reservationId = await user.mutation(api.queuePlanning.reserve, {seriesId,postId});
+  await user.mutation(api.queuePlanning.release, {reservationId});
+  expect((await f.read()).ready).toBe(true);
+  expect((await f.confirm((await f.read()).reviewed)).outcome).toBe("scheduled");
+  expect(f.service.creates).toHaveLength(1);
 });

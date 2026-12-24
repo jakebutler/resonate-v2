@@ -78,7 +78,7 @@ async function changed(
 export const list = query({
   args: postArgs,
   handler: async (ctx, { postId }) => {
-    await getOwnedPost(ctx, await requireMediaUserId(ctx), postId, true);
+    await getOwnedPost(ctx, await requireMediaUserId(ctx), postId, "editor-read");
     const rows = await ctx.db
       .query("postMedia")
       .withIndex("by_post", (q) => q.eq("postId", postId))

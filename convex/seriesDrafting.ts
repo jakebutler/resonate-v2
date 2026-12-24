@@ -1,3 +1,4 @@
+import { archivedCampaignSeries, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { detect, HUMANIZER_RULES_VERSION } from "../lib/humanizer/patterns";
 import { reviewRevision, type ReviewedDraft } from "../lib/humanizer/guard";
 import { humanizerStatus, revisionBody } from "../lib/humanizer/revision";
@@ -109,6 +110,7 @@ export async function buildSeriesDraftInput(
   const access = await editableCampaign(ctx, userId, campaignId);
   if (!access.ok) return access;
   const { campaign, series } = access;
+  if (await archivedCampaignSeries(ctx, campaign)) return refuse("archived", ARCHIVED_MESSAGE);
   const header = await planHeader(ctx, campaignId);
   if (header?.preset !== "sequence") return refuse("no-outline", "This series has no outline to fill yet.");
   if (kind === "outline" && header.status === "accepted") {
@@ -244,6 +246,7 @@ export const getDraftingCost = query({
 async function reopenBlock(
   ctx: QueryCtx, campaign: Campaign, header: Doc<"campaignShapes"> | null, effectiveRunning: boolean,
 ) {
+  if (await archivedCampaignSeries(ctx, campaign)) return refuse("archived", ARCHIVED_MESSAGE);
   if (!await visibleSources(ctx, campaign.userId, campaign.corpusIds)) return refuse("source-access-denied", sourceDenied);
   if (header?.preset !== "sequence" || header.status !== "accepted" || header.revision === undefined) return notAccepted;
   if (await hasDrafts(ctx, campaign, header._id)) return drafted;

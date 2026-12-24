@@ -51,3 +51,22 @@ describe("saved blog editorial approval", () => {
     expect((await t.run(ctx=>ctx.db.get(postId)))!.blogExportClaimKey).toBeUndefined();
   });
 });
+
+it("holds approved article exports during archive and allows the exact saved export after restore", async () => {
+  const { t, user, postId, intentId } = await setup();
+  const seriesId = await user.mutation(api.series.create, {brandId:"corvo", title:"Garden log"});
+  await user.mutation(api.series.attach, {seriesId, key:"entry", articlePostId:postId, companionPostIds:[]});
+  await t.run(async ({db}) => {
+    await db.patch(postId, {scheduledDate:undefined});
+    await db.patch(intentId, {scheduledDate:undefined});
+  });
+  await user.mutation(api.publishing.setApproval, {postId, approvalState:"approved"});
+  const post = (await t.run(ctx => ctx.db.get(postId)))!;
+  const request = {postId, fingerprint:post.contentFingerprint, schedule:JSON.stringify([post.scheduledDate,post.scheduledTime,post.timezone]), key:"garden"};
+  await user.mutation(api.series.archive, {seriesId});
+  await expect(user.query(api.publishing.getPostForPublication, {postId})).rejects.toThrow(/series is archived/i);
+  await expect(user.mutation(api.publishing.claimBlogExport, request)).rejects.toThrow(/series is archived/i);
+  await expect(user.action(api.blogHero.getApprovedBytes, {postId})).rejects.toThrow(/series is archived/i);
+  await user.mutation(api.series.restore, {seriesId});
+  expect(await user.mutation(api.publishing.claimBlogExport, request)).toBe("garden");
+});

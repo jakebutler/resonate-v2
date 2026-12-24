@@ -1,3 +1,4 @@
+import { requireActivePost } from "./seriesArchive";
 import { accountReviewCurrent } from "./bufferSubmissionChecks";
 import { assertPostTransition } from "./postSave";
 import { socialReleaseVersion, postScheduleVersion } from "../lib/socialPayload";
@@ -148,6 +149,7 @@ export async function saveAccountReview(
 
 export const pin=mutation({args:{postId:v.id("v2Posts"),expectedVersion:v.string(),identity:v.string()},returns:v.null(),handler:async(ctx,args)=>{
  const userId=await requireUserId(ctx);const post=await ctx.db.get(args.postId);if(!post||post.userId!==userId||post.channelId!=="linkedin")throw new Error("Post not found");const access=await requireBrandAccess(ctx,userId,post.brandId);if(access.role==="viewer")throw new Error("Editor access required");
+ await requireActivePost(ctx,post);
  const {route,row}=await readPublishRoute(ctx,post);
  if(route.kind!=="brand-route")throw new Error(routeRefusal(route));
  if(row?.error)throw new Error("Destination refresh failed; refresh Connections.");const hold=destinationHold(row?.destination,Boolean(post.linkedinFirstComment?.trim()));if(hold)throw new Error(hold);

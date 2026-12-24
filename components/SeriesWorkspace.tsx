@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { RestoreSeries, seriesError, type SeriesRow } from "./series/RestoreSeries";
 import { SeriesReviewPanel } from "./SeriesReviewPanel";
 import { PreparedPackageImport } from "./PreparedPackageImport";
 import { tokens } from "@/components/shell/tokens";
@@ -35,20 +36,22 @@ type Entry = Omit<Doc<"seriesEntries">, "kind"> & {
 };
 
 /**
- * Two-step confirm for destructive detach: the first click arms a 5-second
- * confirmation window, the second click detaches. Replaces the old one-click
- * detach that made an accidental click unrecoverable.
+ * A second click within five seconds confirms a detach or archive.
  */
-function ConfirmDetachButton({
+function ConfirmSeriesButton({
   label,
   confirmingLabel,
   onConfirm,
   testId,
+  explanation,
+  disabled,
 }: {
   label: string;
   confirmingLabel: string;
   onConfirm: () => void;
   testId: string;
+  explanation?: string;
+  disabled?: boolean;
 }) {
   const [armed, setArmed] = useState(false);
   const timer = useRef<number | null>(null);
@@ -59,28 +62,58 @@ function ConfirmDetachButton({
     [],
   );
   return (
-    <Button
-      variant={armed ? "primary" : "secondary"}
-      size="xs"
-      data-testid={testId}
-      onClick={() => {
-        if (!armed) {
-          setArmed(true);
-          timer.current = window.setTimeout(() => {
-            timer.current = null;
-            setArmed(false);
-          }, 5000);
-          return;
-        }
-        if (timer.current !== null) window.clearTimeout(timer.current);
-        timer.current = null;
-        setArmed(false);
-        onConfirm();
-      }}
-    >
-      {armed ? confirmingLabel : label}
-    </Button>
+    <>
+      {armed && explanation && <p className="text-sm" role="status">{explanation}</p>}
+      <Button
+        disabled={disabled}
+        variant={armed ? "primary" : "secondary"}
+        size="xs"
+        data-testid={testId}
+        onClick={() => {
+          if (!armed) {
+            setArmed(true);
+            timer.current = window.setTimeout(() => {
+              timer.current = null;
+              setArmed(false);
+            }, 5000);
+            return;
+          }
+          if (timer.current !== null) window.clearTimeout(timer.current);
+          timer.current = null;
+          setArmed(false);
+          onConfirm();
+        }}
+      >
+        {armed ? confirmingLabel : label}
+      </Button>
+    </>
   );
+}
+
+function ArchiveSeries({ series, onArchived }: { series: SeriesRow; onArchived?: () => void }) {
+  const archive = useMutation(api.series.archive);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  if (!series.canEdit) return null;
+  return <div className="flex flex-wrap items-center gap-2">
+    <ConfirmSeriesButton
+      label="Archive"
+      confirmingLabel="Confirm archive"
+      testId={`archive-${series._id}`}
+      disabled={pending}
+      explanation="Hides this series and its drafts. Nothing is deleted, and you can restore it."
+      onConfirm={async () => {
+        setError("");
+        setPending(true);
+        try {
+          await archive({ seriesId: series._id });
+          onArchived?.();
+        } catch (e) { setError(seriesError(e)); }
+        finally { setPending(false); }
+      }}
+    />
+    {error && <p role="alert" className="text-sm">{error}</p>}
+  </div>;
 }
 
 export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string }) {
@@ -92,7 +125,8 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
   const rows = useQuery(api.series.list, isAuthenticated ? {} : "skip") as
     | Doc<"postSeries">[]
     | undefined;
-  const inSetup = useQuery(api.seriesSetup.listInSetup, isAuthenticated ? {} : "skip") as Doc<"postSeries">[] | undefined;
+  const archived = useQuery(api.series.list, isAuthenticated ? { archived: true } : "skip") as SeriesRow[] | undefined;
+  const inSetup = useQuery(api.seriesSetup.listInSetup, isAuthenticated ? {} : "skip") as SeriesRow[] | undefined;
   const create = useMutation(api.series.create);
   async function onCreate() {
     try {
@@ -115,6 +149,7 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
         <h2 className="text-rs-lg font-semibold">In setup</h2>
         <ul className="space-y-2">{inSetup.map(row => <li key={row._id} className={cn(tokens.panel, "flex flex-wrap items-center justify-between gap-3 p-4")}>
           <div><p className="font-medium">{row.title}</p><p className="text-rs-sm text-rs-ink-muted">{BRANDS.find(b => b.id === row.brandId)?.name} · <span>Step {SETUP_STEPS.indexOf(row.setupStep as typeof SETUP_STEPS[number]) + 1} of 5 · {SETUP_LABELS[row.setupStep ?? "basics"]}</span></p></div>
+          <ArchiveSeries series={row} onArchived={() => setSelected(current => current === row._id ? "" : current)} />
           <Link href={`/series/new?id=${row._id}`} className="text-rs-action underline">Continue</Link>
         </li>)}</ul>
       </section>}
@@ -124,7 +159,7 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
             Series
           </label>
           <Select
-            value={selected || undefined}
+            value={selected}
             onValueChange={(value) => setSelected(value)}
           >
             <SelectTrigger id="series-picker" className="w-full" aria-label="Series">
@@ -182,17 +217,21 @@ export function SeriesWorkspace({ initialSeriesId }: { initialSeriesId?: string 
         </p>
       ) : null}
       {selected && isAuthenticated ? (
-        <SeriesDetail key={selected} seriesId={typedId<"postSeries">(selected)} />
+        <SeriesDetail onArchived={() => setSelected(current => current === selected ? "" : current)} key={selected} seriesId={typedId<"postSeries">(selected)} />
       ) : null}
+      {!!archived?.length && <details className={cn(tokens.panel, "p-4")}>
+        <summary className="cursor-pointer font-semibold">Archived ({archived.length})</summary>
+        <ul>{archived.map(row => <li key={row._id}><RestoreSeries series={row} /></li>)}</ul>
+      </details>}
     </main>
   );
 }
 
-export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
-  const series = useQuery(api.series.get, { seriesId }) as Doc<"postSeries"> | undefined;
+export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSeries">; onArchived?: () => void }) {
+  const series = useQuery(api.series.get, { seriesId }) as SeriesRow | undefined;
   const sequence = series?.kind === "sequence";
-  const entries = usePaginatedQuery(api.series.entries, { seriesId }, { initialNumItems: 25 });
-  const picker = usePaginatedQuery(api.series.picker, !series || sequence ? "skip" : { seriesId }, { initialNumItems: 100 });
+  const entries = usePaginatedQuery(api.series.entries, series?.archivedAt !== undefined ? "skip" : { seriesId }, { initialNumItems: 25 });
+  const picker = usePaginatedQuery(api.series.picker, !series || sequence || series.archivedAt !== undefined ? "skip" : { seriesId }, { initialNumItems: 100 });
   const attach = useMutation(api.series.attach);
   const addCompanions = useMutation(api.series.addCompanions);
   const detach = useMutation(api.series.detach);
@@ -200,6 +239,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
   const [article, setArticle] = useState("");
   const [companions, setCompanions] = useState<string[]>([]);
   const [message, setMessage] = useState("");
+  if (series?.archivedAt !== undefined) return <RestoreSeries series={series} direct />;
   const posts = picker.results as Doc<"v2Posts">[];
   const loaded = entries.results as Entry[];
   const valid = loaded.filter((e) => e.kind !== "malformed");
@@ -263,6 +303,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
     <section aria-label="Series detail" className="space-y-4">
       <h2 className="text-xl font-semibold">{series?.title}</h2>
       <div className="flex flex-wrap items-center gap-3">
+        {series && <ArchiveSeries series={series} onArchived={onArchived} />}
         {focusedReview && <Button asChild><Link href={`/series/review?seriesId=${encodeURIComponent(seriesId)}&postId=${encodeURIComponent(first._id)}`}>Review part 1</Link></Button>}
         <Link className="underline" href={`/?seriesId=${seriesId}`}>
           View series in calendar
@@ -443,7 +484,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
                 Move down
               </Button>
               </>}
-              <ConfirmDetachButton
+              <ConfirmSeriesButton
                 label={sequence ? "Detach part" : "Detach entry"}
                 confirmingLabel={sequence ? "Confirm detach part?" : "Confirm detach entry?"}
                 testId="detach-entry"
@@ -467,7 +508,7 @@ export function SeriesDetail({ seriesId }: { seriesId: Id<"postSeries"> }) {
                     {post.timezone}
                   </span>
                   {!sequence && post._id !== entry.articlePostId ? (
-                    <ConfirmDetachButton
+                    <ConfirmSeriesButton
                       label="Detach companion"
                       confirmingLabel="Confirm detach companion?"
                       testId="detach-companion"

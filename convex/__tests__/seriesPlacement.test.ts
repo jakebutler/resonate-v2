@@ -388,3 +388,27 @@ it("refuses to keep an earlier placement with different times on the intent and 
   await expect(f.place()).rejects.toThrow(/conflicting schedule/);
   expect(await f.snapshot()).toEqual(before);
 });
+
+it("blocks creation and both placement paths until restore, including unlinked parts", async () => {
+  const {user, t, campaignId, create, place, list, refuses, series} = await fixture();
+  const seriesId = await series("sequence");
+  await t.run(async ({db}) => {
+    await db.patch(campaignId, {seriesId});
+    await db.patch(seriesId, {campaignId});
+  });
+  await user.mutation(api.series.archive, {seriesId});
+  await refuses(create, /series is archived/i);
+  await user.mutation(api.series.restore, {seriesId});
+  await create();
+  for (const {post, saveVersion, part} of await list()) {
+    await user.mutation(api.publishing.updateContent, {postId:post._id, expectedSaveVersion:saveVersion, content:"Trail report " + part.seq});
+  }
+  const cadence = {everyWeeks:1, weekdays:[2], time:"09:00", startDate:"2035-04-03", timezone};
+  const byCadence = () => user.mutation(placement.placeByCadence, {campaignId, cadence});
+  await user.mutation(api.series.archive, {seriesId});
+  await refuses(place, /series is archived/i);
+  await refuses(byCadence, /series is archived/i);
+  await user.mutation(api.series.restore, {seriesId});
+  expect(await byCadence()).toMatchObject({placed:5});
+  expect(await place()).toMatchObject({alreadyPlaced:5});
+});

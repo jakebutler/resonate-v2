@@ -14,7 +14,7 @@ vi.mock("@/convex/_generated/api", () => ({
   api: {
     seriesSetup: { listInSetup: "seriesSetup:listInSetup" },
     series: {
-      list: "series:list",
+      list: "series:list", archive: "series:archive", restore: "series:restore",
       get: "series:get",
       entries: "series:entries",
       picker: "series:picker",
@@ -133,6 +133,49 @@ describe("SeriesWorkspace", () => {
     vi.clearAllMocks();
     useConvexAuthMock.mockReturnValue({ isAuthenticated: true } as never);
     mockQueries();
+  });
+
+  it("confirms inline, shows a refusal, and clears the selection on success", async () => {
+    const series = { ...seriesList[0], canEdit: true };
+    mockQueries({ seriesDetail: series });
+    const archive = vi.fn().mockRejectedValueOnce(new Error("A post is scheduled.")).mockResolvedValue(null);
+    useMutationMock.mockImplementation(((ref: string) => ref === "series:archive" ? archive : vi.fn()) as never);
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    const click = () => fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    click();
+    expect(archive).not.toHaveBeenCalled();
+    expect(screen.getByText("Hides this series and its drafts. Nothing is deleted, and you can restore it.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /confirm archive/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A post is scheduled.");
+    click();
+    fireEvent.click(screen.getByRole("button", { name: /confirm archive/i }));
+    await waitFor(() => expect(screen.queryByLabelText("Series detail")).toBeNull());
+    expect(archive).toHaveBeenCalledWith({ seriesId: "series_1" });
+  });
+
+  it("offers archive in setup and restore inside a collapsed archive", async () => {
+    const restore = vi.fn();
+    useMutationMock.mockImplementation(((ref: string) => ref === "series:restore" ? restore : vi.fn()) as never);
+    useQueryMock.mockImplementation(((ref: string, args: { archived?: boolean }) =>
+      ref === "seriesSetup:listInSetup" ? [{ ...seriesList[0], setupStep: "sources", canEdit: true }] :
+      args.archived ? [{ ...seriesList[1], archivedAt: 1, canEdit: true }] : []) as never);
+    render(<SeriesWorkspace />);
+    expect(within(screen.getByLabelText("In setup")).getByRole("button", {name:"Archive"})).toBeVisible();
+    const summary = screen.getByText("Archived (1)");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(summary);
+    expect(screen.getByText("Series B · Corvo Labs")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", {name:"Restore"}));
+    await waitFor(() => expect(restore).toHaveBeenCalledWith({seriesId:"series_2"}));
+  });
+
+  it.each([true, false])("renders archived direct links with edit access %s", canEdit => {
+    const series = { ...seriesList[0], canEdit, archivedAt: 5 };
+    mockQueries({ seriesDetail: series });
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    expect(screen.getByText(/series is archived/i)).toBeVisible();
+    expect(!!screen.queryByRole("button", {name:"Restore"})).toBe(canEdit);
+    expect(screen.queryByTestId("series-review-panel")).toBeNull();
   });
 
   it("counts sequence parts and offers one confirmed detach without article controls", async () => {

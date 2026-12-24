@@ -1,3 +1,4 @@
+import { ARCHIVED_MESSAGE } from "@/convex/seriesArchive";
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createBlogPostPR, BlogPostContractError, blogDestination } from "@/lib/github";
@@ -18,6 +19,7 @@ async function loadPost(postId: string, publication = false) {
   client.setAuth(token);
   const snapshot = publication ? await client.query(api.publishing.getPostForPublication, { postId }) : null;
   const post = snapshot ? snapshot.post : await client.query(api.publishing.getPostById, { postId });
+  if (post && "archivedSeriesId" in post && post.archivedSeriesId) throw new Error(ARCHIVED_MESSAGE);
   if (!post || post.channelId !== "corvo-blog") throw new Error("Blog post not found or access denied");
   return { post: post as Doc<"v2Posts">, client, snapshot };
 }
@@ -28,8 +30,8 @@ export async function GET(req: NextRequest) {
     let dueAt: string | null = null;
     try { if (post.scheduledDate && post.scheduledTime) dueAt = scheduleToUtcIso({scheduledDate:post.scheduledDate,scheduledTime:post.scheduledTime,timezone:post.timezone}); } catch { /* Invalid schedules remain visibly unverified. */ }
     return NextResponse.json({ ...blogExportPreview(post), ...blogDestination(post), dueAt });
-  } catch {
-    return NextResponse.json({ error: "Export preview unavailable" }, { status: 403 });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error && error.message === ARCHIVED_MESSAGE ? ARCHIVED_MESSAGE : "Export preview unavailable" }, { status: 403 });
   }
 }
 

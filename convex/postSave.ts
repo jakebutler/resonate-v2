@@ -1,3 +1,4 @@
+import { requireActivePost } from "./seriesArchive";
 import { ConvexError, v } from "convex/values";
 import { allowedTransition } from "../lib/postDispatchState";
 import { postSaveVersion } from "../lib/postVersion";
@@ -20,6 +21,7 @@ export async function assertPostTransition(
   change: "edit-text" | "change-date" | "unapprove" = "edit-text",
   syncArticleDate = false,
 ) {
+  await requireActivePost(ctx, post);
   const evidence = await loadDispatchEvidence(ctx, post);
   const articleSync =
     syncArticleDate && change === "change-date" &&

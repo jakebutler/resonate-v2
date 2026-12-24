@@ -1,3 +1,4 @@
+import { ARCHIVED_MESSAGE } from "./seriesArchive";
 import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
 import { ConvexError, v } from "convex/values";
@@ -533,9 +534,11 @@ export const approve = mutation({
       } catch (error) {
         errors.push({
           postId: row.postId,
-          reason: error instanceof ConvexError && error.data?.code === "UNPUBLISHABLE_TEXT"
-            ? error.data.message
-            : "Post is inaccessible or no longer selected.",
+          reason: error instanceof ConvexError && error.data === ARCHIVED_MESSAGE
+            ? ARCHIVED_MESSAGE
+            : error instanceof ConvexError && error.data?.code === "UNPUBLISHABLE_TEXT"
+              ? error.data.message
+              : "Post is inaccessible or no longer selected.",
         });
       }
     }

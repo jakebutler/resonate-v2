@@ -1,3 +1,4 @@
+import { archivedCampaignSeries, requireActivePost, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { postScheduleVersion } from "../lib/socialPayload";
 import { ConvexError, v } from "convex/values";
 import { CadenceError, type Cadence } from "../lib/cadence";
@@ -29,6 +30,7 @@ async function acceptedPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   const campaign = await getOwnedCampaign(ctx, userId, campaignId);
   if ((await requireBrandAccess(ctx, userId, campaign.brandId)).role === "viewer")
     throw new PlacementError("Series editing requires an editor.");
+  if (await archivedCampaignSeries(ctx, campaign)) throw new PlacementError(ARCHIVED_MESSAGE);
   const plan = await loadSequencePlan(ctx, campaignId);
   if (!plan || plan.shape.status !== "accepted")
     throw new PlacementError("Accept the series outline first.");
@@ -207,6 +209,7 @@ async function currentEntries(ctx: QueryCtx, campaign: Campaign, rows: PartRow[]
 async function placementPlan(ctx: QueryCtx, campaignId: Campaign["_id"]) {
   const { campaign, parts } = await acceptedPlan(ctx, campaignId);
   const rows = await placementRows(ctx, campaign, parts);
+  for (const row of rows) await requireActivePost(ctx, row.post);
   const { notes } = checkSequence(rows.map(sequenceCheckInput), { sourced: campaign.corpusIds.length > 0, brandId: campaign.brandId });
   const blocking = notes.find(note => note.blocks && rows.some(row => row.partId === note.partId && !row.placed));
   return { campaign, rows, blocking, now: Date.now() };
