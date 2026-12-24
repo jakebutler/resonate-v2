@@ -10,6 +10,10 @@ crons.hourly(
   internal.bufferLive.refreshSubmittedStatuses
 );
 
+// Tells people about posts that went wrong, and about their week on Monday.
+// Runs after the check above, so it knows what Buffer just sent.
+crons.hourly("watch-feeds", { minuteUTC: 25 }, internal.feedWatch.run, {});
+
 // Reads what was really published on LinkedIn, for accounts the operator linked.
 // Kept away from the status check at :15 because the two share one Buffer lock.
 crons.daily(

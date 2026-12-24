@@ -342,6 +342,13 @@ describe("the overview", () => {
     expect(await other.query(api.feed.detail, { id: (await f.overview()).items[0].id })).toBeNull();
     const personal = await f.user.query(api.feed.overview, { brandId: "personal", timezone: zone });
     expect(personal).toMatchObject({ sendable: false, cadence: { perWeek: 0, saved: false, timezone: zone }, buffer: null });
+    // Only one account has a rhythm of its own before one is saved. The page asks for the others.
+    const rhythm = async (brandId: "corvo" | "lower-db") => {
+      const { sendable, cadence } = await f.user.query(api.feed.overview, { brandId });
+      return [sendable, cadence.perWeek, cadence.saved];
+    };
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query("feedCadences").first())!._id));
+    expect([await rhythm("corvo"), await rhythm("lower-db")]).toEqual([[true, 3, false], [true, 0, false]]);
   });
 });
 

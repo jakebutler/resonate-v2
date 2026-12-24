@@ -42,9 +42,9 @@ export type FeedPlace = {
 };
 
 /** Buffer can be a little late. After this, a post it still holds needs a look. */
-const LATE_MS = 60 * 60_000;
+export const LATE_MS = 60 * 60_000;
 /** A send takes seconds. After this, nobody is waiting for its answer any more. */
-const SENDING_MS = 10 * 60_000;
+export const SENDING_MS = 10 * 60_000;
 const parse = (value: string | undefined) => {
   const at = value ? Date.parse(value) : NaN;
   return Number.isFinite(at) ? at : null;
