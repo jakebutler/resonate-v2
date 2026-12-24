@@ -35,7 +35,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
   /** The version of each post that was last opened and read. */
   shown: Readonly<Record<string, string>>;
   title: RefObject<HTMLHeadingElement | null>;
-  onClose: () => void; onDone: (message: string) => void; onOpen: (id: string) => void;
+  onClose: () => void; onDone: (message: string, ids: readonly string[]) => void; onOpen: (id: string) => void;
   /** Opens on top of the plan. */
   onWrite: (request: WriteRequest) => void;
 }) {
@@ -115,7 +115,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
         })),
       });
       // One that was closed in the meantime must not close the plan that took its place.
-      if (there.current) onDone(`${posts(moved)} now ${moved === 1 ? "has" : "have"} a new date, starting ${dayWords(moves[0].day, "long")}. ${afterDateWords(moved, page!.sendable)}`);
+      if (there.current) onDone(`${posts(moved)} now ${moved === 1 ? "has" : "have"} a new date, starting ${dayWords(moves[0].day, "long")}. ${afterDateWords(moved, page!.sendable)}`, moves.map((d) => d.postId));
     } catch (error) {
       const postId = refusalPost(error);
       const title = postId && rowOf(postId)?.title;

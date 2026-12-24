@@ -431,5 +431,7 @@ test("a draft that failed while the page was closed is still there, with its not
   await page.screenshot({ path: "test-results/queue-writing-again.png" });
   await dialog(page).getByRole("button", { name: "Write a draft" }).click();
   await expect(dialog(page).getByText("The draft is written")).toBeVisible();
-  expect(sent(fx, "articlePosts:close")).toEqual([{ requestId: "kept" }, { requestId: expect.any(String) }]);
+  // The failed one goes with the draft that took its place.
+  expect(sent(fx, "articlePosts:close")).toHaveLength(2);
+  expect(sent(fx, "articlePosts:close")).toContainEqual({ requestId: "kept" });
 });

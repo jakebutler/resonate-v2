@@ -125,16 +125,12 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   /** Whatever opens next, what was said before is old. A draft that did not work out stays until it is dealt with. */
   const clear = () => {
     setMessage(undefined);
-    forget(...jobs.filter(({ state }) => state === "written"));
+    // Behind something that is open, nobody has seen it yet.
+    if (!plan && !post) forget(...jobs.filter(({ state }) => state === "written"));
   };
   const openPlan = (day?: string) => { clear(); setPlan({ day }); };
   const openPost = (id: string, then?: string[]) => { clear(); setPost({ id, then }); };
   const openWriting = (request: WriteRequest) => { clear(); setWriting(request); };
-  const closeWriting = () => {
-    // It was read in the form.
-    if (own?.state === "failed") forget(own);
-    setWriting(undefined);
-  };
   const switchTo = (id: string) => {
     setWanted(id);
     setSeriesId(undefined);
@@ -214,13 +210,18 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}
-      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { clear(); setPlan(undefined); setMessage(text); }} onWrite={openWriting} />}
+      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text, ids) => {
+        // What was said about the day of a new draft is not true any more once the plan gave it another one.
+        forget(...jobs.filter((job) => job.state === "written" && ids.includes(job.postId)));
+        setPlan(undefined);
+        setMessage(text);
+      }} onWrite={openWriting} />}
     {post && <PostPanel id={post.id} brandId={brandId} page={page} note={post.note} onWrite={(articleId) => openWriting({ articleId })} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
       onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
-    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={closeWriting}
+    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={() => setWriting(undefined)}
       own={own} notices={jobNotices} wait={jobs.some((job) => job !== own && ["writing", "unclear"].includes(job.state))}
-      onWrite={(order) => void start(order)} onChange={() => { if (own?.state === "failed") forget(own); }} onOpen={setLook} />}
+      onWrite={(order) => void start(order)} onOpen={setLook} />}
     {/* The posts to look at here are all about the article of the form, so another one about it is written there. */}
     {writing && look && <PostPanel id={look} brandId={brandId} page={page} left={0} home={home} onRead={onRead} onOpen={setLook} onWrite={() => setLook(undefined)} onClose={() => setLook(undefined)} />}
   </PageContainer></main>;

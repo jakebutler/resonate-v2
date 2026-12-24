@@ -65,6 +65,9 @@ function Choice({ name, value, checked, disabled, onPick, title, tag, children }
   </label>;
 }
 
+const noArticles = ({ complete }: Overview) => (complete ? "None of this account’s articles is confirmed as live."
+  : "This account has more posts than can be checked at once, so it is not clear which articles were promoted lately. Try again later.");
+
 type FormProps = {
   brandId: BrandId; page: Overview; request: WriteRequest;
   /** What was ordered in this form. */
@@ -72,14 +75,12 @@ type FormProps = {
   /** What became of orders from other forms, and whether one of them has to be settled first. */
   notices: ReactNode; wait: boolean;
   onWrite: (order: Order) => void;
-  /** Something else is chosen now. */
-  onChange: () => void;
   /** Opens a post on top of this form. */
   onOpen: (id: string) => void;
   onClose: () => void;
 };
 
-function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onChange, onOpen, onClose }: FormProps) {
+function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen, onClose }: FormProps) {
   const articles = byRest(page.articles);
   const find = (id: string) => page.articles.find((article) => article.id === id);
   const [articleId, setArticleId] = useState(() =>
@@ -90,6 +91,9 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onChan
   const [ideaTitle, setIdeaTitle] = useState("");
   const [note, setNote] = useState(request.note ?? "");
   const [all, setAll] = useState(false);
+  /** The order that something else was chosen after. What was said about it does not go for that. */
+  const [changed, setChanged] = useState<string>();
+  const onChange = () => setChanged(own?.args.requestId);
   const { failed, options } = useOptions(brandId, articleId || undefined);
   const busy = own?.state === "writing";
   const unclear = own?.state === "unclear";
@@ -140,6 +144,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onChan
   return <>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       {notices}
+      {!articles.length && <Notice tone="attention">{noArticles(page)}</Notice>}
       <FormField label="Article">
         <select className={select} disabled={locked} value={article ? articleId : ""} onChange={(event) => choose(event.target.value)}>
           {!article && <option value="">Choose an article</option>}
@@ -196,7 +201,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onChan
       {busy ? <p role="status" className="text-rs-sm text-rs-ink-muted">Writing. This can take a minute or two.</p>
         : unclear ? null : options?.refusal ? <p className="text-rs-sm text-rs-attention">{options.refusal}</p>
         : cost && <p className="text-rs-sm text-rs-ink-muted">Costs up to {dollarWords(cost.estimate)}. {dollarWords(cost.used)} of {dollarWords(cost.limit)} was used in the last 24 hours.</p>}
-      {own && "problem" in own && <p role="alert" className="text-rs-sm break-words text-rs-danger">{own.problem}</p>}
+      {own && "problem" in own && own.args.requestId !== changed && <p role="alert" className="text-rs-sm break-words text-rs-danger">{own.problem}</p>}
       <div className="flex flex-wrap gap-2">
         {unclear ? <Button onClick={() => onWrite(own)}>Try again</Button>
           : <Button loading={busy} disabled={wait || !article || !ready || Boolean(dayProblem) || !options || options.refusal !== null} onClick={save}>Write a draft</Button>}
@@ -211,6 +216,9 @@ export function WritePanel({ page, failed, home, ...form }: Omit<FormProps, "pag
   page: Overview | undefined; failed: boolean; home: () => HTMLElement | null;
 }) {
   const returnFocus = useReturnFocus(home);
+  // What is typed in the form stays, also when a later read finds no articles.
+  const [begun, setBegun] = useState(false);
+  if (page?.articles.length && !begun) setBegun(true);
   return <Sheet open onOpenChange={(next) => { if (!next) form.onClose(); }}>
     <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
       <SheetHeader className="gap-1 border-b border-rs-line pr-12">
@@ -218,8 +226,8 @@ export function WritePanel({ page, failed, home, ...form }: Omit<FormProps, "pag
         <SheetDescription className="text-rs-ink-muted">In your account’s voice, with the article’s link in it. You get a draft to read. Nothing is sent.</SheetDescription>
         {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
       </SheetHeader>
-      {page ? page.articles.length ? <WriteForm {...form} page={page} />
-          : <div className="p-4"><Notice>None of this account’s articles is confirmed as live.</Notice></div>
+      {page ? begun ? <WriteForm {...form} page={page} />
+          : <div className="p-4"><Notice>{noArticles(page)}</Notice></div>
         : <div className="p-4">{failed ? <Notice tone="danger">Your articles could not be loaded. Close this and try again.</Notice>
           : <p role="status" className="text-rs-ink-muted">Finding your articles…</p>}</div>}
     </SheetContent>

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 13:09:54 PST
+Last updated: 12/24/2026 13:26:45 PST
 
 ## State
 
@@ -16,15 +16,15 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- ffe16cc Merge the server part
+- 69abc26 Follow ordered drafts through lost answers, reloads and other accounts
 
 ## Recent Commits
 
+- 69abc26 Follow ordered drafts through lost answers, reloads and other accounts
 - ffe16cc Merge the server part
 - e4eaaf4 Tell what became of an ordered draft until it is dealt with
 - 3f54a33 Merge main
 - 4385b0c Keep an ordered draft and its answer until it is settled
-- f9d632d Merge pull request #393 from jakebutler/feat/article-posts
 
 ## Local Working Tree
 
@@ -33,10 +33,9 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 - M  components/feed/WritePanel.tsx
 - M  components/feed/__tests__/FeedPage.test.tsx
 - M  components/feed/useWriting.ts
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
 - M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/refusal.ts
-- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 

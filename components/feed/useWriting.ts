@@ -13,6 +13,8 @@ export type Order = {
   title: string;
   /** The form it belongs to, while this page is open. */
   from?: WriteRequest;
+  /** The failed ones it was filled in from. They are kept until the server has this one. */
+  instead?: string[];
 };
 export type Job = Order & (
   | { state: "writing" }
@@ -20,6 +22,10 @@ export type Job = Order & (
   | { state: "written"; postId: string; dated: boolean });
 
 const over = ({ state }: Job) => state === "written" || state === "failed";
+/** An order as it is known here, with what the server says came of it. */
+const withAnswer = (job: Job, there?: Stored): Job =>
+  (!there || over(job) ? job : { ...there, args: job.args, from: job.from, instead: job.instead });
+const same = (id: string) => ({ args }: Order) => args.requestId === id;
 /** Everything that was filled in for an order. */
 const filled = ({ args: { articleId, day = "", start, note } }: Order): WriteRequest => ({
   articleId, day, note,
@@ -40,44 +46,52 @@ export function useWriting(refreshKey: number) {
   const queries = useMemo((): RequestForQueries => (isAuthenticated ? { orders: { query: api.articlePosts.orders, args: { refreshKey } } } : {}), [isAuthenticated, refreshKey]);
   const answer = useQueries(queries).orders as Stored[] | Error | undefined;
   const [stored, setStored] = useState<Stored[]>([]);
-  if (Array.isArray(answer) && answer !== stored) setStored(answer);
   const [given, setGiven] = useState<Job[]>([]);
+  if (Array.isArray(answer) && answer !== stored) {
+    setStored(answer);
+    // Another tab can close it, and then the server does not tell it any more. It is still what came of it.
+    setGiven((old) => old.map((job) => {
+      const now = withAnswer(job, answer.find(same(job.args.requestId)));
+      return over(now) ? now : job;
+    }));
+  }
   const [closed, setClosed] = useState<string[]>([]);
   const told = useRef(new Set<string>());
   useEffect(() => {
-    for (const requestId of closed) if (!told.current.has(requestId)) {
+    const replaced = given.filter(({ args }) => stored.some(same(args.requestId))).flatMap(({ instead }) => instead ?? []);
+    for (const requestId of [...closed, ...replaced]) if (!told.current.has(requestId)) {
       told.current.add(requestId);
       // Not worth a word. Should it go wrong, the notice is there again next time.
       close({ requestId }).catch(() => {});
     }
-  }, [closed, close]);
+  }, [closed, given, stored, close]);
 
-  const same = (id: string) => ({ args }: Order) => args.requestId === id;
+  const gone = [...closed, ...given.flatMap(({ instead }) => instead ?? [])];
   const jobs: Job[] = [
-    ...given.map((job) => {
-      const there = stored.find(same(job.args.requestId));
-      return !there || over(job) ? job : { ...there, args: job.args, from: job.from };
-    }),
+    ...given.map((job) => withAnswer(job, stored.find(same(job.args.requestId)))),
     ...stored.filter(({ args }) => !given.some(same(args.requestId))),
-  ].filter(({ args }) => !closed.includes(args.requestId));
+  ].filter(({ args }) => !gone.includes(args.requestId));
 
-  const put = (job: Job) => setGiven((old) => [...old.filter((other) => !same(job.args.requestId)(other)), job]);
-  const forget = (...done: Job[]) => { if (done.length) setClosed((old) => [...old, ...done.map(({ args }) => args.requestId)]); };
-  async function start({ args, title, from }: Order) {
-    const order = { args, title, from };
-    // The same form once more answers what was said about its last try.
-    forget(...jobs.filter((job) => from && job.from === from && job.state === "failed"));
-    put({ ...order, state: "writing" });
+  const put = (old: Job[], job: Job) => [...old.filter((other) => !same(job.args.requestId)(other)), job];
+  /** Once it is known what came of an order, a lost answer does not change that. */
+  const tell = (job: Job) => setGiven((old) => (old.some((other) => same(job.args.requestId)(other) && over(other)) ? old : put(old, job)));
+  /** Only for what the owner has read or lets go of: a note that was typed goes with it. */
+  const forget = (...done: Job[]) => { if (done.length) setClosed((old) => [...old, ...done.flatMap(({ args, instead = [] }) => [args.requestId, ...instead])]); };
+  async function start({ args, title, from, instead = [] }: Order) {
+    // The same form once more takes the place of its last try.
+    const last = jobs.filter((job) => from && job.from === from && job.state === "failed");
+    const order = { args, title, from, instead: [...instead, ...last.flatMap((job) => [job.args.requestId, ...(job.instead ?? [])])] };
+    tell({ ...order, state: "writing" });
     try {
-      put({ ...order, state: "written", ...await write(args) });
+      tell({ ...order, state: "written", ...await write(args) });
     } catch (error) {
-      put({ ...order, ...writingFailure(error) });
+      tell({ ...order, ...writingFailure(error) });
     }
   }
   /** Puts an order that failed back into a form, with what was said about it. */
   function reopen(job: Job) {
     const from = filled(job);
-    put({ ...job, from });
+    setGiven((old) => put(old, { ...job, from }));
     return from;
   }
   return { jobs, start, forget, reopen };
