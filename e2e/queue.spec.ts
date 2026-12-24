@@ -15,6 +15,9 @@ const answer = (page: Page) => page.getByRole("region", { name: "Is my feed cove
 const still = (page: Page) => page.getByRole("dialog").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => {}));
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/queue-${name}.png`, fullPage: true });
 
+// The page asks in the zone of the reader, and that has to be the same on every machine.
+test.use({ timezoneId: "America/Los_Angeles" });
+
 for (const width of [1360, 390])
   test(`the queue reads well at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
