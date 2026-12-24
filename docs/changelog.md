@@ -7498,3 +7498,29 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - fix/buffer-checks-when-due
+
+## 12/24/2026 13:12:16 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/bufferFoundations.test.ts
+- M	convex/bufferDelivery.ts
+- A	lib/__tests__/askTurn.test.ts
+- D	lib/__tests__/worthAsking.test.ts
+- M	lib/bufferContracts.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/bufferFoundations.test.ts
+- M  convex/bufferDelivery.ts
+- A  lib/__tests__/askTurn.test.ts
+- D  lib/__tests__/worthAsking.test.ts
+- M  lib/bufferContracts.ts
+
+### Branch
+
+- fix/buffer-checks-when-due

@@ -19,18 +19,25 @@ export function firstCommentHold(comment: Capability, now=Date.now()) {
 }
 export function safeLinkedInUrl(value:unknown):string|undefined {try{const url=new URL(String(value));if(url.protocol==="https:"&&["linkedin.com","www.linkedin.com"].includes(url.hostname)&&!url.username&&!url.password)return url.href;}catch{/* unknown URL omitted */}return undefined;}
 export const ACTIVE_BUFFER_STATES=["submitted","queued","publishing","cancel-requested","cancel-intent-recorded","provider-draft","needs-review"] as const;
+const HOUR = 3_600_000;
 /**
- * Whether the hourly check should ask Buffer about a post. One that waits only
- * changes when its time comes. Asking about ten of them every hour would use
- * more than twice the requests that Buffer allows in a month.
+ * When the hourly check asks Buffer about a post: first, after the others, or
+ * not at all. One that waits only changes when its time comes. Asking about ten
+ * of them every hour would use more than twice the requests of a month.
  */
-export function worthAsking(state: { status: string; dueAt?: string; lastCheckedAt?: number; _creationTime: number }, now: number) {
-  const hour = 3_600_000;
+export function askTurn(
+  state: { status: string; dueAt?: string; lastCheckedAt?: number },
+  /** Its last send: when that was, and for when. */
+  send: { at: number; dueAt: number | null } | null,
+  now: number,
+): "first" | "later" | null {
   const last = state.lastCheckedAt ?? 0;
-  if (state.status.startsWith("cancel") || now - last >= 23 * hour) return true;
+  if (state.status.startsWith("cancel")) return "first";
+  const due = state.dueAt ? Date.parse(state.dueAt) : (send?.dueAt ?? NaN);
   // Its time, and for one that is not just waiting, the moment it was sent.
-  const changes = [Date.parse(state.dueAt ?? ""), ...(state.status === "queued" ? [] : [state._creationTime])];
-  return changes.some((at) => at <= now && last < at + 6 * hour);
+  const changes = state.status === "queued" || !send ? [due] : [due, send.at];
+  if (changes.some((at) => at <= now && last < at + 6 * HOUR)) return "first";
+  return now - last >= 23 * HOUR ? "later" : null;
 }
 export const TERMINAL_BUFFER_STATES=["published","cancelled","removed"] as const;
 export function mayApplyDelivery(current:string,next:string):boolean{
