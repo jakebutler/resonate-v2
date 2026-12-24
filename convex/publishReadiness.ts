@@ -282,7 +282,9 @@ export async function readPublishReadiness(
 ): Promise<PublishReadiness> {
   const { post, reason: access } = await bufferAccess(ctx, userId ?? (await requireUserId(ctx)), postId);
   if (!post) throw new Error("Post not found");
-  const { route, row } = await readPublishRoute(ctx, post);
+  const { route: found, row, foreign } = await readPublishRoute(ctx, post);
+  // The page does not say which account it is when that account is someone else's.
+  const route = foreign && found.kind === "brand-route" ? { ...found, channelName: "", routable: false } : found;
   if (await archivedSeriesId(ctx, post))
     return {ready:false, route, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
   const intent = await latestIntent(ctx, postId);

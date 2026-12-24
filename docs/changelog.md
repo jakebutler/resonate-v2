@@ -6703,7 +6703,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 06:14:25 PST
+## 12/24/2026 06:26:13 PST
 
 ### Summary
 
@@ -6711,32 +6711,36 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/FeedPage.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- A	convex/calendarPosts.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- M	convex/markedByHand.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/suggest.ts
+- M	lib/providerAdapters.ts
 
 ### Working Tree Snapshot
 
-- M  components/feed/FeedPage.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- A  convex/calendarPosts.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/suggest.ts
+- M  lib/providerAdapters.ts
 
 ### Branch
 
-- feat/queue-screen
-
-## 12/24/2026 06:15:13 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/FeedPage.tsx
-
-### Working Tree Snapshot
-
-- M  components/feed/FeedPage.tsx
-
-### Branch
-
-- feat/queue-screen
+- feat/queue-feed

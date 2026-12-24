@@ -28,6 +28,7 @@ import { accountReview, saveAccountReview, channelRoutable, destinationSubmissio
 import { applyRefresh, readBufferControl } from "./bufferDelivery";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { ownedSeries } from "./series";
+import { isCalendarPost } from "./calendarPosts";
 import { blogArtifactValidator, preparedHeroValidator } from "./blogValidators";
 import { blogEditorialFingerprint, missingBlogEditorialFields } from "../lib/blogContract";
 import { previewSeedIdeas, previewSeedPosts } from "./previewSeedData";
@@ -595,10 +596,6 @@ export const listPosts = query({
   },
 });
 
-function isCalendarPost(post: Doc<"v2Posts">) {
-  return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
-}
-
 async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2], archivedSeriesId?: Id<"postSeries">) {
   const intent = await latestIntent(ctx, post._id);
   if (!archivedSeriesId && intent?.placement === "unplaced") return null;
@@ -745,13 +742,8 @@ export const getPostAuditTrail = query({
     const userId = await requireUserId(ctx);
     const normalizedId = ctx.db.normalizeId("v2Posts", args.postId);
     if (!normalizedId) return { attempts: [], auditEvents: [] };
-    const post = await ctx.db.get(normalizedId);
+    const post = await getOwnedPost(ctx, userId, normalizedId).catch(() => null);
     if (!post) return { attempts: [], auditEvents: [] };
-    try {
-      await requireBrandAccess(ctx, userId, post.brandId);
-    } catch {
-      return { attempts: [], auditEvents: [] };
-    }
     const attemptLimit = Math.min(Math.max(args.attemptLimit ?? 20, 1), 100);
     const eventLimit = Math.min(Math.max(args.eventLimit ?? 50, 1), 200);
     const intent = await latestIntent(ctx, normalizedId);

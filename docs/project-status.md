@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:15:13 PST
+Last updated: 12/24/2026 06:26:13 PST
 
 ## State
 
@@ -16,19 +16,31 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- eae1933 Read the queue again only while someone looks at it
+- bb09f53 Close the gaps the sixth review found
 
 ## Recent Commits
 
-- eae1933 Read the queue again only while someone looks at it
-- 2329438 Merge branch 'feat/queue-feed' into feat/queue-screen
 - bb09f53 Close the gaps the sixth review found
-- f514ade Make setting the time the main step on a post that needs one
-- 5c505ca Ask for the time of a post that only has a day
+- 2529377 Answer the fifth review of the feed backend
+- c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
+- 016b0a2 Merge pull request #385 from jakebutler/codex/series-archive
+- 43d310f Merge codex/series-archive: the feed respects archived series
 
 ## Local Working Tree
 
-- M  components/feed/FeedPage.tsx
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- A  convex/calendarPosts.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/suggest.ts
+- M  lib/providerAdapters.ts
 
 ## Next Agent Pickup
 
@@ -37,4 +49,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-screen
+- feat/queue-feed
