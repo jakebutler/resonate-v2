@@ -1,6 +1,7 @@
 import type { SnapshotMedia } from "../convex/bufferMedia";
 import {
   observeBufferRateLimit,
+  spendBufferRequest,
   type BufferRequestBudget,
 } from "./bufferContracts";
 
@@ -132,7 +133,7 @@ export async function uploadBufferMedia(
     for (let delay = 5000; pending.size; delay = Math.min(delay * 2, 60000)) {
       if (Date.now() + delay >= deadline) return { media: finished(), reason: timeout };
       await new Promise((resolve) => setTimeout(resolve, delay));
-      budget.remaining--;
+      spendBufferRequest(budget);
       const result = await request(false, {
         query: pollQuery,
         variables: { input: { organizationId, ids: [...pending] } },

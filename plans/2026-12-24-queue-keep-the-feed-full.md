@@ -164,9 +164,12 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 - The requests a send needs are set aside before the claim, after any images are there. A confirmation is never used up by a run that cannot finish.
 - A run asks in this order: what waits in Buffer, then what is out on LinkedIn, then it sends. Nothing is sent unless the reading of LinkedIn began after the count. In the other order, a post that goes out between the two answers would be in neither. Each of the three takes the shared lock by itself. When something else is using Buffer the run ends without a pause, and the next one is within the hour.
 - The queue is counted once per run, and the count is good for three minutes. The claim adds what was just sent. What is left waits for the next run.
-- A post from Resonate that was changed in Buffer itself is compared by what it says there now. One that still says what was sent is not compared again, because the owner may have said already that the two are different.
+- A post from Resonate that was changed in Buffer itself is compared by what it says there now. A changed link, tag or sign counts as a change, another line break does not. One that still says what was sent is not compared again, because the owner may have said already that the two are different.
+- Images that Buffer does not have yet are brought there first, and nothing is sent in that step. It can take minutes, so Buffer and LinkedIn are read again before the post goes.
+- Taking a confirmation back also stops a sending that the owner started by hand and that is still uploading images: what they reviewed no longer holds, and they read it again.
+- A post that went out with only an image has no words. It is known to have none, and it stops nothing.
 - What the waiting posts say is only read in these runs, and only kept for the account itself.
-- A reservation takes a place from others, but does not count as a free one for its own post any more when the queue is full.
+- A reservation takes a place from others, but does not count as a free one for its own post any more when the queue is full. With a reservation of its own a post only needs one free place in Buffer, whatever others have reserved.
 - An image that Buffer refused is tried again once a day, because the refusal can be about Buffer and not about the image.
 - An email about a confirmed post that cannot go comes two days before, and once more on its last day.
 - Measured with the fake Buffer: 481 requests for forty days in which sixteen posts go out, six of them one by one, with the daily reading of LinkedIn. About five a day while nothing that waits can go.

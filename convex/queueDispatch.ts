@@ -42,9 +42,9 @@ export async function dispatchCapacity(
       r.identity === capacity.snapshot?.identity,
   );
   const { unknown, channelFree, channelReserved, organizationFree, organizationReserved } = capacity.projection;
-  // Its own reservation takes a place from others, but adds none to a queue that has no place.
-  const full = !unknown &&
-    Math.min((channelFree ?? 0) - channelReserved, (organizationFree ?? 0) - organizationReserved) + (own ? 1 : 0) <= 0;
+  // What is reserved for others does not count for a post with a reservation of its own. But that adds no place to a full queue.
+  const full = !unknown && (own ? Math.min(channelFree ?? 0, organizationFree ?? 0)
+    : Math.min((channelFree ?? 0) - channelReserved, (organizationFree ?? 0) - organizationReserved)) <= 0;
   let reason = unknown ?? exactScheduleHold(post);
   if (!reason && capacity.constraint?.dailyLimit !== undefined) {
     const limit = capacity.constraint.dailyLimit;

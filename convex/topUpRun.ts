@@ -40,10 +40,18 @@ async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: Buffe
   return (await refreshCapacityFor(ctx, { brandId }, userId, budget, true)).complete ? leastRequests : 0;
 }
 
-/** Sends in the order of their times, for as long as there is a place. True once one is on its way. */
-async function send(ctx: ActionCtx, { accountId, userId }: Account, refreshed: Id<"v2Posts">[], leastRequests: number, budget: BufferRequestBudget) {
+/** What this run did so far. */
+type Progress = {
+  /** Articles that were checked, and posts whose images were brought to Buffer. */
+  refreshed: Id<"v2Posts">[]; uploaded: Id<"sendConfirmations">[];
+  /** One is on its way. */
+  sent: boolean;
+};
+
+/** Sends in the order of their times, for as long as there is a place. True when Buffer has to be read again before it can go on. */
+async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Progress, leastRequests: number, budget: BufferRequestBudget) {
+  const { refreshed, uploaded } = progress;
   const done: Id<"sendConfirmations">[] = [];
-  let sent = false;
   while (budget.remaining >= leastRequests && (budget.backoffUntil ?? 0) <= Date.now()) {
     const next = await ctx.runMutation(internal.topUp.next, { accountId, refreshed, done });
     if (next.step === "stop") break;
@@ -52,20 +60,28 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, refreshed: I
       continue;
     }
     const { postId, confirmationId, reviewed } = next;
-    const result = await executeBufferSubmit(ctx, { postId, confirmationId, reviewed, leastRequests }, userId, budget);
-    if (result.outcome === "scheduled") sent = true;
+    const result = await executeBufferSubmit(ctx, {
+      postId, confirmationId, reviewed, leastRequests, imagesFirst: !uploaded.includes(confirmationId),
+    }, userId, budget);
+    if (result.uploaded) {
+      // That can take minutes, and the owner can have used the place or posted it by hand meanwhile.
+      uploaded.push(confirmationId);
+      return true;
+    }
+    if (result.outcome === "scheduled") progress.sent = true;
     // Buffer was asked to create it and did not clearly do so. Somebody has to look before more is sent.
     else if (result.attemptId || result.outcome === "unknown") break;
     else if (result.safeReason && (budget.backoffUntil ?? 0) <= Date.now())
       await ctx.runMutation(internal.topUp.holdImage, { confirmationId, sentence: result.safeReason });
     done.push(confirmationId);
   }
-  return sent;
+  return false;
 }
 
 async function topUp(ctx: ActionCtx, account: Account) {
   const { accountId, userId, brandId } = account;
-  const refreshed: Id<"v2Posts">[] = [];
+  const progress: Progress = { refreshed: [], uploaded: [], sent: false };
+  const { refreshed } = progress;
   const look = () => ctx.runMutation(internal.topUp.look, { accountId, refreshed });
   let found = await look();
   // Every round checks at least one article that was not checked yet.
@@ -75,26 +91,26 @@ async function topUp(ctx: ActionCtx, account: Account) {
   }
   if (!found.ask) return;
 
-  let sent = false;
   try {
-    // First what waits in Buffer, then what is out. A post that goes out in between is in the second answer.
-    const leastRequests = await alone(ctx, (budget, learn) => count(ctx, account, budget, learn));
-    if (leastRequests === null) return;
-    if (leastRequests) {
+    // Each round but the last brought the images of one more post to Buffer.
+    for (let again: boolean | null = true; again;) {
+      // First what waits in Buffer, then what is out. A post that goes out in between is in the second answer.
+      const leastRequests = await alone(ctx, (budget, learn) => count(ctx, account, budget, learn));
+      if (leastRequests === null) return;
+      if (!leastRequests) break;
       // There may be no place after all. This count says when it is worth asking again.
       if (!(await look()).ask) return;
       const imported = await importFor(ctx, userId, brandId);
       if (imported.refused === "busy" || imported.refused === "running") return;
       // Without a complete answer about what is out, `next` finds nothing to send.
-      const result = await alone(ctx, (budget) => send(ctx, account, refreshed, leastRequests, budget));
-      if (result === null) return;
-      sent = result;
+      again = await alone(ctx, (budget) => send(ctx, account, progress, leastRequests, budget));
+      if (again === null) return;
     }
   } catch (error) {
     // The account's own state says what is wrong with it. No post is blamed.
     console.error("Waiting posts could not be sent.", error instanceof Error ? error.message : "");
   }
-  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent });
+  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent: progress.sent });
 }
 
 /** Sends what the owner confirmed while Buffer was full. Does nothing unless automatic sending is on. */

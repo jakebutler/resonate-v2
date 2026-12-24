@@ -366,6 +366,51 @@ describe("while it is being sent", () => {
     expect((await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).sentence).toBe("Resonate was already sending this post. Check what came of it.");
   });
 
+  it("stops what the owner sends from another tab as long as it has no place", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    f.buffer.posts.pop();
+    await f.check();
+    const { reviewed } = await f.read(f.postId);
+    let said;
+    f.buffer.during.upload = async () => { said = await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId }); };
+    expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId: f.postId, reviewed: reviewed! })).toMatchObject({ outcome: "stale-review" });
+    expect(said).toEqual({ sentence: "Taken back. It will not go out until you confirm it again." });
+    expect(f.buffer.created).toEqual([]);
+    // Read again, it goes.
+    f.buffer.during = {};
+    expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId: f.postId, reviewed: (await f.read(f.postId)).reviewed! })).toMatchObject({ outcome: "scheduled" });
+  });
+
+  it("reads Buffer again after images were uploaded, because that takes a while", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    const second = await f.add(day(10));
+    await f.confirm(second);
+    await f.settle();
+    f.buffer.posts.splice(-3);
+    f.buffer.during.upload = async () => {
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      f.buffer.byHand(await f.textOf(f.postId), `${day(9)}T17:00:00Z`);
+    };
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([await f.textOf(second)]);
+    expect(f.buffer.uploads).toBe(1);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "held" });
+  });
+
+  it("asks Buffer again only for a post whose images it does not have yet", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    await f.confirm(await f.add(day(10)));
+    await f.settle();
+    f.buffer.posts.splice(-3);
+    f.buffer.asked.length = 0;
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toHaveLength(2);
+    expect(f.buffer.uploads).toBe(1);
+    // Once before the image was there, and once after. The post without one needs no look of its own.
+    expect(f.buffer.asked.filter((name) => name === "BufferQueue")).toHaveLength(2);
+    expect(f.buffer.asked.filter((name) => name === "BufferHistory")).toHaveLength(2);
+  });
+
   it("stops when the post changes while its images are uploaded, before a place is taken", async () => {
     const f = await waiting((f, postId) => f.addImage(postId));
     f.buffer.during.upload = () => f.t.run((ctx) => ctx.db.patch(f.postId, { updatedAt: Date.now() + 1 }));
