@@ -2,11 +2,11 @@ import { ConvexError, v } from "convex/values";
 import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
-import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
+import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { currentChannelLimit } from "../lib/queueCapacity";
-import { dueAt } from "../lib/schedules";
+import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
@@ -112,6 +112,22 @@ function candidatesFor(feed: Feed) {
   };
 }
 
+/** Live articles that a new post could be written about, and the open days on which that is not too soon. */
+function articlesToWriteAbout(feed: Feed, openAt: readonly number[], waiting: readonly Candidate[], before: readonly Promotion[]) {
+  return [...feed.articles.values()].filter(({ _id }) => feed.live.has(_id)).map((article) => {
+    const candidate: Candidate = { id: article._id, kind: "promote", articleIds: [article._id], approved: true, at: dueAt(article) ?? dayAt(article) ?? article.createdAt };
+    const promoted = before.filter(({ articleId }) => articleId === article._id).map(({ at }) => at);
+    return {
+      candidate, id: article._id, title: article.title,
+      /** The last time it was promoted, or will be. */
+      lastAt: promoted.length ? Math.max(...promoted) : null,
+      /** Posts about it that have no day yet. Using those costs nothing. */
+      waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
+      days: openAt.filter((at) => restHold(candidate, at, before) === null),
+    };
+  });
+}
+
 /** One account's feed: what is out, what is coming, what is stuck and what could fill the open days. */
 export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted = 3) {
   // Three whole weeks always contain the next fourteen days.
@@ -125,12 +141,19 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
   const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   const { ordered, before } = candidatesFor(feed);
-  const suggestions = suggestForDays({
-    openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
-    candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+  const openAt = weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES);
+  const articles = feed.membership.role === "viewer" ? [] : articlesToWriteAbout(feed, openAt, ordered, before);
+  // A post that exists is always used first. An article only gets a new one when none is left.
+  const all = suggestForDays({
+    openAt,
+    candidates: [
+      ...ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+      ...orderCandidates(articles.filter(({ waiting }) => !waiting).map(({ candidate }) => candidate), before, feed.now),
+    ],
     promotions: before,
     now: feed.now,
   });
+  const suggestions = all.filter(({ kind }) => kind !== "promote");
   const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(feed.userId, feed.brandId)) : null;
   return {
     now: feed.now,
@@ -150,6 +173,9 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     archived: feed.archived.map((post) => ({ id: post._id as string, title: titleOf(post) })),
     candidates: ordered,
     suggestions,
+    /** Open days that no waiting post fits, and an article to write about. */
+    writing: all.filter(({ kind }) => kind === "promote"),
+    articles: articles.map(({ id, title, lastAt, waiting, days }) => ({ id, title, lastAt, waiting, days })),
     buffer: capacity && {
       identity: feed.identity,
       // A check that stopped halfway leaves an empty count behind. That is not zero.

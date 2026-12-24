@@ -16,6 +16,7 @@ import type * as aeoIntel from "../aeoIntel.js";
 import type * as aeoTables from "../aeoTables.js";
 import type * as answerEngine from "../answerEngine.js";
 import type * as articleDependencies from "../articleDependencies.js";
+import type * as articlePosts from "../articlePosts.js";
 import type * as articlePublication from "../articlePublication.js";
 import type * as articleValidators from "../articleValidators.js";
 import type * as backfill from "../backfill.js";
@@ -130,6 +131,7 @@ declare const fullApi: ApiFromModules<{
   aeoTables: typeof aeoTables;
   answerEngine: typeof answerEngine;
   articleDependencies: typeof articleDependencies;
+  articlePosts: typeof articlePosts;
   articlePublication: typeof articlePublication;
   articleValidators: typeof articleValidators;
   backfill: typeof backfill;

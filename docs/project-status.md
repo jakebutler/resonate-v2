@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 11:04:01 PST
+Last updated: 12/24/2026 11:35:07 PST
 
 ## State
 
@@ -16,22 +16,26 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- f5001cf Let a post go that Buffer took and could not send
+- bb146f2 Merge pull request #392 from jakebutler/feat/post-archive
 
 ## Recent Commits
 
+- bb146f2 Merge pull request #392 from jakebutler/feat/post-archive
+- 77c29b2 Keep the clocks of each time zone, so a calendar is counted faster
 - f5001cf Let a post go that Buffer took and could not send
 - f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
 - 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
-- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
-- 9fa37cd Archive only what was never out, and leave it out of its series too
 
 ## Local Working Tree
 
-- M  convex/__tests__/feedWatch.test.ts
-- M  lib/cadence.ts
-- M  lib/feed/__tests__/answer.test.ts
-- M  lib/schedules.ts
+- A  convex/__tests__/articlePosts.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  convex/feedTables.ts
+- A  lib/feed/__tests__/newPost.test.ts
+- A  lib/feed/angles.ts
+- A  lib/feed/newPost.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +44,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/post-archive
+- feat/article-posts

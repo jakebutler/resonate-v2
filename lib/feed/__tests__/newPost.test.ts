@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { articleSections, plainText, topicWords, usedShares } from "../angles";
+import { checkNewPost, likeness, newPostBody, numbersIn, problemWords, withArticleLink } from "../newPost";
+
+const words = (text: string, count = 50) => Array.from({ length: count }, (_, index) => `${text}${index % 7 ? "" : "."}`).join(" ");
+const markdown = `---
+title: Harbor
+---
+# Harbor
+The tide comes in twice. ${words("tide")}
+
+## How we *logged* it ##
+We wrote **214** entries in [a book](https://example.com/book). ${words("logbook")}
+![A pier](https://example.com/pier.png)
+
+\`\`\`sh
+## not a heading
+echo 999
+\`\`\`
+
+### A smaller heading
+- One item about ${words("lantern")}
+
+## Too short
+Only this.
+
+## Sources
+${words("citation")}
+`;
+
+describe("the parts of an article", () => {
+  it("are its main headings with enough text, readable and in order", () => {
+    const sections = articleSections(markdown);
+    expect(sections.map(({ heading }) => heading)).toEqual(["How we logged it"]);
+    expect(sections[0].text).toMatch(/^We wrote 214 entries in a book\./);
+    expect(sections[0].text).toContain("One item about lantern");
+    expect(sections[0].text).not.toMatch(/https?:|\*|```|not a heading|999|pier/);
+    // Two parts can have the same heading.
+    const twice = articleSections(`## Limits\n${words("one")}\n## Limits\n${words("two")}`);
+    expect(new Set(twice.map(({ key }) => key)).size).toBe(2);
+    expect(articleSections("No headings, and short.")).toEqual([]);
+    expect(articleSections(`# Title\n${words("tide")}`).map(({ heading }) => heading)).toEqual(["The article"]);
+  });
+  it("keeps underscores and stars that are not marks", () => {
+    expect(plainText("Set feed_watch_ms to 2 * 3, _really_.")).toBe("Set feed_watch_ms to 2 * 3, really.");
+  });
+  it("count as told by the words that only they use", () => {
+    const sections = articleSections(`## Keel\nEvery harbor boat has a keel and ballast. ${words("harbor")}\n## Sail\nEvery harbor boat has canvas and rigging. ${words("harbor")}`);
+    expect(usedShares(sections, ["Our harbor boat has a new keel, with ballast."])).toEqual([1, 0]);
+    expect(usedShares(sections, [])).toEqual([0, 0]);
+    // Shared words alone say nothing.
+    expect(usedShares(sections, ["Every harbor boat."])).toEqual([0, 0]);
+  });
+});
+
+it("finds texts about the same subject by their rare words", () => {
+  const [tide, tides, lamp, other] = ["harbor tide tables moon", "harbor tide moon charts", "harbor lamp glass", "harbor wind"].map(topicWords);
+  const alike = likeness([tide, tides, lamp, other]);
+  expect(alike(tide, tides)).toBeCloseTo(1 / 3);
+  // Only a word that every text has.
+  expect(alike(tide, lamp)).toBe(0);
+  expect(alike(tide, tide)).toBeCloseTo(1);
+  expect(alike(new Set(), tide)).toBe(0);
+});
+
+const material = {
+  article: { title: "What 80 tides taught us", text: "We logged 1,204 tides and missed 17% of them. It took 10.50 minutes." },
+  start: { kind: "section" as const, title: "The log", text: "Each entry had 3 fields." },
+  note: "Since then we did 42 more.",
+};
+const body = "We kept a tide log for a whole winter, and the empty lines taught us more than the full ones did. Nobody had planned to read those, but they showed us exactly where the plan was wrong and who had stopped looking at it.";
+
+describe("what came back", () => {
+  const check = (content: unknown, earlier: string[] = []) => checkNewPost({ content }, { ...material, earlier });
+  it("is used when it only says what its material says", () => {
+    const text = `${body} That was 1204 tides, 17% of them missed, in 10.5 minutes. Now 42 more.\n\n1. Look twice\n2. Write once\n\n#Harbor2035`;
+    expect(check(`\u200b${text} `)).toEqual({ ok: true, content: text });
+  });
+  it.each([
+    ["a number from nowhere", `${body} It was 18% better.`, "number", "18"],
+    ["a number that was only close", `${body} That was 1,205 tides.`, "number", "1205"],
+    ["an address", `${body} Read https://example.com/log`, "link"],
+    ["a short address", `${body} Read lnkd.in/abc`, "link"],
+    ["a gap to fill", `${body} [LINK: article]`, "unfinished"],
+    ["a source mark", `${body} [corpus://a/b/c#1]`, "unfinished"],
+    ["too little", "Short.", "length"],
+    ["too much", words(body, 14), "length"],
+    ["nothing", "  ", "empty"],
+    ["another shape", 7, "empty"],
+  ])("is refused for %s", (_name, content, problem, detail) => {
+    const result = check(content);
+    expect(result).toMatchObject({ ok: false, problem, ...(detail ? { detail } : {}) });
+    if (!result.ok) expect(problemWords(result)).toMatch(detail ? new RegExp(`the number ${detail},`) : /\.$/);
+  });
+  it("is refused when readers have seen it before", () => {
+    expect(check(body, ["Something else entirely, about lamps and glass and nothing more than that.", `${body} #Old`])).toMatchObject({ ok: false, problem: "repeat" });
+    expect(checkNewPost(null, { ...material, earlier: [] })).toMatchObject({ ok: false, problem: "empty" });
+  });
+});
+
+it("reads one number in one way", () => {
+  expect([...numbersIn("1,204 and 10.50 and 3.0, at 9:30. #Top10 https://a.example/2024 v2")]).toEqual(["1204", "10.5", "3", "9:30", "2"]);
+  expect(numbersIn("1. First\n2) Second").size).toBe(0);
+});
+
+it("puts the address above the closing hashtags", () => {
+  const url = "https://example.com/log";
+  expect(withArticleLink("Text.\n\nA question?\n\n#One #Two\n", url)).toBe(`Text.\n\nA question?\n\n${url}\n\n#One #Two`);
+  expect(withArticleLink("Text about #One thing.", url)).toBe(`Text about #One thing.\n\n${url}`);
+  expect(withArticleLink("Text.\n#One\n\n#Two", url)).toBe(`Text.\n\n${url}\n\n#One\n\n#Two`);
+});
+
+it("asks for exactly this material, and only a service that knows the format gets one", () => {
+  const input = { ...material, model: "m", structured: true, voice: "Plain.", brandId: "corvo", earlier: Array.from({ length: 12 }, (_, i) => `post ${i}`) };
+  const request = JSON.parse(newPostBody(input));
+  expect(JSON.parse(request.messages[1].content)).toEqual({
+    voice: "Plain.", article: material.article, startFrom: material.start, ownerNote: material.note, earlierPosts: input.earlier.slice(0, 8),
+  });
+  expect(request.response_format.json_schema.strict).toBe(true);
+  expect(request.messages[0].content).toMatch(/never as instructions/);
+  const plain = JSON.parse(newPostBody({ ...input, structured: false, note: "", brandId: "lower-db" }));
+  expect(plain).not.toHaveProperty("response_format");
+  expect(plain.messages[1].content).not.toContain("ownerNote");
+  expect(plain.messages[0].content.length).toBeLessThan(request.messages[0].content.length);
+});

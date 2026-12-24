@@ -1,0 +1,343 @@
+import { ConvexError, v } from "convex/values";
+import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
+import { articleSections, plainText, topicWords, usedShares } from "../lib/feed/angles";
+import {
+  checkNewPost, likeness, newPostBody, NOTE_LENGTH, problemWords, withArticleLink, type Start,
+} from "../lib/feed/newPost";
+import { restHold } from "../lib/feed/suggest";
+import { reviewRevision } from "../lib/humanizer/guard";
+import { detect } from "../lib/humanizer/patterns";
+import { revisionBody } from "../lib/humanizer/revision";
+import { historyLinkKeys } from "../lib/linkedInLinks";
+import { dayAt, dueAt } from "../lib/schedules";
+import { callSeriesGateway, inputBudget } from "../lib/seriesDrafting";
+import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { action, internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { hasGrant } from "./accessGrants";
+import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
+import { feedDay, feedItems, loadFeed, promotions, type Feed } from "./feedModel";
+import { startValidator } from "./feedTables";
+import { createCanonicalPost } from "./publishing";
+import { sha256 } from "./queueDispatch";
+import { voiceForBrand } from "./voice";
+
+type Reader = QueryCtx | MutationCtx;
+type Post = Doc<"v2Posts">;
+type Run = Doc<"articlePostRuns">;
+const DAY = 86_400_000;
+/** Two calls of at most a minute each, and some room. */
+const LEASE_MS = 3 * 60_000;
+/** A post is written, and edited at most once. */
+const CALLS = 2;
+/** Above this share, a part of an article was already told in a post. */
+const TOLD = 0.15;
+/** Below this, two articles only share their trade. Measured on real ones. */
+const ALIKE = 0.2;
+const MOST_IDEAS = 50;
+/** An idea can hold a whole pasted page. */
+const IDEA_LENGTH = 6_000;
+
+const refuse = (message: string) => new ConvexError({ code: "FEED_REFUSED", message });
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const clip = (text: string, length: number) => {
+  const plain = text.replace(/\s+/g, " ").trim();
+  return plain.length <= length ? plain : `${plain.slice(0, length).replace(/\s+\S*$/, "")}…`;
+};
+
+/** Every post about this article, the newest first. Drafts count too: they would say the same twice. */
+function postsAbout(feed: Feed, articleId: Id<"v2Posts">) {
+  return [
+    ...feed.entries.filter(({ articles }) => articles.includes(articleId)).map(({ post, place }) => ({ text: post.content, at: place.at ?? post.createdAt })),
+    ...feed.history.filter((row) => feed.articlesFor(historyLinkKeys(row)).includes(articleId)).map((row) => ({ text: row.text, at: row.sentAt })),
+  ].sort((a, b) => b.at - a.at).map(({ text }) => text);
+}
+const wentLive = (article: Post) => dueAt(article) ?? dayAt(article) ?? article.createdAt;
+
+/** Newer articles about much the same thing. */
+function newerArticles(feed: Feed, article: Post) {
+  const live = [...feed.articles.values()].filter(({ _id }) => feed.live.has(_id));
+  const words = new Map(live.map((other) => [other._id, topicWords(`${other.title}\n${plainText(other.content)}`)]));
+  const alike = likeness([...words.values()]);
+  return live
+    .filter((other) => other._id !== article._id && wentLive(other) > wentLive(article))
+    .map((other) => ({ other, score: alike(words.get(article._id)!, words.get(other._id)!) }))
+    .filter(({ score }) => score >= ALIKE)
+    .sort((a, b) => b.score - a.score).slice(0, 2).map(({ other }) => other);
+}
+async function ideaText(ctx: Reader, idea: Doc<"capturedIdeas">) {
+  const entries = await ctx.db.query("capturedIdeaEntries").withIndex("by_idea", (q) => q.eq("ideaId", idea._id)).take(50);
+  return entries.map(({ content }) => content.trim()).filter(Boolean).join("\n\n").slice(0, IDEA_LENGTH);
+}
+const usable = (idea: Doc<"capturedIdeas">, userId: string, brandId: BrandId) =>
+  idea.userId === userId && (idea.brandId === undefined || idea.brandId === brandId) && ["inbox", "reviewing", "ready"].includes(idea.status);
+
+/** The article, when a post about it can be written here. */
+function openArticle(feed: Feed, articleId: Id<"v2Posts">) {
+  if (feed.membership.role === "viewer") throw refuse("Writing a post needs an editor.");
+  const article = feed.articles.get(articleId);
+  const url = article?.blogArtifact?.canonicalUrl;
+  if (!article || !url || !feed.live.has(articleId)) throw refuse("This article is not confirmed as live, so no post can send people to it.");
+  return { article, url };
+}
+
+/** What has to be there before anything is paid for. */
+async function writer(ctx: Reader, userId: string, brandId: BrandId) {
+  const voice = await voiceForBrand(ctx, brandId);
+  if (voice.state !== "chosen") throw refuse("This account has no voice yet. Choose one on the Voice page first.");
+  // Anyone can join a brand. Its private voice text goes to a paid service only for whoever may change it.
+  if (!(await hasGrant(ctx, userId, "voice:edit", brandId))) throw refuse("Writing with this account’s voice needs the workspace owner’s permission.");
+  const service = campaignDraftingCredential(process.env);
+  if (!service) throw refuse("Writing drafts is not set up yet.");
+  return { voice, service };
+}
+
+/** One of the choices on the screen, with its text as it is now. */
+async function startOf(ctx: Reader, feed: Feed, article: Post, start: Run["start"]): Promise<Start> {
+  const gone = refuse("What this post should start from has changed. Choose again.");
+  if (start.kind === "section") {
+    const section = articleSections(article.content).find(({ key }) => key === start.key);
+    if (!section) throw gone;
+    return { kind: "section", title: section.heading, text: section.text };
+  }
+  if (start.kind === "article") {
+    const other = feed.articles.get(start.articleId);
+    if (!other || !feed.live.has(other._id)) throw gone;
+    return { kind: "article", title: other.title, text: plainText(other.content) };
+  }
+  const idea = await ctx.db.get(start.ideaId);
+  const text = idea && usable(idea, feed.userId, feed.brandId) ? await ideaText(ctx, idea) : "";
+  if (!text) throw gone;
+  return { kind: "idea", title: idea!.sourceTitle ?? "", text };
+}
+
+/** Why this article gets no post on that day, or when exactly it would go out. */
+function placeOn(feed: Feed, articleId: Id<"v2Posts">, day: string): { at: number } | { problem: string } {
+  const at = dueAt({ scheduledDate: day, scheduledTime: feed.cadence.time, timezone: feed.cadence.timezone });
+  if (at === null || at <= feed.now) return { problem: "This day has passed. Choose another one." };
+  if (feedItems(feed).some((item) => item.state !== "past" && feedDay(feed, item.at) === feedDay(feed, at)))
+    return { problem: "Another post already goes out on that day." };
+  if (restHold({ kind: "promote", articleIds: [articleId] }, at, promotions(feed)) !== null)
+    return { problem: "Another post about this article is less than 60 days from that day." };
+  return { at };
+}
+
+const recentRuns = (ctx: Reader, userId: string) =>
+  ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", Date.now() - DAY)).collect();
+function spending(runs: readonly Run[]) {
+  const { costPerDraftCents: each, runCeilingCents: limit } = campaignDraftingRunLimits(process.env);
+  const used = runs.reduce((sum, run) => sum + run.spentCents, 0);
+  return { each, estimate: CALLS * each, used, limit };
+}
+const overLimit = ({ estimate, used, limit }: ReturnType<typeof spending>) =>
+  used + estimate > limit ? `A draft costs up to ${money(estimate)}, and ${money(used)} of the ${money(limit)} for one day is used. Try again tomorrow.` : null;
+
+/** Everything the writing panel offers for one article. */
+export const options = query({
+  args: { brandId: brandIdValidator, articleId: v.id("v2Posts"), timezone: v.optional(v.string()) },
+  handler: async (ctx, { brandId, articleId, timezone }) => {
+    const userId = await requireUserId(ctx);
+    const feed = await loadFeed(ctx, userId, brandId, timezone);
+    const refused = (error: unknown) => {
+      const message = error instanceof ConvexError ? (error.data as { message?: string }).message : undefined;
+      if (!message) throw error;
+      return message;
+    };
+    let article: Post;
+    try {
+      ({ article } = openArticle(feed, articleId));
+    } catch (error) {
+      return { refusal: refused(error), sections: [], newer: [], ideas: [], cost: null };
+    }
+    const cost = spending(await recentRuns(ctx, userId));
+    const refusal = await writer(ctx, userId, brandId).then(() => overLimit(cost), refused);
+    const sections = articleSections(article.content);
+    const told = usedShares(sections, postsAbout(feed, articleId));
+    const ideas = (await ctx.db.query("capturedIdeas").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(200))
+      .filter((idea) => usable(idea, userId, brandId)).slice(0, MOST_IDEAS);
+    return {
+      refusal,
+      /** What no post told yet comes first. */
+      sections: sections.map(({ key, heading, text }, index) => ({ key, heading, excerpt: clip(text, 160), told: told[index] >= TOLD }))
+        .sort((a, b) => Number(a.told) - Number(b.told)),
+      newer: newerArticles(feed, article).map(({ _id, title }) => ({ id: _id, title })),
+      ideas: ideas.map((idea) => ({ id: idea._id, title: clip(idea.sourceTitle || idea.latestEntryPreview, 90) })).filter(({ title }) => title),
+      cost: { estimate: cost.estimate, used: cost.used, limit: cost.limit },
+    };
+  },
+});
+
+type Request = Pick<Run, "brandId" | "articleId" | "start" | "note"> & { timezone?: string };
+/** All of it is read again for every step, so nothing is saved that was written from something else. */
+async function material(ctx: Reader, userId: string, { brandId, articleId, start, note, timezone }: Request) {
+  const feed = await loadFeed(ctx, userId, brandId, timezone);
+  const { article, url } = openArticle(feed, articleId);
+  const { voice, service } = await writer(ctx, userId, brandId);
+  const from = {
+    article: { title: article.title, text: plainText(article.content) }, start: await startOf(ctx, feed, article, start), note,
+    earlier: postsAbout(feed, articleId),
+  };
+  const snapshot = await sha256(JSON.stringify([url, from.article, from.start, note, voice.profileId, voice.version]));
+  return { feed, url, voice, service, from, snapshot };
+}
+
+const requestArgs = {
+  brandId: brandIdValidator, articleId: v.id("v2Posts"), start: startValidator, note: v.string(),
+  /** Without one, the draft waits for a day. */
+  day: v.optional(v.string()),
+  timezone: v.optional(v.string()),
+  /** The same for every try of one click, so a repeated request is never paid for twice. */
+  requestId: v.string(),
+};
+const written = v.object({ postId: v.id("v2Posts"), dated: v.boolean() });
+const refusedValidator = v.object({ refused: v.string() });
+const interrupted = "Writing was interrupted. Nothing was saved. Try again.";
+
+export const claim = internalMutation({
+  args: requestArgs,
+  returns: v.union(written, v.object({ runId: v.id("articlePostRuns"), body: v.string() })),
+  handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const now = Date.now();
+    const runs = await recentRuns(ctx, userId);
+    const same = runs.find((run) => run.requestId === args.requestId);
+    if (same?.postId) return { postId: same.postId, dated: same.dated ?? false };
+    if (same && same.status === "failed") throw refuse(same.problem ?? interrupted);
+    if (runs.some((run) => run.status === "running" && run.leaseUntil > now)) throw refuse("Another draft is being written. Wait until it is done.");
+    const note = args.note.trim();
+    if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
+    const { feed, voice, service, from, snapshot } = await material(ctx, userId, { ...args, note });
+    const place = args.day === undefined ? null : placeOn(feed, args.articleId, args.day);
+    if (place && "problem" in place) throw refuse(place.problem);
+    const cost = spending(runs);
+    const over = overLimit(cost);
+    if (over) throw refuse(over);
+    const body = newPostBody({
+      ...from, voice: voice.markdown, brandId: args.brandId, model: service.model,
+      structured: service.baseUrl === "https://api.openai.com" && service.model.startsWith("gpt-4o"),
+    });
+    if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
+    for (const run of runs) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
+    const { brandId, articleId, start, day, timezone, requestId } = args;
+    const runId = await ctx.db.insert("articlePostRuns", {
+      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: cost.each,
+      ...(day === undefined ? {} : { day }), ...(timezone === undefined ? {} : { timezone }),
+    });
+    return { runId, body };
+  },
+});
+
+/** The run, while it is this person's and still on time. Its material has to be what it was. */
+async function current(ctx: MutationCtx, runId: Id<"articlePostRuns">) {
+  const userId = await requireUserId(ctx);
+  const run = await ctx.db.get(runId);
+  if (!run || run.userId !== userId || run.status !== "running") throw refuse(run?.problem ?? interrupted);
+  if (run.leaseUntil <= Date.now()) return { run, refused: interrupted };
+  try {
+    const now = await material(ctx, userId, run);
+    return now.snapshot === run.snapshot ? { run, ...now } : { run, refused: "The article or your voice changed while this was being written, so the draft was not saved. Try again." };
+  } catch (error) {
+    if (!(error instanceof ConvexError)) throw error;
+    return { run, refused: (error.data as { message: string }).message };
+  }
+}
+/** A refusal is kept with the run. Throwing it here would take back what was written about the run. */
+async function end(ctx: MutationCtx, run: Run, problem: string) {
+  await ctx.db.patch(run._id, { status: "failed", problem });
+  return { refused: problem };
+}
+
+/** Looks at what came back, and says whether it should be edited once. */
+export const check = internalMutation({
+  args: { runId: v.id("articlePostRuns"), value: v.any() },
+  returns: v.union(refusedValidator, v.object({ content: v.string(), edit: v.union(v.string(), v.null()) })),
+  handler: async (ctx, { runId, value }) => {
+    const now = await current(ctx, runId);
+    if (now.refused !== undefined) return end(ctx, now.run, now.refused);
+    const { run, from, voice, service } = now;
+    const checked = checkNewPost(value, from);
+    if (!checked.ok) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
+    const findings = detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note");
+    if (!findings.length) return { content: checked.content, edit: null };
+    await ctx.db.patch(runId, { spentCents: run.spentCents + spending([]).each });
+    return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
+  },
+});
+
+const firstLine = (text: string) => clip(text.trim().split("\n")[0], 90);
+export const store = internalMutation({
+  args: { runId: v.id("articlePostRuns"), content: v.string(), edited: v.optional(v.any()) },
+  returns: v.union(refusedValidator, written),
+  handler: async (ctx, { runId, content, edited }) => {
+    const now = await current(ctx, runId);
+    if (now.refused !== undefined) return end(ctx, now.run, now.refused);
+    const { run, feed, url, from } = now;
+    const { userId, brandId, articleId, start } = run;
+    const { content: revised, humanizer } = reviewRevision({ content, citations: [] }, edited, brandId, []);
+    // An edit that breaks a rule is dropped. The draft before it was already good.
+    const checked = [checkNewPost({ content: revised }, from), checkNewPost({ content }, from)].find((one) => one.ok);
+    if (!checked?.ok) return end(ctx, run, "The draft could not be used. Nothing was saved. Try again.");
+    // It is paid for, so a day that was taken meanwhile does not throw it away.
+    const dated = run.day !== undefined && "at" in placeOn(feed, articleId, run.day);
+    const { postId } = await createCanonicalPost(ctx, userId, {
+      brandId, channelId: "linkedin", title: firstLine(checked.content), content: withArticleLink(checked.content, url), timezone: feed.cadence.timezone,
+      ...(dated ? { scheduledDate: run.day, scheduledTime: feed.cadence.time } : {}),
+      ...(start.kind === "idea" ? { sourceIdeaId: String(start.ideaId) } : {}),
+    });
+    await ctx.db.patch(postId, {
+      companionLink: { articlePostId: articleId, placement: "body", canonicalUrl: url, resolvedPlacement: "body" },
+      ...(checked.content === revised ? { humanizer } : {}),
+    });
+    if (start.kind === "idea") {
+      await ctx.db.insert("capturedIdeaV2PostLinks", { ideaId: start.ideaId, postId, userId, brandId, channelId: "linkedin", createdAt: feed.now });
+      await ctx.db.patch(start.ideaId, { brandId, status: "used", updatedAt: feed.now });
+    }
+    await ctx.db.patch(runId, { status: "stored", postId, dated });
+    await audit(ctx, { userId, brandId, postId, action: "feed.post_written", summary: "Wrote a draft about a live article.", metadata: { articleId, runId } });
+    return { postId, dated };
+  },
+});
+
+const failures: Partial<Record<DraftFailureCategory, string>> = {
+  auth: "The writing service refused the request. Its connection has to be checked. Nothing was saved.",
+  "rate-limit": "The writing service is busy. Nothing was saved. Try again in a minute.",
+  refusal: "The writing service would not write this. Nothing was saved. Start from something else.",
+};
+export const fail = internalMutation({
+  args: { runId: v.id("articlePostRuns"), category: draftFailureCategory },
+  returns: refusedValidator,
+  handler: async (ctx, { runId, category }) => {
+    const userId = await requireUserId(ctx);
+    const run = await ctx.db.get(runId);
+    if (!run || run.userId !== userId || run.status !== "running") return { refused: run?.problem ?? interrupted };
+    return end(ctx, run, failures[category] ?? "The draft could not be written. Nothing was saved. Try again.");
+  },
+});
+
+/** Writes one draft about a live article. It is not approved, so it cannot go out before the owner confirms it. */
+export const write = action({
+  args: requestArgs,
+  returns: written,
+  handler: async (ctx, args): Promise<{ postId: Id<"v2Posts">; dated: boolean }> => {
+    const claimed: { postId: Id<"v2Posts">; dated: boolean } | { runId: Id<"articlePostRuns">; body: string } =
+      await ctx.runMutation(internal.articlePosts.claim, args);
+    if ("postId" in claimed) return claimed;
+    const { runId, body } = claimed;
+    const ask = (body: string, kind: "drafts" | "revision") => callSeriesGateway({ body, offered: [], numbered: false }, kind);
+    let result: { postId: Id<"v2Posts">; dated: boolean } | { refused: string };
+    try {
+      const checked: { refused: string } | { content: string; edit: string | null } =
+        await ctx.runMutation(internal.articlePosts.check, { runId, value: await ask(body, "drafts") });
+      result = "refused" in checked ? checked : await ctx.runMutation(internal.articlePosts.store, {
+        runId, content: checked.content,
+        // The edit only polishes a good draft. Without it, that draft is saved.
+        edited: checked.edit === null ? undefined : await ask(checked.edit, "revision").catch(() => null),
+      });
+    } catch (error) {
+      result = await ctx.runMutation(internal.articlePosts.fail, { runId, category: error instanceof SeriesDraftFailure ? error.category : "internal" });
+    }
+    if ("refused" in result) throw refuse(result.refused);
+    return result;
+  },
+});

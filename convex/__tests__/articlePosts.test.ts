@@ -1,0 +1,385 @@
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import schema from "../schema";
+
+const modules = import.meta.glob("../**/*.ts");
+const zone = "America/Los_Angeles";
+// A Monday morning in Los Angeles.
+const NOW = Date.parse("2026-02-02T16:00:00Z");
+const DAY = 86_400_000;
+const part = (subject: string) => Array.from({ length: 12 }, (_, i) => `The ${subject} matters in week ${i + 1} of winter.`).join(" ");
+const text = (subject: string) => `We looked at the ${subject} again this winter, and it was not what anyone on the pier had expected. The plan said one thing and the water said another. So we wrote down what we saw, week by week, until the plan had to give way. That took 12 weeks, and it was worth every one of them.\n\nWhat would your own log say?\n\n#Harbor`;
+
+async function setup() {
+  const t = convexTest(schema, modules);
+  const user = t.withIdentity({ subject: "owner" });
+  await user.mutation(api.publishing.seedMvpWorkspace, {});
+  await user.mutation(api.feed.saveCadence, { brandId: "corvo", cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone } });
+  const voiceId = await t.run((ctx) => ctx.db.insert("voiceProfiles", {
+    brandId: "corvo", name: "Harbor", markdown: "Plain words.", version: 1, chosen: true, savedAt: 1, savedBy: "owner", versions: [],
+  } as never)) as Id<"voiceProfiles">;
+  let count = 0;
+  const article = async (slug: string, { live = true, day = "2026-01-05", content }: { live?: boolean; day?: string; content?: string } = {}) => {
+    const { postId } = await user.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo", channelId: "corvo-blog", title: `About the ${slug}`, scheduledDate: day, scheduledTime: "09:00", timezone: zone,
+      content: content ?? `The ${slug}.\n\n## The first ${slug}\n${part(`first ${slug}`)}\n\n## The second ${slug}\n${part(`lantern ${slug}`)}`,
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(postId, { status: "published", blogArtifact: {
+        repository: "fixture/blog", prNumber: 1, branchName: "fixture", mdxPath: "a.mdx", canonicalUrl: `https://example.com/${slug}`,
+      } } as never);
+      if (live) await ctx.db.insert("articlePublications", { postId, userId: "owner", key: `k${++count}`, evidence: {
+        checkedAt: NOW - DAY, editorialVersion: "e", artifactVersion: "a", prState: "merged", mergeSha: "m", deploymentState: "success",
+        deploymentContainsArticle: true, deploymentSha: "d", articleBlobSha: "b", availability: "verified",
+      } } as never);
+    });
+    return postId;
+  };
+  const post = async (articlePostId: Id<"v2Posts">, content: string, day?: string) => {
+    const { postId } = await user.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo", channelId: "linkedin", title: `Post ${++count}`, content, timezone: zone, ...(day ? { scheduledDate: day, scheduledTime: "09:00" } : {}),
+    });
+    await t.run((ctx) => ctx.db.patch(postId, { companionLink: { articlePostId, placement: "body", canonicalUrl: "https://example.com/a", resolvedPlacement: "body" } }));
+    return postId;
+  };
+  const idea = (over: Record<string, unknown> = {}, content = "The gulls knew it 9 days before we did.") => t.run(async (ctx) => {
+    const ideaId = await ctx.db.insert("capturedIdeas", {
+      userId: "owner", brandId: "corvo", status: "inbox", tags: [], latestEntryPreview: content, lastCapturedAt: NOW, createdAt: NOW, updatedAt: NOW, ...over,
+    } as never) as Id<"capturedIdeas">;
+    await ctx.db.insert("capturedIdeaEntries", { ideaId, userId: "owner", content, captureChannel: "web", createdAt: NOW });
+    return ideaId;
+  });
+  /** What the writing service was asked, and what it says next. */
+  const asked: { body: { model: string; messages: { content: string }[]; response_format?: { json_schema: { name: string } } }; url: string }[] = [];
+  const answers: (() => Response | Promise<Response>)[] = [];
+  const say = (value: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    asked.push({ url, body: JSON.parse(String(init.body)) });
+    return (answers.shift() ?? (() => new Response(null, { status: 500 })))();
+  });
+  let request = 0;
+  type Start = Parameters<typeof write>[1];
+  const write = (articleId: Id<"v2Posts">, start?: { kind: "section"; key: string } | { kind: "idea"; ideaId: Id<"capturedIdeas"> } | { kind: "article"; articleId: Id<"v2Posts"> },
+    over: { note?: string; day?: string; requestId?: string } = {}, who = user) =>
+    who.action(api.articlePosts.write, {
+      brandId: "corvo", articleId, start: start ?? { kind: "section", key: "" }, note: "", timezone: zone, requestId: `r${++request}`, ...over,
+    });
+  const options = (articleId: Id<"v2Posts">, who = user) => who.query(api.articlePosts.options, { brandId: "corvo", articleId, timezone: zone });
+  /** The first part no post has told yet. */
+  const first = async (articleId: Id<"v2Posts">): Promise<NonNullable<Start>> => ({ kind: "section", key: (await options(articleId)).sections[0].key });
+  const posts = () => t.run(async (ctx) => (await ctx.db.query("v2Posts").collect()).filter((row) => row.channelId === "linkedin"));
+  const runs = () => t.run((ctx) => ctx.db.query("articlePostRuns").collect());
+  const overview = () => user.query(api.feed.overview, { brandId: "corvo" });
+  return { t, user, voiceId, article, post, idea, asked, answers, say, write, options, first, posts, runs, overview };
+}
+const refusal = (message: RegExp) => expect.objectContaining({ data: expect.objectContaining({ code: "FEED_REFUSED", message: expect.stringMatching(message) }) });
+const grant = (subject = "owner") => vi.stubEnv("RESONATE_ACCESS_GRANTS", JSON.stringify([{ subject, capability: "voice:edit", scope: "corvo" }]));
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  grant();
+  vi.stubEnv("CORTEX_API_KEY", "");
+  vi.stubEnv("OPENAI_API_KEY", "test-only");
+  vi.stubEnv("CAMPAIGN_DRAFT_MODEL", "");
+  vi.stubEnv("CAMPAIGN_DRAFT_COST_PER_DRAFT_CENTS", "4");
+  vi.stubEnv("CAMPAIGN_DRAFT_RUN_CEILING_CENTS", "20");
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe("writing a draft", () => {
+  it("saves an unapproved draft with the article's address on the chosen day", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    f.answers.push(() => f.say({ content: text("first tide") }));
+    const { postId, dated } = await f.write(tide, await f.first(tide), { day: "2026-02-04", note: "Say it kindly." });
+    expect(dated).toBe(true);
+    const saved = (await f.t.run((ctx) => ctx.db.get(postId)))!;
+    expect(saved).toMatchObject({
+      brandId: "corvo", channelId: "linkedin", approvalState: "unapproved", scheduledDate: "2026-02-04", scheduledTime: "09:00", timezone: zone,
+      companionLink: { articlePostId: tide, placement: "body", canonicalUrl: "https://example.com/tide", resolvedPlacement: "body" },
+    });
+    expect(saved.title).toMatch(/^We looked at the first tide again/);
+    expect(saved.content).toBe(text("first tide").replace("#Harbor", "https://example.com/tide\n\n#Harbor"));
+    expect((await f.overview()).items.find((item) => item.id === postId)).toMatchObject({ status: "not-confirmed", need: "approve", article: { id: tide } });
+    expect(f.asked).toHaveLength(1);
+    expect(f.asked[0]).toMatchObject({ url: "https://api.openai.com/v1/chat/completions", body: { model: "gpt-4o", response_format: { json_schema: { name: "linkedin_post" } } } });
+    expect(JSON.parse(f.asked[0].body.messages[1].content)).toMatchObject({ voice: "Plain words.", ownerNote: "Say it kindly.", startFrom: { title: "The first tide" }, earlierPosts: [] });
+    expect(await f.runs()).toMatchObject([{ status: "stored", postId, dated: true, spentCents: 4 }]);
+  });
+
+  it("starts from a newer article or an idea, and marks the idea as used", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const gulls = await f.article("gulls", { day: "2026-01-20" });
+    f.answers.push(() => f.say({ content: text("gulls") }), () => f.say({ content: "Birds read the weather before any of us do. " + part("feather").replace("week 1 ", "the first ").replace(/week \d+/g, "this") + " They were 9 days early." }));
+    await f.write(tide, { kind: "article", articleId: gulls });
+    expect(JSON.parse(f.asked[0].body.messages[1].content).startFrom).toMatchObject({ kind: "article", title: "About the gulls" });
+    const ideaId = await f.idea();
+    const { postId, dated } = await f.write(tide, { kind: "idea", ideaId });
+    expect(dated).toBe(false);
+    expect((await f.t.run((ctx) => ctx.db.get(postId)))!.scheduledDate).toBeUndefined();
+    expect(await f.t.run((ctx) => ctx.db.get(ideaId))).toMatchObject({ status: "used" });
+    expect(await f.t.run((ctx) => ctx.db.query("capturedIdeaV2PostLinks").collect())).toMatchObject([{ ideaId, postId }]);
+    // Once used, or someone else's, or for another brand, it is no choice any more.
+    const before = f.asked.length;
+    for (const other of [ideaId, await f.idea({ userId: "other" }), await f.idea({ brandId: "personal" }), await f.idea({}, " ")])
+      await expect(f.write(tide, { kind: "idea", ideaId: other })).rejects.toEqual(refusal(/Choose again/));
+    expect(f.asked).toHaveLength(before);
+  });
+
+  it("edits once what sounds like a machine, and keeps the first draft when the edit is no good", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const plain = text("first tide");
+    const loud = plain.replace("it was worth every one of them", "it was a game-changer for every one of them");
+    f.answers.push(() => f.say({ content: loud }), () => f.say({ text: plain, changes: [] }));
+    const one = await f.write(tide, await f.first(tide));
+    expect(f.asked.map(({ body }) => body.response_format!.json_schema.name)).toEqual(["linkedin_post", "series_revision"]);
+    expect((await f.t.run((ctx) => ctx.db.get(one.postId)))!).toMatchObject({ content: expect.not.stringContaining("game-changer"), humanizer: { applied: true } });
+    expect((await f.runs())[0].spentCents).toBe(8);
+    const lamp = await f.article("lamp");
+    const flawed = loud.replaceAll("tide", "lamp");
+    f.answers.push(() => f.say({ content: flawed }), () => new Response(null, { status: 503 }));
+    const two = await f.write(lamp, await f.first(lamp));
+    expect((await f.t.run((ctx) => ctx.db.get(two.postId)))!.content).toContain("game-changer");
+    // An edit may be good English and still leave too little to post.
+    const mast = await f.article("mast");
+    const short = "It was a game-changer for the crew. The mast came down at noon and nobody on the pier had asked for it. We kept the log, and the log kept us honest until the plan gave way. What would your own log have said by then?";
+    expect(short.length).toBeGreaterThan(200);
+    const shorter = short.replace("It was a game-changer for the crew. ", "It helped. ");
+    expect(shorter.length).toBeLessThan(200);
+    f.answers.push(() => f.say({ content: short }), () => f.say({ text: shorter, changes: [] }));
+    vi.setSystemTime(NOW + 2 * DAY);
+    const three = await f.write(mast, await f.first(mast));
+    expect((await f.t.run((ctx) => ctx.db.get(three.postId)))!.content).toContain("game-changer");
+  });
+});
+
+describe("a draft that cannot be used", () => {
+  it.each([
+    ["a new number", { content: text("tide").replace("12", "13") }, /the number 13, which is not in the article/],
+    ["an address", { content: `${text("tide")}\nhttps://elsewhere.example` }, /an address in it/],
+    ["another shape", { post: "x" }, /Nothing usable/],
+  ])("saves nothing for %s, and says why", async (_name, value, message) => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    f.answers.push(() => f.say(value));
+    await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(message));
+    expect(await f.posts()).toEqual([]);
+    expect(await f.runs()).toMatchObject([{ status: "failed", spentCents: 4, problem: expect.stringMatching(/Nothing was saved/) }]);
+  });
+  it.each([
+    [401, /connection has to be checked/], [429, /busy/], [500, /could not be written/],
+  ])("explains an answer of %i without the words of the service", async (status, message) => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    f.answers.push(() => new Response("secret words", { status }));
+    await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(message));
+    expect(await f.posts()).toEqual([]);
+    // The next try is not blocked by it.
+    f.answers.push(() => f.say({ content: text("tide") }));
+    await f.write(tide, await f.first(tide));
+    expect(await f.posts()).toHaveLength(1);
+  });
+  it("does not say again what a post already said", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    await f.post(tide, text("first tide"));
+    f.answers.push(() => f.say({ content: text("first tide") }));
+    await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(/too much like an earlier post/));
+    expect(JSON.parse(f.asked[0].body.messages[1].content).earlierPosts).toEqual([text("first tide")]);
+  });
+  it.each([
+    ["the article", async (f: Awaited<ReturnType<typeof setup>>, tide: Id<"v2Posts">) => f.t.run((ctx) => ctx.db.patch(tide, { title: "Another title" })), /changed while/],
+    ["the voice", async (f: Awaited<ReturnType<typeof setup>>) => f.t.run((ctx) => ctx.db.patch(f.voiceId, { version: 2 })), /changed while/],
+    ["the permission", async () => grant("someone"), /permission/],
+    ["the time", async () => { vi.setSystemTime(NOW + 4 * 60_000); }, /interrupted/],
+    ["the run", async (f: Awaited<ReturnType<typeof setup>>) => f.t.run(async (ctx) => {
+      for (const run of await ctx.db.query("articlePostRuns").collect()) await ctx.db.patch(run._id, { status: "failed", problem: "Closed by another try." });
+    }), /Closed by another try/],
+  ])("is dropped when %s changed meanwhile", async (_name, change, message) => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    f.answers.push(async () => { await change(f, tide); return f.say({ content: text("first tide") }); });
+    await expect(f.write(tide, start)).rejects.toEqual(refusal(message));
+    expect(await f.posts()).toEqual([]);
+    expect(await f.runs()).toMatchObject([{ status: "failed" }]);
+  });
+  it("keeps a paid draft without a date when its day was taken meanwhile", async () => {
+    const f = await setup();
+    const [tide, lamp] = [await f.article("tide"), await f.article("lamp")];
+    f.answers.push(async () => { await f.post(lamp, "Something else for this day.", "2026-02-04"); return f.say({ content: text("first tide") }); });
+    const { postId, dated } = await f.write(tide, await f.first(tide), { day: "2026-02-04" });
+    expect(dated).toBe(false);
+    expect((await f.t.run((ctx) => ctx.db.get(postId)))!).toMatchObject({ status: "draft" });
+  });
+});
+
+describe("before anything is paid for", () => {
+  it("refuses a day that cannot be used", async () => {
+    const f = await setup();
+    const [tide, lamp] = [await f.article("tide"), await f.article("lamp")];
+    const start = await f.first(tide);
+    await f.post(lamp, "Something else.", "2026-02-04");
+    await expect(f.write(tide, start, { day: "2026-02-04" })).rejects.toEqual(refusal(/Another post already goes out/));
+    await expect(f.write(tide, start, { day: "2026-02-01" })).rejects.toEqual(refusal(/passed/));
+    await expect(f.write(tide, start, { day: "soon" })).rejects.toEqual(refusal(/passed/));
+    await f.post(tide, "Words about it.", "2026-02-10");
+    await expect(f.write(tide, start, { day: "2026-02-05" })).rejects.toEqual(refusal(/less than 60 days/));
+    expect([f.asked, await f.runs()]).toEqual([[], []]);
+  });
+  it("needs a live article, an editor, a voice, its permission and a service", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    const tries: [RegExp, () => unknown][] = [
+      [/not set up/, () => vi.stubEnv("OPENAI_API_KEY", "")],
+      [/permission/, () => grant("someone")],
+      [/no voice yet/, () => f.t.run((ctx) => ctx.db.patch(f.voiceId, { chosen: false }))],
+      [/editor/, () => f.t.run(async (ctx) => {
+        for (const row of await ctx.db.query("v2BrandMemberships").collect()) await ctx.db.patch(row._id, { role: "viewer" });
+      })],
+    ];
+    for (const [message, change] of tries) {
+      await change();
+      await expect(f.write(tide, start)).rejects.toEqual(refusal(message));
+      expect((await f.options(tide)).refusal).toMatch(message);
+    }
+    expect((await f.overview()).articles).toEqual([]);
+    const g = await setup();
+    const dark = await g.article("dark", { live: false });
+    await expect(g.write(dark, { kind: "section", key: "1:The first dark" })).rejects.toEqual(refusal(/not confirmed as live/));
+    const stranger = g.t.withIdentity({ subject: "stranger" });
+    await stranger.mutation(api.publishing.seedMvpWorkspace, {});
+    const mine = await g.article("mine");
+    await expect(g.write(mine, await g.first(mine), {}, stranger)).rejects.toEqual(refusal(/not confirmed as live/));
+    expect([f.asked, g.asked]).toEqual([[], []]);
+  });
+  it("refuses a start that is not there, and material that is too long", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const dark = await f.article("dark", { live: false });
+    await expect(f.write(tide, { kind: "section", key: "9:Gone" })).rejects.toEqual(refusal(/Choose again/));
+    await expect(f.write(tide, { kind: "article", articleId: dark })).rejects.toEqual(refusal(/Choose again/));
+    const long = await f.article("long", { content: `## One\n${part("harbor")}\n\n## Two\n${"A long story about water. ".repeat(9_000)}` });
+    await expect(f.write(long, await f.first(long))).rejects.toEqual(refusal(/too long to write from/));
+    expect([f.asked, await f.runs()]).toEqual([[], []]);
+  });
+  it("saves nothing into another person's run", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const stranger = f.t.withIdentity({ subject: "stranger" });
+    await stranger.mutation(api.publishing.seedMvpWorkspace, {});
+    let refused: unknown[] = [];
+    f.answers.push(async () => {
+      const [{ _id: runId }] = await f.runs();
+      refused = await Promise.all([
+        stranger.mutation(internal.articlePosts.check, { runId, value: { content: text("first tide") } }).catch((error) => error),
+        stranger.mutation(internal.articlePosts.store, { runId, content: text("first tide") }).catch((error) => error),
+        stranger.mutation(internal.articlePosts.fail, { runId, category: "internal" }),
+      ]);
+      return f.say({ content: text("first tide") });
+    });
+    await f.write(tide, await f.first(tide));
+    expect(refused).toEqual([refusal(/interrupted/), refusal(/interrupted/), { refused: expect.stringMatching(/interrupted/) }]);
+    expect(await f.posts()).toHaveLength(1);
+  });
+  it("writes one at a time, and never pays twice for one click", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    let second: unknown;
+    f.answers.push(async () => {
+      second = await f.write(tide, start).catch((error) => error);
+      return f.say({ content: text("first tide") });
+    });
+    const done = await f.write(tide, start, { requestId: "click" });
+    expect(second).toEqual(refusal(/Another draft is being written/));
+    expect(await f.write(tide, start, { requestId: "click" })).toEqual(done);
+    expect(f.asked).toHaveLength(1);
+    f.answers.push(() => new Response(null, { status: 500 }));
+    await expect(f.write(tide, start, { requestId: "bad" })).rejects.toEqual(refusal(/could not be written/));
+    await expect(f.write(tide, start, { requestId: "bad" })).rejects.toEqual(refusal(/could not be written/));
+    expect(f.asked).toHaveLength(2);
+  });
+  it("stops at the limit for one day, and goes on after one that broke off", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    const { userId, ...rest } = { userId: "owner", brandId: "corvo" as const, articleId: tide, start, note: "", snapshot: "s", status: "running" as const, spentCents: 12 };
+    const runId = await f.t.run((ctx) => ctx.db.insert("articlePostRuns", { userId, ...rest, requestId: "old", startedAt: NOW - 10 * 60_000, leaseUntil: NOW - 60_000 }));
+    expect((await f.options(tide)).cost).toEqual({ estimate: 8, used: 12, limit: 20 });
+    f.answers.push(() => f.say({ content: text("first tide") }));
+    await f.write(tide, start);
+    expect(await f.t.run((ctx) => ctx.db.get(runId))).toMatchObject({ status: "failed" });
+    await expect(f.write(tide, start)).rejects.toEqual(refusal(/costs up to \$0\.08, and \$0\.16 of the \$0\.20/));
+    expect((await f.options(tide)).refusal).toMatch(/Try again tomorrow/);
+    vi.setSystemTime(NOW + DAY - 5 * 60_000);
+    expect((await f.options(tide)).refusal).toBeNull();
+    await expect(f.write(tide, start, { note: "x".repeat(1001) })).rejects.toEqual(refusal(/under 1,000 characters/));
+  });
+});
+
+describe("what is offered", () => {
+  it("puts the parts first that no post told yet", async () => {
+    const f = await setup();
+    const tide = await f.article("tide", { content: `Intro.\n\n## Keel\nBallast and keel. ${part("harbor")}\n\n## Sail\nCanvas and rigging. ${part("harbor")}` });
+    const names = async () => (await f.options(tide)).sections.map(({ heading, told }) => [heading, told]);
+    expect(await names()).toEqual([["Keel", false], ["Sail", false]]);
+    await f.post(tide, "Our keel holds the ballast.");
+    expect(await names()).toEqual([["Sail", false], ["Keel", true]]);
+  });
+  it("knows what was told in posts written on LinkedIn itself", async () => {
+    const f = await setup();
+    const tide = await f.article("tide", { content: `Intro.\n\n## Keel\nBallast and keel. ${part("harbor")}\n\n## Sail\nCanvas and rigging. ${part("harbor")}` });
+    await f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
+    await f.t.run((ctx) => ctx.db.insert("linkedInPosts", {
+      userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", providerPostId: "hand", origin: "linkedin",
+      text: "The keel holds the ballast. https://example.com/tide", sentAt: NOW - 90 * DAY, links: [], linksPending: false,
+    } as never));
+    expect((await f.options(tide)).sections.map(({ heading, told }) => [heading, told])).toEqual([["Sail", false], ["Keel", true]]);
+  });
+  it("lists newer articles about the same thing, and ideas that are still free", async () => {
+    const f = await setup();
+    const about = (subject: string, other: string) => `## One\n${part(subject)} ${other}`;
+    const same = "barnacle estuary salinity current ebb neap spring slack brackish delta silt mudflat";
+    const tide = await f.article("tide", { content: about("tidal gauge", same) });
+    await f.article("lamp", { day: "2026-01-20", content: about("lighthouse", "keeper prism") });
+    const gauge = await f.article("gauge", { day: "2026-01-21", content: about("tidal gauge", same) });
+    await f.article("older", { day: "2026-01-02", content: about("tidal gauge", same) });
+    const [free, shared] = [await f.idea(), await f.idea({ brandId: undefined, sourceTitle: "A page about gulls" })];
+    await f.idea({ status: "used" });
+    await f.idea({ status: "archived" });
+    await f.idea({ userId: "other" });
+    const { newer, ideas } = await f.options(tide);
+    expect(newer).toEqual([{ id: gauge, title: "About the gauge" }]);
+    expect(ideas).toEqual([{ id: shared, title: "A page about gulls" }, { id: free, title: "The gulls knew it 9 days before we did." }]);
+  });
+  it("suggests an article only where no waiting post fits", async () => {
+    const f = await setup();
+    const [tide, lamp] = [await f.article("tide"), await f.article("lamp", { day: "2026-01-20" })];
+    await f.article("dark", { live: false });
+    let page = await f.overview();
+    expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "never-promoted"], [lamp, "never-promoted"]]);
+    expect(page.suggestions).toEqual([]);
+    expect(page.articles.map(({ id, waiting, lastAt, days }) => [id, waiting, lastAt, days.length > 5])).toEqual([[tide, 0, null, true], [lamp, 0, null, true]]);
+    // A missed post about it is used first.
+    const missed = await f.post(tide, "Words about it.", "2026-01-13");
+    page = await f.overview();
+    expect(page.suggestions.map(({ candidateId }) => candidateId)).toEqual([missed]);
+    expect(page.writing.map(({ candidateId }) => candidateId)).toEqual([lamp]);
+    expect(page.writing[0].at).toBeGreaterThan(page.suggestions[0].at);
+    expect(page.articles.find(({ id }) => id === tide)).toMatchObject({ waiting: 1, lastAt: null });
+    // So is a draft, also when nobody approved it yet.
+    await f.post(lamp, "A draft about the lamp.");
+    expect((await f.overview()).writing).toEqual([]);
+    // One that is planned rests the article.
+    await f.post(lamp, "Words about the lamp.", "2026-02-12");
+    page = await f.overview();
+    expect(page.writing).toEqual([]);
+    expect(page.articles.find(({ id }) => id === lamp)).toMatchObject({ days: [], waiting: 1, lastAt: Date.parse("2026-02-12T17:00:00Z") });
+  });
+});
