@@ -458,6 +458,11 @@ describe("what is offered", () => {
     expect(await told()).toBe(true);
     await f.t.run((ctx) => ctx.db.patch(seriesId, { archivedAt: NOW }));
     expect(await told()).toBe(false);
+    // Buffer sent it before its series was put away.
+    await change({ status: "published", scheduledDate: "2025-11-04", scheduledTime: "09:00" });
+    expect(await told()).toBe(true);
+    await change({ status: "draft" });
+    expect(await told()).toBe(false);
     await f.link();
     await f.publish({ postId, text: "Our keel holds the ballast.", sentAt: NOW - 90 * DAY });
     expect(await told()).toBe(true);
@@ -510,6 +515,60 @@ describe("what is offered", () => {
     // A plan for May says nothing about what came before.
     await f.post(lamp, "Planned for May.", "2026-05-05");
     expect(await said()).toEqual([[[lamp, unknown], [tide, { code: "last-promoted", days: 73 }]], [sentAt, Date.parse("2026-05-05T16:00:00Z")]]);
+  });
+  it("remembers what LinkedIn showed long ago", async () => {
+    const f = await setup();
+    const tide = await f.article("tide", { day: "2025-05-01", content: `Intro.\n\n## Keel\nBallast and keel. ${part("harbor")}\n\n## Sail\nCanvas and rigging. ${part("harbor")}` });
+    const lamp = await f.article("lamp", { day: "2025-06-01" });
+    await f.link();
+    const sentAt = NOW - 250 * DAY;
+    await f.publish({ text: "The keel holds the ballast. https://example.com/tide", sentAt });
+    const page = await f.overview();
+    expect(page.articles.map(({ id, lastAt }) => [id, lastAt])).toEqual([[tide, sentAt], [lamp, null]]);
+    expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[lamp, "no-known-post"], [tide, "last-promoted"]]);
+    expect((await f.options(tide)).sections.map(({ heading, told }) => [heading, told])).toEqual([["Sail", false], ["Keel", true]]);
+  });
+  it("counts a draft that the owner called the same as another post on the day that one went out", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    f.answers.push(() => f.say({ content: text("first tide") }));
+    const { postId: draft } = await f.write(tide, await f.first(tide));
+    // The same words, written before by hand. Nothing in it names the article.
+    const { postId: own } = await f.user.mutation(api.publishing.createPostWithIntent, { brandId: "corvo", channelId: "linkedin", title: "Own", content: text("first tide"), timezone: zone });
+    const seen = async (id: Id<"v2Posts">) => (await f.user.query(api.feed.detail, { id }))!;
+    const sentAt = NOW - 3 * DAY;
+    await f.user.mutation(api.feed.markPosted, { postId: own, seen: (await seen(own)).seen!, at: sentAt });
+    const { question } = await seen(draft);
+    await f.user.mutation(api.feed.markPosted, { postId: draft, seen: question!.seen, publishedId: question!.id });
+    const page = await f.overview();
+    expect(page.items.map(({ id }) => id)).toEqual([own]);
+    expect(page.articles).toMatchObject([{ id: tide, lastAt: sentAt }]);
+    // The draft was written to promote it once more, so all of the days within 60 are too soon.
+    expect(page.articles[0].days).toEqual([]);
+    await f.post(tide, "A post from before, with its own words.", "2026-01-20");
+    expect((await f.overview()).suggestions).toEqual([]);
+    await expect(f.write(tide, await f.first(tide), { day: "2026-02-04" })).rejects.toEqual(refusal(/less than 60 days/));
+    f.answers.push(() => f.say({ content: text("lantern tide") }), () => f.say({ content: text("lantern tide") }));
+    await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(/too much like an earlier post/));
+    expect(JSON.parse(f.asked[1].body.messages[1].content).earlierPosts).toEqual([text("first tide").replace("#Harbor", "https://example.com/tide\n\n#Harbor"), "A post from before, with its own words."]);
+  });
+  it("counts an import that belongs to a draft the list does not show", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const postId = await f.post(tide, "Our keel holds the ballast.", "2026-02-11");
+    await f.t.run((ctx) => ctx.db.patch(postId, { variantReviewStatus: "pending" }));
+    const [before] = (await f.overview()).articles;
+    expect([before.lastAt, before.days.length > 5]).toEqual([null, true]);
+    await f.link();
+    await f.publish({ postId, text: "Our keel holds.", sentAt: NOW - 5 * DAY });
+    expect((await f.overview()).articles).toMatchObject([{ id: tide, lastAt: NOW - 5 * DAY, days: [] }]);
+    // Neither does putting its series away take back that it went out.
+    const own = await f.post(tide, "Sails and rigging.");
+    await f.user.mutation(api.feed.markPosted, { postId: own, seen: (await f.user.query(api.feed.detail, { id: own }))!.seen!, at: NOW - DAY });
+    const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title: "Articles", kind: "article" }) as Id<"postSeries">;
+    await f.user.mutation(api.series.attach, { seriesId, key: "one", articlePostId: tide, companionPostIds: [own] });
+    await f.t.run((ctx) => ctx.db.patch(seriesId, { archivedAt: NOW }));
+    expect((await f.overview()).articles).toMatchObject([{ id: tide, lastAt: NOW - DAY }]);
   });
   it("offers and writes nothing for an account that cannot be read as a whole", async () => {
     const f = await setup();

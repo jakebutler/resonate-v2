@@ -17,7 +17,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { hasGrant } from "./accessGrants";
 import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
-import { feedDay, feedItems, loadFeed, promotions, type Feed, type FeedEntry } from "./feedModel";
+import { feedDay, feedItems, loadFeed, promotions, wasSent, type Feed, type FeedEntry } from "./feedModel";
 import { startValidator } from "./feedTables";
 import { createCanonicalPost } from "./publishing";
 import { sha256 } from "./queueDispatch";
@@ -47,7 +47,8 @@ const clip = (text: string, length: number) => {
 };
 
 /** It never went out, and never will. */
-const putAway = ({ post, place, archived }: FeedEntry) => Boolean(archived) || post.variantReviewStatus === "rejected" || place.status === "cancelled";
+const putAway = ({ post, real: { status }, archived }: FeedEntry) =>
+  !wasSent(status) && (Boolean(archived) || post.variantReviewStatus === "rejected" || status === "cancelled");
 /** What readers see of it. An import can come without its words. */
 const shownAs = ({ published }: FeedEntry) => (published?.text.trim() ? published : null);
 /**
@@ -57,7 +58,7 @@ const shownAs = ({ published }: FeedEntry) => (published?.text.trim() ? publishe
  */
 function postsAbout(feed: Feed, articleId: Id<"v2Posts">) {
   const about = feed.entries.filter(({ articles }) => articles.includes(articleId));
-  const out = new Set([...feed.recent.filter((row) => feed.articlesFor(historyLinkKeys(row)).includes(articleId)), ...about.flatMap((entry) => shownAs(entry) ?? [])]);
+  const out = new Set([...feed.out.filter((row) => feed.articlesFor(historyLinkKeys(row)).includes(articleId)), ...about.flatMap((entry) => shownAs(entry) ?? [])]);
   return [
     ...about.filter((entry) => !shownAs(entry) && !putAway(entry))
       .map(({ post, place }) => ({ text: post.content, at: place.at ?? post.createdAt })),

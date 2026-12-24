@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 12:15:15 PST
+Last updated: 12/24/2026 12:28:43 PST
 
 ## State
 
@@ -16,25 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- c4c611d Say never promoted only when it is known, and read 12 million as one number
+- 056d037 Say only what is known about earlier posts of an article
 
 ## Recent Commits
 
+- 056d037 Say only what is known about earlier posts of an article
 - c4c611d Say never promoted only when it is known, and read 12 million as one number
 - e04ca09 Keep repeats 60 days apart in the plan too, and read short amounts of money
 - d253ae5 Keep a click, a rested article and an idea true, and use the second call to repair
 - 9fb639f Merge remote-tracking branch 'origin/main' into feat/article-posts
-- 82907a3 Write a new post about a live article
 
 ## Local Working Tree
 
 - M  convex/__tests__/articlePosts.test.ts
 - M  convex/articlePosts.ts
-- M  convex/feed.ts
 - M  convex/feedModel.ts
-- M  lib/feed/__tests__/suggest.test.ts
-- M  lib/feed/suggest.ts
-- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 
