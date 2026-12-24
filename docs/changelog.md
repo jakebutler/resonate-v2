@@ -7636,3 +7636,41 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/send-confirmations
+
+## 12/24/2026 15:24:55 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/topUp.test.ts
+- M	convex/__tests__/topUpAlerts.test.ts
+- M	convex/__tests__/topUpMonth.test.ts
+- M	convex/bufferLive.ts
+- M	convex/confirmationModel.ts
+- M	convex/feedModel.ts
+- M	convex/sendConfirmations.ts
+- M	convex/topUpRun.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/classify.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/topUp.test.ts
+- M  convex/__tests__/topUpAlerts.test.ts
+- M  convex/__tests__/topUpMonth.test.ts
+- M  convex/bufferLive.ts
+- M  convex/confirmationModel.ts
+- M  convex/feedModel.ts
+- M  convex/sendConfirmations.ts
+- M  convex/topUpRun.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/classify.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Branch
+
+- feat/send-confirmations

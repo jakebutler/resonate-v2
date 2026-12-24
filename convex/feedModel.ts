@@ -12,7 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { latestPublication } from "./articleDependencies";
 import { scheduleHold } from "./bufferAttempts";
 import { requireBrandAccess, type BrandId } from "./campaignAccess";
-import { openConfirmations, type OpenConfirmation } from "./confirmationModel";
+import { confirmedSince, openConfirmations, type OpenConfirmation } from "./confirmationModel";
 import { historyRows } from "./linkedInHistory";
 import { matchMarked, resolveReceipt, type Known } from "./markedByHand";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
@@ -161,6 +161,8 @@ export async function loadFeed(
       const found = open && !archived ? await confirmationOf(post) : null;
       // An answer on the page counts at once, also when the next look at the waiting posts is an hour away.
       const confirmation = found?.hold?.check === "already-published" && !question ? { ...found, hold: null } : found;
+      const due = dueAt(post);
+      const missed = dispatch === "failed" && due !== null && due <= now && (await confirmedSince(ctx, post, attempts));
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
       const facts: FeedFacts = {
         now,
@@ -171,14 +173,14 @@ export async function loadFeed(
         postStatus: post.status,
         dispatch,
         provider,
-        dueAt: dueAt(post),
+        dueAt: due,
         dayAt: dayAt(post),
         // An imported post is joined by Buffer's own id, so it proves this one is out.
         publishedAt: marked?.at ?? published?.sentAt ?? null,
         asked: question !== null,
         held,
         sendingSince: running.length ? Math.max(...running) : null,
-        confirmed: !confirmation || confirmation.changed ? null : confirmation.hold ? "stuck" : "waiting",
+        confirmed: missed ? "missed" : !confirmation || confirmation.changed ? null : confirmation.hold ? "stuck" : "waiting",
       };
       return {
         post, evidence, intent, published, marked, question, confirmation, series: places, crowded, archived, held,

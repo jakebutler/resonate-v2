@@ -111,6 +111,55 @@ describe("hearing about a confirmed post that is not in Buffer", () => {
     expect(f.news()).toEqual(Array(times).fill({ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(words) }));
   });
 
+  it("happens when one that Buffer refused before was confirmed again too late to find a place", async () => {
+    const f = await setup([]);
+    await f.until(due(2) - 3 * HOUR);
+    f.buffer.posts.pop();
+    await f.check();
+    const postId = await f.add(day(2));
+    const { reviewed } = await f.read(postId);
+    f.buffer.byHand("Something about a quay", "2035-06-20T17:00:00Z");
+    expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "rejected" });
+    await f.until(due(2) - HOUR);
+    const [failed] = f.news();
+    expect(f.news()).toEqual([{ subject: expect.stringMatching(/could not be sent$/), line: expect.any(String) }]);
+    // After the last look for news before its time.
+    await f.until(due(2) - 40 * 60_000);
+    vi.setSystemTime(due(2) - 39 * 60_000);
+    await f.check();
+    await f.confirm(postId);
+    await f.settle();
+    await f.until(due(2) + 5 * HOUR);
+    expect(f.news()).toEqual([failed, { subject: expect.stringMatching(/missed its date$/), line: expect.stringContaining("9:00 AM") }]);
+    expect(await f.shown(postId)).toMatchObject({ status: "missed", need: "new-date" });
+    // With a new date it is one that failed before, as it was.
+    const row = (await f.overview()).items.find(({ id }) => id === postId) as { version: string };
+    await f.user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves: [{ postId, expectedVersion: row.version, scheduledDate: day(9), scheduledTime: "09:00" }] });
+    expect(await f.shown(postId)).toMatchObject({ status: "failed" });
+  });
+
+  it("stays with what is known already when that confirmation was taken back, or came before the try that failed", async () => {
+    const f = await setup([]);
+    const [back, before] = [await f.add(day(2)), await f.add(day(3))];
+    /** There seems to be a place, and then Buffer says no. */
+    const refuse = async (postId: Id<"v2Posts">) => {
+      f.buffer.posts.pop();
+      await f.check();
+      const { reviewed } = await f.read(postId);
+      f.buffer.byHand("Something about a quay", "2035-06-20T17:00:00Z");
+      expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "rejected" });
+      await f.check();
+    };
+    await refuse(back);
+    vi.setSystemTime(Date.now() + 60_000);
+    for (const postId of [back, before]) await f.confirm(postId);
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId: back });
+    vi.setSystemTime(Date.now() + 60_000);
+    await refuse(before);
+    vi.setSystemTime(due(3) + 2 * HOUR);
+    for (const postId of [back, before]) expect(await f.shown(postId)).toMatchObject({ status: "failed" });
+  });
+
   it("does not happen for one that was taken back, or changed", async () => {
     const f = await setup([4, 5]);
     await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.posts[0] });

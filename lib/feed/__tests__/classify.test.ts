@@ -88,6 +88,11 @@ describe("one status and one next step per post", () => {
     expect(is({ confirmed: "waiting", dispatch: "failed", held: true })[0]).toBe("needs-check");
     // Anything that says more goes first.
     expect(is({ confirmed: "waiting", dueAt: now - HOUR })).toEqual(["missed", "new-date"]);
+    // Failed once, confirmed again, and then its time passed without another try.
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR })).toEqual(["missed", "new-date"]);
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR, asked: true })).toEqual(["missed", "answer"]);
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR, held: true })[0]).toBe("needs-check");
+    expect(is({ confirmed: "waiting", dispatch: "failed", dueAt: now - HOUR })).toEqual(["failed", "retry"]);
     expect(is({ confirmed: "waiting", dueAt: null })[0]).toBe("draft");
     expect(is({ confirmed: "waiting", hidden: true })[0]).toBe("hidden");
     expect(is({ confirmed: "waiting", dispatch: "unknown" })[0]).toBe("needs-check");

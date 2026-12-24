@@ -36,8 +36,12 @@ export type FeedFacts = {
   held: boolean;
   /** When the send that is still running began. */
   sendingSince: number | null;
-  /** Confirmed exactly as it is now, and waiting for a place in Buffer. "stuck" when it cannot go even then. */
-  confirmed: "waiting" | "stuck" | null;
+  /**
+   * Confirmed exactly as it is now, and waiting for a place in Buffer. "stuck"
+   * when it cannot go even then. "missed" when its time passed before anything
+   * was tried again.
+   */
+  confirmed: "waiting" | "stuck" | "missed" | null;
 };
 export type FeedPlace = {
   status: FeedStatus; at: number | null; need: FeedNeed | null;
@@ -68,7 +72,9 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
     need: null,
   });
   // One that failed before and was confirmed again waits like any other.
-  const confirmed = (): FeedPlace | null => (!facts.confirmed || facts.held || dueAt === null || dueAt <= now ? null
+  const confirmed = (): FeedPlace | null => (!facts.confirmed || facts.held || dueAt === null ? null
+    // What failed before that was told already. That it did not go this time either is new.
+    : dueAt <= now ? facts.confirmed === "missed" ? { status: "missed", at: dueAt, need: facts.asked ? "answer" : "new-date" } : null
     : { status: "confirmed", at: dueAt, need: facts.asked ? "answer" : facts.confirmed === "stuck" ? "held" : null });
   switch (facts.dispatch) {
     case "unknown":

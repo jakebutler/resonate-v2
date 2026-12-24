@@ -42,7 +42,7 @@ async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: Buffe
 
 /** What this run did so far. */
 type Progress = {
-  /** Articles that were checked, and posts whose images were brought to Buffer. */
+  /** Articles that were checked, and posts whose images were brought to Buffer, or could not be. */
   refreshed: Id<"v2Posts">[]; uploaded: Id<"sendConfirmations">[];
   /** One is on its way. */
   sent: boolean;
@@ -60,19 +60,18 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
       continue;
     }
     const { postId, confirmationId, reviewed } = next;
-    const result = await executeBufferSubmit(ctx, {
-      postId, confirmationId, reviewed, leastRequests, imagesFirst: !uploaded.includes(confirmationId),
-    }, userId, budget);
-    if (result.uploaded) {
-      // That can take minutes, and the owner can have used the place or posted it by hand meanwhile.
-      uploaded.push(confirmationId);
-      return true;
-    }
+    const result = await executeBufferSubmit(ctx, { postId, confirmationId, reviewed, leastRequests }, userId, budget);
     if (result.outcome === "scheduled") progress.sent = true;
     // Buffer was asked to create it and did not clearly do so. Somebody has to look before more is sent.
     else if (result.attemptId || result.outcome === "unknown") break;
-    else if (result.safeReason && (budget.backoffUntil ?? 0) <= Date.now())
-      await ctx.runMutation(internal.topUp.holdImage, { confirmationId, sentence: result.safeReason });
+    else if (result.uploaded || result.safeReason) {
+      if ((budget.backoffUntil ?? 0) > Date.now()) break;
+      if (result.safeReason) await ctx.runMutation(internal.topUp.holdImage, { confirmationId, sentence: result.safeReason });
+      // Images take minutes, also when Buffer does not take them. The owner can have used a place meanwhile.
+      if (uploaded.includes(confirmationId)) break;
+      uploaded.push(confirmationId);
+      return true;
+    }
     done.push(confirmationId);
   }
   return false;

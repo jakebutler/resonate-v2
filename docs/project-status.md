@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:12:03 PST
+Last updated: 12/24/2026 15:24:55 PST
 
 ## State
 
@@ -16,30 +16,28 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- a81e238 Merge main into feat/send-confirmations
+- 2bbc204 fix(queue): read Buffer again after images, and compare changed posts exactly
 
 ## Recent Commits
 
+- 2bbc204 fix(queue): read Buffer again after images, and compare changed posts exactly
 - a81e238 Merge main into feat/send-confirmations
 - ac8e6fe Count Buffer's queue before reading what is out, and compare what it says now
 - 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
 - 9b82081 Keep a yes for a full Buffer, and send it once there is a place (switched off)
-- 634b2e9 Run the queue's browser tests in one time zone on every machine
 
 ## Local Working Tree
 
-- M  convex/__tests__/linkedInHistory.test.ts
-- M  convex/__tests__/queuePlanning.test.ts
 - M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
+- M  convex/__tests__/topUpAlerts.test.ts
+- M  convex/__tests__/topUpMonth.test.ts
 - M  convex/bufferLive.ts
-- M  convex/publishReview.ts
-- M  convex/queueDispatch.ts
-- M  convex/topUp.ts
+- M  convex/confirmationModel.ts
+- M  convex/feedModel.ts
+- M  convex/sendConfirmations.ts
 - M  convex/topUpRun.ts
-- M  lib/__tests__/bufferHistory.test.ts
-- M  lib/bufferMediaUpload.ts
-- M  lib/readBufferHistory.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/classify.ts
 - M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ## Next Agent Pickup

@@ -300,6 +300,24 @@ describe("what ends a confirmation", () => {
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "This post was not confirmed." });
   });
 
+  it("taking it back, also when another tab still says yes to what it showed before", async () => {
+    const f = await topUpFixture();
+    f.fill();
+    await f.check();
+    const postId = await f.add(day(9));
+    const { reviewed } = await f.read(postId);
+    await f.confirm(postId);
+    // Pressing twice is fine.
+    expect(await f.user.mutation(api.sendConfirmations.confirm, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "waiting" });
+    vi.setSystemTime(NOW + 10_000);
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId });
+    expect(await f.user.mutation(api.sendConfirmations.confirm, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "stale-review" });
+    expect(await f.shown(postId)).toMatchObject({ status: "not-confirmed" });
+    // Read again, it can be confirmed again. A newer count of Buffer does not stand in the way of that later on.
+    await f.confirm(postId);
+    expect(await f.shown(postId)).toMatchObject({ status: "confirmed", need: null });
+  });
+
   it("deleting the post, without a trace", async () => {
     const f = await waiting();
     await f.user.mutation(api.publishing.deletePost, { postId: f.postId });
@@ -395,6 +413,34 @@ describe("while it is being sent", () => {
     expect(f.buffer.created).toEqual([await f.textOf(second)]);
     expect(f.buffer.uploads).toBe(1);
     expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "held" });
+  });
+
+  it("reads Buffer again as well when the images could not be uploaded", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    const second = await f.add(day(10));
+    await f.confirm(second);
+    await f.settle();
+    f.buffer.posts.splice(-3);
+    f.buffer.upload = () => new Response("no", { status: 400 });
+    // Meanwhile the owner schedules the next one in Buffer.
+    f.buffer.during.upload = async () => {
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      f.buffer.byHand(await f.textOf(second), `${day(10)}T17:00:00Z`);
+    };
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.shown(second)).toMatchObject({ status: "confirmed", need: "held" });
+  });
+
+  it("ends when Buffer does not keep the images it was given", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    f.buffer.posts.splice(-3);
+    // They count as too old by the time they are needed.
+    f.buffer.during.BufferQueue = () => f.t.run((ctx) => ctx.db.patch(f.postId, { bufferAssetBindings: undefined }));
+    await f.run(NOW + DAY);
+    expect(f.buffer.uploads).toBe(2);
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: null });
   });
 
   it("asks Buffer again only for a post whose images it does not have yet", async () => {
