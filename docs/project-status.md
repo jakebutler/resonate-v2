@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 17:02:01 PST
+Last updated: 12/24/2026 00:36:07 PST
 
 ## State
 
@@ -12,26 +12,39 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Refreshed documentation for the current repository state.
+- Updated repository documentation and handoff records.
 
 ## Last Completed Task
 
-- 32488b2 Merge branch 'main' into feat/linkedin-media-editor
+- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
 
 ## Recent Commits
 
+- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
+- 726931a test: give browser tests the placeholder upload address in CI
 - 32488b2 Merge branch 'main' into feat/linkedin-media-editor
 - d065c78 fix: never overwrite another change after an upload
 - 5853f41 Merge pull request #383 from jakebutler/codex/humanizer-upstream-5-0-2
-- 550c772 Merge branch 'main' into feat/linkedin-media-editor
-- 991ff12 fix: protect descriptions and text from stale saves in the image editor
 
 ## Local Working Tree
 
-- M  .github/workflows/feature-verification.yml
-- M  .github/workflows/test.yml
-- M  scripts/__tests__/e2e-bypass.test.ts
-- M  scripts/e2e-bypass.mjs
+- A  convex/__tests__/linkedInHistory.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/bufferContext.ts
+- M  convex/bufferLive.ts
+- M  convex/crons.ts
+- A  convex/linkedInHistory.ts
+- A  convex/linkedInHistoryTables.ts
+- A  convex/linkedInImport.ts
+- M  convex/schema.ts
+- A  docs/linkedin-history.md
+- A  lib/__tests__/bufferHistory.test.ts
+- A  lib/__tests__/linkedInLinks.test.ts
+- A  lib/historyChannels.ts
+- A  lib/linkedInLinks.ts
+- A  lib/readBufferHistory.ts
+- A  plans/2026-12-24-queue-keep-the-feed-full.md
+- ?? lib/feed/
 
 ## Next Agent Pickup
 
@@ -40,4 +53,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/linkedin-media-editor
+- feat/linkedin-history

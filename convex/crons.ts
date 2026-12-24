@@ -10,6 +10,15 @@ crons.hourly(
   internal.bufferLive.refreshSubmittedStatuses
 );
 
+// Reads what was really published on LinkedIn, for accounts the operator linked.
+// Kept away from the status check at :15 because the two share one Buffer lock.
+crons.daily(
+  "import-linkedin-history",
+  { hourUTC: 12, minuteUTC: 40 },
+  internal.linkedInImport.runDaily,
+  {}
+);
+
 // A3: weekly answer-engine visibility runs. The batch itself is fail-closed —
 // without the runtime kill switch or gateway credentials it exits with an
 // explicit outcome instead of spending anything.

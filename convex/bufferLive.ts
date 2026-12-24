@@ -21,19 +21,8 @@ import {
 } from "../lib/providerAdapters";
 import { requireUserId as requireActionUserId } from "./campaignAccess";
 
+import { bufferAdapterContext } from "./bufferContext";
 import { bufferLiveChecks, bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
-
-function bufferAdapterContext(requestBudget?:BufferRequestBudget) {
-  return {
-    requestBudget,
-    env: {
-      BUFFER_API_KEY: process.env.BUFFER_API_KEY,
-      BUFFER_LIVE_SUBMISSION: process.env.BUFFER_LIVE_SUBMISSION,
-      LIVE_PROVIDER_VALIDATION_APPROVED: process.env.LIVE_PROVIDER_VALIDATION_APPROVED,
-    },
-    liveProviderValidationApproved: bufferLiveChecks().validation,
-  };
-}
 
 function isBufferLiveGateOn() {
   return bufferLiveChecks().live;
