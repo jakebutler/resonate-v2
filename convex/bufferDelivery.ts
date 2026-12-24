@@ -121,13 +121,13 @@ export const finishPoll = internalMutation({
     const holder = row.claimToken === token;
     const known = row.monthly && { ...row.monthly, remaining: Math.max(0, row.monthly.remaining - (requests ?? 0)) };
     // A late finish still reports the wait and the count, but it must not
-    // release a lock that someone else has taken since, or raise the number
-    // a newer run left behind.
-    const late = known && monthly && !holder && known.resetsAt > Date.now();
+    // release a lock that someone else has taken since. Until its window ends,
+    // the remembered number only goes down: an old report never raises it.
+    const counting = known && monthly && known.resetsAt > Date.now();
     await ctx.db.patch(row._id, {
       ...(holder ? { claimedUntil: undefined, claimToken: undefined } : {}),
       backoffUntil: Math.max(row.backoffUntil ?? 0, backoffUntil ?? 0),
-      monthly: late ? { ...known, remaining: Math.min(known.remaining, monthly.remaining) } : (monthly ?? known),
+      monthly: counting ? { ...known, remaining: Math.min(known.remaining, monthly.remaining) } : (monthly ?? known),
     });
     return null;
   },

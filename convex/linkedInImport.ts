@@ -33,6 +33,8 @@ const refusals = {
 };
 
 const UNKNOWN_LIMIT_MS = 60 * 60_000;
+/** Enough to find the accounts of one organization, and to learn how many requests are left. */
+const UNKNOWN_REQUESTS = 2;
 
 /**
  * Everything that reads Buffer here: one budget, counted and handed back with
@@ -44,12 +46,22 @@ async function withBuffer<T>(
   claim: { requests: number; known: boolean },
   read: (context: ReturnType<typeof bufferAdapterContext>, connected: Awaited<ReturnType<typeof channels>>) => Promise<T>,
 ) {
-  const budget: BufferRequestBudget = { remaining: claim.requests, monthlyReserve: MONTHLY_RESERVE };
+  const budget: BufferRequestBudget = {
+    remaining: claim.known ? claim.requests : UNKNOWN_REQUESTS, monthlyReserve: MONTHLY_RESERVE,
+  };
   const context = bufferAdapterContext(budget);
   try {
     const connected = await channels(context);
-    // Without a number, now or remembered, the reserve cannot be kept.
-    if (connected && !claim.known && !monthlyWindow(budget)) throw new BufferRequestBudgetError();
+    if (connected && !claim.known) {
+      const monthly = monthlyWindow(budget);
+      // Without a number, now or remembered, the reserve cannot be kept.
+      if (!monthly) throw new BufferRequestBudgetError();
+      budget.remaining = Math.min(
+        claim.requests - budget.requests!,
+        monthly.remaining - MONTHLY_RESERVE,
+        ...budget.observedWindows!.map((window) => window.remaining),
+      );
+    }
     return await read(context, connected);
   } finally {
     const result = pollResult(runId, budget);

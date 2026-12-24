@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 00:52:13 PST
+Last updated: 12/24/2026 00:55:50 PST
 
 ## State
 
@@ -12,28 +12,25 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Updated repository documentation and handoff records.
+- Refreshed documentation for the current repository state.
 
 ## Last Completed Task
 
-- 9166f9d fix: count every Buffer request against the monthly reserve
+- 3d50fed fix: never read Buffer without a known request balance
 
 ## Recent Commits
 
+- 3d50fed fix: never read Buffer without a known request balance
 - 9166f9d fix: count every Buffer request against the monthly reserve
 - f079a53 fix: harden the LinkedIn import after review
 - 6e183b1 feat: import published LinkedIn posts through Buffer
 - 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
-- 726931a test: give browser tests the placeholder upload address in CI
 
 ## Local Working Tree
 
 - M  convex/__tests__/linkedInHistory.test.ts
-- M  convex/linkedInHistory.ts
+- M  convex/bufferDelivery.ts
 - M  convex/linkedInImport.ts
-- M  docs/linkedin-history.md
-- M  lib/bufferContracts.ts
-- ?? lib/feed/
 
 ## Next Agent Pickup
 

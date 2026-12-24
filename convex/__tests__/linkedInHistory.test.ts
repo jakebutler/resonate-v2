@@ -19,6 +19,7 @@ const node = (id: string, over: Record<string, unknown> = {}) => ({
 
 /** A small stand-in for Buffer and lnkd.in. */
 function world(options: {
+  organizations?: string[];
   channels?: unknown[];
   pages?: Record<string, unknown[][]>;
   failPage?: number;
@@ -44,7 +45,7 @@ function world(options: {
       Response.json({ data }, {
         headers: calls.length <= (options.headersFor ?? Infinity) ? (options.headers ?? { ratelimit: `"30d"; r=2900; t=864000` }) : undefined,
       });
-    if (query.includes("organizations")) return calls.push("account"), json({ account: { organizations: [{ id: "org" }] } });
+    if (query.includes("organizations")) return calls.push("account"), json({ account: { organizations: (options.organizations ?? ["org"]).map((id) => ({ id })) } });
     if (query.includes("channels(")) return calls.push("channels"), json({ channels: options.channels ?? [channelRow()] });
     calls.push("posts");
     const pages = options.pages?.[variables.input.filter.channelIds[0]] ?? [[node("a")]];
@@ -240,7 +241,35 @@ describe("importing what was published", () => {
     expect(await rows()).toHaveLength(1);
   });
 
-  it("lets a late finish lower the remembered number, never raise it", async () => {
+  it("spends two requests at most while the number is unknown, however many organizations there are", async () => {
+    const { owner } = await setup();
+    const orgs = ["org", "org-2", "org-3", "org-4"];
+    const { calls } = world({ headersFor: 0, organizations: orgs });
+    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).ok).toBe(false);
+    expect(calls).toHaveLength(2);
+    // Once Buffer reports the number, the next run can look at all of them.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 60_000 });
+    world({ organizations: orgs });
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    const last = world({ organizations: orgs });
+    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).ok).toBe(true);
+    expect(last.calls).toEqual(["account", "channels", "channels", "channels", "channels", "posts"]);
+  });
+
+  it("counts down over short runs even when Buffer keeps repeating one number", async () => {
+    const { t, owner } = await setup();
+    for (const left of [303, 301]) {
+      world({ headers: { ratelimit: `"30d"; r=304; t=864000` }, channels: [] });
+      await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+      expect(await balance(t)).toBe(left);
+    }
+    const { calls } = world({ headers: { ratelimit: `"30d"; r=304; t=864000` }, channels: [] });
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect(calls).toHaveLength(1);
+    expect(await balance(t)).toBe(300);
+  });
+
+  it("lowers the remembered number until its window ends, and never raises it", async () => {
     const { t } = await setup();
     const resetsAt = Date.now() + 5 * DAY;
     const finish = (token: string, remaining?: number) => t.mutation(internal.bufferDelivery.finishPoll, {
@@ -253,6 +282,12 @@ describe("importing what was published", () => {
     expect(await balance(t)).toBe(397);
     await finish("late", 350);
     expect(await balance(t)).toBe(350);
+    await finish("newer", 900);
+    expect(await balance(t)).toBe(347);
+    await t.run(async (ctx) => {
+      const row = (await ctx.db.query("bufferPollControl").first())!;
+      await ctx.db.patch(row._id, { monthly: { remaining: 347, resetsAt: Date.now() - 1 } });
+    });
     await finish("newer", 900);
     expect(await balance(t)).toBe(900);
   });

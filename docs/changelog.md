@@ -6250,3 +6250,25 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-history
+
+## 12/24/2026 00:55:50 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/linkedInImport.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/linkedInImport.ts
+
+### Branch
+
+- feat/linkedin-history
