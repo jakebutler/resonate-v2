@@ -1,6 +1,7 @@
 "use node";
 import { v } from "convex/values";
 import type { BufferRequestBudget } from "../lib/bufferContracts";
+import { sameWriting } from "../lib/feed/alreadyPosted";
 import { readBufferQueue } from "../lib/readBufferQueue";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -50,8 +51,8 @@ async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: Buffe
 type Progress = {
   /** Articles that were checked, and posts whose images were brought to Buffer, or could not be. */
   refreshed: Id<"v2Posts">[]; uploaded: Id<"sendConfirmations">[];
-  /** What Buffer calls the posts that are on their way. */
-  sent: string[];
+  /** The posts that are on their way, by the name Buffer gave them, and what they say. */
+  sent: Map<string, string>;
   /** Buffer's queue was not what had been counted. */
   moved?: true;
 };
@@ -70,13 +71,14 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
       await checkArticles(ctx, userId, [next.articleId], refreshed);
       continue;
     }
-    const { postId, confirmationId, reviewed } = next;
+    const { postId, confirmationId, reviewed, text } = next;
     let moved = false, stopped = false;
     const beforeClaim = async () => {
       // The import and other posts came after the count. Whatever the owner did in Buffer meanwhile counts too.
       const now = await readBufferQueue(destination, bufferAdapterContext(budget), true);
-      // What this run sent is no surprise the first time it is there.
-      for (const post of now.providerPosts) if (sent.includes(post.id) && !known.has(post.id)) known.set(post.id, print(post));
+      // What this run sent is no surprise, as long as it still says the same.
+      for (const post of now.providerPosts)
+        if (!known.has(post.id) && sent.has(post.id) && sameWriting(post.text, sent.get(post.id))) known.set(post.id, print(post));
       moved = now.complete && (now.providerPosts.length !== known.size || now.providerPosts.some((post) => known.get(post.id) !== print(post)));
       // The claim uses the confirmation up, so what follows must not fail for want of requests.
       stopped = !now.complete || moved || !enough();
@@ -90,7 +92,7 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
       return again;
     }
     if (stopped) break;
-    if (result.outcome === "scheduled") sent.push(result.providerPostId!);
+    if (result.outcome === "scheduled") sent.set(result.providerPostId!, text);
     // Buffer was asked to create it and did not clearly do so. Somebody has to look before more is sent.
     else if (result.attemptId || result.outcome === "unknown") break;
     else if (result.uploaded || result.safeReason) {
@@ -108,7 +110,7 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
 
 async function topUp(ctx: ActionCtx, account: Account) {
   const { accountId, userId, brandId } = account;
-  const progress: Progress = { refreshed: [], uploaded: [], sent: [] };
+  const progress: Progress = { refreshed: [], uploaded: [], sent: new Map() };
   const { refreshed } = progress;
   const look = () => ctx.runMutation(internal.topUp.look, { accountId, refreshed });
   let found = await look();
@@ -138,7 +140,7 @@ async function topUp(ctx: ActionCtx, account: Account) {
     // The account's own state says what is wrong with it. No post is blamed.
     console.error("Waiting posts could not be sent.", error instanceof Error ? error.message : "");
   }
-  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent: progress.sent.length > 0 });
+  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent: progress.sent.size > 0 });
 }
 
 /** Sends what the owner confirmed while Buffer was full. Does nothing unless automatic sending is on. */
