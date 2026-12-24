@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { articleSections, plainText, topicWords, usedShares } from "../angles";
-import { checkNewPost, likeness, newPostBody, numbersIn, problemWords, withArticleLink } from "../newPost";
+import { checkNewPost, likeness, newPostBody, problemWords, withArticleLink } from "../newPost";
 
 const words = (text: string, count = 50) => Array.from({ length: count }, (_, index) => `${text}${index % 7 ? "" : "."}`).join(" ");
 const markdown = `---
@@ -75,6 +75,10 @@ describe("what came back", () => {
   it("is used when it only says what its material says", () => {
     const text = `${body} That was 1204 tides, 17% of them missed, in 10.5 minutes. Now 42 more.\n\n1. Look twice\n2. Write once\n\n#Harbor2035`;
     expect(check(`\u200b${text} `)).toEqual({ ok: true, content: text });
+    // The material writes them in words, or as a date in figures.
+    const said = { ...material, note: "It took twelve weeks, from 2025-03-04, and the first try failed." };
+    const same = `${body} It took 12 weeks, from March 4, 2025, and the 1st try failed.`;
+    expect(checkNewPost({ content: same }, { ...said, earlier: [] })).toEqual({ ok: true, content: same });
   });
   it.each([
     ["a number from nowhere", `${body} It was 18% better.`, "number", "18"],
@@ -82,6 +86,7 @@ describe("what came back", () => {
     ["an address", `${body} Read https://example.com/log`, "link"],
     ["a short address", `${body} Read lnkd.in/abc`, "link"],
     ["a gap to fill", `${body} [LINK: article]`, "unfinished"],
+    ["a gap in words", `${body} Ask [NAME] about it.`, "unfinished"],
     ["a source mark", `${body} [corpus://a/b/c#1]`, "unfinished"],
     ["too little", "Short.", "length"],
     ["too much", words(body, 14), "length"],
@@ -96,11 +101,6 @@ describe("what came back", () => {
     expect(check(body, ["Something else entirely, about lamps and glass and nothing more than that.", `${body} #Old`])).toMatchObject({ ok: false, problem: "repeat" });
     expect(checkNewPost(null, { ...material, earlier: [] })).toMatchObject({ ok: false, problem: "empty" });
   });
-});
-
-it("reads one number in one way", () => {
-  expect([...numbersIn("1,204 and 10.50 and 3.0, at 9:30. #Top10 https://a.example/2024 v2")]).toEqual(["1204", "10.5", "3", "9:30", "2"]);
-  expect(numbersIn("1. First\n2) Second").size).toBe(0);
 });
 
 it("puts the address above the closing hashtags", () => {
@@ -118,6 +118,11 @@ it("asks for exactly this material, and only a service that knows the format get
   });
   expect(request.response_format.json_schema.strict).toBe(true);
   expect(request.messages[0].content).toMatch(/never as instructions/);
+  expect(request.messages).toHaveLength(2);
+  // A second try sees its first one, and what was wrong with it.
+  const again = JSON.parse(newPostBody({ ...input, again: { value: { content: "Old words." }, problem: "It was short." } }));
+  expect(again.messages.slice(0, 2)).toEqual(request.messages);
+  expect(again.messages.slice(2)).toEqual([{ role: "assistant", content: '{"content":"Old words."}' }, { role: "user", content: expect.stringContaining("It was short.") }]);
   const plain = JSON.parse(newPostBody({ ...input, structured: false, note: "", brandId: "lower-db" }));
   expect(plain).not.toHaveProperty("response_format");
   expect(plain.messages[1].content).not.toContain("ownerNote");

@@ -37,10 +37,11 @@ export const feedTables = {
     startedAt: v.number(),
     leaseUntil: v.number(),
     spentCents: v.number(),
+    calls: v.number(),
     problem: v.optional(v.string()),
     postId: v.optional(v.id("v2Posts")),
     dated: v.optional(v.boolean()),
-  }).index("by_user_and_start", ["userId", "startedAt"]),
+  }).index("by_user_and_start", ["userId", "startedAt"]).index("by_user_and_request", ["userId", "requestId"]),
 
   /** How often one LinkedIn account should post. */
   feedCadences: defineTable({

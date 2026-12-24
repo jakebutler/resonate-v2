@@ -159,16 +159,28 @@ describe("writing a draft", () => {
 
 describe("a draft that cannot be used", () => {
   it.each([
-    ["a new number", { content: text("tide").replace("12", "13") }, /the number 13, which is not in the article/],
+    ["a new number", { content: text("tide").replace("12", "13") }, /the number 13, which could not be found/],
     ["an address", { content: `${text("tide")}\nhttps://elsewhere.example` }, /an address in it/],
     ["another shape", { post: "x" }, /Nothing usable/],
-  ])("saves nothing for %s, and says why", async (_name, value, message) => {
+  ])("is written once more for %s, and after that nothing is saved", async (_name, value, message) => {
     const f = await setup();
     const tide = await f.article("tide");
-    f.answers.push(() => f.say(value));
+    f.answers.push(() => f.say(value), () => f.say(value));
     await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(message));
     expect(await f.posts()).toEqual([]);
-    expect(await f.runs()).toMatchObject([{ status: "failed", spentCents: 4, problem: expect.stringMatching(/Nothing was saved/) }]);
+    expect(f.asked).toHaveLength(2);
+    expect(JSON.stringify(f.asked[1].body.messages.at(-1))).toMatch(message);
+    expect(await f.runs()).toMatchObject([{ status: "failed", spentCents: 8, calls: 2, problem: expect.stringMatching(/Nothing was saved/) }]);
+  });
+  it("is saved when the second try is good, and is not edited after that", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const second = text("first tide").replace("it was worth every one of them", "it was a game-changer for every one of them");
+    f.answers.push(() => f.say({ content: "Too short." }), () => f.say({ content: second }));
+    const { postId } = await f.write(tide, await f.first(tide));
+    expect((await f.t.run((ctx) => ctx.db.get(postId)))!.content).toContain("game-changer");
+    expect(f.asked).toHaveLength(2);
+    expect(await f.runs()).toMatchObject([{ status: "stored", spentCents: 8, calls: 2 }]);
   });
   it.each([
     [401, /connection has to be checked/], [429, /busy/], [500, /could not be written/],
@@ -187,13 +199,13 @@ describe("a draft that cannot be used", () => {
     const f = await setup();
     const tide = await f.article("tide");
     await f.post(tide, text("first tide"));
-    f.answers.push(() => f.say({ content: text("first tide") }));
+    f.answers.push(() => f.say({ content: text("first tide") }), () => f.say({ content: text("first tide") }));
     await expect(f.write(tide, await f.first(tide))).rejects.toEqual(refusal(/too much like an earlier post/));
     expect(JSON.parse(f.asked[0].body.messages[1].content).earlierPosts).toEqual([text("first tide")]);
   });
   it.each([
-    ["the article", async (f: Awaited<ReturnType<typeof setup>>, tide: Id<"v2Posts">) => f.t.run((ctx) => ctx.db.patch(tide, { title: "Another title" })), /changed while/],
-    ["the voice", async (f: Awaited<ReturnType<typeof setup>>) => f.t.run((ctx) => ctx.db.patch(f.voiceId, { version: 2 })), /changed while/],
+    ["the article", async (f: Awaited<ReturnType<typeof setup>>, tide: Id<"v2Posts">) => f.t.run((ctx) => ctx.db.patch(tide, { title: "Another title" })), /changed in the meantime/],
+    ["the voice", async (f: Awaited<ReturnType<typeof setup>>) => f.t.run((ctx) => ctx.db.patch(f.voiceId, { version: 2 })), /changed in the meantime/],
     ["the permission", async () => grant("someone"), /permission/],
     ["the time", async () => { vi.setSystemTime(NOW + 4 * 60_000); }, /interrupted/],
     ["the run", async (f: Awaited<ReturnType<typeof setup>>) => f.t.run(async (ctx) => {
@@ -215,6 +227,36 @@ describe("a draft that cannot be used", () => {
     const { postId, dated } = await f.write(tide, await f.first(tide), { day: "2026-02-04" });
     expect(dated).toBe(false);
     expect((await f.t.run((ctx) => ctx.db.get(postId)))!).toMatchObject({ status: "draft" });
+  });
+  it("keeps its 60 days when it gets a date later, unlike a post that was never sent", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    f.answers.push(async () => { await f.post(tide, "Planned in another tab.", "2026-02-25"); return f.say({ content: text("first tide") }); });
+    const { postId, dated } = await f.write(tide, await f.first(tide), { day: "2026-02-04" });
+    expect(dated).toBe(false);
+    await f.t.run((ctx) => ctx.db.patch(postId, { approvalState: "approved", status: "approved" }));
+    expect((await f.overview()).suggestions).toEqual([]);
+    const original = await f.post(tide, "The post that came with the article.");
+    const move = async (id: Id<"v2Posts">, scheduledDate: string) => f.user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves: [{
+      postId: id, expectedVersion: (await f.user.query(api.feed.detail, { id }))!.version!, scheduledDate, scheduledTime: "09:00",
+    }] });
+    await expect(move(postId, "2026-02-03")).rejects.toEqual(refusal(/same article within 60 days/));
+    await expect(move(original, "2026-02-12")).rejects.toEqual(refusal(/within two weeks/));
+    await expect(move(original, "2026-02-03")).resolves.toEqual({ moved: 1 });
+    await expect(move(postId, "2026-04-28")).resolves.toEqual({ moved: 1 });
+  });
+  it("reads the newest words of a long idea, and notices new ones", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const ideaId = await f.idea({}, `The old start. ${"A pasted page. ".repeat(1_500)}`);
+    const add = (content: string) => f.t.run((ctx) => ctx.db.insert("capturedIdeaEntries", { ideaId, userId: "owner", content, captureChannel: "web", createdAt: NOW }));
+    await add("A correction: it was the wind.");
+    f.answers.push(async () => { await add("And another one."); return f.say({ content: text("wind") }); });
+    await expect(f.write(tide, { kind: "idea", ideaId })).rejects.toEqual(refusal(/changed in the meantime/));
+    const { startFrom } = JSON.parse(f.asked[0].body.messages[1].content);
+    expect(startFrom.text).toMatch(/^The old start[\s\S]*A correction: it was the wind\.$/);
+    expect(startFrom.text.length).toBeLessThan(20_010);
+    expect(await f.t.run((ctx) => ctx.db.get(ideaId))).toMatchObject({ status: "inbox" });
   });
 });
 
@@ -291,25 +333,38 @@ describe("before anything is paid for", () => {
     const f = await setup();
     const tide = await f.article("tide");
     const start = await f.first(tide);
-    let second: unknown;
+    let [second, again]: unknown[] = [];
     f.answers.push(async () => {
       second = await f.write(tide, start).catch((error) => error);
+      again = await f.write(tide, start, { requestId: "click" }).catch((error) => error);
       return f.say({ content: text("first tide") });
     });
     const done = await f.write(tide, start, { requestId: "click" });
     expect(second).toEqual(refusal(/Another draft is being written/));
+    // The screen repeats the click only when it is told that this one still runs.
+    expect(again).toMatchObject({ data: { running: true, message: expect.stringMatching(/still being written/) } });
     expect(await f.write(tide, start, { requestId: "click" })).toEqual(done);
     expect(f.asked).toHaveLength(1);
     f.answers.push(() => new Response(null, { status: 500 }));
     await expect(f.write(tide, start, { requestId: "bad" })).rejects.toEqual(refusal(/could not be written/));
     await expect(f.write(tide, start, { requestId: "bad" })).rejects.toEqual(refusal(/could not be written/));
     expect(f.asked).toHaveLength(2);
+    // One that broke off stays broken off, however often and late it is asked again.
+    const [{ _id: runId }] = (await f.runs()).filter(({ requestId }) => requestId === "bad");
+    await f.t.run((ctx) => ctx.db.patch(runId, { status: "running", problem: undefined, leaseUntil: NOW - 1 }));
+    for (const later of [0, 2 * DAY]) {
+      vi.setSystemTime(NOW + later);
+      const error = await f.write(tide, start, { requestId: "bad" }).catch((error) => error);
+      expect(error).toEqual(refusal(/interrupted. Nothing was saved/));
+      expect(error.data.running).toBeUndefined();
+    }
+    expect(f.asked).toHaveLength(2);
   });
   it("stops at the limit for one day, and goes on after one that broke off", async () => {
     const f = await setup();
     const tide = await f.article("tide");
     const start = await f.first(tide);
-    const { userId, ...rest } = { userId: "owner", brandId: "corvo" as const, articleId: tide, start, note: "", snapshot: "s", status: "running" as const, spentCents: 12 };
+    const { userId, ...rest } = { userId: "owner", brandId: "corvo" as const, articleId: tide, start, note: "", snapshot: "s", status: "running" as const, spentCents: 12, calls: 1 };
     const runId = await f.t.run((ctx) => ctx.db.insert("articlePostRuns", { userId, ...rest, requestId: "old", startedAt: NOW - 10 * 60_000, leaseUntil: NOW - 60_000 }));
     expect((await f.options(tide)).cost).toEqual({ estimate: 8, used: 12, limit: 20 });
     f.answers.push(() => f.say({ content: text("first tide") }));
@@ -366,6 +421,13 @@ describe("what is offered", () => {
     expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "never-promoted"], [lamp, "never-promoted"]]);
     expect(page.suggestions).toEqual([]);
     expect(page.articles.map(({ id, waiting, lastAt, days }) => [id, waiting, lastAt, days.length > 5])).toEqual([[tide, 0, null, true], [lamp, 0, null, true]]);
+    // Without a linked account, nobody knows what went out on LinkedIn itself.
+    expect(page.articles.map(({ never }) => never)).toEqual([false, false]);
+    await f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
+    const old = await f.article("old", { day: "2025-07-01" });
+    expect(Object.fromEntries((await f.overview()).articles.map(({ id, never }) => [id, never]))).toEqual({ [tide]: true, [lamp]: true, [old]: false });
+    await f.t.run((ctx) => ctx.db.patch(old, { status: "draft", blogArtifact: undefined }));
+    for (const row of await f.t.run((ctx) => ctx.db.query("articlePublications").collect())) if (row.postId === old) await f.t.run((ctx) => ctx.db.delete(row._id));
     // A missed post about it is used first.
     const missed = await f.post(tide, "Words about it.", "2026-01-13");
     page = await f.overview();

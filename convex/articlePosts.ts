@@ -29,7 +29,7 @@ type Run = Doc<"articlePostRuns">;
 const DAY = 86_400_000;
 /** Two calls of at most a minute each, and some room. */
 const LEASE_MS = 3 * 60_000;
-/** A post is written, and edited at most once. */
+/** A post is written. Then it is written again when it cannot be used, or edited when it can be better. */
 const CALLS = 2;
 /** Above this share, a part of an article was already told in a post. */
 const TOLD = 0.15;
@@ -37,9 +37,9 @@ const TOLD = 0.15;
 const ALIKE = 0.2;
 const MOST_IDEAS = 50;
 /** An idea can hold a whole pasted page. */
-const IDEA_LENGTH = 6_000;
+const IDEA_LENGTH = 20_000;
 
-const refuse = (message: string) => new ConvexError({ code: "FEED_REFUSED", message });
+const refuse = (message: string, more: { running?: boolean } = {}) => new ConvexError({ code: "FEED_REFUSED", message, ...more });
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const clip = (text: string, length: number) => {
   const plain = text.replace(/\s+/g, " ").trim();
@@ -66,9 +66,17 @@ function newerArticles(feed: Feed, article: Post) {
     .filter(({ score }) => score >= ALIKE)
     .sort((a, b) => b.score - a.score).slice(0, 2).map(({ other }) => other);
 }
+/** All that was written down, in order. When it is too much, the oldest goes: a later note often corrects it. */
 async function ideaText(ctx: Reader, idea: Doc<"capturedIdeas">) {
-  const entries = await ctx.db.query("capturedIdeaEntries").withIndex("by_idea", (q) => q.eq("ideaId", idea._id)).take(50);
-  return entries.map(({ content }) => content.trim()).filter(Boolean).join("\n\n").slice(0, IDEA_LENGTH);
+  const newest = await ctx.db.query("capturedIdeaEntries").withIndex("by_idea", (q) => q.eq("ideaId", idea._id)).order("desc").take(50);
+  const read: string[] = [];
+  let room = IDEA_LENGTH;
+  for (const text of newest.map(({ content }) => content.trim()).filter(Boolean)) {
+    if (room <= 0) break;
+    read.unshift(text.slice(0, room));
+    room -= text.length;
+  }
+  return read.join("\n\n");
 }
 const usable = (idea: Doc<"capturedIdeas">, userId: string, brandId: BrandId) =>
   idea.userId === userId && (idea.brandId === undefined || idea.brandId === brandId) && ["inbox", "reviewing", "ready"].includes(idea.status);
@@ -168,6 +176,11 @@ export const options = query({
   },
 });
 
+/** Who writes, and how. */
+const wayOf = ({ voice, service }: Awaited<ReturnType<typeof writer>>, brandId: BrandId) => ({
+  voice: voice.markdown, brandId, model: service.model,
+  structured: service.baseUrl === "https://api.openai.com" && service.model.startsWith("gpt-4o"),
+});
 type Request = Pick<Run, "brandId" | "articleId" | "start" | "note"> & { timezone?: string };
 /** All of it is read again for every step, so nothing is saved that was written from something else. */
 async function material(ctx: Reader, userId: string, { brandId, articleId, start, note, timezone }: Request) {
@@ -187,7 +200,7 @@ const requestArgs = {
   /** Without one, the draft waits for a day. */
   day: v.optional(v.string()),
   timezone: v.optional(v.string()),
-  /** The same for every try of one click, so a repeated request is never paid for twice. */
+  /** One click, for good. Asking again with it gives the same result and is never paid for twice. */
   requestId: v.string(),
 };
 const written = v.object({ postId: v.id("v2Posts"), dated: v.boolean() });
@@ -200,10 +213,11 @@ export const claim = internalMutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const now = Date.now();
-    const runs = await recentRuns(ctx, userId);
-    const same = runs.find((run) => run.requestId === args.requestId);
+    const same = await ctx.db.query("articlePostRuns").withIndex("by_user_and_request", (q) => q.eq("userId", userId).eq("requestId", args.requestId)).first();
     if (same?.postId) return { postId: same.postId, dated: same.dated ?? false };
-    if (same && same.status === "failed") throw refuse(same.problem ?? interrupted);
+    if (same?.status === "running" && same.leaseUntil > now) throw refuse("This draft is still being written. Try again in a minute.", { running: true });
+    if (same) throw refuse(same.problem ?? interrupted);
+    const runs = await recentRuns(ctx, userId);
     if (runs.some((run) => run.status === "running" && run.leaseUntil > now)) throw refuse("Another draft is being written. Wait until it is done.");
     const note = args.note.trim();
     if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
@@ -213,15 +227,12 @@ export const claim = internalMutation({
     const cost = spending(runs);
     const over = overLimit(cost);
     if (over) throw refuse(over);
-    const body = newPostBody({
-      ...from, voice: voice.markdown, brandId: args.brandId, model: service.model,
-      structured: service.baseUrl === "https://api.openai.com" && service.model.startsWith("gpt-4o"),
-    });
+    const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
     if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
     for (const run of runs) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
     const { brandId, articleId, start, day, timezone, requestId } = args;
     const runId = await ctx.db.insert("articlePostRuns", {
-      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: cost.each,
+      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: cost.each, calls: 1,
       ...(day === undefined ? {} : { day }), ...(timezone === undefined ? {} : { timezone }),
     });
     return { runId, body };
@@ -236,7 +247,7 @@ async function current(ctx: MutationCtx, runId: Id<"articlePostRuns">) {
   if (run.leaseUntil <= Date.now()) return { run, refused: interrupted };
   try {
     const now = await material(ctx, userId, run);
-    return now.snapshot === run.snapshot ? { run, ...now } : { run, refused: "The article or your voice changed while this was being written, so the draft was not saved. Try again." };
+    return now.snapshot === run.snapshot ? { run, ...now } : { run, refused: "What this was written from changed in the meantime, so the draft was not saved. Try again." };
   } catch (error) {
     if (!(error instanceof ConvexError)) throw error;
     return { run, refused: (error.data as { message: string }).message };
@@ -248,19 +259,21 @@ async function end(ctx: MutationCtx, run: Run, problem: string) {
   return { refused: problem };
 }
 
-/** Looks at what came back, and says whether it should be edited once. */
+/** Looks at what came back, and says what the second call is for: another try, an edit, or nothing. */
 export const check = internalMutation({
   args: { runId: v.id("articlePostRuns"), value: v.any() },
-  returns: v.union(refusedValidator, v.object({ content: v.string(), edit: v.union(v.string(), v.null()) })),
+  returns: v.union(refusedValidator, v.object({ again: v.string() }), v.object({ content: v.string(), edit: v.union(v.string(), v.null()) })),
   handler: async (ctx, { runId, value }) => {
     const now = await current(ctx, runId);
     if (now.refused !== undefined) return end(ctx, now.run, now.refused);
     const { run, from, voice, service } = now;
     const checked = checkNewPost(value, from);
-    if (!checked.ok) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
-    const findings = detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note");
-    if (!findings.length) return { content: checked.content, edit: null };
-    await ctx.db.patch(runId, { spentCents: run.spentCents + spending([]).each });
+    const last = run.calls >= CALLS;
+    if (!checked.ok && last) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
+    const findings = checked.ok ? detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note") : [];
+    if (checked.ok && (last || !findings.length)) return { content: checked.content, edit: null };
+    await ctx.db.patch(runId, { spentCents: run.spentCents + spending([]).each, calls: run.calls + 1 });
+    if (!checked.ok) return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problemWords(checked) } }) };
     return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
   },
 });
@@ -287,6 +300,7 @@ export const store = internalMutation({
     });
     await ctx.db.patch(postId, {
       companionLink: { articlePostId: articleId, placement: "body", canonicalUrl: url, resolvedPlacement: "body" },
+      repeatsArticle: true,
       ...(checked.content === revised ? { humanizer } : {}),
     });
     if (start.kind === "idea") {
@@ -327,8 +341,11 @@ export const write = action({
     const ask = (body: string, kind: "drafts" | "revision") => callSeriesGateway({ body, offered: [], numbered: false }, kind);
     let result: { postId: Id<"v2Posts">; dated: boolean } | { refused: string };
     try {
-      const checked: { refused: string } | { content: string; edit: string | null } =
-        await ctx.runMutation(internal.articlePosts.check, { runId, value: await ask(body, "drafts") });
+      const look = async (body: string): Promise<{ refused: string } | { again: string } | { content: string; edit: string | null }> =>
+        ctx.runMutation(internal.articlePosts.check, { runId, value: await ask(body, "drafts") });
+      let checked = await look(body);
+      // The run counts its calls, so this ends.
+      while ("again" in checked) checked = await look(checked.again);
       result = "refused" in checked ? checked : await ctx.runMutation(internal.articlePosts.store, {
         runId, content: checked.content,
         // The edit only polishes a good draft. Without it, that draft is saved.

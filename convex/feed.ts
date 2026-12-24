@@ -24,7 +24,7 @@ import { archiveHold, ARCHIVED_POST_MESSAGE } from "./seriesArchive";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { manualPublication, receiptVersion } from "./markedByHand";
 import {
-  importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy,
+  importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy, MATCH_MS,
 } from "./publicationHold";
 import { writeSchedule } from "./publishing";
 import { queueCapacity } from "./queuePlanning";
@@ -100,6 +100,7 @@ function candidatesFor(feed: Feed) {
       articleIds: articles,
       approved: post.approvalState === "approved",
       at: place.at ?? post.createdAt,
+      ...(post.repeatsArticle ? { repeat: true } : {}),
     };
     return [{ candidate, hold }];
   });
@@ -121,6 +122,8 @@ function articlesToWriteAbout(feed: Feed, openAt: readonly number[], waiting: re
       candidate, id: article._id, title: article.title,
       /** The last time it was promoted, or will be. */
       lastAt: promoted.length ? Math.max(...promoted) : null,
+      /** Posts from LinkedIn itself are only read for half a year, and only for a linked account. */
+      never: !promoted.length && feed.account !== null && candidate.at > feed.now - MATCH_MS,
       /** Posts about it that have no day yet. Using those costs nothing. */
       waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
       days: openAt.filter((at) => restHold(candidate, at, before) === null),
@@ -175,7 +178,7 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     suggestions,
     /** Open days that no waiting post fits, and an article to write about. */
     writing: all.filter(({ kind }) => kind === "promote"),
-    articles: articles.map(({ id, title, lastAt, waiting, days }) => ({ id, title, lastAt, waiting, days })),
+    articles: articles.map(({ id, title, lastAt, never, waiting, days }) => ({ id, title, lastAt, never, waiting, days })),
     buffer: capacity && {
       identity: feed.identity,
       // A check that stopped halfway leaves an empty count behind. That is not zero.
@@ -330,8 +333,8 @@ export const acceptDates = mutation({
         ...planned.flatMap((other) =>
           other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
-      if (restHold({ kind: "missed", articleIds: articles }, row.at, near) !== null)
-        throw refuse("Another post promotes the same article within two weeks of that day.", post._id);
+      if (restHold({ kind: "missed", articleIds: articles, repeat: post.repeatsArticle }, row.at, near) !== null)
+        throw refuse(`Another post promotes the same article within ${post.repeatsArticle ? "60 days" : "two weeks"} of that day.`, post._id);
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {
           const place = other.series.find((s) => s.id === own.id);

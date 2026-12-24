@@ -11,6 +11,8 @@ export type Candidate = {
   /** A post can promote more than one article. */
   articleIds: readonly string[];
   approved: boolean;
+  /** Written to promote an article once more, so it keeps the long distance to its other posts. */
+  repeat?: boolean;
   /** The missed date, the day an undated post was written, or the day the article went live. */
   at: number;
 };
@@ -35,11 +37,11 @@ function lastBefore(promotions: readonly Promotion[], { articleIds }: Pick<Candi
 
 /** Null when its articles are rested enough on that day, otherwise the first day they will be. */
 export function restHold(
-  candidate: Pick<Candidate, "kind" | "articleIds">,
+  candidate: Pick<Candidate, "kind" | "articleIds" | "repeat">,
   at: number,
   promotions: readonly Promotion[],
 ): number | null {
-  const rest = (candidate.kind === "promote" ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
+  const rest = (candidate.kind === "promote" || candidate.repeat ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
   // Look both ways: a post already dated for next week counts too. The half day
   // of slack keeps another time of day, or a clock change, from adding a day.
   const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest - DAY / 2);

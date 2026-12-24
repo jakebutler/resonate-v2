@@ -7318,3 +7318,39 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts-screen
+
+## 12/24/2026 11:46:29 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/articlePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feed.ts
+- M	convex/feedTables.ts
+- M	convex/schema.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- A	lib/feed/__tests__/numbers.test.ts
+- M	lib/feed/newPost.ts
+- A	lib/feed/numbers.ts
+- M	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/articlePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  convex/feedTables.ts
+- M  convex/schema.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- A  lib/feed/__tests__/numbers.test.ts
+- M  lib/feed/newPost.ts
+- A  lib/feed/numbers.ts
+- M  lib/feed/suggest.ts
+
+### Branch
+
+- feat/article-posts
