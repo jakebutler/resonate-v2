@@ -211,6 +211,52 @@ test("the queue limit opens from its link, and a series is highlighted", async (
   ]);
 });
 
+test("the menu counts what waits, and emails are turned on from the page", async ({ page }) => {
+  const fx = await open(page);
+  // The hourly look said 9. The page counted again.
+  const menu = page.getByRole("navigation", { name: "workspace surfaces" });
+  await expect(menu.getByRole("link", { name: "Queue (2 posts need you)" })).toBeVisible();
+  expect(sent(fx, "feedWatch:count")).toEqual([{ brandId: "corvo", timezone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone) }]);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByLabel("Send them to").fill("robin@harbor.example");
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText("To robin@harbor.example, when a post fails or misses its date, and on Mondays.", { exact: false })).toBeVisible();
+  await expect(page.getByText("The first one is on its way.")).toBeVisible();
+  expect(sent(fx, "feedWatch:saveSettings")).toEqual([{ on: true, address: "robin@harbor.example", timezone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone) }]);
+  await shot(page, "emails");
+  await page.setViewportSize({ width: 390, height: 900 });
+  await shot(page, "emails-390");
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await expect(page.getByRole("button", { name: "Turn on" })).toBeVisible();
+});
+
+test("one post is put away from its panel, and brought back from the list", async ({ page }) => {
+  const fx = await open(page);
+  const menu = page.getByRole("navigation", { name: "workspace surfaces" });
+  await page.getByRole("button", { name: "Plan new dates" }).click();
+  await dialog(page).getByRole("button", { name: "Three questions before you leave the dock" }).click();
+  await dialog(page).getByRole("button", { name: "Archive" }).click();
+  await expect(dialog(page).getByText("This post is archived")).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-archived.png" });
+  // The plan it was opened from is still there, and leaves it out.
+  await page.keyboard.press("Escape");
+  await expect(dialog(page).getByText("This post does not need a date any more.")).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: "Set 2 dates" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(menu.getByRole("link", { name: "Queue (2 posts need you)" })).toBeVisible();
+  await page.getByText("Archived (1)").click();
+  await shot(page, "archived-list");
+  await row(page, "Three questions before you leave the dock").click();
+  await dialog(page).getByRole("button", { name: "Restore" }).click();
+  await expect(dialog(page).getByText("This post is archived")).toHaveCount(0);
+  await expect(dialog(page).getByRole("button", { name: "Archive" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Archived (1)")).toHaveCount(0);
+  expect([...sent(fx, "postArchive:archive"), ...sent(fx, "postArchive:restore")]).toEqual([{ postId: "missed-1" }, { postId: "missed-1" }]);
+});
+
 test("the queue limit can be given in the middle of a plan", async ({ page }) => {
   const fx = await open(page, (fx) => { fx.buffer.limit = null; });
   await page.getByRole("button", { name: "Plan new dates" }).click();

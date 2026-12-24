@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { tokens } from "@/components/shell/tokens";
+import { QueueCount } from "@/components/shell/QueueCount";
 import { cn } from "@/lib/utils";
 import { isE2eAuthBypassEnabled } from "@/lib/e2eAuthBypass";
 
@@ -40,7 +41,7 @@ export function Shell({ activeSurface, children }: ShellProps) {
               Calendar
             </Link>
             <Link href="/series" aria-current={activeSurface === "series" ? "page" : undefined} className={navLinkClass(activeSurface === "series")}>Series</Link>
-            <Link href="/queue" aria-current={activeSurface === "queue" ? "page" : undefined} className={navLinkClass(activeSurface === "queue")}>Queue</Link>
+            <Link href="/queue" aria-current={activeSurface === "queue" ? "page" : undefined} className={navLinkClass(activeSurface === "queue")}>Queue<QueueCount /></Link>
             <Link href="/ideas" className={navLinkClass(false)}>
               Ideas
             </Link>

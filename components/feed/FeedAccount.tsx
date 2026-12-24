@@ -52,19 +52,26 @@ function RhythmForm({ brandId, page, onDone }: { brandId: BrandId; page: Overvie
 }
 
 /** How many posts Buffer holds for this account. Also shown where a review asks for it. */
-export function LimitForm({ brandId, buffer, onDone }: { brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void }) {
+export function LimitForm({ brandId, buffer, onDone, onBusy, blocked = false }: {
+  brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void; onBusy?: (busy: boolean) => void;
+  /** Something else is being saved around it. */
+  blocked?: boolean;
+}) {
   const confirmLimit = useMutation(api.queuePlanning.confirmConstraint);
-  const { busy, problem, save } = useSave();
+  const { busy, problem, save } = useSave(onBusy);
+  // What is typed here was seen for this account in Buffer, and says nothing about another one.
+  const [identity] = useState(buffer.identity);
+  const moved = buffer.identity !== identity;
   const [limit, setLimit] = useState(buffer.limit ?? 10);
   const [evidence, setEvidence] = useState("");
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault();
-    void save(() => confirmLimit({ brandId, identity: buffer.identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
-  }}><fieldset disabled={busy} className="min-w-0 space-y-3">
+    void save(() => confirmLimit({ brandId, identity: identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
+  }}><fieldset disabled={busy || blocked} className="min-w-0 space-y-3">
     <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10. With 0, Resonate sends nothing."><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
     <FormField label="Where you saw this number"><Input required maxLength={500} value={evidence} placeholder="Buffer’s plan page" onChange={(event) => setEvidence(event.target.value)} /></FormField>
-    {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
-    <div className="flex gap-2"><Button type="submit" loading={busy}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
+    {(moved || problem) && <p role="alert" className="text-rs-sm text-rs-danger">{moved ? "This brand now goes to another account in Buffer. Cancel, and set the limit for that one." : problem}</p>}
+    <div className="flex gap-2"><Button type="submit" loading={busy} disabled={moved}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
   </fieldset></form>;
 }
 

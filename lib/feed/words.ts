@@ -1,4 +1,5 @@
 import { localDay } from "../cadence";
+import type { MailProblem } from "../sendEmail";
 import type { FeedAnswer } from "./answer";
 import type { FeedNeed, FeedStatus } from "./classify";
 import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
@@ -107,6 +108,14 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
   const list = new Intl.ListFormat("en").format([...weekdays].sort().map((day) => weekdayName(day)));
   return `${posts(perWeek)} a week, on ${list} at ${usualTime({ time, timezone })}.`;
 }
+
+/** Why the last email did not arrive, without the words of the service that sends it. */
+export const mailProblemWords: Record<MailProblem, string> = {
+  setup: "Emails cannot be sent now, because email is not set up correctly.",
+  refused: "The last email was refused. Check the address.",
+  limit: "The last email has to wait, because too many went out. Resonate tries again every hour.",
+  unavailable: "The last email could not be sent just now. Resonate tries again every hour.",
+};
 
 /** One week in a line. It never leaves out what the week can no longer reach. */
 export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, { sendable, canEdit = true }: Reader) {

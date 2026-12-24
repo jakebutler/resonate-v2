@@ -14,6 +14,7 @@ import { WorkspaceLayout } from "@/components/shell/WorkspaceLayout";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "lucide-react";
 
+import { UnlessArchived } from "./feed/ArchivedPost";
 import { visualPublicationReviewReason } from "./publishing/BlogFields";
 import { PublishingDetailDrawer, SeriesPostEditor } from "./publishing/PostDetail";
 import { PublishingCalendar } from "./publishing/PublishingCalendar";
@@ -113,7 +114,7 @@ export function PersistedPublishingPanel({
         {selectedItem?.archivedSeriesId ? (
           <Notice>This series is archived. <Link className="underline" href={`/series?seriesId=${selectedItem.archivedSeriesId}`}>Open series</Link></Notice>
         ) : selectedItem && (
-          <div className="order-1 min-w-0 lg:order-2">
+          <UnlessArchived key={selectedItem.post._id} postId={selectedItem.post._id} archived={selectedItem.post.archivedAt !== undefined} className="order-1 min-w-0 lg:order-2">
             {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
               scheduleEditor={scheduleEditor}
@@ -121,7 +122,6 @@ export function PersistedPublishingPanel({
               onScheduleOutcome={actions.setMessage}
               focusContent={focusPostId === selectedItem.post._id}
               onContentFocused={() => setFocusPostId(null)}
-              key={selectedItem.post._id}
               bufferLiveBusy={bufferLiveBusyPostId === selectedItem.post._id}
               bufferLiveEnabled={bufferLiveEnabled}
               bufferLiveGateResolved={bufferLiveGateResolved}
@@ -140,7 +140,7 @@ export function PersistedPublishingPanel({
               onSimulate={handleSimulate}
               onSaveComposer={(values) => handleSaveComposer(selectedItem, values)}
             />
-          </div>
+          </UnlessArchived>
         )}
       </div>
     </WorkspaceLayout>

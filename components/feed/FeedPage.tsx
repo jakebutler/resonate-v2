@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useConvexAuth, useQueries, useQuery, type RequestForQueries } from "convex/react";
+import { useConvexAuth, useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
+import { useWaiting } from "@/components/shell/QueueCount";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
@@ -11,6 +12,8 @@ import { api } from "@/convex/_generated/api";
 import { BRANDS } from "@/lib/domain";
 import { timeWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
+import { ArchivedList } from "./ArchivedList";
+import { Emails } from "./Emails";
 import { FeedAccount, type AccountForm } from "./FeedAccount";
 import { FeedAnswer } from "./FeedAnswer";
 import { dayId, FeedWeeks } from "./FeedWeeks";
@@ -62,6 +65,8 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [post, setPost] = useState<OpenPost>();
   const [message, setMessage] = useState<string>();
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
+  /** Where emails should go, while that is being typed. */
+  const [address, setAddress] = useState<string>();
   const [refreshKey, setRefreshKey] = useState(0);
   const messageRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -85,6 +90,18 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
   const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
+  // This page and the menu should say the same. Either can be the old one, so the server counts again.
+  // Once for every read: two pages that do not agree must not keep each other busy.
+  const count = useMutation(api.feedWatch.count);
+  const menu = useWaiting()?.find((account) => account.brandId === brandId);
+  const differs = Boolean(page && menu && (menu.old || menu.waiting !== page.answer.counts.waiting));
+  const read = page && `${brandId} ${page.now}`;
+  const counted = useRef<string>(undefined);
+  useEffect(() => {
+    if (!brandId || !differs || counted.current === read) return;
+    counted.current = read;
+    count({ brandId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+  }, [brandId, differs, read, count]);
   const again = <Button size="sm" variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>;
 
   const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };
@@ -136,7 +153,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
     {page.linkAgain && <Notice tone="danger" title="This LinkedIn account has to be linked again">
       Your access to this brand changed, or Buffer now sends to another account. Nothing is sent until the link is made again.</Notice>}
-    {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Only the newest are shown, and dates have to be changed in the editor.</Notice>}
+    {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Posts that still have to go out come first, some older ones are left out, and dates have to be changed in the editor.</Notice>}
     <div ref={answerRef} tabIndex={-1} className="outline-none"><FeedAnswer page={page} onAct={act} onDay={showDay} /></div>
     {series && <Notice action={<Button size="sm" variant="secondary" onClick={() => setSeriesId(undefined)}>Stop highlighting</Button>}>
       The posts of “{series.title}” are highlighted below.</Notice>}
@@ -150,7 +167,9 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
         <PublishedList page={page} onOpen={openPost} />
+        <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
+        <Emails now={page.now} linked={page.linked || page.linkAgain} typed={address} onTyped={setAddress} />
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}

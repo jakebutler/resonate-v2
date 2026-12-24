@@ -5,6 +5,8 @@ vi.mock("@clerk/nextjs", () => ({
   UserButton: () => <span aria-label="Clerk user">U</span>,
 }));
 
+vi.mock("@/components/shell/QueueCount", () => ({ QueueCount: () => null }));
+
 import { Shell } from "@/components/shell/Shell";
 
 describe("Shell aeo-seo surface navigation", () => {

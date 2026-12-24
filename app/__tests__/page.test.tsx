@@ -11,6 +11,7 @@ const mockPush = vi.fn()
 const mockReplace = vi.fn()
 
 vi.mock("convex/react", () => ({ useQuery: vi.fn(), useMutation: vi.fn() }))
+vi.mock("@/components/shell/QueueCount", () => ({ QueueCount: () => null }))
 vi.mock("@/convex/_generated/api", () => ({
   api: {
     posts: { list: "posts:list" },
