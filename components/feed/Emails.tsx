@@ -13,7 +13,7 @@ import { useSave } from "./useSave";
  */
 export function Emails({ now, linked, typed, onTyped }: {
   now: number;
-  /** The account on the page. One that is not linked is in no email. */
+  /** The account on the page. One that was never linked is in no email. */
   linked: boolean;
   typed?: string; onTyped: (address?: string) => void;
 }) {

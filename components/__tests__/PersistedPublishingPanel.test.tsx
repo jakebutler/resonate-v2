@@ -1593,6 +1593,7 @@ describe("PersistedPublishingPanel", () => {
     render(<PersistedPublishingPanel initialPostId="post_2" />);
     expect(screen.getByText("This post is archived")).toBeVisible();
     expect(screen.getByRole("button", {name:"Restore"})).toBeEnabled();
+    expect(screen.queryByText(/Changes you did not save/)).toBeNull();
     expect(screen.queryByLabelText("Title")).toBeNull();
   });
 
@@ -1609,6 +1610,7 @@ describe("PersistedPublishingPanel", () => {
     now = item(1);
     view.rerender(<PersistedPublishingPanel initialPostId="post_1" />);
     expect(screen.getByText("This post is archived")).toBeVisible();
+    expect(screen.getByText(/Changes you did not save come back with it, unless you open another post first/)).toBeVisible();
     expect(screen.getByLabelText("Title")).not.toBeVisible();
     expect(screen.queryByRole("button", {name:/save/i})).toBeNull();
     now = item();

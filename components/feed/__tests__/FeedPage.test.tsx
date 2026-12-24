@@ -541,6 +541,10 @@ it("does not promise emails about an account that is not linked", () => {
   expect(screen.queryByText(about)).toBeNull();
   change(ui, () => { fx.answer = page({ linked: false }); });
   expect(screen.getByText(about)).toBeVisible();
+  // One that has to be linked again can still be in them. The page says what is wrong with it.
+  change(ui, () => { fx.answer = page({ linked: false, linkAgain: true }); });
+  expect(screen.queryByText(about)).toBeNull();
+  change(ui, () => { fx.answer = page({ linked: false }); });
   change(ui, () => { fx.settings = { ...fx.settings, on: true, address: "robin@harbor.example" }; });
   expect(screen.getByText(/For all your linked accounts\.$/)).toBeVisible();
   expect(screen.getByText(about)).toBeVisible();

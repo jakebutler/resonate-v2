@@ -8,14 +8,17 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useSave } from "./useSave";
 
 /** Stands where an archived post is opened. Nothing else can be done with it until it is back. */
-export function ArchivedPost({ postId, canEdit = true, blocked = false, onBusy }: {
+export function ArchivedPost({ postId, canEdit = true, blocked = false, editing = false, onBusy }: {
   postId: Id<"v2Posts">; canEdit?: boolean; blocked?: boolean; onBusy?: (busy: boolean) => void;
+  /** Its editor was open, and is hidden behind this. */
+  editing?: boolean;
 }) {
   const restore = useMutation(api.postArchive.restore);
   const { busy, problem, save } = useSave(onBusy);
   return <Notice title="This post is archived" action={canEdit &&
     <Button size="sm" variant="secondary" loading={busy} disabled={blocked} onClick={() => void save(() => restore({ postId }))}>Restore</Button>}>
     It stays out of your queue and is not sent, until {canEdit ? "you restore it" : "an editor restores it"}.
+    {editing && " Changes you did not save come back with it, unless you open another post first."}
     {problem && <span role="alert" className="block text-rs-danger">{problem}</span>}
   </Notice>;
 }
@@ -30,7 +33,7 @@ export function UnlessArchived({ postId, archived, className, children }: {
   const [opened, setOpened] = useState(!archived);
   if (!archived && !opened) setOpened(true);
   return <>
-    {archived && <ArchivedPost postId={postId} />}
+    {archived && <ArchivedPost postId={postId} editing={opened} />}
     {opened && <div hidden={archived} className={className}>{children}</div>}
   </>;
 }
