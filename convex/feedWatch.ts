@@ -46,6 +46,7 @@ async function linkedAccounts(ctx: Reader, userId?: string) {
 const withLooks = (ctx: Reader, accounts: Account[]) =>
   Promise.all(accounts.map(async (account) => ({ account, last: await lookAt(ctx, account) })));
 
+const helloKey = ({ givenAt }: Doc<"feedAlerts">) => `hello:${givenAt}`;
 /** The Monday whose email should be out by now. */
 function weekOf(now: number, timezone: string) {
   const day = localDay(now - WEEKLY_HOUR * HOUR, timezone);
@@ -210,7 +211,7 @@ export const next = internalQuery({
     const to = alerts.address;
     switch (kind) {
       case "hello":
-        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [`hello:${alerts.givenAt}`] };
+        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [helloKey(alerts)] };
       case "problems": {
         const parts = accounts.flatMap(({ account, last }) => {
           const problems = last?.problems.filter(({ told }) => !told) ?? [];
@@ -245,7 +246,8 @@ export const settle = internalMutation({
         putAway: [...(last.putAway ?? []), ...told],
       });
     await ctx.db.patch(alerts._id, {
-      ...(sent ? { sentAt: Date.now(), sentTo: to } : {}), ...(kind === "hello" ? { greeted: to } : {}), ...(week && week > alerts.week ? { week } : {}),
+      ...(sent ? { sentAt: Date.now(), sentTo: to } : {}), // Turned off and on again meanwhile: that asks for another greeting.
+      ...(kind === "hello" && told.includes(helloKey(alerts)) ? { greeted: to } : {}), ...(week && week > alerts.week ? { week } : {}),
     });
     return null;
   },

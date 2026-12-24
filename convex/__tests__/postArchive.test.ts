@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { attachSequencePart } from "../series";
+import { confirmFixture, receipt } from "./helpers/confirm.fixture";
 import schema from "../schema";
 
 const modules = import.meta.glob("../**/*.ts");
@@ -258,7 +259,7 @@ describe("what may be archived", () => {
       ...(providerPostId ? { providerPostId } : {}),
       submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
     }));
-  const state = ({ t, postId, intentId }: Records, status: "queued" | "removed" | "cancelled" | "failed" | "published" | "needs-review", providerPostId?: string, over: { publishedAt?: string; dueAt?: string; updatedAt?: number; lastAttemptId?: Id<"v2PublishAttempts"> } = {}) =>
+  const state = ({ t, postId, intentId }: Records, status: "queued" | "removed" | "cancelled" | "failed" | "published" | "needs-review", providerPostId?: string, over: { publishedAt?: string; publishedUrl?: string; dueAt?: string; updatedAt?: number; lastAttemptId?: Id<"v2PublishAttempts"> } = {}) =>
     t.run((ctx) => ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status, createdAt: 2, updatedAt: 2, ...(providerPostId ? { providerPostId } : {}), ...over }));
 
   const reserve = ({ t, postId }: Records) => t.run(async (ctx) => ctx.db.insert("queueReservations", {
@@ -272,6 +273,10 @@ describe("what may be archived", () => {
     ["one that was taken back from Buffer", async (records) => {
       await attempt(records, "success", "p1");
       await state(records, "cancelled", "p1", { dueAt: "2026-02-10T17:00:00Z", updatedAt: Date.parse("2026-02-10T16:59:00Z") });
+    }],
+    ["one that Buffer took and could not send", async (records) => {
+      await attempt(records, "permanent-failure", "p1");
+      await state(records, "failed", "p1", { dueAt: "2026-02-10T17:00:00Z", updatedAt: Date.parse("2026-02-10T17:15:00Z") });
     }],
     ["one that was taken back when the try did not keep Buffer’s id yet", async (records) => {
       await attempt(records, "permanent-failure");
@@ -307,6 +312,15 @@ describe("what may be archived", () => {
       await attempt(records, "success");
       await state(records, "cancelled", "p1", { lastAttemptId: await attempt(records, "success", "p1") });
     }],
+    ["could not be sent, while another send may be out", async (records) => {
+      await attempt(records, "permanent-failure", "p1");
+      await attempt(records, "success", "p2");
+      await state(records, "failed", "p1");
+    }],
+    ["could not be sent, but was seen on LinkedIn", async (records) => {
+      await attempt(records, "permanent-failure", "p1");
+      await state(records, "failed", "p1", { publishedUrl: "https://www.linkedin.com/feed/update/one" });
+    }],
     ["is about to be sent", ({ t, intentId }) => t.run((ctx) => ctx.db.patch(intentId, { activeBufferClaimKey: "claim" }))],
     ["is being sent", async (records) => { await attempt(records, "pending"); await records.t.run((ctx) => ctx.db.patch(records.intentId, { activeBufferClaimKey: "claim" })); }],
     ["may have gone out", (records) => attempt(records, "ambiguous")],
@@ -326,6 +340,23 @@ describe("what may be archived", () => {
     expect(await f.user.query(api.feed.detail, { id: post.postId })).toMatchObject({ canArchive: false });
     await expect(f.archive(post.postId)).rejects.toEqual(refusal(message));
     expect(await f.everything()).toEqual(before);
+  });
+
+  it("lets one go that was confirmed, taken by Buffer, and reported as failed by the hourly check", async () => {
+    vi.setSystemTime(Date.parse(receipt.dueAt) - 3 * 3_600_000);
+    const f = await confirmFixture();
+    vi.stubGlobal("fetch", f.fetch);
+    expect((await f.confirm()).outcome).toBe("scheduled");
+    const canArchive = async () => (await f.user.query(api.feed.detail, { id: f.postId }))!.canArchive;
+    expect(await canArchive()).toBe(false);
+    vi.setSystemTime(Date.parse(receipt.dueAt) + 45 * 60_000);
+    f.service.lookup = { ...receipt, status: "error" };
+    await f.t.action(internal.bufferLive.refreshSubmittedStatuses, {});
+    expect(await canArchive()).toBe(true);
+    await f.user.mutation(api.postArchive.archive, { postId: f.postId });
+    expect((await f.user.query(api.feed.overview, { brandId })).items).toEqual([]);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("keeps one part of a set with the others", async () => {

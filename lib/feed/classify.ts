@@ -76,7 +76,7 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
       const at = parse(provider?.dueAt) ?? dueAt;
       // Only Buffer's own answer covers a day. A send without one yet does not.
       if (provider && ["queued", "publishing"].includes(provider.status))
-        return at === null || at + LATE_MS < now ? check(at) : { status: "in-buffer", at, need: null };
+        return at === null || at + LATE_MS <= now ? check(at) : { status: "in-buffer", at, need: null };
       const running = facts.sendingSince !== null && now - facts.sendingSince < SENDING_MS;
       if (facts.dispatch === "in-flight" && running && (!provider || provider.status === "failed"))
         return { status: "sending", at, need: null };

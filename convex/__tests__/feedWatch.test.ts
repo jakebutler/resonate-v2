@@ -148,7 +148,7 @@ describe("emails about problems", () => {
     const [refused, late] = [await f.add("Refused", "2026-03-20"), await f.add("Late", "2026-03-04", { time: "09:10" })];
     await f.inBuffer(late, la("2026-03-04", "09:10"));
     await f.run();
-    // Buffer gets an hour before a post counts as late.
+    // Buffer gets an hour before a post counts as late, and not a moment more.
     await f.run(la("2026-03-04", "09:25"));
     expect(f.sent).toEqual([]);
     await f.send(refused, "permanent-failure", la("2026-03-04", "10:20"));
@@ -958,6 +958,23 @@ describe("settings", () => {
     await f.run(NOW + HOUR);
     expect(f.sent).toEqual([]);
     expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: false, address: "third@example.com" });
+  });
+
+  it("greets again when emails were turned off and on while the first greeting was on its way", async () => {
+    const f = await setup({ on: false });
+    await f.save();
+    f.answer.next = async () => {
+      f.answer.next = () => Response.json({ id: "one" });
+      vi.setSystemTime(Date.now() + 1000);
+      await f.save({ on: false });
+      await f.save();
+      return Response.json({ id: "one" });
+    };
+    await f.settle();
+    await f.run(NOW + HOUR);
+    await f.run(NOW + 2 * HOUR);
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on", "Emails from your queue are on"]);
+    expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(2);
   });
 
   it("shows only an email that went to this address, and greets one again that comes back", async () => {

@@ -6,7 +6,7 @@ import { addDays, feedWeeks } from "../schedule";
 
 const HOUR = 3_600_000;
 const STEP = 3 * HOUR;
-const zones = ["America/Los_Angeles", "UTC", "Europe/London", "Asia/Tokyo", "Pacific/Kiritimati", "Pacific/Honolulu", "Australia/Lord_Howe"];
+const zones = ["America/Los_Angeles", "UTC", "Europe/London", "Asia/Tokyo", "Pacific/Kiritimati", "America/Havana", "Australia/Lord_Howe"];
 /** The same numbers every time, so a failure can be repeated. */
 function random(seed: number) {
   return (below: number) => {
@@ -62,5 +62,14 @@ describe("when time alone changes how many posts wait", () => {
     }
     // Enough happened for this to mean something.
     expect(changes).toBeGreaterThan(100);
+  });
+  it("calls a post in Buffer late at the very moment it announced", () => {
+    const due = Date.parse("2026-03-06T17:00:00Z");
+    const place = (now: number) => classifyPost({
+      now, hidden: false, approved: true, postStatus: "approved", dispatch: "sent", provider: { status: "queued", dueAt: new Date(due).toISOString() },
+      dueAt: due, dayAt: due, publishedAt: null, asked: false, held: false, sendingSince: null,
+    });
+    const turn = nextTurn({ now: due, items: [place(due)], timezone: "UTC" })!;
+    expect([place(turn - 1).status, place(turn).status]).toEqual(["in-buffer", "needs-check"]);
   });
 });
