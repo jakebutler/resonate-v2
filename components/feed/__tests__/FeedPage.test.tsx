@@ -466,7 +466,8 @@ it("has the server count again once for every read, and only when the menu says 
   expect(fx.count).not.toHaveBeenCalled();
   change(ui, () => { fx.waiting = menu({ waiting: waiting + 2 }); });
   expect(fx.count).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-  // The server keeps to its number. Asking again changes nothing until this page is read again.
+  // Another page can disagree with this one, and have it counted its own way. That must not go back and forth.
+  change(ui, () => { fx.waiting = menu(); });
   change(ui, () => { fx.waiting = menu({ waiting: waiting + 3 }); });
   change(ui, () => { fx.answer = page(); });
   expect(fx.count).toHaveBeenCalledOnce();
@@ -474,9 +475,6 @@ it("has the server count again once for every read, and only when the menu says 
   expect(fx.count).toHaveBeenCalledTimes(2);
   // The same number can be right by accident.
   change(ui, () => { fx.waiting = menu({ old: true }); fx.answer = page({ now: now + 2 }); });
-  expect(fx.count).toHaveBeenCalledTimes(3);
-  // What stays on the page after a failed read is old.
-  change(ui, () => { fx.waiting = menu({ waiting: 0 }); fx.answer = new Error("offline"); });
   expect(fx.count).toHaveBeenCalledTimes(3);
   ui.unmount();
   // An account that is not linked has no number, and a failed read is no count.

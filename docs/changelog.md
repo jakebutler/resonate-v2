@@ -7166,3 +7166,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/post-archive
+
+## 12/24/2026 11:04:17 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	e2e/queue.spec.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  e2e/queue.spec.ts
+
+### Branch
+
+- feat/queue-alerts-screen

@@ -90,10 +90,11 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
   const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
-  // This page and the menu should say the same. Once for every read, because either of them can be the old one.
+  // This page and the menu should say the same. Either can be the old one, so the server counts again.
+  // Once for every read: two pages that do not agree must not keep each other busy.
   const count = useMutation(api.feedWatch.count);
   const menu = useWaiting()?.find((account) => account.brandId === brandId);
-  const differs = !failed && Boolean(page && menu && (menu.old || menu.waiting !== page.answer.counts.waiting));
+  const differs = Boolean(page && menu && (menu.old || menu.waiting !== page.answer.counts.waiting));
   const read = page && `${brandId} ${page.now}`;
   const counted = useRef<string>(undefined);
   useEffect(() => {

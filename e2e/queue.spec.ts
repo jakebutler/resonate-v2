@@ -239,9 +239,10 @@ test("one post is put away from its panel, and brought back from the list", asyn
   await expect(dialog(page).getByText("This post is archived")).toBeVisible();
   await still(page);
   await page.screenshot({ path: "test-results/queue-archived.png" });
-  // The plan it was opened from is still there, without it.
+  // The plan it was opened from is still there, and leaves it out.
   await page.keyboard.press("Escape");
-  await expect(dialog(page).getByRole("button", { name: "Three questions before you leave the dock" })).toHaveCount(0);
+  await expect(dialog(page).getByText("This post does not need a date any more.")).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: "Set 2 dates" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await expect(menu.getByRole("link", { name: "Queue (2 posts need you)" })).toBeVisible();

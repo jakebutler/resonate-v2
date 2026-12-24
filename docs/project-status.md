@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 10:47:02 PST
+Last updated: 12/24/2026 11:04:17 PST
 
 ## State
 
@@ -16,24 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
+- d88b2e9 Merge the last server fixes
 
 ## Recent Commits
 
+- d88b2e9 Merge the last server fixes
+- 65a5bb1 Archive a post from the Queue, and let the server keep the menu number right
+- f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
+- 4748d89 Merge the server side of archiving and counting
 - 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
-- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
-- 9fa37cd Archive only what was never out, and leave it out of its series too
-- 373ddf3 test: cover what stops an archived post, down to the last check before sending
-- 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 
 ## Local Working Tree
 
-- M  convex/__tests__/feedWatch.test.ts
-- M  convex/bufferDelivery.ts
-- M  convex/feedAlertTables.ts
-- M  convex/feedWatch.ts
-- A  lib/feed/__tests__/answer.test.ts
-- M  lib/feed/answer.ts
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  e2e/queue.spec.ts
 
 ## Next Agent Pickup
 
@@ -42,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/post-archive
+- feat/queue-alerts-screen
