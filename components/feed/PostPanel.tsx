@@ -15,6 +15,7 @@ import { localDay } from "@/lib/cadence";
 import { afterDateWords, dateWords, dayWords, needWords, placeWords, statusFor, viewsWords, whenWords } from "@/lib/feed/words";
 import { scheduleToUtcIso } from "@/lib/schedules";
 import { CompareCopies } from "./AlreadyPosted";
+import { ArchivedPost } from "./ArchivedPost";
 import { LimitForm } from "./FeedAccount";
 import type { BrandId, Overview } from "./types";
 import { usePin } from "./usePin";
@@ -145,6 +146,7 @@ function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyPro
   const needsTime = post.need === "time" && sendable;
   const need = post.kind === "post" ? needWords(post.need, sendable, post.canEdit) : null;
   return <>
+    {post.archivedAt !== null && <ArchivedPost postId={post.id as Id<"v2Posts">} canEdit={post.canEdit} blocked={busy} onBusy={onBusy} />}
     {saved?.holds(post) && <Notice tone="success">{saved.text}</Notice>}
     {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={() => { version.release(); read.release(); }}>I have read it</Button>}>
       What you see now is the newest version. Read it again before you go on.</Notice>}
@@ -184,6 +186,9 @@ type PanelProps = {
   onRead?: (id: string, version: string) => void;
 };
 
+/** What just opened is the next thing to do. Always the same function, so that it only runs then. */
+const focusOnce = (link: HTMLElement | null) => link?.focus();
+
 function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, onBusy, panel }:
   PanelProps & Pick<BodyProps, "busy" | "onBusy"> & { panel: RefObject<HTMLDivElement | null> }) {
   const { failed, post: found } = usePostDetail(id);
@@ -205,6 +210,8 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, on
     window.location.assign(target === "Connections" || target === "Settings" ? "/#connections" : target === "seriesPlacement.placeSequence" ? "/series" : editor);
   }
 
+  const archive = useMutation(api.postArchive.archive);
+  const putAway = useSave(onBusy);
   const canReview = found?.kind === "post" && page.sendable && found.canEdit && !found.question && found.need !== "time" &&
     ["not-confirmed", "failed", "needs-check", "in-buffer", "sending"].includes(found.status);
   const reviewLabel = found?.status === "not-confirmed" ? "Review and confirm" : found?.status === "failed" ? "Review and try again" : "Check the status";
@@ -221,8 +228,8 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, on
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       {slow && <Notice tone="attention">{slowWords}</Notice>}
       {limits && <Section title="Space in Buffer">{page.buffer?.identity
-        ? <LimitForm brandId={brandId} buffer={page.buffer} onDone={() => setLimits(false)} onBusy={onBusy} />
-        : <Notice tone="attention" action={<Button asChild size="sm" variant="secondary"><a href="/#connections" target="_blank" rel="noreferrer">Open Settings</a></Button>}>
+        ? <LimitForm brandId={brandId} buffer={page.buffer} onDone={() => setLimits(false)} onBusy={onBusy} blocked={busy} />
+        : <Notice tone="attention" action={<Button asChild size="sm" variant="secondary"><a ref={focusOnce} href="/#connections" target="_blank" rel="noreferrer">Open Settings</a></Button>}>
           Resonate has not checked this account in Buffer yet. Check it in Settings first, then come back here.</Notice>}</Section>}
       {found && failed && <Notice tone="attention">This post could not be read again. You see it as it was a moment ago.</Notice>}
       {found ? <PostBody post={found} brandId={brandId} page={page} onOpen={onOpen} onRead={onRead} busy={busy} onBusy={onBusy} />
@@ -231,6 +238,7 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, on
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
+      {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel} onFix={fix} />}
         {byHand && <><CopyButton primary text={found.text} />
@@ -239,6 +247,7 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, on
         {found?.url && <Button asChild variant="secondary"><a href={found.url} target="_blank" rel="noreferrer">Open on LinkedIn</a></Button>}
         {found?.kind === "post" && <Button asChild variant="ghost"><Link href={editor}>Open in the editor</Link></Button>}
         {found && !byHand && <CopyButton primary={false} text={found.text} />}
+        {found?.canArchive && <Button variant="ghost" loading={putAway.busy} disabled={busy} onClick={() => void putAway.save(() => archive({ postId: found.id as Id<"v2Posts"> }))}>Archive</Button>}
       </div>
     </SheetFooter>
   </>;

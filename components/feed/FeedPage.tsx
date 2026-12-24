@@ -12,6 +12,8 @@ import { api } from "@/convex/_generated/api";
 import { BRANDS } from "@/lib/domain";
 import { timeWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
+import { ArchivedList } from "./ArchivedList";
+import { Emails } from "./Emails";
 import { FeedAccount, type AccountForm } from "./FeedAccount";
 import { FeedAnswer } from "./FeedAnswer";
 import { dayId, FeedWeeks } from "./FeedWeeks";
@@ -63,6 +65,8 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [post, setPost] = useState<OpenPost>();
   const [message, setMessage] = useState<string>();
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
+  /** Where emails should go, while that is being typed. */
+  const [address, setAddress] = useState<string>();
   const [refreshKey, setRefreshKey] = useState(0);
   const messageRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -86,13 +90,17 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
   const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
-  // The menu shows what the last hourly look counted. This page just counted again.
-  const recount = useMutation(api.feedWatch.recount);
-  const counted = useWaiting()?.find((account) => account.brandId === brandId)?.waiting;
-  const count = failed ? undefined : page?.answer.counts.waiting;
+  // This page and the menu should say the same. Once for every read, because either of them can be the old one.
+  const count = useMutation(api.feedWatch.count);
+  const menu = useWaiting()?.find((account) => account.brandId === brandId);
+  const differs = !failed && Boolean(page && menu && (menu.old || menu.waiting !== page.answer.counts.waiting));
+  const read = page && `${brandId} ${page.now}`;
+  const counted = useRef<string>(undefined);
   useEffect(() => {
-    if (brandId && count !== undefined && counted !== undefined && counted !== count) recount({ brandId, waiting: count }).catch(() => {});
-  }, [brandId, count, counted, recount]);
+    if (!brandId || !differs || counted.current === read) return;
+    counted.current = read;
+    count({ brandId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+  }, [brandId, differs, read, count]);
   const again = <Button size="sm" variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>;
 
   const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };
@@ -158,7 +166,9 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
         <PublishedList page={page} onOpen={openPost} />
+        <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
+        <Emails now={page.now} typed={address} onTyped={setAddress} />
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}

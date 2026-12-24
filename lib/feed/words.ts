@@ -111,7 +111,7 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
 
 /** Why the last email did not arrive, without the words of the service that sends it. */
 export const mailProblemWords: Record<MailProblem, string> = {
-  setup: "The last email could not be sent, because email is not set up correctly.",
+  setup: "Emails cannot be sent now, because email is not set up correctly.",
   refused: "The last email was refused. Check the address.",
   limit: "The last email has to wait, because too many went out. Resonate tries again every hour.",
   unavailable: "The last email could not be sent just now. Resonate tries again every hour.",

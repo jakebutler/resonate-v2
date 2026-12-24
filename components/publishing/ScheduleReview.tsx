@@ -52,6 +52,7 @@ const fixNames: Record<string, string> = {
   "publishing.reschedule": "Edit date and time",
   media: "Edit media",
   "seriesPlacement.placeSequence": "Open series",
+  "postArchive.restore": "Open post",
 };
 const limitFix = "queuePlanning.confirmConstraint";
 function checkSentence(check: ReadinessCheck) {

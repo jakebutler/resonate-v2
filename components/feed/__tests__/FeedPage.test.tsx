@@ -10,7 +10,7 @@ type Query = { query: Ref; args: Record<string, unknown> };
 const fx = vi.hoisted(() => ({
   brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
   asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
-  waiting: undefined as unknown, settings: null as unknown, recount: vi.fn(), settle: vi.fn(),
+  waiting: undefined as unknown, settings: null as unknown, count: vi.fn(), settle: vi.fn(), archive: vi.fn(), restore: vi.fn(),
   readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
@@ -24,7 +24,8 @@ vi.mock("convex/react", () => ({
     fx.asked.push(args);
     return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
   })),
-  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:recount": fx.recount, "feedWatch:saveSettings": fx.settle,
+  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:count": fx.count, "feedWatch:saveSettings": fx.settle,
+    "postArchive:archive": fx.archive, "postArchive:restore": fx.restore,
     "queuePlanning:confirmConstraint": fx.limit, "feed:keepSeparate": fx.keep })[getFunctionName(ref) as string] ?? fx.other,
   useAction: (ref: Ref) => (getFunctionName(ref) === "prepareForPublish:prepareForPublish" ? async () => fx.readiness : fx.other),
 }));
@@ -41,7 +42,7 @@ const page = (over: Record<string, unknown> = {}, items: Record<string, unknown>
     now, accountName: "Harbor team", linked: true, linkAgain: false, complete: true, sendable: true, canEdit: true, cadence, weeks, items,
     candidates: items.map((item) => ({ id: item.id, kind: "missed", articleIds: [], approved: true, at: item.at, hold: null })),
     suggestions: items.map((item) => ({ candidateId: item.id, at: weeks[0].days.find((day) => day.state === "open")!.at!, reason: { code: "missed", at: item.at } })),
-    answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, ...over,
+    answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, archived: [], ...over,
   };
 };
 beforeEach(() => {
@@ -51,7 +52,7 @@ beforeEach(() => {
   fx.answer = page();
   fx.detail = undefined;
   Object.assign(fx, { waiting: undefined, settings: null });
-  fx.recount.mockResolvedValue(null);
+  fx.count.mockResolvedValue(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -181,7 +182,7 @@ it("reads again every few minutes, but not in a tab nobody looks at", () => {
 });
 
 const detail = (over: Record<string, unknown> = {}) => ({
-  ...missed, text: "Three questions. The rest of it.", seen: "s1", timezone: "UTC", canEdit: true, firstComment: null, receipt: null, articleUrl: null, others: [], ...over,
+  ...missed, text: "Three questions. The rest of it.", seen: "s1", timezone: "UTC", canEdit: true, firstComment: null, receipt: null, articleUrl: null, others: [], archivedAt: null, canArchive: true, ...over,
 });
 /** The page as it is after someone else changed something. */
 const change = (ui: ReturnType<typeof render>, set: () => void) => { set(); ui.rerender(<FeedPage />); };
@@ -457,27 +458,34 @@ it("lets a viewer look at what went wrong without asking them to fix it", async 
   expect(panel.queryByRole("button", { name: /Review|Set|Mark/ })).toBeNull();
 });
 
-it("corrects the number in the menu once, and only when it differs", () => {
-  const base = page();
-  const count = base.answer.counts.waiting;
-  fx.waiting = [{ brandId: "personal", waiting: count }, { brandId: "corvo", waiting: count + 2 }];
+it("has the server count again once for every read, and only when the menu says something else", () => {
+  const { counts: { waiting } } = page().answer;
+  const menu = (over = {}) => [{ brandId: "personal", waiting: 40, old: true }, { brandId: "corvo", waiting, old: false, ...over }];
+  fx.waiting = menu();
   const ui = render(<FeedPage />);
-  expect(fx.recount).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", waiting: count });
+  expect(fx.count).not.toHaveBeenCalled();
+  change(ui, () => { fx.waiting = menu({ waiting: waiting + 2 }); });
+  expect(fx.count).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  // The server keeps to its number. Asking again changes nothing until this page is read again.
+  change(ui, () => { fx.waiting = menu({ waiting: waiting + 3 }); });
   change(ui, () => { fx.answer = page(); });
-  expect(fx.recount).toHaveBeenCalledOnce();
-  change(ui, () => { fx.waiting = [{ brandId: "corvo", waiting: count }]; });
-  expect(fx.recount).toHaveBeenCalledOnce();
-  // What stays on the page after a failed read is old, and the hourly look may know better.
-  change(ui, () => { fx.answer = new Error("offline"); fx.waiting = [{ brandId: "corvo", waiting: count + 1 }]; });
-  expect(fx.recount).toHaveBeenCalledOnce();
+  expect(fx.count).toHaveBeenCalledOnce();
+  change(ui, () => { fx.answer = page({ now: now + 1 }); });
+  expect(fx.count).toHaveBeenCalledTimes(2);
+  // The same number can be right by accident.
+  change(ui, () => { fx.waiting = menu({ old: true }); fx.answer = page({ now: now + 2 }); });
+  expect(fx.count).toHaveBeenCalledTimes(3);
+  // What stays on the page after a failed read is old.
+  change(ui, () => { fx.waiting = menu({ waiting: 0 }); fx.answer = new Error("offline"); });
+  expect(fx.count).toHaveBeenCalledTimes(3);
   ui.unmount();
   // An account that is not linked has no number, and a failed read is no count.
-  fx.answer = page();
+  fx.answer = page({ now: now + 3 });
   fx.waiting = [];
   render(<FeedPage />).unmount();
   fx.waiting = new Error("offline");
   render(<FeedPage />);
-  expect(fx.recount).toHaveBeenCalledOnce();
+  expect(fx.count).toHaveBeenCalledTimes(3);
 });
 
 it("turns emails on for the address that was typed, and off again", async () => {
@@ -514,12 +522,26 @@ it("turns emails on for the address that was typed, and off again", async () => 
   await act(async () => {});
 });
 
+it("keeps an address that is being typed while another account is looked at", () => {
+  fx.settings = { ready: true, on: false, address: null, sentAt: null, problem: null };
+  const read = page();
+  fx.answer = (args: { brandId: string }) => (args.brandId === "corvo" ? read : undefined);
+  render(<FeedPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  fireEvent.change(screen.getByLabelText("Send them to"), { target: { value: "robin@har" } });
+  fireEvent.click(screen.getByRole("button", { name: "My profile" }));
+  expect(screen.queryByLabelText("Send them to")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Corvo Labs" }));
+  expect(screen.getByLabelText("Send them to")).toHaveValue("robin@har");
+});
+
 it("offers no emails before they can be sent, or to someone without a linked account", () => {
   fx.settings = { ready: false, on: false, address: null, sentAt: null, problem: null };
   const ui = render(<FeedPage />);
   expect(screen.queryByText("Emails")).toBeNull();
-  // Once they are on, it has to be said that they stopped, and they can be turned off.
-  change(ui, () => { fx.settings = { ready: false, on: true, address: "robin@harbor.example", sentAt: null, problem: "setup" }; });
+  // Once they are on, it has to be said that they stopped, also before one failed, and they can be turned off.
+  change(ui, () => { fx.settings = { ready: false, on: true, address: "robin@harbor.example", sentAt: null, problem: null }; });
+  expect(screen.queryByText("The first one is on its way.")).toBeNull();
   expect(screen.getByText(/email is not set up correctly/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Turn off" })).toBeVisible();
   change(ui, () => { fx.settings = null; });
@@ -721,6 +743,59 @@ it("lets the owner out when a save hangs", async () => {
   fx.accept.mockReset();
 });
 
+describe("putting one post away", () => {
+  const open = async (over: Record<string, unknown> = {}) => {
+    fx.detail = detail(over);
+    const ui = render(<FeedPage />);
+    fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+    return { ui, panel: within(await screen.findByRole("dialog", { name: "Three questions" })) };
+  };
+  it("archives it from its panel, says what that means, and brings it back", async () => {
+    const { ui, panel } = await open();
+    fx.archive.mockRejectedValueOnce({ data: { code: "FEED_REFUSED", message: "This post holds a place in the queue. Give that back first." } });
+    fireEvent.click(panel.getByRole("button", { name: "Archive" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent("Give that back first.");
+    let done!: (value: unknown) => void;
+    fx.archive.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    fireEvent.click(panel.getByRole("button", { name: "Archive" }));
+    expect(fx.archive).toHaveBeenLastCalledWith({ postId: "one" });
+    // Nothing else starts before that is settled.
+    expect(panel.getByRole("button", { name: "Set this date" })).toBeDisabled();
+    change(ui, () => { fx.detail = detail({ status: "hidden", need: null, canMove: false, canArchive: false, archivedAt: now }); });
+    await act(async () => done(null));
+    expect(panel.getByText("This post is archived")).toBeVisible();
+    expect(panel.queryByRole("alert")).toBeNull();
+    for (const name of ["Archive", "Set this date", "Mark as posted"]) expect(panel.queryByRole("button", { name })).toBeNull();
+    fx.restore.mockResolvedValueOnce(null);
+    fireEvent.click(panel.getByRole("button", { name: "Restore" }));
+    expect(fx.restore).toHaveBeenCalledExactlyOnceWith({ postId: "one" });
+    await act(async () => {});
+    change(ui, () => { fx.detail = detail(); });
+    expect(panel.queryByText("This post is archived")).toBeNull();
+    expect(panel.getByRole("button", { name: "Archive" })).toBeEnabled();
+  });
+  it("does not offer it where it is not possible, and says why a restore failed", async () => {
+    const { ui, panel } = await open({ canArchive: false });
+    expect(panel.queryByRole("button", { name: "Archive" })).toBeNull();
+    change(ui, () => { fx.detail = detail({ status: "hidden", canMove: false, canArchive: false, archivedAt: now }); });
+    fx.restore.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(panel.getByRole("button", { name: "Restore" }));
+    expect(await panel.findByRole("alert")).toBeVisible();
+    // Only to be read, for someone who cannot change it.
+    change(ui, () => { fx.detail = detail({ status: "hidden", canMove: false, canArchive: false, canEdit: false, archivedAt: now }); });
+    expect(panel.getByText(/until an editor restores it/)).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+  it("keeps what was put away in a list, out of the way", () => {
+    const ui = render(<FeedPage />);
+    expect(screen.queryByText(/^Archived/)).toBeNull();
+    change(ui, () => { fx.answer = page({ archived: [{ id: "old", title: "Winter notes" }] }); fx.detail = detail({ id: "old", title: "Winter notes", status: "hidden", archivedAt: now }); });
+    fireEvent.click(screen.getByText("Archived (1)"));
+    fireEvent.click(screen.getByRole("button", { name: "Winter notes" }));
+    expect(within(screen.getByRole("dialog", { name: "Winter notes" })).getByText("This post is archived")).toBeVisible();
+  });
+});
+
 describe("a limit that is missing in the middle of a review", () => {
   const post = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-07T09:00:00Z") };
   const buffer = { identity: "org:one", used: 0, limit: null, checkedAt: now, certain: true };
@@ -758,6 +833,16 @@ describe("a limit that is missing in the middle of a review", () => {
     expect(panel.getByRole("button", { name: "Review and confirm" })).toBeEnabled();
   });
 
+  it("waits with the limit while something else about the post is saved", async () => {
+    const { panel } = await open({ buffer });
+    let done!: (value: unknown) => void;
+    fx.archive.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    fireEvent.click(panel.getByRole("button", { name: "Archive" }));
+    expect(panel.getByLabelText("Where you saw this number")).toBeDisabled();
+    await act(async () => done(null));
+    expect(panel.getByLabelText("Where you saw this number")).toBeEnabled();
+  });
+
   it("does not use what was seen for one account for another", async () => {
     const { ui, panel, answer } = await open({ buffer });
     fireEvent.change(panel.getByLabelText("Where you saw this number"), { target: { value: "Plan page" } });
@@ -774,6 +859,7 @@ describe("a limit that is missing in the middle of a review", () => {
     const { panel } = await open({ buffer: { ...buffer, identity: null } });
     expect(panel.getByText(/Resonate has not checked this account in Buffer yet/)).toBeVisible();
     expect(panel.getByRole("link", { name: "Open Settings" })).toHaveAttribute("target", "_blank");
+    expect(panel.getByRole("link", { name: "Open Settings" })).toHaveFocus();
   });
 });
 

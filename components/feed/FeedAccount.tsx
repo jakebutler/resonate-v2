@@ -6,7 +6,7 @@ import { FormField } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 import { cadenceProblem } from "@/lib/feed/schedule";
-import { agoWords, cadenceWords, mailProblemWords, weekdayName } from "@/lib/feed/words";
+import { agoWords, cadenceWords, weekdayName } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
 import type { BrandId, Overview } from "./types";
 import { useSave } from "./useSave";
@@ -52,8 +52,10 @@ function RhythmForm({ brandId, page, onDone }: { brandId: BrandId; page: Overvie
 }
 
 /** How many posts Buffer holds for this account. Also shown where a review asks for it. */
-export function LimitForm({ brandId, buffer, onDone, onBusy }: {
+export function LimitForm({ brandId, buffer, onDone, onBusy, blocked = false }: {
   brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void; onBusy?: (busy: boolean) => void;
+  /** Something else is being saved around it. */
+  blocked?: boolean;
 }) {
   const confirmLimit = useMutation(api.queuePlanning.confirmConstraint);
   const { busy, problem, save } = useSave(onBusy);
@@ -65,7 +67,7 @@ export function LimitForm({ brandId, buffer, onDone, onBusy }: {
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault();
     void save(() => confirmLimit({ brandId, identity: identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
-  }}><fieldset disabled={busy} className="min-w-0 space-y-3">
+  }}><fieldset disabled={busy || blocked} className="min-w-0 space-y-3">
     <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10. With 0, Resonate sends nothing."><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
     <FormField label="Where you saw this number"><Input required maxLength={500} value={evidence} placeholder="Buffer’s plan page" onChange={(event) => setEvidence(event.target.value)} /></FormField>
     {(moved || problem) && <p role="alert" className="text-rs-sm text-rs-danger">{moved ? "This brand now goes to another account in Buffer. Cancel, and set the limit for that one." : problem}</p>}
@@ -78,38 +80,6 @@ function Row({ title, children, action }: { title: string; children: ReactNode; 
     <div className="flex items-start justify-between gap-2"><h3 className="font-medium">{title}</h3>{action}</div>
     <div className="space-y-2 text-rs-ink-muted">{children}</div>
   </li>;
-}
-
-/** Emails about every account of this person: when something goes wrong, and on Mondays. */
-function EmailRow({ now }: { now: number }) {
-  const settings = useQuery(api.feedWatch.settings, {});
-  const saveSettings = useMutation(api.feedWatch.saveSettings);
-  const { busy, problem, setProblem, save } = useSave();
-  const [address, setAddress] = useState<string>();
-  // Nothing to offer without a linked account, or before the service that sends them is set up.
-  if (!settings || (!settings.ready && !settings.on)) return null;
-  const { on, sentAt } = settings;
-  const store = (turnOn: boolean, to: string) =>
-    save(() => saveSettings({ on: turnOn, address: to, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
-  const close = () => { setAddress(undefined); setProblem(undefined); };
-  if (address !== undefined)
-    return <Row title="Emails"><form className="space-y-3 text-rs-ink" onSubmit={(event) => {
-      event.preventDefault();
-      void store(true, address).then((ok) => ok && close());
-    }}>
-      <FormField label="Send them to"><Input type="email" autoFocus required disabled={busy} maxLength={254} autoComplete="email" value={address} onChange={(event) => { setAddress(event.target.value); setProblem(undefined); }} /></FormField>
-      {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
-      <div className="flex gap-2"><Button type="submit" loading={busy}>{on ? "Save" : "Turn on"}</Button><Button type="button" variant="secondary" disabled={busy} onClick={close}>Cancel</Button></div>
-    </form></Row>;
-  return <Row title="Emails" action={<Button size="sm" variant="ghost" aria-label={on ? "Change where emails go" : undefined} onClick={() => setAddress(settings.address ?? "")}>{on ? "Change" : "Turn on"}</Button>}>
-    {!on ? <p>Get an email when a post fails or misses its date, and a short one on Mondays about the week.</p> : <>
-      <p className="break-words">To {settings.address}, when a post fails or misses its date, and on Mondays. For all your accounts.</p>
-      {settings.problem ? <p className="text-rs-danger">{mailProblemWords[settings.problem]}</p>
-        : <p>{sentAt === null ? "The first one is on its way." : `Last sent ${agoWords(sentAt, now)}.`}</p>}
-      <Button size="sm" variant="link" className="px-0" loading={busy} onClick={() => void store(false, settings.address ?? "")}>Turn off</Button>
-    </>}
-    {problem && <p role="alert" className="text-rs-danger">{problem}</p>}
-  </Row>;
 }
 
 /** A check that runs outside the page's own data, with its answer in words. */
@@ -168,7 +138,6 @@ export function FeedAccount({ brandId, page, form, onForm }: {
         {history?.problem && !history.running && <p>{importProblems[history.problem]}</p>}
         {reading.answer && <p role="status">{reading.answer}</p>}
       </Row>
-      <EmailRow now={now} />
     </ul>
   </section>;
 }

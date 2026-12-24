@@ -1581,6 +1581,18 @@ describe("PersistedPublishingPanel", () => {
     expect(screen.queryByLabelText("Title")).toBeNull();
   });
 
+  it("offers to restore an archived post instead of opening the composer", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return {...approvedItem, post: {...approvedItem.post, archivedAt: 1}};
+      if (ref === "publishing:listCalendarItems") return [];
+    });
+    render(<PersistedPublishingPanel initialPostId="post_2" />);
+    expect(screen.getByText("This post is archived")).toBeVisible();
+    expect(screen.getByRole("button", {name:"Restore"})).toBeEnabled();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+  });
+
   it("opens a cancelled composer link without changing filters", () => {
     const item = {...approvedItem, post: {...approvedItem.post, status: "cancelled"}};
     vi.mocked(useQuery).mockImplementation(ref => {
