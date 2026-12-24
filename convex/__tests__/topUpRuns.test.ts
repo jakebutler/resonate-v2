@@ -354,7 +354,7 @@ describe("a problem of the account", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const came = new Set<string>();
     // Whether an image is ready costs requests too, after the run has seen that there are enough.
-    for (const slow of [0, 5]) for (let left = 0; left <= 24; left += 2) {
+    for (const slow of [0, 5]) for (let left = 0; left <= 30; left += 3) {
       const f = await topUpFixture();
       f.fill();
       f.buffer.monthly = MONTHLY_RESERVE + left + 6;

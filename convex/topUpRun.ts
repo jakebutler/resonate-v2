@@ -1,10 +1,12 @@
 "use node";
 import { v } from "convex/values";
 import type { BufferRequestBudget } from "../lib/bufferContracts";
+import { readBufferQueue } from "../lib/readBufferQueue";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { refreshArticle } from "./articlePublication";
+import { bufferAdapterContext } from "./bufferContext";
 import { executeBufferSubmit, refreshCapacityFor, refreshDestinationFor } from "./bufferLive";
 import { importFor, withBuffer } from "./linkedInImport";
 
@@ -31,28 +33,36 @@ async function alone<T>(ctx: ActionCtx, work: (budget: BufferRequestBudget, lear
   throw new Error("Few requests are left this month.");
 }
 
-/** Asks Buffer about the account and what waits there. Says how many requests one send needs, or 0 when nothing can be sent now. */
-async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: BufferRequestBudget, learn: () => void) {
-  if (!(await refreshDestinationFor(ctx, { brandId }, userId, budget)).verified) return 0;
+/** What waited in Buffer when it was counted, and how many requests one send needs. */
+type Count = NonNullable<Awaited<ReturnType<typeof refreshCapacityFor>>["counted"]> & { leastRequests: number };
+
+/** Asks Buffer about the account and what waits there. Undefined when nothing can be sent now. */
+async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: BufferRequestBudget, learn: () => void): Promise<Count | undefined> {
+  if (!(await refreshDestinationFor(ctx, { brandId }, userId, budget)).verified) return undefined;
   // Sending looks the account up once more.
   const leastRequests = budget.requests! + SEND_REQUESTS;
   learn();
-  return (await refreshCapacityFor(ctx, { brandId }, userId, budget, true)).complete ? leastRequests : 0;
+  const { counted } = await refreshCapacityFor(ctx, { brandId }, userId, budget, true);
+  return counted && { ...counted, leastRequests };
 }
 
 /** What this run did so far. */
 type Progress = {
   /** Articles that were checked, and posts whose images were brought to Buffer, or could not be. */
   refreshed: Id<"v2Posts">[]; uploaded: Id<"sendConfirmations">[];
-  /** One is on its way. */
-  sent: boolean;
+  /** What Buffer calls the posts that are on their way. */
+  sent: string[];
+  /** Buffer's queue was not what had been counted. */
+  moved?: true;
 };
 
 /** Sends in the order of their times, for as long as there is a place. True when Buffer has to be read again before it can go on. */
-async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Progress, leastRequests: number, budget: BufferRequestBudget) {
-  const { refreshed, uploaded } = progress;
+async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Progress, { destination, ids, leastRequests }: Count, budget: BufferRequestBudget) {
+  const { refreshed, uploaded, sent } = progress;
   const done: Id<"sendConfirmations">[] = [];
-  while (budget.remaining >= leastRequests && (budget.backoffUntil ?? 0) <= Date.now()) {
+  const enough = () => budget.remaining >= leastRequests && (budget.backoffUntil ?? 0) <= Date.now();
+  const others = (queue: string[]) => queue.filter((id) => !sent.includes(id)).sort().join();
+  while (enough()) {
     const next = await ctx.runMutation(internal.topUp.next, { accountId, refreshed, done });
     if (next.step === "stop") break;
     if (next.step === "article") {
@@ -60,8 +70,24 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
       continue;
     }
     const { postId, confirmationId, reviewed } = next;
-    const result = await executeBufferSubmit(ctx, { postId, confirmationId, reviewed, leastRequests }, userId, budget);
-    if (result.outcome === "scheduled") progress.sent = true;
+    let moved = false, stopped = false;
+    const beforeClaim = async () => {
+      // The import and other posts came after the count. Whatever the owner did in Buffer meanwhile counts too.
+      const now = await readBufferQueue(destination, bufferAdapterContext(budget));
+      moved = now.complete && others(now.providerPosts.map(({ id }) => id)) !== others(ids);
+      // The claim uses the confirmation up, so what follows must not fail for want of requests.
+      stopped = !now.complete || moved || !enough();
+      return !stopped;
+    };
+    const result = await executeBufferSubmit(ctx, { postId, confirmationId, reviewed, beforeClaim }, userId, budget);
+    if (moved) {
+      // Twice in one run is for the next run.
+      const again = !progress.moved;
+      progress.moved = true;
+      return again;
+    }
+    if (stopped) break;
+    if (result.outcome === "scheduled") sent.push(result.providerPostId!);
     // Buffer was asked to create it and did not clearly do so. Somebody has to look before more is sent.
     else if (result.attemptId || result.outcome === "unknown") break;
     else if (result.uploaded || result.safeReason) {
@@ -79,7 +105,7 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
 
 async function topUp(ctx: ActionCtx, account: Account) {
   const { accountId, userId, brandId } = account;
-  const progress: Progress = { refreshed: [], uploaded: [], sent: false };
+  const progress: Progress = { refreshed: [], uploaded: [], sent: [] };
   const { refreshed } = progress;
   const look = () => ctx.runMutation(internal.topUp.look, { accountId, refreshed });
   let found = await look();
@@ -91,25 +117,25 @@ async function topUp(ctx: ActionCtx, account: Account) {
   if (!found.ask) return;
 
   try {
-    // Each round but the last brought the images of one more post to Buffer.
+    // Another round follows when images were brought to Buffer, or when something changed there.
     for (let again: boolean | null = true; again;) {
       // First what waits in Buffer, then what is out. A post that goes out in between is in the second answer.
-      const leastRequests = await alone(ctx, (budget, learn) => count(ctx, account, budget, learn));
-      if (leastRequests === null) return;
-      if (!leastRequests) break;
+      const counted = await alone(ctx, (budget, learn) => count(ctx, account, budget, learn));
+      if (counted === null) return;
+      if (!counted) break;
       // There may be no place after all. This count says when it is worth asking again.
       if (!(await look()).ask) return;
       const imported = await importFor(ctx, userId, brandId);
       if (imported.refused === "busy" || imported.refused === "running") return;
       // Without a complete answer about what is out, `next` finds nothing to send.
-      again = await alone(ctx, (budget) => send(ctx, account, progress, leastRequests, budget));
+      again = await alone(ctx, (budget) => send(ctx, account, progress, counted, budget));
       if (again === null) return;
     }
   } catch (error) {
     // The account's own state says what is wrong with it. No post is blamed.
     console.error("Waiting posts could not be sent.", error instanceof Error ? error.message : "");
   }
-  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent: progress.sent });
+  await ctx.runMutation(internal.topUp.noteRun, { accountId, sent: progress.sent.length > 0 });
 }
 
 /** Sends what the owner confirmed while Buffer was full. Does nothing unless automatic sending is on. */
