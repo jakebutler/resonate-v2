@@ -7,7 +7,7 @@ import { submissionChecks } from "../lib/approvalGate";
 import { exactScheduleHold } from "../lib/articleContracts";
 import { destinationHold, firstCommentHold, type BufferDestination } from "../lib/bufferContracts";
 import { findUnpublishable } from "../lib/publishableText";
-import { routeRefusal, type PublishRoute } from "../lib/publishRoute";
+import { routeRefusal, type BrandRoute, type PublishRoute } from "../lib/publishRoute";
 import { channelLimitHold, currentChannelLimit } from "../lib/queueCapacity";
 import { linkedInPayload } from "../lib/socialPayload";
 import type { Id } from "./_generated/dataModel";
@@ -64,10 +64,12 @@ export type ReadinessCheck = {
   sentence: string;
   fix?: Fix;
 };
+/** Without the name of the channel: anyone can join a brand, and nobody needs it on the page. */
+type ShownRoute = Exclude<PublishRoute, BrandRoute> | Omit<BrandRoute, "channelName">;
 export type PublishReadiness = {
   recovery?: PublishRecovery;
   ready: boolean;
-  route: PublishRoute;
+  route: ShownRoute;
   checks: ReadinessCheck[];
   preview?: {
     text: string;
@@ -282,11 +284,13 @@ export async function readPublishReadiness(
 ): Promise<PublishReadiness> {
   const { post, reason: access } = await bufferAccess(ctx, userId ?? (await requireUserId(ctx)), postId);
   if (!post) throw new Error("Post not found");
-  const { route: found, row, foreign } = await readPublishRoute(ctx, post);
-  // The page does not say which account it is when that account is someone else's.
-  const route = foreign && found.kind === "brand-route" ? { ...found, channelName: "", routable: false } : found;
+  const { route, row, foreign } = await readPublishRoute(ctx, post);
+  const { destinationIdentity } = route.kind === "brand-route" ? route : {};
+  const shown: ShownRoute = route.kind !== "brand-route" ? route : {
+    kind: route.kind, brandId: route.brandId, routable: route.routable && !foreign, ...(destinationIdentity ? { destinationIdentity } : {}),
+  };
   if (await archivedSeriesId(ctx, post))
-    return {ready:false, route, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
+    return {ready:false, route: shown, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
   const intent = await latestIntent(ctx, postId);
   const routable = route.kind === "brand-route" && route.routable;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;
@@ -417,11 +421,11 @@ export async function readPublishReadiness(
           },
   ];
   if (checks.some((c) => c.result === "fail" || c.result === "unknown"))
-    return { ready: false, route, checks, recovery };
+    return { ready: false, route: shown, checks, recovery };
   return {
     ready: true,
     recovery,
-    route,
+    route: shown,
     checks,
     preview: {
       text,

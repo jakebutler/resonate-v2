@@ -6744,3 +6744,31 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 06:35:05 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feedModel.ts
+- M	convex/publishReadiness.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feedModel.ts
+- M  convex/publishReadiness.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed

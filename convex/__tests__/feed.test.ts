@@ -400,6 +400,21 @@ describe("accepting dates", () => {
       await f.add({ article: a, content: "Two reads: https://example.com/b", day: "2026-03-12", approved: true });
       return f.accept(await f.move(good, "2026-03-03"), await f.move(await f.add({ article: b }), "2026-03-04"));
     }],
+    ["an article whose refused post can still be sent again", /same article/, async (f, good) => {
+      const article = await f.article("a");
+      const refused = await f.add({ article, day: "2026-03-04", approved: true });
+      await f.t.run(async (ctx) => {
+        const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", refused)).first())!;
+        await ctx.db.insert("v2PublishAttempts", {
+          postId: refused, intentId: intent._id, userId: "owner", providerId: "buffer", status: "retryable-failure", idempotencyKey: "k", retryCount: 0,
+          sanitizedResponse: {}, createdAt: NOW, updatedAt: NOW,
+          submissionSnapshot: { postId: refused, brandId: "corvo", channelId: "linkedin", title: "t", content: "c", timezone: zone },
+        });
+      });
+      expect((await f.detail(refused))!.status).toBe("failed");
+      const other = await f.add({ article });
+      return f.accept(await f.move(good, "2026-03-05"), await f.move(other, "2026-03-03"));
+    }],
     ["a post in two article series before the second one is live", /will not be live/, async (f, good) => {
       const post = await f.add();
       await f.inArticleSeries(post, await f.article("live"));
@@ -1287,7 +1302,10 @@ describe("posted by hand", () => {
 
   it("lets nobody else send to an account that is linked for its owner", async () => {
     const f = await fixture();
-    expect((await f.read()).ready).toBe(true);
+    const mine = await f.read();
+    expect(mine).toMatchObject({ ready: true, route: { routable: true } });
+    // The page never gets the name of the channel, whoever asks.
+    expect(mine.route).not.toHaveProperty("channelName");
     // Anyone who signs in can join a brand. The account belongs to the person it was linked for.
     await f.t.run(async (ctx) => {
       const link = (await ctx.db.query("linkedInAccounts").first())!;
@@ -1314,7 +1332,7 @@ describe("posted by hand", () => {
     const saved = await f.user.query(api.bufferDestinations.get, { brandId: "corvo" });
     expect(saved).toMatchObject({ error: expect.stringMatching(/another workspace/) });
     expect(saved!.destination).toBeUndefined();
-    expect(readiness.route).toMatchObject({ channelName: "", routable: false });
+    expect(readiness.route).toMatchObject({ kind: "brand-route", routable: false });
     expect(JSON.stringify([readiness.route, await f.user.action(api.bufferLive.refreshCapacity, { brandId: "corvo" })])).not.toMatch(/org|page/);
   });
 
