@@ -6472,3 +6472,61 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 01:57:07 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- D	components/QueuePlanningPanel.tsx
+- D	components/QueueReleasePanel.tsx
+- M	components/SeriesWorkspace.tsx
+- D	components/__tests__/QueuePlanningPanel.test.tsx
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/PublishedList.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/ScheduleReview.tsx
+- D	e2e/queue-planning.spec.ts
+- D	e2e/queue-release.spec.ts
+- A	e2e/queue.spec.ts
+- M	e2e/series-url-filters.spec.ts
+- M	e2e/test-support/fixtures/index.ts
+- A	e2e/test-support/fixtures/queueFeed.fixture.ts
+- D	e2e/test-support/fixtures/queuePlanning.fixture.ts
+- D	e2e/test-support/fixtures/queueRelease.fixture.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- D  components/QueuePlanningPanel.tsx
+- D  components/QueueReleasePanel.tsx
+- M  components/SeriesWorkspace.tsx
+- D  components/__tests__/QueuePlanningPanel.test.tsx
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/PublishedList.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/ScheduleReview.tsx
+- D  e2e/queue-planning.spec.ts
+- D  e2e/queue-release.spec.ts
+- A  e2e/queue.spec.ts
+- M  e2e/series-url-filters.spec.ts
+- M  e2e/test-support/fixtures/index.ts
+- A  e2e/test-support/fixtures/queueFeed.fixture.ts
+- D  e2e/test-support/fixtures/queuePlanning.fixture.ts
+- D  e2e/test-support/fixtures/queueRelease.fixture.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen

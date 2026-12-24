@@ -47,6 +47,12 @@ export const timeWords = (at: number, timezone: string) =>
 export const posts = (count: number) => `${count} ${count === 1 ? "post" : "posts"}`;
 export const viewsWords = (impressions: number | null) =>
   impressions === null ? null : `${impressions.toLocaleString("en-US")} ${impressions === 1 ? "view" : "views"}`;
+/** The start of a post, without repeating the title that is shown above it. */
+export function excerptWords(title: string, excerpt: string) {
+  const name = title.replace(/[….\s]+$/, "");
+  const rest = name && excerpt.toLowerCase().startsWith(name.toLowerCase()) ? excerpt.slice(name.length).replace(/^[\s.:;,!?…–—-]+/, "") : excerpt;
+  return rest || null;
+}
 const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
 
 export function agoWords(at: number, now: number) {

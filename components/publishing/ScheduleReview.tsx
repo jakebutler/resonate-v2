@@ -49,7 +49,7 @@ const fixNames: Record<string, string> = {
   "seriesPlacement.placeSequence": "Open series",
 };
 function checkSentence(check: ReadinessCheck) {
-  if (check.id === "plan-limit" && check.result === "unknown") return "Confirm the queue limit for this account in Queue planning.";
+  if (check.id === "plan-limit" && check.result === "unknown") return "Tell Resonate how many posts Buffer can hold for this account.";
   if (check.result === "unknown") return `We could not check ${unknownChecks[check.id] ?? "this requirement"}. Check it before scheduling.`;
   if (check.fix?.kind === "setting") return "The Buffer connection needs to be set up.";
   return check.sentence;
@@ -296,7 +296,7 @@ export function focusScheduleFix(root: ParentNode | null, target: string, brandI
   if (target === "Connections" || target === "Settings") { window.location.assign("/#connections"); return; }
   if (target === "seriesPlacement.placeSequence") { window.location.assign("/series"); return; }
   if (target === "queuePlanning.confirmConstraint" && brandId) {
-    window.location.assign(`/queue?brandId=${encodeURIComponent(brandId)}`);
+    window.location.assign(`/queue?brandId=${encodeURIComponent(brandId)}&section=limits`);
     return;
   }
   if (!root) return;

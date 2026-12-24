@@ -21,6 +21,8 @@ import type { BrandId, Overview } from "./types";
 
 const REFRESH_MS = 5 * 60_000;
 const FILL_WEEKS = 9;
+/** The pages first. The personal profile is copied and posted by hand. */
+const accounts = [...BRANDS].sort((a, b) => Number(a.id === "personal") - Number(b.id === "personal"));
 type Open = { panel: "post"; id: string; then?: string[] } | { panel: "fill"; day?: string };
 
 /** One account's feed. Errors come back as values, so the page can say what went wrong. */
@@ -45,7 +47,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 }) {
   const { isAuthenticated } = useConvexAuth();
   const brands = useQuery(api.publishing.listBrands, isAuthenticated ? {} : "skip");
-  const mine = BRANDS.filter(({ id }) => brands?.some((brand) => brand?.brandId === id));
+  const mine = accounts.filter(({ id }) => brands?.some((brand) => brand?.brandId === id));
   const [wanted, setWanted] = useState(initialBrandId ?? "corvo");
   const brandId = (mine.find(({ id }) => id === wanted) ?? mine[0])?.id as BrandId | undefined;
   const [seriesId, setSeriesId] = useState(initialSeriesId);

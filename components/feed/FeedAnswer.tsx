@@ -16,15 +16,15 @@ const dayState = {
 function Fortnight({ days, onDay }: { days: Day[]; onDay: (day: string) => void }) {
   return <div className="space-y-3">
     <ol aria-label="Next 14 days" className="grid grid-cols-7 gap-1.5 sm:grid-cols-14">
-      {days.map((day) => {
+      {days.map((day, index) => {
         const { word, mark } = dayState[day.state];
         const cell = <>
-          <span aria-hidden="true" className="text-rs-xs text-rs-ink-muted">{dayWords(day.day).slice(0, 2)}</span>
+          <span aria-hidden="true" className={cn("text-rs-xs", index ? "text-rs-ink-muted" : "font-medium text-rs-ink")}>{index ? dayWords(day.day).slice(0, 2) : "Today"}</span>
           <span aria-hidden="true" className={cn("flex h-9 w-full items-center justify-center rounded-control text-rs-md font-medium", mark)}>
             {day.state === "covered" ? <Check className="size-4" /> : Number(day.day.slice(8))}
           </span>
         </>;
-        const label = `${dayWords(day.day, "long")}: ${word}`;
+        const label = `${index ? "" : "Today, "}${dayWords(day.day, "long")}: ${word}`;
         return <li key={day.day} className="min-w-0">
           {day.state === "empty"
             ? <div aria-label={label} role="img" className="flex flex-col items-center gap-1">{cell}</div>

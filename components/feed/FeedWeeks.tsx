@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
-import { dayWords, posts, reasonWords, statusFor, timeWords, weekWords } from "@/lib/feed/words";
+import { dayWords, excerptWords, posts, reasonWords, statusFor, timeWords, weekWords } from "@/lib/feed/words";
 import type { FeedRow, Overview } from "./types";
 
 function DateBlock({ day }: { day: string }) {
@@ -16,15 +16,18 @@ function PostLine({ row, day, timezone, sendable, marked, onOpen }: {
   const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable);
   const where = row.kind === "linkedin" ? "Posted on LinkedIn"
     : row.series.length ? row.series.map((s) => (s.kind === "sequence" ? `Part ${s.order} of ${s.title}` : s.title)).join(" · ") : null;
+  const excerpt = excerptWords(row.title, row.excerpt);
   return <button type="button" onClick={onOpen}
     className={cn("flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left hover:bg-rs-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-rs-action", marked && "bg-rs-action-soft")}>
     <DateBlock day={day} />
-    <span className="min-w-0 flex-1 space-y-0.5">
-      <span className="line-clamp-2 block font-medium break-words">{row.title}</span>
-      <span className="line-clamp-1 block text-rs-sm break-words text-rs-ink-muted">{row.excerpt}</span>
-      <span className="block text-rs-sm text-rs-ink-subtle">{[row.at === null ? null : timeWords(row.at, timezone), where].filter(Boolean).join(" · ")}</span>
+    <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:justify-between sm:gap-3">
+      <span className="min-w-0 space-y-0.5">
+        <span className="line-clamp-2 font-medium break-words">{row.title}</span>
+        {excerpt && <span className="line-clamp-1 text-rs-sm break-words text-rs-ink-muted">{excerpt}</span>}
+        <span className="block text-rs-sm text-rs-ink-subtle">{[row.at === null ? null : timeWords(row.at, timezone), where].filter(Boolean).join(" · ")}</span>
+      </span>
+      <StatusPill tone={tone} className="shrink-0">{word}</StatusPill>
     </span>
-    <StatusPill tone={tone} className="shrink-0">{word}</StatusPill>
   </button>;
 }
 

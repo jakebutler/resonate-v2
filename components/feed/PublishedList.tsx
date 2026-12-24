@@ -17,7 +17,7 @@ export function PublishedList({ page, onOpen }: { page: Overview; onOpen: (id: s
       {live.slice(0, all ? undefined : FEW).map((item) => <li key={item.id}>
         <button type="button" onClick={() => onOpen(item.id)}
           className="w-full px-4 py-3 text-left hover:bg-rs-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-rs-action">
-          <span className="line-clamp-2 block font-medium break-words">{item.title}</span>
+          <span className="line-clamp-2 font-medium break-words">{item.title}</span>
           <span className="block text-rs-sm text-rs-ink-muted">{[dateWords(item.at!, page.cadence.timezone), viewsWords(item.impressions)].filter(Boolean).join(" · ")}</span>
         </button>
       </li>)}

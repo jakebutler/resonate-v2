@@ -173,7 +173,7 @@ export function PostPanel({ id, brandId, page, left, onClose, onOpen, onNext, on
         <div className="flex flex-wrap items-center gap-2">
           {canReview && <ScheduleReviewTrigger embedded postId={found.id as Id<"v2Posts">} label={reviewLabel} onFix={fix} />}
           {found?.kind === "post" && !page.sendable && ["not-confirmed", "missed", "draft"].includes(found.status) && <CopyButton primary text={found.text} />}
-          {onNext && <Button variant={canReview && found.status === "not-confirmed" ? "secondary" : "primary"} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
+          {onNext && <Button variant={!found || (canReview && found.status === "not-confirmed") ? "secondary" : "primary"} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
           {found?.url && <Button asChild variant="secondary"><a href={found.url} target="_blank" rel="noreferrer">Open on LinkedIn</a></Button>}
           {found?.kind === "post" && <Button asChild variant="ghost"><Link href={editor}>Open in the editor</Link></Button>}
           {found && page.sendable && <CopyButton primary={false} text={found.text} />}
