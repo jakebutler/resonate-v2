@@ -30,10 +30,24 @@ it("gives each problem a key that changes when it goes wrong again", () => {
   expect(keys([["A", "failed", "2026-02-24", "retry"]])).not.toContain(first);
   // Another try is another problem, but another date for a post that missed one is all that counts there.
   const failed = page([["A", "failed", "2026-02-24", "retry"], ["B", "missed", "2026-02-24", "new-date"]]);
-  const tried = (id: string) => problemsOf(failed, new Map([["A", id], ["B", id]])).map(({ key }) => key);
+  const tried = (id: string) => problemsOf(failed, new Map([["A", { id }], ["B", { id }]])).map(({ key }) => key);
   expect(tried("one")[0]).not.toBe(tried("two")[0]);
   expect(tried("one")[1]).toBe(tried("two")[1]);
   expect(keys([["A", "live", "2026-02-24"], ["B", "not-confirmed", "2026-03-04", "send"], ["C", "draft", "2026-02-24", "date"]])).toEqual([]);
+});
+
+it("says it again when Buffer gives up on a post that was only late", () => {
+  const late = page([["A", "needs-check", "2026-03-04", "check"], ["B", "failed", "2026-03-04", "retry"]]);
+  const [first, second, draft] = [undefined, "failed" as const, "provider-draft" as const]
+    .map((ended) => problemsOf(late, new Map([["A", { id: "one", ended }], ["B", { id: "one", ended }]])));
+  expect(new Set([first, second, draft].map(([post]) => post.key)).size).toBe(3);
+  expect([first, second, draft].map(([post]) => post.line.split(" AM. ")[1])).toEqual([
+    "We could not confirm this went out. Check it before doing anything else.",
+    "Buffer could not send it. Check it before doing anything else.",
+    "Buffer keeps it as a draft, so it does not go out by itself. Check it before doing anything else.",
+  ]);
+  // That sending failed already says so.
+  expect(second[1]).toEqual(first[1]);
 });
 
 it("names one problem in the subject and counts several", () => {

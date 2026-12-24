@@ -27,6 +27,8 @@ export const feedAlertTables = {
     /** The Monday of the last week that needs no weekly email any more. */
     week: v.string(),
     sentAt: v.optional(v.number()),
+    /** The address that got that last email. */
+    sentTo: v.optional(v.string()),
     /** Why an email that was due did not go out. */
     problem: v.optional(mailProblem),
     /** While someone is writing to this person, nobody else does. */
@@ -40,8 +42,14 @@ export const feedAlertTables = {
     name: v.string(),
     /** Posts that need the owner. Shown beside Queue in the menu. */
     waiting: v.number(),
-    /** When a post in Buffer is late, if nothing is heard of it before. */
-    lateAt: v.union(v.number(), v.null()),
+    /** The last change that is in that number. After a later one, it may be wrong. */
+    changedAt: v.optional(v.number()),
+    /** When time alone can change it. */
+    turnsAt: v.optional(v.union(v.number(), v.null())),
+    /** Where the owner's browser is. It counts the days of an account without a saved rhythm. */
+    timezone: v.optional(v.string()),
+    /** Part of `turnsAt` now. */
+    lateAt: v.optional(v.union(v.number(), v.null())),
     /** What Buffer said about the posts it has. Something else means it is time to look again. */
     watched: v.array(v.object({ id: v.id("v2ProviderStates"), seen: v.string() })),
     /** What is wrong now, and whether the owner was told or never has to be. */
@@ -49,6 +57,8 @@ export const feedAlertTables = {
       key: v.string(), title: v.string(), line: v.string(), told: v.boolean(),
       status: v.union(v.literal("failed"), v.literal("needs-check"), v.literal("missed")),
     })),
+    /** What the owner was told about posts that are in the archive now. Restoring one is no news. */
+    putAway: v.optional(v.array(v.string())),
     /** This account's part of Monday's email, while that one is due. */
     week: v.union(v.null(), v.object({ monday: v.string(), part: v.union(mailPart, v.null()) })),
   }).index("by_account", ["accountId"]),

@@ -1,6 +1,6 @@
 "use node";
 
-import { ARCHIVED_MESSAGE } from "./seriesArchive";
+import { ARCHIVED_MESSAGE, ARCHIVED_POST_MESSAGE, isArchiveMessage } from "./seriesArchive";
 import { uploadBufferMedia } from "../lib/bufferMediaUpload";
 import { mediaChanged, mediaRefusals } from "./bufferMedia";
 import { publicationRefusals } from "./publicationHold";
@@ -68,7 +68,7 @@ export async function executeBufferSubmit(
     return {
       submitted: false,
       liveGateOff: Boolean(reason),
-      reason: post?.archivedSeriesId ? ARCHIVED_MESSAGE :
+      reason: post?.archivedAt !== undefined ? ARCHIVED_POST_MESSAGE : post?.archivedSeriesId ? ARCHIVED_MESSAGE :
         reason ?? "Buffer API backoff is active; wait and prepare a fresh review.",
     };
   }
@@ -257,7 +257,7 @@ export const confirmAndSchedule = action({
     const outcome = result.outcome ?? (result.attemptId ? "unknown" : "refused");
     return {
       outcome,
-      sentence: result.safeReason ?? (result.reason === ARCHIVED_MESSAGE ? ARCHIVED_MESSAGE : outcome === "cancelled-before-send" || outcome === "rejected"
+      sentence: result.safeReason ?? (isArchiveMessage(result.reason) ? result.reason : outcome === "cancelled-before-send" || outcome === "rejected"
         ? stopGuidance(result.reason)
         : outcome === "stale-review" && result.reason ? result.reason : sentences[outcome]),
       changed: result.changed,

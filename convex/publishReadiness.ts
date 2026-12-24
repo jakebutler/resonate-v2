@@ -1,4 +1,4 @@
-import { archivedSeriesId, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { archiveHold, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { cachedAsset, inspectMedia, mediaIdentity, mediaRows, scheduleMedia } from "./bufferMedia";
 import { corvoWritingIssue } from "../lib/corvoWriting";
 import type { PublishRecovery } from "../lib/publishRecovery";
@@ -289,8 +289,9 @@ export async function readPublishReadiness(
   const shown: ShownRoute = route.kind !== "brand-route" ? route : {
     kind: route.kind, brandId: route.brandId, routable: route.routable && !foreign, ...(destinationIdentity ? { destinationIdentity } : {}),
   };
-  if (await archivedSeriesId(ctx, post))
-    return {ready:false, route: shown, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
+  const archived = await archiveHold(ctx, post);
+  if (archived)
+    return {ready:false, route: shown, checks:[fail("access", archived, action(archived === ARCHIVED_MESSAGE ? "series.restore" : "postArchive.restore"))]};
   const intent = await latestIntent(ctx, postId);
   const routable = route.kind === "brand-route" && route.routable && !foreign;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;

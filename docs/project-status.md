@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 08:21:03 PST
+Last updated: 12/24/2026 10:36:49 PST
 
 ## State
 
@@ -16,19 +16,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 6f1b32d test: cover the email row, the menu count and the limit question on their own
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
 
 ## Recent Commits
 
-- 6f1b32d test: cover the email row, the menu count and the limit question on their own
-- 20c3008 Merge branch 'main' into feat/queue-alerts-screen
-- e9bf1b7 Merge pull request #390 from jakebutler/feat/queue-alerts
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
+- 9fa37cd Archive only what was never out, and leave it out of its series too
+- 373ddf3 test: cover what stops an archived post, down to the last check before sending
+- 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 - 0abbe9e Merge branch 'feat/queue-alerts' into the released page
-- 4049587 Tell what is new and true, once, whatever fails on the way
 
 ## Local Working Tree
 
-- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/answer.ts
 
 ## Next Agent Pickup
 
@@ -37,4 +42,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts-screen
+- feat/post-archive

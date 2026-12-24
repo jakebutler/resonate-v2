@@ -159,7 +159,7 @@ export const getById = query({
       await Promise.all(
         workspaceLinks.map(async (link) => {
           const post = await ctx.db.get(link.postId);
-          return post ? { link, post } : null;
+          return post && post.archivedAt === undefined ? { link, post } : null;
         })
       )
     ).filter((item): item is NonNullable<typeof item> => item !== null);
