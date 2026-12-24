@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 13:04:02 PST
+Last updated: 12/24/2026 13:38:04 PST
 
 ## State
 
@@ -16,21 +16,27 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- f9d632d Merge pull request #393 from jakebutler/feat/article-posts
+- 316b529 Merge remote-tracking branch 'origin/main' into fix/buffer-checks-when-due
 
 ## Recent Commits
 
-- f9d632d Merge pull request #393 from jakebutler/feat/article-posts
-- e2afbeb Count everything that went out about an article, however long ago
-- 056d037 Say only what is known about earlier posts of an article
-- c4c611d Say never promoted only when it is known, and read 12 million as one number
-- e04ca09 Keep repeats 60 days apart in the plan too, and read short amounts of money
+- 316b529 Merge remote-tracking branch 'origin/main' into fix/buffer-checks-when-due
+- b9fba16 Merge pull request #396 from jakebutler/feat/article-post-orders
+- 7d96038 Count the first six hours from the send, and ask about due posts first
+- e4eaaf4 Tell what became of an ordered draft until it is dealt with
+- 86e5eaa Merge main
 
 ## Local Working Tree
 
-- M  convex/__tests__/articlePosts.test.ts
-- M  convex/articlePosts.ts
-- M  convex/feedTables.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/__tests__/publishReadiness.test.ts
+- M  convex/feed.ts
+- M  convex/publishReadiness.ts
+- M  convex/queuePlanning.ts
+- M  lib/__tests__/queueCapacity.test.ts
+- M  lib/queueCapacity.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ## Next Agent Pickup
 
@@ -39,4 +45,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-post-orders
+- feat/confirm-ahead

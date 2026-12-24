@@ -452,10 +452,9 @@ it("checks the article, comment and plan independently of time, account and queu
     firstComment: { ...f.destination.firstComment, value: "unsupported" },
   });
   await f.queue({ complete: false });
-  await f.limit({ checkedAt: 0 });
   const result = await f.read();
   for (const id of ["time", "article", "first-comment"]) expect(row(result, id)?.result).toBe("fail");
-  for (const id of ["account", "capacity", "plan-limit"])
+  for (const id of ["account", "capacity"])
     expect(row(result, id)?.result).toBe("unknown");
 });
 
@@ -743,12 +742,6 @@ const refusals: [string, string, string, (f: Fixture) => unknown, string?][] = [
     ({ queue }) => queue({ checkedAt: 0 }),
   ],
   [
-    "Confirm the destination's per-channel queue ceiling.",
-    "plan-limit",
-    "unknown",
-    ({ limit }) => limit({ checkedAt: 0 }),
-  ],
-  [
     "Verify the organization queue ceiling.",
     "capacity",
     "unknown",
@@ -760,6 +753,12 @@ const refusals: [string, string, string, (f: Fixture) => unknown, string?][] = [
   [
     "Queue capacity is full or retained for launch reservations.",
     "capacity",
+    "fail",
+    ({ queue }) => queue({ organizationLimit: 0 }),
+  ],
+  [
+    "Queue capacity is full or retained for launch reservations.",
+    "plan-limit",
     "fail",
     ({ limit }) => limit({ channelLimit: 0 }),
   ],

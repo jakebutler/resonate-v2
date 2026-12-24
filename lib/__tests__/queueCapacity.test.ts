@@ -67,7 +67,7 @@ describe("capacity evidence", () => {
     ).toMatchObject({
       channelUsed: 1,
       organizationUsed: 2,
-      channelFree: 9,
+      channelFree: 2,
       organizationFree: 1,
       availableForBacklog: 1,
     }));
@@ -79,10 +79,17 @@ describe("capacity evidence", () => {
   ])("holds unknown/incomplete/stale evidence", (obs) =>
     expect(capacityProjection(obs, 10, [], []).availableForBacklog).toBeNull(),
   );
-  it("holds unknown channel ceiling", () =>
-    expect(
-      capacityProjection(observation(), undefined, [], []).unknown,
-    ).toMatch(/per-channel/));
+  it.each([
+    ["what Buffer reports", undefined, 10, 10],
+    ["the owner's own lower number", 4, 10, 4],
+    ["never more than Buffer reports", 40, 10, 10],
+    ["nothing at all, when the owner says so", 0, 10, 0],
+  ])("allows %s", (_, own, organizationLimit, free) =>
+    expect(capacityProjection(observation([], { organizationLimit }), own, [], []))
+      .toMatchObject({ unknown: null, channelFree: free, availableForBacklog: free }));
+  it("does not put the owner's number in place of one that Buffer did not report", () =>
+    expect(capacityProjection(observation([], { organizationLimit: undefined }), 10, [], []))
+      .toMatchObject({ unknown: "Verify the organization queue ceiling.", channelFree: null, availableForBacklog: null }));
   it("counts an uncertain claim once, then its confirmed provider row once", () => {
     const claims = [
       {

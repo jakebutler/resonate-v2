@@ -24,7 +24,7 @@ import { ownedSeries, seriesPost } from "./series";
 import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
 import { queueObservationValidator } from "./queueValidators";
-import { capacityProjection, currentChannelLimit } from "../lib/queueCapacity";
+import { capacityProjection } from "../lib/queueCapacity";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
 import { scheduleToUtcIso } from "../lib/schedules";
 import { fingerprintPostContent } from "../lib/domain";
@@ -115,12 +115,9 @@ export async function queueCapacity(
             legacyComplete,
         }
       : null;
-  const channelLimit = currentChannelLimit(constraint);
-  // The organisation limit expires with the queue count. Only the channel
-  // limit can come from the longer-lived plan confirmation.
   const projection = capacityProjection(
     observation,
-    channelLimit,
+    constraint?.channelLimit,
     reservations,
     [...claims, ...legacy],
   );

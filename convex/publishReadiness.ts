@@ -8,7 +8,6 @@ import { exactScheduleHold } from "../lib/articleContracts";
 import { destinationHold, firstCommentHold, type BufferDestination } from "../lib/bufferContracts";
 import { findUnpublishable } from "../lib/publishableText";
 import { routeRefusal, type BrandRoute, type PublishRoute } from "../lib/publishRoute";
-import { channelLimitHold, currentChannelLimit } from "../lib/queueCapacity";
 import { linkedInPayload } from "../lib/socialPayload";
 import type { Id } from "./_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "./_generated/server";
@@ -185,18 +184,18 @@ function capacityCheck(
   if (account.result !== "pass")
     return unknown("capacity", "Not checked, because the account check did not pass.", refreshCapacity);
   const { reason, capacity } = allocation;
+  if (capacity.constraint?.channelLimit === 0)
+    return fail(
+      "plan-limit",
+      "The limit for this account is set to 0, so Resonate sends nothing.",
+      action("queuePlanning.confirmConstraint"),
+    );
   if (!reason) return pass("capacity", "The queue has space.");
   if (reason === time) {
     return capacity.constraint?.dailyLimit === undefined
       ? pass("capacity", "The queue has space.")
       : unknown("capacity", "Choose a time to check the daily limit.", field("scheduledTime"));
   }
-  if (reason === channelLimitHold(undefined))
-    return unknown(
-      "capacity",
-      "Queue space is unknown until the plan limit is confirmed.",
-      action("queuePlanning.confirmConstraint"),
-    );
   switch (reason) {
     case "Queue capacity is full or retained for launch reservations.":
       return fail("capacity", "All queue space is used or reserved.", refreshCapacity);
@@ -377,13 +376,6 @@ export async function readPublishReadiness(
     account,
     ...(firstComment ? [commentCheck(row?.destination)] : []),
     capacityCheck(allocation, account, time),
-    channelLimitHold(currentChannelLimit(capacity.constraint))
-      ? unknown(
-          "plan-limit",
-          "The queue limit is unknown. Confirm it with a note about where you saw it.",
-          action("queuePlanning.confirmConstraint"),
-        )
-      : pass("plan-limit", "The account’s queue limit is confirmed."),
     ...(post.companionLink || article ? [articleCheck(article)] : []),
     earlierCheck(earlier),
     ...(published ? [fail(

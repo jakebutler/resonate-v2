@@ -1,6 +1,6 @@
 # Queue: keep the feed full
 
-Status: rev 3, 2026-12-24. Owner interview done (18 answers, §2). Built by Claude Opus 5.6; GPT Astra 6.3 reviews this plan and every slice adversarially. Astra found rev 1 not ready. On rev 2 it cleared S1 and S2 to build with corrections and kept S4 (automatic sending) not ready. Rev 3 makes those corrections; S4 is reviewed again before any of it is built. §8 lists the answers.
+Status: rev 4, 2026-12-24. S1, S2, S3 and the server part of S5 are live. Owner interview done (18 answers, §2). Built by Claude Opus 5.6; GPT Astra 6.3 reviews this plan and every slice adversarially. Astra found rev 1 not ready. On rev 2 it cleared S1 and S2 to build with corrections and kept S4 (automatic sending) not ready. Rev 3 made those corrections. Rev 4 replaces S4 with a much smaller design, which is reviewed before any of it is built. §8 lists the answers.
 
 This repository is public. Real post text, audience numbers and account ids stay out of this file, tests and pull requests.
 
@@ -110,42 +110,71 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 - Monday 07:00 in the feed's timezone: last week's posts, this week's posts, open days with suggestions, what needs him.
 - Missing settings show "Email is not set up" on the page. The count on **Queue** works without email.
 
-### S4 — Confirm the plan, then top up (not cleared to build; design below goes to review first)
+### S4 — Confirm now, send when there is room (rev 6)
 
-**What he confirms.** `feed.confirmPreview` builds, on the server, what would be sent: assembled text, images in order with their descriptions, first comment, account name, date, time and timezone. It does not depend on free slots, so sixteen posts can be confirmed while ten are in Buffer.
+**Why so small.** Almost all of it exists: `buildReviewed` keeps one digest per part of a post, the claim compares them in the transaction that takes the place, and an attempt records everything that happens afterwards. Missing is a place to keep a "yes" until there is room, and something that acts on it.
 
-**Owner of the account, everywhere.** Every path that reads, uploads, sends or cancels through Buffer requires the exact `linkedInAccounts` binding: person, brand, organisation, channel. Today brand membership is enough, and any signed-in user can give themselves that. Released as its own change, after the owner's accounts are bound in production, so his own sending never stops.
+**What the owner does.** Nothing new. "Review and confirm" shows the same preview as today. When a full queue is the only thing in the way, the button is there as well, and the sentence under it says: "Buffer is full. Resonate sends this there as soon as a place is free." The row then says **Confirmed**, and counts as going out. "Take it back" undoes it. When Buffer has room, confirming sends right away, as today.
 
-**Two values, two jobs.**
-- *Authorization* (lasts until used): digest of the assembled post, ordered media with their approvals, due instant, account, intent, the article's editorial and artifact version, every series membership with its revision, variant state, the latest earlier attempt, and `authorizationRevision`.
-- *Execution review* (minutes): today's `buildReviewed` value, fetched fresh by the worker once readiness passes.
+**Table `sendConfirmations`:** `userId, brandId, postId, post (digest), parts, dueAt, confirmedAt, updatedAt, attemptId?, takenBackAt?, held?: {code, at}`. One row per post; confirming again replaces it.
 
-The claim checks both. The existing reviewed attempt, claim binding, upload, receipt and recovery code is used unchanged.
+- `post` is a digest of the whole saved post, its publishing record, its article and its series. Every function that edits, approves, unapproves, archives or restores a post changes its `updatedAt`, so a change that is undone again still ends the confirmation, and no edit function needs to know about this table. Left out is only what sending and checking write themselves: `bufferAssetBindings` of the post, `activeBufferClaimKey` and `updatedAt` of the record.
+- **Its article:** the editorial fingerprint, the artifact version and `updatedAt` of the article's post. Checking the article again changes none of them (`articleDependencies.ts:184–197` writes `blogPrStatus`, `blogPrUpdatedAt` and `status`).
+- **Its series:** id and `revision` of every series it is in, by link or by campaign, found the way `archivedSeriesId` finds them. Archiving and restoring raise the revision (`series.ts:262`).
+- `parts` is what `buildReviewed` returned, without `evidence` and `version`, which are about the moment of sending. It covers the account, which is not in the post, and the images, and gives the words for what changed. `payloadHash` stays in it as an extra comparison.
 
-**`authorizationRevision`** is a counter on the post, raised by every edit, date change, unapproval, archive and replacement. Manual reviews bind it too. An old request can therefore never bring back an approval that was withdrawn, and unapproving during a manual send's image upload no longer gets undone.
+**One pure function decides what a confirmation is worth now:** `confirmationState(row, current, now)` → `waiting`, `changed` (with what), `too-late` (less than 15 minutes to its time), `taken-back` or `used` (it has an `attemptId`). The page, the watcher, the step that sends, the claim and the last check all call it. Nothing has to run for a confirmation to end, so a worker that is switched off or stuck cannot leave one standing.
 
-**Table `sendAuthorizations`:** `userId, brandId, postId, revision, digest, dueAt, confirmedAt, attemptId?, ended?: {reason, at}`. Open means neither `attemptId` nor `ended`. There is no second delivery state: once `attemptId` is set, everything shown comes from the attempt, its claim and the provider record, through the existing recovery rules. A timeout is never evidence that Buffer received nothing.
+**Confirming (`sendConfirmations.confirm`, a mutation).** Runs `readPublishReadiness`, which gets one more result: `waits: true` when every check passes except `capacity`, and that one says "full". It then returns the preview and the reviewed value, as for a ready post. A full day (the daily ceiling) is a different answer and does not wait. The mutation compares the value the screen showed with the current one, like the claim does. Then it approves the text and stores the account review with the same two functions the claim uses, and writes the row last, so that its digest includes them. It needs an editor of the brand, a post that is not a pending or rejected variant, no launch reservation for this post, and a `linkedInAccounts` row that ties this person to exactly this account.
 
-**Before a claim, checks run in this order and the first one that applies wins:**
-1. Withdrawn: edited, re-dated, unapproved, archived, deleted, posted by hand, replaced, access or account binding gone → ended.
-2. Too late: less than 15 minutes to its time → ended. Checked again after an upload and in the last check.
-3. Changed: digest differs, variant rejected, image permanently refused → ended, with what changed.
-4. Unanswered "already posted" match → stays open, **needs you**; "no" lets it continue.
-5. No slot, stale check, low request allowance, Buffer asked to wait, sending switched off → stays open.
+**The step that sends (`topUp.run`, an internal action).** Once an hour, after the status check and inside the same job, and once right after a confirmation. One run works through the confirmations of an account in the order of their times, with one budget. It never starts itself again.
+1. Stop unless `BUFFER_TOP_UPS=on`.
+2. **Choose without asking Buffer.** A confirmation is taken when it is `waiting` and everything passes that can be known from the database: the readiness checks other than account, space and article, the repeat check, and one post a day. The article is checked next, which asks the article's own site and not Buffer. What does not pass is held, with its reason, and costs no Buffer request, however long it lasts. Nothing left: stop.
+3. **Is there likely to be room?** From the last complete count: a post in it is taken as gone only when its time plus ten minutes lies after that count and before now. One that was already overdue when it was counted is stuck, and still takes its place. Claims the count does not show are added. No likely room, and the count is less than 23 hours old: stop.
+4. **Not too often.** A run that asked Buffer and could send nothing notes that on the account (`linkedInAccounts.topUp: {at, problem}`). The next one waits six hours, unless a confirmation, the account or the limit changed since.
+5. Take the shared Buffer lock, with one budget for everything below and the importer's reserve of 300 requests a month. `finishPoll` gives both back, whatever happens.
+6. Read once per run: the account, what is on LinkedIn, and the queue. If one of them does not finish, nothing is sent. The queue count now also brings the text of each waiting post, so a post that was scheduled by hand is compared like one that is out, on whatever day it is. A row on this account without a readable text makes the count incomplete.
+7. For each chosen confirmation, while there is room: look again at the repeat check and one post a day, now with fresh facts. **One post a day:** if the count or LinkedIn has a post on that day that Resonate did not send, it is held. A different text on the same day is not a repeat, but the owner may have replaced this one by hand.
+8. `readPublishReadiness` for the owner. Everything has to pass, and approval and account review have to pass as well: "confirming will approve this" is not enough here.
+9. `executeBufferSubmit` with the fresh reviewed value and the confirmation's id. Upload, claim, last check, receipt and recovery stay as they are. Its branch for a switched-off gate asks a public query that needs a session; for this caller it only returns the refusal.
+10. Count the queue again before the next one. An unclear answer ends the run.
 
-Confirming again replaces an open authorization in one step. The claim sets `attemptId`; from then on the authorization is used, whatever happens.
+**The claim, in its one transaction, also requires:** the confirmation belongs to this post and person and is `waiting`; its digest and parts equal the current ones; the post and its record are approved right now; the post is not a pending or rejected variant; the account link is still there. In this mode the claim never approves anything. It sets `attemptId`. From then on the confirmation is used up, whatever the result, and the post shows what the attempt says, through the rules that exist. A lost answer is "needs a check", never a second try.
 
-**Top-up.** An authorization mode of the existing `executeBufferSubmit`, not a second implementation. One post per scheduled step, soonest first. A short lock avoids duplicate checks; it is not what prevents a second send, the claim is.
+**The last check before Buffer creates the post** is not the same comparison, because the claim itself wrote an attempt and the claim key. It requires that the confirmation is the one this attempt used up and was not taken back, that the digest is still the same (it leaves out what the claim writes), that all parts are the same except `attempt`, and that the switch is on and the account link is there. Whether another send exists is asked by the check that is already there for reviewed sends (`publishing.ts:3212`). The upload before the claim stores files only; it never touches an approval.
 
-**First comment.** Support for it is confirmed by hand and lasts 24 hours. The page shows until when. When it runs out, the post needs him: confirm support again (post unchanged), or move the comment into the post, which shows the exact result and needs a new confirmation. Such a post is not counted as covered.
+**When it does not work out.**
+| What | Then |
+|---|---|
+| Text, image, first comment, date, time, account, article, series or approval changed, or post or series archived | `changed`. The post says "Not confirmed" again, with what changed. Undoing the change does not bring it back |
+| Taken back | "Not confirmed" |
+| Less than 15 minutes to its time | `too-late`. It becomes a missed post, and the owner gets the email about it |
+| Article not live, looks like a post that is out or waiting in Buffer, another post that day, first comment support ran out (it lasts 24 hours; the sentence says where to renew it) | Held, with the sentence from the check and the way out. The next post in line is tried. Looked at again every hour without asking Buffer |
+| Image refused by Buffer | Held until the image is changed, which ends the confirmation. Not tried again |
+| Account disconnected or paused, sending switched off, Buffer asks to wait, few requests left, the count or the import failed | The whole run stops. Nothing is written on the post; the page shows the account's own problem as it does today. Tried again after six hours |
 
-**Slots.** One helper gives the channel's effective limit to planning, readiness, dispatch, series review and release: Buffer's reported number, or the owner's lower one. The owner's number no longer expires after 30 days, but it stops being evidence about Buffer and is only a personal ceiling. Zero shows as "Paused by you". Buffer documents the limit as per channel; the organisation-wide subtraction is removed only if a read-only check of the plan's limits confirms that, and otherwise stays.
+**The watcher does not depend on the worker.** `feedWatch` reads confirmations itself, also when sending is switched off or Buffer is down. A held one counts as "needs you" in the page's first sentence, the menu number and the Monday email. The owner gets a same-day email when a held post has less than 48 hours left, and when any confirmed post has less than 24 hours left and is still not in Buffer, with the reason if one is known. For that, `worthALook` and `lastChange` look at the newest change in `sendConfirmations`, and `nextTurn` includes the moments 48 hours, 24 hours and 15 minutes before the time of a confirmed post.
 
-**Reservations.** Creating one is switched off on the server when the old page goes. Releasing stays. Neither accounting path counts one as a free slot. A post with one cannot be confirmed or claimed.
+**The limit.** Today the owner has to type in Buffer's limit again every 30 days, or nothing can be sent. Buffer reports its limit with every count. So the limit that counts is Buffer's number, or the owner's own lower ceiling if there is one, which no longer runs out. An unknown number, an incomplete or old count, and the daily ceiling refuse as they do now. Zero shows as "Paused by you".
 
-**Requests.** The key allows 3,000 calls in 30 days, 600 a day. An hourly full check would cost 4,320 on its own. So a top-up runs only when something can have changed: right after a confirmation, ten minutes after a post in Buffer was due, and once a day. Destination and slot checks share one account lookup. Status checks stay one lookup per post, but only for posts that are due, just sent, or unchecked for a day. A shared counter on the Buffer control row records what the last answer said was left; every operation reserves what it needs in full before it starts. Under 300 left, imports pause and top-ups wait, and the owner is told. No rate-limit headers means the counter falls by what was used. Target: under 1,000 calls in 30 days, proven by a simulated month.
+**Requests.** About twelve for a run that sends one post: account 2, LinkedIn 3, count 2, create 1, checks 3, and up to a few more for images. Each further post in the same run costs about six. With thirteen posts a month, one look a day, the status checks (400 in a normal month with ten places taken) and the daily import, a normal month is about 850 of 3,000. A problem that lasts costs at most four tries a day. The simulated months in the tests count every request, also failed ones and those that wait for an image.
 
-**Switch.** Off unless `BUFFER_TOP_UPS=on`, which needs working alerts and Astra's 25 required tests.
+**Not in this slice.** Moving a post to another day by itself (rule 7). Confirming several posts with one click: each one is read first. The profile: it stays by hand.
+
+**Tests that have to pass before it is switched on.**
+1. The sixteen-post test (§7), with a fake Buffer that enforces ten places over a simulated month. Every post ends in a named state, each at most once in Buffer, in the order of their times.
+2. A plain success, with and without images, also for a post that was rejected once before: the claim's own writes pass the last check.
+3. For every part of a post: change it after confirming, and nothing is sent. Change it and change it back: still nothing. The same between the upload and the claim, and between the claim and the last check.
+4. Withdraw approval, archive the post, archive its series, mark as posted, change the article: before the run and during the upload. Approve or restore again: still not sent. Checking the article again changes nothing. A post in two series, and one that is only in a campaign's series.
+5. Two runs at once, a run while the owner presses the button, a run that dies before and after the claim: at most one post in Buffer.
+6. A held post does not stop the ones after it. An account problem stops all and writes nothing on any post.
+7. Another member of the brand, and someone whose link was removed, cannot confirm and is not sent for.
+8. Switched off: waiting in line is not offered, confirmations stay as they are, nothing is asked. The emails about 48 and 24 hours still go out, each once, also after a run that died.
+9. A full queue costs one look a day, also with a post in it that is stuck past its time. Thirty days with free places and holds that last (article offline, repeat, first comment, account disconnected) stay under 1,000 requests.
+10. The same words scheduled by hand in Buffer, on that day or on another: held. Published in the meantime and gone from the count: held. Other words on that day: held. A text that cannot be read: nothing is sent.
+11. A full queue and a full day at once do not wait in line. A reservation that was made after the confirmation stops it.
+
+**Order of work.** (a) The limit rule, on its own. (b) Table, confirm, take back, the run and the claim, switched off, with the watcher. (c) The screen. (d) A rehearsal against the fake Buffer with a copy of the real calendar. (e) `BUFFER_TOP_UPS=on`, after Dec 28's post is out.
 
 ### S5 — Promote again
 
