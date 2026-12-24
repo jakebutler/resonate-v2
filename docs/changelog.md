@@ -6799,7 +6799,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 06:41:06 PST
+## 12/24/2026 06:43:49 PST
 
 ### Summary
 
@@ -6807,30 +6807,14 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
 
 ### Working Tree Snapshot
 
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
 
 ### Branch
 
-- feat/queue-screen
-
-## 12/24/2026 06:42:11 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-
-### Working Tree Snapshot
-
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-
-### Branch
-
-- feat/queue-screen
+- feat/queue-feed
