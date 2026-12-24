@@ -460,12 +460,15 @@ it("lets a viewer look at what went wrong without asking them to fix it", async 
 it("corrects the number in the menu once, and only when it differs", () => {
   const base = page();
   const count = base.answer.counts.waiting;
-  fx.waiting = [{ brandId: "corvo", waiting: count + 2 }, { brandId: "personal", waiting: 9 }];
+  fx.waiting = [{ brandId: "personal", waiting: count }, { brandId: "corvo", waiting: count + 2 }];
   const ui = render(<FeedPage />);
   expect(fx.recount).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", waiting: count });
   change(ui, () => { fx.answer = page(); });
   expect(fx.recount).toHaveBeenCalledOnce();
   change(ui, () => { fx.waiting = [{ brandId: "corvo", waiting: count }]; });
+  expect(fx.recount).toHaveBeenCalledOnce();
+  // What stays on the page after a failed read is old, and the hourly look may know better.
+  change(ui, () => { fx.answer = new Error("offline"); fx.waiting = [{ brandId: "corvo", waiting: count + 1 }]; });
   expect(fx.recount).toHaveBeenCalledOnce();
   ui.unmount();
   // An account that is not linked has no number, and a failed read is no count.
@@ -495,6 +498,9 @@ it("turns emails on for the address that was typed, and off again", async () => 
   const on = { ...off, on: true, address: "robin@harbor.example" };
   change(ui, () => { fx.settings = on; });
   expect(screen.getByText("The first one is on its way.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Change where emails go" }));
+  expect(screen.getByLabelText("Send them to")).toHaveValue("robin@harbor.example");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   change(ui, () => { fx.settings = { ...on, sentAt: now - 3 * 60_000 }; });
   expect(screen.getByText("Last sent 3 min ago.")).toBeVisible();
   change(ui, () => { fx.settings = { ...on, sentAt: now, problem: "refused" }; });
@@ -511,6 +517,10 @@ it("offers no emails before they can be sent, or to someone without a linked acc
   fx.settings = { ready: false, on: false, address: null, sentAt: null, problem: null };
   const ui = render(<FeedPage />);
   expect(screen.queryByText("Emails")).toBeNull();
+  // Once they are on, it has to be said that they stopped, and they can be turned off.
+  change(ui, () => { fx.settings = { ready: false, on: true, address: "robin@harbor.example", sentAt: null, problem: "setup" }; });
+  expect(screen.getByText(/email is not set up correctly/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Turn off" })).toBeVisible();
   change(ui, () => { fx.settings = null; });
   expect(screen.queryByText("Emails")).toBeNull();
 });

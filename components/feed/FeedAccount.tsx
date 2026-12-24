@@ -105,7 +105,7 @@ function EmailRow({ now }: { now: number }) {
     {!on ? <p>Get an email when a post fails or misses its date, and a short one on Mondays about the week.</p> : <>
       <p className="break-words">To {settings.address}, when a post fails or misses its date, and on Mondays. For all your accounts.</p>
       {settings.problem ? <p className="text-rs-danger">{mailProblemWords[settings.problem]}</p>
-        : <p>{sentAt === null ? "The first one is on its way." : `Last sent ${agoWords(sentAt, Math.max(now, sentAt))}.`}</p>}
+        : <p>{sentAt === null ? "The first one is on its way." : `Last sent ${agoWords(sentAt, now)}.`}</p>}
       <Button size="sm" variant="link" className="px-0" loading={busy} onClick={() => void store(false, settings.address ?? "")}>Turn off</Button>
     </>}
     {problem && <p role="alert" className="text-rs-danger">{problem}</p>}

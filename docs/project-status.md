@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 07:47:27 PST
+Last updated: 12/24/2026 08:19:51 PST
 
 ## State
 
@@ -16,27 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 1c8e96b Write every queue email from what is true at that moment
+- 20c3008 Merge branch 'main' into feat/queue-alerts-screen
 
 ## Recent Commits
 
-- 1c8e96b Write every queue email from what is true at that moment
-- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
-- 970ed9c Tie every decision on the Queue page to what was on the screen
-- 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
-- 6ea975d Test what the emails leave out
+- 20c3008 Merge branch 'main' into feat/queue-alerts-screen
+- e9bf1b7 Merge pull request #390 from jakebutler/feat/queue-alerts
+- 0abbe9e Merge branch 'feat/queue-alerts' into the released page
+- 4049587 Tell what is new and true, once, whatever fails on the way
+- caa3b6b Merge pull request #389 from jakebutler/feat/queue-screen
 
 ## Local Working Tree
 
-- M  convex/__tests__/feedWatch.test.ts
-- M  convex/feedAlertTables.ts
-- M  convex/feedModel.ts
-- M  convex/feedWatch.ts
-- M  lib/__tests__/sendEmail.test.ts
-- M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/classify.ts
-- M  lib/feed/email.ts
-- M  lib/sendEmail.ts
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
 
 ## Next Agent Pickup
 
@@ -45,4 +39,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts
+- feat/queue-alerts-screen
