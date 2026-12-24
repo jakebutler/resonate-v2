@@ -15,13 +15,15 @@ export async function sendEmail(
   request: typeof fetch = fetch,
 ): Promise<SendResult> {
   const { key, to, ...content } = email;
+  const ask = () => request("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify({ from: settings.from, to: [to], ...content }),
+    signal: AbortSignal.timeout(15_000),
+  });
   try {
-    const response = await request("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify({ from: settings.from, to: [to], ...content }),
-      signal: AbortSignal.timeout(15_000),
-    });
+    // Without an answer it may have gone out. An hour from now the email can be another one, so ask at once.
+    const response = await ask().catch(ask);
     if (response.ok) return { ok: true };
     const { name } = (await response.json().catch(() => ({}))) as { name?: unknown };
     // The same email is being sent at this moment, and whoever does that will hear how it went.

@@ -18,6 +18,15 @@ it("sends one email under its own key", async () => {
   });
 });
 
+it("asks once more, for the same email, when an answer gets lost", async () => {
+  let calls = 0;
+  const { request, result } = send(() => (calls++ ? Response.json({ id: "one" }) : Promise.reject(new Error("timeout"))));
+  expect(await result).toEqual({ ok: true });
+  const [first, second, ...more] = request.mock.calls.map(([, init]) => [init!.headers, init!.body]);
+  expect(second).toEqual(first);
+  expect(more).toEqual([]);
+});
+
 it.each([
   ["a try that is still running", () => Response.json({ name: "concurrent_idempotent_requests" }, { status: 409 }), { ok: false, busy: true }],
   ["a refusal", () => Response.json({ name: "validation_error", message: "secret details" }, { status: 422 }), { ok: false, problem: "refused" }],

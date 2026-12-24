@@ -6912,3 +6912,37 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts
+
+## 12/24/2026 07:47:27 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedModel.ts
+- M	convex/feedWatch.ts
+- M	lib/__tests__/sendEmail.test.ts
+- M	lib/feed/__tests__/email.test.ts
+- M	lib/feed/classify.ts
+- M	lib/feed/email.ts
+- M	lib/sendEmail.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedModel.ts
+- M  convex/feedWatch.ts
+- M  lib/__tests__/sendEmail.test.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/classify.ts
+- M  lib/feed/email.ts
+- M  lib/sendEmail.ts
+
+### Branch
+
+- feat/queue-alerts
