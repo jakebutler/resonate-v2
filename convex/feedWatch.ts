@@ -134,7 +134,8 @@ export const look = internalMutation({
     const page = await overviewOf(ctx, feed);
     const name = page.accountName ?? account.channelName;
     const entries = new Map(feed.entries.map((entry) => [entry.post._id as string, entry]));
-    const tries = new Map([...entries].map(([id, { evidence }]) => [id, evidence.attempts.at(-1)?._id as string | undefined]));
+    const sends = new Map([...entries].map(([id, { evidence: { attempts, providerStates: [state] } }]) =>
+      [id, { id: attempts.at(-1)?._id, ...(state?.status === "failed" || state?.status === "provider-draft" ? { ended: state.status } : {}) }]));
     // What was wrong before emails were turned on, or before this account was linked, is on the page and no news.
     const from = Math.max(alerts?.since ?? 0, account._creationTime);
     const told = new Map(last?.problems.map((problem) => [problem.key, problem.told]));
@@ -148,7 +149,7 @@ export const look = internalMutation({
       lateAt: inBuffer.length ? Math.min(...inBuffer) : null,
       watched: feed.entries.filter(({ place }) => ["in-buffer", "sending", "needs-check", "failed"].includes(place.status))
         .flatMap(({ evidence }) => evidence.providerStates.map((state) => ({ id: state._id, seen: seenOf(state) }))).slice(0, MOST_WATCHED),
-      problems: problemsOf(page, tries).map(({ id, ...problem }) => ({ ...problem, told: known({ id, ...problem }) || false })),
+      problems: problemsOf(page, sends).map(({ id, ...problem }) => ({ ...problem, told: known({ id, ...problem }) || false })),
       week: monday ? { monday, part: weekPart(page, name, monday) } : null,
     };
     if (last) await ctx.db.patch(last._id, found);
@@ -179,6 +180,7 @@ export const next = internalQuery({
     if (!alerts?.on) return null;
     const accounts = (await withLooks(ctx, await linkedAccounts(ctx, userId))).map(({ account, last }) =>
       ({ account, last: last && looked.includes(account._id) && last.at >= alerts.since ? last : null }));
+    if (!accounts.length) return null;
     const to = alerts.address;
     switch (kind) {
       case "hello":

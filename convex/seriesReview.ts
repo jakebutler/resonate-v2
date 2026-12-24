@@ -1,4 +1,4 @@
-import { ARCHIVED_MESSAGE } from "./seriesArchive";
+import { isArchiveMessage } from "./seriesArchive";
 import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { postedByHand } from "./markedByHand";
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
@@ -539,8 +539,8 @@ export const approve = mutation({
       } catch (error) {
         errors.push({
           postId: row.postId,
-          reason: error instanceof ConvexError && error.data === ARCHIVED_MESSAGE
-            ? ARCHIVED_MESSAGE
+          reason: error instanceof ConvexError && isArchiveMessage(error.data)
+            ? error.data
             : error instanceof ConvexError && error.data?.code === "UNPUBLISHABLE_TEXT"
               ? error.data.message
               : "Post is inaccessible or no longer selected.",

@@ -346,10 +346,13 @@ export default defineSchema({
     contentFingerprint: v.string(),
     approvedMediaVersion: v.optional(v.string()),
     platformSettings: v.optional(v2PlatformSettings),
+    /** When the owner put this one post away. It is hidden and never sent until it is restored. */
+    archivedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_user", ["userId"])
+    .index("by_user_and_archived", ["userId", "archivedAt"])
     .index("by_brand", ["brandId"])
     .index("by_user_and_heroImageStorageId", ["userId", "heroImageStorageId"])
     .index("by_brand_and_status", ["brandId", "status"])

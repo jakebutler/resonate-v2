@@ -13,13 +13,14 @@ import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
 import {
-  ARCHIVED_POST, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
+  archivedWords, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
 import { linkedInAccountFor } from "./linkedInLink";
 import { getOwnedPost } from "./ownedPost";
-import { archivedSeriesId } from "./seriesArchive";
+import { archiveProblem } from "./postArchive";
+import { archiveHold } from "./seriesArchive";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { manualPublication, receiptVersion } from "./markedByHand";
 import {
@@ -37,6 +38,9 @@ const clip = (text: string, length: number) => {
 };
 const firstLine = (text: string) => clip(text.trim().split("\n")[0] || "LinkedIn post", 90);
 
+/** Drafts for an article are numbered in their title. That says nothing to a reader. */
+const titleOf = (post: Doc<"v2Posts">) => post.title.trim().replace(/\s+[—–-]\s+LinkedIn(\s+\d+)?$/, "") || firstLine(post.content);
+
 function articleView(feed: Feed, [articleId]: readonly Id<"v2Posts">[]) {
   const article = articleId ? feed.articles.get(articleId) : undefined;
   return article ? { id: article._id, title: article.title, live: feed.live.has(article._id) } : null;
@@ -47,7 +51,7 @@ function postRow(feed: Feed, entry: FeedEntry) {
   return {
     kind: "post" as const,
     id: post._id as string,
-    title: post.title.trim() || firstLine(post.content),
+    title: titleOf(post),
     excerpt: clip(post.content, 200),
     status: place.status,
     need: place.need,
@@ -142,6 +146,9 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     answer: feedAnswer({ now: feed.now, items, weeks, sendable: feed.sendable }),
     weeks,
     items,
+    /** Put away one by one, the last one first. Nothing here is counted or sent. */
+    archived: feed.entries.filter(({ post }) => post.archivedAt !== undefined)
+      .sort((a, b) => b.post.archivedAt! - a.post.archivedAt!).map(({ post }) => ({ id: post._id as string, title: titleOf(post) })),
     candidates: ordered,
     suggestions,
     buffer: capacity && {
@@ -201,13 +208,16 @@ export const detail = query({
         id: question.id, text: question.text, at: question.sentAt, url: question.url ?? null,
         impressions: question.impressions, coming: question.coming, seen: await seenVersion(entry!.post, question),
         /** Another post in Resonate that it went out from. */
-        from: (question.postId && feed.entries.find(({ post }) => post._id === question.postId)?.post.title) ?? null,
+        from: feed.entries.flatMap(({ post }) => (post._id === question.postId ? [titleOf(post)] : []))[0] ?? null,
       },
       /** Sent back with an answer, so it only counts for the text that was shown. */
       seen: entry ? await seenVersion(entry.post, null) : null,
       version: entry ? await moveVersion(feed, entry) : null,
       timezone: feed.cadence.timezone,
       canEdit: feed.membership.role !== "viewer",
+      /** Set when this one post was put away. */
+      archivedAt: entry?.post.archivedAt ?? null,
+      canArchive: entry !== undefined && feed.membership.role !== "viewer" && !entry.archived && archiveProblem(entry.post, entry.evidence) === null,
       text: entry ? sentText(entry.post) : published!.text,
       firstComment: entry?.post.linkedinFirstComment?.trim() || null,
       /** Set when the owner marked it as posted. Sent back to undo exactly that record. */
@@ -311,10 +321,11 @@ export const acceptDates = mutation({
   },
 });
 
-/** A post this person may answer about, with a sentence the page can show when its series is archived. */
+/** A post this person may answer about, with a sentence the page can show when it is archived. */
 async function answerable(ctx: QueryCtx, userId: string, postId: Id<"v2Posts">) {
   const post = await getOwnedPost(ctx, userId, postId, "editor-read");
-  if (await archivedSeriesId(ctx, post)) throw refuse(ARCHIVED_POST, postId);
+  const hold = await archiveHold(ctx, post);
+  if (hold) throw refuse(archivedWords(hold), postId);
   return post;
 }
 

@@ -58,6 +58,7 @@ import type * as linkedInImport from "../linkedInImport.js";
 import type * as markedByHand from "../markedByHand.js";
 import type * as mockAck from "../mockAck.js";
 import type * as opsAudit from "../opsAudit.js";
+import type * as postArchive from "../postArchive.js";
 import type * as postMedia from "../postMedia.js";
 import type * as postMediaActions from "../postMediaActions.js";
 import type * as postSave from "../postSave.js";
@@ -171,6 +172,7 @@ declare const fullApi: ApiFromModules<{
   markedByHand: typeof markedByHand;
   mockAck: typeof mockAck;
   opsAudit: typeof opsAudit;
+  postArchive: typeof postArchive;
   postMedia: typeof postMedia;
   postMediaActions: typeof postMediaActions;
   postSave: typeof postSave;

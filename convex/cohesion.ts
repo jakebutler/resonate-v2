@@ -27,7 +27,7 @@ import { draftSetFingerprint } from "@/lib/draftSetFingerprint";
 
 /** The same dispatch and approval checks protect both cleanup and opener edits. */
 async function prepareDraftForChecks(ctx: MutationCtx, post: Doc<"v2Posts">, now: number) {
-  if (post.approvalState !== "unapproved" || post.status === "approved") return false;
+  if (post.approvalState !== "unapproved" || post.status === "approved" || post.archivedAt !== undefined) return false;
   const evidence = await loadDispatchEvidence(ctx, post);
   if (!isUnsent(evidence) || evidence.latestIntent?.approvalState === "approved") return false;
 

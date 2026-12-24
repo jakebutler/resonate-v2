@@ -17,7 +17,7 @@ import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { feedAccount, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
 import { sha256 } from "./queueDispatch";
 import { readEntry } from "./series";
-import { archiveVisibility } from "./seriesArchive";
+import { archiveVisibility, ARCHIVED_MESSAGE, ARCHIVED_POST_MESSAGE, blockedMessage } from "./seriesArchive";
 
 type Reader = QueryCtx | MutationCtx;
 type Post = Doc<"v2Posts">;
@@ -45,8 +45,8 @@ export type FeedEntry = {
   series: SeriesPlace[];
   /** In more series than were read, so its place in them is not known. */
   crowded: boolean;
-  /** One of its series is archived, so it gets no date and is never sent. */
-  archived: boolean;
+  /** Why it gets no date and is never sent, when it is archived by itself or with a series. */
+  archived: string | null;
   /** An earlier send that was never settled. */
   held: boolean;
   /** The imported copy of this post, once it is out. */
@@ -142,7 +142,7 @@ export async function loadFeed(
       const intent = evidence.latestIntent;
       const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
       const open = ["unsent", "failed", "simulated", "reserved", "withdrawn"].includes(dispatch);
-      const archived = archive.blocked.has(post._id);
+      const archived = blockedMessage(archive.blocked, [post._id]);
       const question = open && !archived && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
       const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
@@ -185,10 +185,12 @@ export async function loadFeed(
 }
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;
 
-export const ARCHIVED_POST = "This post belongs to an archived series. Restore the series first.";
+/** On a page with single posts, it has to be clear that a series is meant. */
+export const archivedWords = (hold: string) =>
+  hold === ARCHIVED_MESSAGE ? "This post belongs to an archived series. Restore the series first." : ARCHIVED_POST_MESSAGE;
 /** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
 export function moveHold({ place, intent, evidence, question, held, crowded, archived }: FeedEntry): string | null {
-  if (archived) return ARCHIVED_POST;
+  if (archived) return archivedWords(archived);
   if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
   if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
   if (question) return "First say whether this post repeats another one.";

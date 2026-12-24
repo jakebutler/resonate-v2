@@ -113,7 +113,7 @@ export async function cadenceParts(
     const posts = ctx.db.query("v2Posts").withIndex("by_user_and_scheduled_date", q =>
       q.eq("userId", userId).gte("scheduledDate", first).lte("scheduledDate", last));
     for await (const post of posts) {
-      if (post.userId !== userId || post.status === "cancelled" || post.status === "removed") continue;
+      if (post.userId !== userId || post.status === "cancelled" || post.status === "removed" || post.archivedAt !== undefined) continue;
       const series = await linkedSequence(ctx, post);
       if (!series) continue;
       let day: string;

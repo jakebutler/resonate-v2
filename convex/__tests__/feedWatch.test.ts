@@ -278,10 +278,13 @@ describe("emails about problems", () => {
     vi.setSystemTime(la("2026-03-04", "09:27"));
     await f.t.action(internal.feedWatch.run, { userId: "owner" });
     expect(f.sent).toHaveLength(1);
+    // It comes back in a minute, not at once.
+    expect(await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect().then((jobs) => jobs.at(-1)!.scheduledTime - Date.now()))).toBe(60_000);
     done();
     await slow;
     await f.settle();
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“First” missed its date", "“Second” missed its date"]);
+    expect(await f.t.run((ctx) => ctx.db.query("feedAlerts").first())).not.toHaveProperty("busyUntil");
     // A run that broke off does not keep the others out for good.
     await f.t.mutation(internal.feedWatch.start, {});
     await f.add("Third", "2026-03-04", { time: "10:00" });
@@ -369,6 +372,19 @@ describe("emails about problems", () => {
     }
     await f.run(la("2026-03-04", "11:25"));
     expect(f.sent.map((mail) => mail.subject)).toEqual(Array(2).fill("“Stubborn” could not be sent"));
+  });
+
+  it("tells again when Buffer gives up on a post that was only late before", async () => {
+    const f = await setup();
+    const postId = await f.add("Slow", "2026-03-20");
+    await f.inBuffer(postId, la("2026-03-04", "01:00"));
+    await f.run(la("2026-03-04", "02:25"));
+    await f.run(la("2026-03-04", "03:25"));
+    expect(f.sent.map((mail) => mail.text)).toEqual([expect.stringContaining("We could not confirm this went out.")]);
+    await f.hear(postId, "failed");
+    await f.run(la("2026-03-04", "04:25"));
+    await f.run(la("2026-03-04", "05:25"));
+    expect(f.sent.slice(1).map((mail) => mail.text)).toEqual([expect.stringContaining("Buffer could not send it.")]);
   });
 
   it("finds an old post that went wrong among hundreds of newer ones", async () => {

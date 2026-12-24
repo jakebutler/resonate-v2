@@ -7,6 +7,9 @@ import { loadDispatchEvidence } from "./postDispatchEvidence";
 type Series = Doc<"postSeries">;
 type Post = Doc<"v2Posts">;
 export const ARCHIVED_MESSAGE = "This series is archived. Restore it before continuing.";
+export const ARCHIVED_POST_MESSAGE = "This post is archived. Restore it before continuing.";
+export const isArchiveMessage = (value: unknown): value is string =>
+  value === ARCHIVED_MESSAGE || value === ARCHIVED_POST_MESSAGE;
 
 export function requireActiveSeries(series: Series) {
   if (series.archivedAt !== undefined) throw new ConvexError(ARCHIVED_MESSAGE);
@@ -47,14 +50,29 @@ export async function archivedSeriesId(ctx: QueryCtx, post: Post) {
   return null;
 }
 
+/** Why nothing may be done with this post, or null. It can be archived by itself, or with its series. */
+export async function archiveHold(ctx: QueryCtx, post: Post) {
+  if (post.archivedAt !== undefined) return ARCHIVED_POST_MESSAGE;
+  return (await archivedSeriesId(ctx, post)) ? ARCHIVED_MESSAGE : null;
+}
+
 export async function requireActivePost(ctx: QueryCtx, post: Post) {
-  if (await archivedSeriesId(ctx, post)) throw new ConvexError(ARCHIVED_MESSAGE);
+  const hold = await archiveHold(ctx, post);
+  if (hold) throw new ConvexError(hold);
+}
+
+/** The archived series of each post that is held, or null for a post that was archived by itself. */
+type Blocked = Map<Post["_id"], Series["_id"] | null>;
+/** The same for a list: why it cannot go on, or null. */
+export function blockedMessage(blocked: Blocked, ids: Iterable<Post["_id"]>) {
+  for (const id of ids) if (blocked.has(id)) return blocked.get(id) ? ARCHIVED_MESSAGE : ARCHIVED_POST_MESSAGE;
+  return null;
 }
 
 // Working lists already have their posts. Saved queue snapshots contain only
 // IDs, so for those we also load campaign membership through its index.
 export async function archivedPostIds(ctx: QueryCtx, userId: string, posts?: Post[]) {
-  const blocked = new Map<Post["_id"], Series["_id"]>();
+  const blocked: Blocked = new Map();
   const archived = await ctx.db
     .query("postSeries")
     .withIndex("by_user_archive", (q) => q.eq("userId", userId).gt("archivedAt", undefined))
@@ -89,17 +107,25 @@ export async function archivedPostIds(ctx: QueryCtx, userId: string, posts?: Pos
       const id = post.sourceCampaignId && campaigns.get(post.sourceCampaignId);
       if (id) blocked.set(post._id, id);
     }
+  // Last, because restoring its series does not bring such a post back.
+  const alone = posts?.filter((post) => post.archivedAt !== undefined) ?? await ctx.db
+    .query("v2Posts")
+    .withIndex("by_user_and_archived", (q) => q.eq("userId", userId).gt("archivedAt", undefined))
+    .take(remaining + 1);
+  if (alone.length > remaining) throw new ConvexError(overflowMessage);
+  for (const post of alone) blocked.set(post._id, null);
   return blocked;
 }
 
 const overflowMessage = "Too many series memberships to safely filter these posts.";
 
 // A shared post stays visible, but dispatch remains blocked until all of
-// its series are active. No reverse lookup per calendar or queue candidate.
+// its series are active. A post that was archived by itself is always hidden. No reverse lookup per calendar or queue candidate.
 export async function archiveVisibility(ctx: QueryCtx, userId: string, posts: Post[]) {
   const blocked = await archivedPostIds(ctx, userId, posts);
   const hidden = new Set(posts.filter((p) => blocked.has(p._id)).map((p) => p._id));
-  if (!hidden.size) return { blocked, hidden };
+  const inSeries = () => [...hidden].some((id) => blocked.get(id));
+  if (!inSeries()) return { blocked, hidden };
   const current = await ctx.db
     .query("postSeries")
     .withIndex("by_user_archive", (q) => q.eq("userId", userId).eq("archivedAt", undefined))
@@ -107,17 +133,17 @@ export async function archiveVisibility(ctx: QueryCtx, userId: string, posts: Po
   if (current.length > 500) throw new ConvexError(overflowMessage);
   const campaigns = new Set(current.map((s) => s.campaignId));
   for (const post of posts)
-    if (post.sourceCampaignId && campaigns.has(post.sourceCampaignId)) hidden.delete(post._id);
+    if (post.sourceCampaignId && campaigns.has(post.sourceCampaignId) && blocked.get(post._id)) hidden.delete(post._id);
   let remaining = 5000;
   for (const series of current) {
-    if (!hidden.size) break;
+    if (!inSeries()) break;
     const links = await ctx.db
       .query("seriesPostLinks")
       .withIndex("by_series", (q) => q.eq("seriesId", series._id))
       .take(remaining + 1);
     remaining -= links.length;
     if (remaining < 0) throw new ConvexError(overflowMessage);
-    for (const link of links) hidden.delete(link.postId);
+    for (const link of links) if (blocked.get(link.postId)) hidden.delete(link.postId);
   }
   return { blocked, hidden };
 }

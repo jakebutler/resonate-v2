@@ -6946,3 +6946,65 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts
+
+## 12/24/2026 08:00:30 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/cadence.test.ts
+- M	convex/__tests__/cohesion.test.ts
+- M	convex/__tests__/feedWatch.test.ts
+- A	convex/__tests__/postArchive.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/bufferLive.ts
+- M	convex/cohesion.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedWatch.ts
+- M	convex/http.ts
+- A	convex/postArchive.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	convex/queue.ts
+- M	convex/queuePlanning.ts
+- M	convex/queueRelease.ts
+- M	convex/schema.ts
+- M	convex/seriesArchive.ts
+- M	convex/seriesCadence.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/__tests__/email.test.ts
+- M	lib/feed/email.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/cadence.test.ts
+- M  convex/__tests__/cohesion.test.ts
+- M  convex/__tests__/feedWatch.test.ts
+- A  convex/__tests__/postArchive.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/bufferLive.ts
+- M  convex/cohesion.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedWatch.ts
+- M  convex/http.ts
+- A  convex/postArchive.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  convex/queue.ts
+- M  convex/queuePlanning.ts
+- M  convex/queueRelease.ts
+- M  convex/schema.ts
+- M  convex/seriesArchive.ts
+- M  convex/seriesCadence.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/email.ts
+
+### Branch
+
+- feat/post-archive
