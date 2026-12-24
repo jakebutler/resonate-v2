@@ -40,6 +40,7 @@ vi.mock("@/convex/_generated/api", () => ({
     postMedia: {list:"postMedia:list",setAltText:"postMedia:setAltText",setDecorative:"postMedia:setDecorative",remove:"postMedia:remove",reorder:"postMedia:reorder"},
     articlePublication:{refresh:"articlePublication:refresh"},
     series: {list:"series:list"},
+    postArchive: {restore:"postArchive:restore"},
     linkedInHistory: {published:"linkedInHistory:published"},
     publishing: {
       getApprovalReview: "publishing:getApprovalReview",
@@ -554,6 +555,8 @@ describe("PersistedPublishingPanel", () => {
         case "posts:generateUploadUrl":
         case "v2Storage:generateUploadUrl":
           return generateUploadUrlMock;
+        case "postArchive:restore":
+          return vi.fn();
         default:
           throw new Error(`Unexpected mutation reference: ${String(reference)}`);
       }
@@ -1579,6 +1582,42 @@ describe("PersistedPublishingPanel", () => {
     render(<PersistedPublishingPanel initialPostId="post_2" />);
     expect(screen.getByText(/series is archived/i)).toBeVisible();
     expect(screen.queryByLabelText("Title")).toBeNull();
+  });
+
+  it("offers to restore an archived post instead of opening the composer", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return {...approvedItem, post: {...approvedItem.post, archivedAt: 1}};
+      if (ref === "publishing:listCalendarItems") return [];
+    });
+    render(<PersistedPublishingPanel initialPostId="post_2" />);
+    expect(screen.getByText("This post is archived")).toBeVisible();
+    expect(screen.getByRole("button", {name:"Restore"})).toBeEnabled();
+    expect(screen.queryByText(/Changes you did not save/)).toBeNull();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+  });
+
+  it("keeps what was typed when the post is archived in another tab, and gives it back with the post", () => {
+    const item = (archivedAt?: number) => ({...unapprovedItem, post: {...unapprovedItem.post, archivedAt}});
+    let now = item();
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return now;
+      if (ref === "publishing:listCalendarItems") return now.post.archivedAt === undefined ? [now] : [];
+    });
+    const view = render(<PersistedPublishingPanel initialPostId="post_1" />);
+    fireEvent.change(screen.getByLabelText("Title"), {target:{value:"Words I did not save"}});
+    now = item(1);
+    view.rerender(<PersistedPublishingPanel initialPostId="post_1" />);
+    expect(screen.getByText("This post is archived")).toBeVisible();
+    expect(screen.getByText(/Changes you did not save come back with it, unless you open another post first/)).toBeVisible();
+    expect(screen.getByLabelText("Title")).not.toBeVisible();
+    expect(screen.queryByRole("button", {name:/save/i})).toBeNull();
+    now = item();
+    view.rerender(<PersistedPublishingPanel initialPostId="post_1" />);
+    expect(screen.queryByText("This post is archived")).toBeNull();
+    expect(screen.getByLabelText("Title")).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Words I did not save");
   });
 
   it("opens a cancelled composer link without changing filters", () => {

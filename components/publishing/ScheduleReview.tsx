@@ -52,7 +52,9 @@ const fixNames: Record<string, string> = {
   "publishing.reschedule": "Edit date and time",
   media: "Edit media",
   "seriesPlacement.placeSequence": "Open series",
+  "postArchive.restore": "Open post",
 };
+const limitFix = "queuePlanning.confirmConstraint";
 function checkSentence(check: ReadinessCheck) {
   if (check.id === "plan-limit" && check.result === "unknown") return "Tell Resonate how many posts Buffer can hold for this account.";
   if (check.result === "unknown") return `We could not check ${unknownChecks[check.id] ?? "this requirement"}. Check it before scheduling.`;
@@ -264,7 +266,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       {result.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
     </>;
   } else if (prepared && (!prepared.ready || !reviewCurrent)) {
-    const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter(check => check.result === "fail" || check.result === "unknown");
+    const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter((check, _, all) => (check.result === "fail" || check.result === "unknown") &&
+      // Without a known limit the space is unknown too. That is one thing to do, not two.
+      !(check.id === "capacity" && check.fix?.target === limitFix && all.some(other => other.id === "plan-limit" && other.result === "unknown")));
     body = checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
     controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
   } else if (prepared && reviewCurrent) {

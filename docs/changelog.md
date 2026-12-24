@@ -7221,7 +7221,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/post-archive
 
-## 12/24/2026 11:35:07 PST
+## 12/24/2026 11:08:35 PST
 
 ### Summary
 
@@ -7229,26 +7229,92 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- A	convex/__tests__/articlePosts.test.ts
-- M	convex/_generated/api.d.ts
-- A	convex/articlePosts.ts
-- M	convex/feed.ts
-- M	convex/feedTables.ts
-- A	lib/feed/__tests__/newPost.test.ts
-- A	lib/feed/angles.ts
-- A	lib/feed/newPost.ts
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
 
 ### Working Tree Snapshot
 
-- A  convex/__tests__/articlePosts.test.ts
-- M  convex/_generated/api.d.ts
-- A  convex/articlePosts.ts
-- M  convex/feed.ts
-- M  convex/feedTables.ts
-- A  lib/feed/__tests__/newPost.test.ts
-- A  lib/feed/angles.ts
-- A  lib/feed/newPost.ts
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
 
 ### Branch
 
-- feat/article-posts
+- feat/queue-alerts-screen
+
+## 12/24/2026 11:12:54 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/PersistedPublishingPanel.tsx
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/ArchivedPost.tsx
+- M	components/feed/Emails.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/shell/QueueCount.tsx
+- M	components/shell/Shell.test.tsx
+
+### Working Tree Snapshot
+
+- M  components/PersistedPublishingPanel.tsx
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/ArchivedPost.tsx
+- M  components/feed/Emails.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/shell/QueueCount.tsx
+- M  components/shell/Shell.test.tsx
+
+### Branch
+
+- feat/queue-alerts-screen
+
+## 12/24/2026 11:19:12 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/PersistedPublishingPanel.tsx
+- M	components/feed/ArchivedPost.tsx
+- M	components/feed/Emails.tsx
+
+### Working Tree Snapshot
+
+- M  components/PersistedPublishingPanel.tsx
+- M  components/feed/ArchivedPost.tsx
+- M  components/feed/Emails.tsx
+
+### Branch
+
+- feat/queue-alerts-screen
+
+## 12/24/2026 11:24:18 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/ArchivedPost.tsx
+- M	components/feed/Emails.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/ArchivedPost.tsx
+- M  components/feed/Emails.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+
+### Branch
+
+- feat/queue-alerts-screen

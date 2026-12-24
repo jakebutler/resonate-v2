@@ -16,6 +16,7 @@ type Post = {
   id: string; title: string; content: string; status: FeedStatus; need: FeedNeed | null; at: number | null;
   article?: string; approved?: boolean; series?: { id: string; title: string; kind: "article" | "sequence"; order: number }[];
   url?: string; impressions?: number; asks?: string; receipt?: string; previous?: Pick<Post, "status" | "need" | "at">;
+  archivedAt?: number;
 };
 type Published = { id: string; text: string; at: number; url: string; impressions: number; article?: string };
 export type QueueFeedFixture = {
@@ -28,6 +29,9 @@ export type QueueFeedFixture = {
   sendable: boolean;
   linkAgain: boolean;
   complete: boolean;
+  /** What the last look counted, for the number in the menu, and whether something changed since. */
+  counted: number; countOld: boolean;
+  emails: { ready: boolean; on: boolean; address: string | null; sentAt: number | null; problem: string | null };
   refuse?: { message: string; postId?: string };
   push: () => void;
 };
@@ -60,7 +64,8 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     ],
     cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone, saved: true },
     buffer: { used: 1, limit: 10 },
-    role: "editor", sendable: true, linkAgain: false, complete: true,
+    role: "editor", sendable: true, linkAgain: false, complete: true, counted: 9, countOld: false,
+    emails: { ready: true, on: false, address: null, sentAt: null, problem: null },
     push: () => {},
   };
   const article = (key?: string) => (key ? { id: key, title: articles[key], live: true } : null);
@@ -74,7 +79,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     kind: "linkedin", id: found.id, title: found.text.split(". ")[0], excerpt: found.text, status: "live", need: null, at: found.at,
     article: article(found.article), url: found.url, impressions: found.impressions,
   });
-  const shown = () => fixture.posts.filter((post) => post.status !== "hidden");
+  const shown = () => fixture.posts.filter((post) => post.status !== "hidden" && !post.archivedAt);
   const overview = (args: Record<string, unknown>) => {
     const items = [...shown().map(row), ...fixture.history.map(foundRow)].sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
     const weeks = feedWeeks({
@@ -92,9 +97,10 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     })), promotions, QUEUE_NOW).map((candidate) => ({ ...candidate, hold: null }));
     return {
       now: QUEUE_NOW, accountName: args.brandId === "personal" ? "Robin Harbor" : "Harbor team", linked: true,
+      archived: fixture.posts.filter((post) => post.archivedAt).map(({ id, title }) => ({ id, title })),
       linkAgain: fixture.linkAgain, complete: fixture.complete, sendable: fixture.sendable, canEdit: fixture.role === "editor",
       cadence: fixture.cadence, weeks, items, candidates,
-      answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks }),
+      answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks, sendable: fixture.sendable }),
       suggestions: suggestForDays({
         openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
         candidates: candidates.filter((c) => c.approved || c.kind === "missed"), promotions, now: QUEUE_NOW,
@@ -111,7 +117,9 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       : fixture.history.find((f) => f.id === post?.asks);
     const key = post?.article ?? found?.article;
     return {
-      ...(post ? row(post) : foundRow(found!)),
+      ...(post ? { ...row(post), ...(post.archivedAt ? { status: "hidden", need: null, canMove: false } : {}) } : foundRow(found!)),
+      archivedAt: post?.archivedAt ?? null,
+      canArchive: Boolean(post) && fixture.role === "editor" && !post!.archivedAt && !post!.receipt && !post!.series && ["missed", "draft", "not-confirmed", "failed"].includes(post!.status),
       question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,
       seen: post ? `seen:${id}` : null, version: post ? `${post.id}:${post.at}` : null, timezone: fixture.cadence.timezone,
       canEdit: fixture.role === "editor", text: post ? `${post.content}\n\n#Harbor` : found!.text,
@@ -126,6 +134,8 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     value(path, args) {
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }, { brandId: "personal", name: "Personal" }];
       if (path === "feed:overview") return overview(args);
+      if (path === "feedWatch:waiting") return [{ brandId: "corvo", waiting: fixture.counted, old: fixture.countOld }];
+      if (path === "feedWatch:settings") return fixture.emails;
       if (path === "feed:detail") return detail(String(args.id));
       if (["series:list", "publishing:listCalendarItems"].includes(path)) return [];
       if (path === "linkedInHistory:published")
@@ -176,6 +186,16 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
         Object.assign(post, { asks: undefined, need: post.status === "missed" ? "new-date" : post.status === "draft" ? "date" : "send" });
         return null;
       }
+      if (path === "feedWatch:count") { Object.assign(fixture, { counted: overview(args).answer.counts.waiting, countOld: false }); return null; }
+      if (path === "postArchive:archive" || path === "postArchive:restore") {
+        Object.assign(find(args.postId), { archivedAt: path === "postArchive:archive" ? QUEUE_NOW : undefined });
+        fixture.countOld = true;
+        return null;
+      }
+      if (path === "feedWatch:saveSettings") {
+        fixture.emails = { ...fixture.emails, on: Boolean(args.on), address: args.on ? String(args.address) : fixture.emails.address };
+        return null;
+      }
       if (path === "feed:saveCadence") { fixture.cadence = { ...(args.cadence as FeedCadence), saved: true }; return null; }
       if (path === "queuePlanning:confirmConstraint") { fixture.buffer.limit = Number(args.channelLimit); return null; }
       throw new Error(`Unexpected mutation: ${path}`);
@@ -185,6 +205,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
   function readiness(post: Post) {
     const base = { route: { kind: "brand-route" }, preview: reviewPreview(post) };
     return fixture.buffer.limit !== null ? { ...base, ready: true, checks: [], reviewed: "review-1" } : { ...base, ready: false, checks: [
+      { id: "capacity", result: "unknown", sentence: "Queue space is unknown until the plan limit is confirmed.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
       { id: "plan-limit", result: "unknown", sentence: "The plan limit is unknown.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
     ] };
   }

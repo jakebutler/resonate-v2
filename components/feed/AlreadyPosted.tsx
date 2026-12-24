@@ -15,6 +15,8 @@ type Props = {
   sentence?: string;
   onAnswered?: () => void;
   onBusy?: (busy: boolean) => void;
+  /** Something else about this post is being saved. */
+  blocked?: boolean;
 };
 
 function Text({ label, text, url }: { label: string; text: string; url?: string | null }) {
@@ -25,13 +27,14 @@ function Text({ label, text, url }: { label: string; text: string; url?: string 
 }
 
 /** The two texts side by side, for a screen that already holds the post. */
-export function CompareCopies({ postId, post, sentence, onAnswered, onBusy }: Props & {
+export function CompareCopies({ postId, post, sentence, onAnswered, onBusy, blocked }: Props & {
   post: Pick<Detail, "question" | "receipt" | "text" | "timezone" | "canEdit">;
 }) {
   const markPosted = useMutation(api.feed.markPosted);
   const keepSeparate = useMutation(api.feed.keepSeparate);
   const undoPosted = useMutation(api.feed.undoPosted);
-  const { busy, problem, save } = useSave(onBusy);
+  const { busy: saving, problem, save } = useSave(onBusy);
+  const busy = saving || Boolean(blocked);
   const { question, receipt } = post;
   // An answer is about these two texts. When either changes, it has to be given again.
   const pair = usePin(question && JSON.stringify([question.id, question.seen]));

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 11:35:07 PST
+Last updated: 12/24/2026 11:24:18 PST
 
 ## State
 
@@ -16,26 +16,23 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- bb146f2 Merge pull request #392 from jakebutler/feat/post-archive
+- c1381cc Only hide an open editor while its post is archived
 
 ## Recent Commits
 
+- c1381cc Only hide an open editor while its post is archived
+- b99c67d Merge remote-tracking branch 'origin/main' into feat/queue-alerts-screen
+- 68d4794 Keep unsaved words when a post is archived elsewhere, and say which accounts emails cover
 - bb146f2 Merge pull request #392 from jakebutler/feat/post-archive
-- 77c29b2 Keep the clocks of each time zone, so a calendar is counted faster
-- f5001cf Let a post go that Buffer took and could not send
-- f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
-- 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
+- 533c08c Let the composer tests know the restore action
 
 ## Local Working Tree
 
-- A  convex/__tests__/articlePosts.test.ts
-- M  convex/_generated/api.d.ts
-- A  convex/articlePosts.ts
-- M  convex/feed.ts
-- M  convex/feedTables.ts
-- A  lib/feed/__tests__/newPost.test.ts
-- A  lib/feed/angles.ts
-- A  lib/feed/newPost.ts
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/ArchivedPost.tsx
+- M  components/feed/Emails.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
 
 ## Next Agent Pickup
 
@@ -44,4 +41,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-posts
+- feat/queue-alerts-screen

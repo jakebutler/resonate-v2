@@ -209,6 +209,22 @@ it('shows only the ordered readiness media and descriptions beside the exact tex
   expect(screen.getByTestId('schedule-review-text').textContent).toBe(preview.text);
   expect(screen.getByRole('list').textContent).toContain('Image 1A quiet harborImage 2Decorative, no description');
 });
+it("asks for the limit once when that is why the space is unknown, but keeps a problem with the space itself", async () => {
+  const fix = { kind: "action", target: "queuePlanning.confirmConstraint" };
+  const space = { id: "capacity", result: "unknown", sentence: "Queue space is unknown.", fix };
+  const show = async (checks: unknown[]) => {
+    fx.readiness = { ...blocked, checks };
+    fx.prepare.mockResolvedValue(fx.readiness);
+    const ui = render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={vi.fn()} />);
+    await screen.findByRole("button", { name: "Review again" });
+    const count = within(screen.getByRole("list")).getAllByRole("listitem").length;
+    ui.unmount();
+    return count;
+  };
+  expect(await show([space, { id: "plan-limit", result: "unknown", sentence: "The limit is unknown.", fix }])).toBe(1);
+  expect(await show([space])).toBe(1);
+  expect(await show([space, { id: "plan-limit", result: "fail", sentence: "The queue is full.", fix }])).toBe(2);
+});
 it('sends a failing media check through the existing fix target', async () => {
   const fix = vi.fn(); fx.readiness = { ...blocked, checks: [{ id:'media', result:'fail', sentence:'Add alt text or mark this image as decorative.', fix:{kind:'field',target:'media'} }] };
   fx.prepare.mockResolvedValue(fx.readiness);

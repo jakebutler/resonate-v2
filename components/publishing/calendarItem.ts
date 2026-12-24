@@ -8,6 +8,8 @@ export type PersistedCalendarItem = {
   post: {
     _id: Id<"v2Posts">;
     updatedAt: number;
+    /** Set while the owner has put this one post away. */
+    archivedAt?: number;
     brandId: BrandId;
     channelId: ChannelId;
     platformId: string;
