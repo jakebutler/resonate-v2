@@ -27,12 +27,49 @@ export function mayApplyDelivery(current:string,next:string):boolean{
   return true;
 }
 export class BufferRequestBudgetError extends Error {constructor(public backoffUntil?:number){super("Buffer read budget exhausted; wait for the next explicit check.");}}
-export type BufferRequestBudget={remaining:number;backoffUntil?:number;observedWindows?:{policy:string;remaining:number;resetsAt:number}[]};
+export type BufferRequestBudget={
+  remaining:number;
+  backoffUntil?:number;
+  /** Requests made with this budget, counted even when Buffer reports nothing back. */
+  requests?:number;
+  /** Stop before the 30-day allowance falls below this, so sending keeps working. */
+  monthlyReserve?:number;
+  observedWindows?:{policy:string;remaining:number;resetsAt:number}[];
+};
+/** Buffer has called this window "30d" and "3000-in-30days". */
+export function monthlyWindow(budget:Pick<BufferRequestBudget,"observedWindows">){
+  return budget.observedWindows?.find(w=>/(?:^|\D)30\s?-?d/i.test(w.policy));
+}
+/** What one finished run learned about Buffer's limits. */
+export function pollResult(token: string, budget: BufferRequestBudget) {
+  const monthly = monthlyWindow(budget);
+  return {
+    token,
+    backoffUntil: budget.backoffUntil,
+    requests: budget.requests ?? 0,
+    monthly: monthly && { remaining: monthly.remaining, resetsAt: monthly.resetsAt },
+  };
+}
+/** Count a request before it is sent, also against every limit Buffer last reported. */
+export function spendBufferRequest(budget:BufferRequestBudget){
+  budget.remaining-=1;
+  budget.requests=(budget.requests??0)+1;
+  budget.observedWindows=budget.observedWindows?.map(w=>({...w,remaining:Math.max(0,w.remaining-1)}));
+}
 export function observeBufferRateLimit(response:Response,budget:BufferRequestBudget,now=Date.now()){
   const headers=response.headers;const retry=headers?.get?.("retry-after");
   const seconds=Number(retry);const date=retry?Date.parse(retry):NaN;
   if(retry&&((seconds>0)||Number.isFinite(date)))budget.backoffUntil=Math.max(budget.backoffUntil??0,seconds>0?now+seconds*1000:date);
-  budget.observedWindows=[];
-  for(const policy of (headers?.get?.("ratelimit")??"").split(/,\s*(?=")/)){const remaining=policy.match(/(?:^|;)\s*r\s*=\s*(\d+)/);const reset=policy.match(/(?:^|;)\s*t\s*=\s*(\d+)/);if(remaining){budget.observedWindows.push({policy:policy.match(/"([^"]+)"/)?.[1]??"unknown",remaining:Number(remaining[1]),resetsAt:now+Number(reset?.[1]??0)*1000});budget.remaining=Math.min(budget.remaining,Number(remaining[1]));if(Number(remaining[1])===0&&reset)budget.backoffUntil=Math.max(budget.backoffUntil??0,now+Number(reset[1])*1000);}}
+  const reported:NonNullable<BufferRequestBudget["observedWindows"]>=[];
+  for(const policy of (headers?.get?.("ratelimit")??"").split(/,\s*(?=")/)){const remaining=policy.match(/(?:^|;)\s*r\s*=\s*(\d+)/);const reset=policy.match(/(?:^|;)\s*t\s*=\s*(\d+)/);if(remaining){reported.push({policy:policy.match(/"([^"]+)"/)?.[1]??"unknown",remaining:Number(remaining[1]),resetsAt:now+Number(reset?.[1]??0)*1000});budget.remaining=Math.min(budget.remaining,Number(remaining[1]));if(Number(remaining[1])===0&&reset)budget.backoffUntil=Math.max(budget.backoffUntil??0,now+Number(reset[1])*1000);}}
+  // A window this answer does not mention keeps its counted-down number. When a
+  // reserve must be kept, a repeated old number does not give requests back.
+  const before=budget.observedWindows??[];
+  if(reported.length)budget.observedWindows=[...before.filter(w=>!reported.some(r=>r.policy===w.policy)),...reported.map(r=>{
+    const old=budget.monthlyReserve===undefined?undefined:before.find(w=>w.policy===r.policy&&w.resetsAt>now);
+    return old?{...r,remaining:Math.min(r.remaining,old.remaining)}:r;
+  })];
+  const monthly=monthlyWindow(budget);
+  if(monthly&&budget.monthlyReserve!==undefined)budget.remaining=Math.min(budget.remaining,monthly.remaining-budget.monthlyReserve);
   if(response.status===429){budget.remaining=0;budget.backoffUntil=Math.max(budget.backoffUntil??0,now+60000);}
 }

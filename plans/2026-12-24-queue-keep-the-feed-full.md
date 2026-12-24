@@ -1,0 +1,205 @@
+# Queue: keep the feed full
+
+Status: rev 3, 2026-12-24. Owner interview done (18 answers, §2). Built by Claude Opus 5.6; GPT Astra 6.3 reviews this plan and every slice adversarially. Astra found rev 1 not ready. On rev 2 it cleared S1 and S2 to build with corrections and kept S4 (automatic sending) not ready. Rev 3 makes those corrections; S4 is reviewed again before any of it is built. §8 lists the answers.
+
+This repository is public. Real post text, audience numbers and account ids stay out of this file, tests and pull requests.
+
+## 1. What is wrong today
+
+`/queue` (`components/QueuePlanningPanel.tsx`, `components/QueueReleasePanel.tsx`) shows one flat list of every LinkedIn post twice, with its internal reasons for not being sendable.
+
+| Problem | Cause |
+|---|---|
+| Published, cancelled, missed and unfinished posts sit in one list | `buildQueuePlan` returns every LinkedIn post and calls anything unsendable "held" |
+| Internal ids, hashes and receipts on screen | `QueueReleasePanel` prints the stored review |
+| An old cancelled test is ticked and called "queued" | the last review is restored into the selection; its row status is never updated after cancellation |
+| "Dry-run candidates" | a build-time tool that saves a copy of the list and sends nothing |
+| Approved posts missed their dates in silence | Buffer's free plan holds 10 scheduled posts per channel. The first ten filled it. The rest needed someone to return and queue another batch, and nothing said so |
+| Posts published directly on LinkedIn are invisible | Resonate only knows what it sent |
+
+## 2. Decisions (owner, 2026-12-24)
+
+| # | Decision |
+|---|---|
+| Q1 | The page leads with keeping the feed full: coming weeks, open days, what can fill them. Clearing stuck work comes second, and stuck posts are material for open days. |
+| Q2 | Import what was really published on LinkedIn, however it was posted, for all connected accounts, as far back as Buffer goes, then daily. Imported posts are read-only. |
+| Q3 | A missed post gets a proposed new date. The whole plan is reviewed and accepted once. |
+| Q4 | Corvo Labs page: 3 posts a week. The CI series keeps five daily dates, Dec 28 to Jan 1. |
+| Q5 | Suggest the page first. For the strongest articles, also offer a version for the owner's profile, posted by hand until #373. |
+| Q6 | A missed post nobody saw keeps its text. An article already promoted gets a new draft with a new angle. |
+| Q7 | New angles come from a typed note, unused parts of the article, saved Ideas, and newer articles and posts. |
+| Q8 | Any live article can be promoted again 60 days after its last promotion. Never promoted comes first. |
+| Q9 | Gaps are suggested. Drafting happens on a click. |
+| Q10 | Automatic top-ups: a post whose exact text, account and time were confirmed goes to Buffer when a slot opens, without another click. Switched on by Claude once tests and Astra pass. |
+| Q11 | Monday email, a count on Queue, and a same-day email for a failed or missed post. |
+| Q12 | Imported posts are voice samples. They produce proposed edits to a saved voice. Nothing changes without approval. |
+| Q13 | Claude merges and releases each slice after full tests and an Astra review. |
+| Q14 | Test items are archived, not deleted. |
+
+Q1 replaces decision J10 of the publishing plan ("Queue sits under More").
+
+## 3. Rules that do not change
+
+1. Nothing is sent unless its exact text, images, first comment, account and time were confirmed by the owner.
+2. One confirmation authorizes one attempt. Whatever that attempt's result, another attempt needs a new confirmation.
+3. Every existing check in `readPublishReadiness`, `bufferSubmissionContext` and `claimBufferSubmission` still runs. This work adds callers, not exceptions.
+4. A suggestion never changes a date, a text or an approval. Accepting does.
+5. No model call without a click.
+6. A provider problem never looks like an empty state. "We could not check" is its own message.
+7. A confirmed time is never moved automatically. If it passes, the confirmation expires and the owner is told.
+8. Brand membership is not account ownership. `seedMvpWorkspace` gives any signed-in user every brand, so anything that reads a real account's posts, or sends without a click, needs a `linkedInAccounts` row (§5 S1).
+
+## 4. The page
+
+One account at a time, chosen by brand. `?brandId=` and `?seriesId=` keep working; a series highlights its posts and never changes the coverage count.
+
+1. **Answer.** Account, next 14 days, one count line and one sentence:
+   > **Corvo Labs · Next 14 days**
+   > 4 in Buffer · 1 confirmed, waiting for a slot · 2 not confirmed · 1 open day
+   > Friday needs a post. **Fill Friday**
+
+   Priority of the sentence and its one button: failed or unclear send → missed or expired post → a dated post nobody confirmed → open day → "Covered through Jan 7". Only posts Buffer accepted, posts confirmed and waiting, and posts already out count as covered. Drafts and unconfirmed dates never do.
+2. **Needs you.** At most five rows, each with one action. Hidden when empty.
+3. **Next two weeks.** One line per day that has something or is open. **Show two more weeks** extends it. An open day shows its suggestion and why.
+4. **Fill open days** opens one panel: proposed dates for every open day, and tabs to swap in Missed, Promote again or Drafts.
+5. **Already out**, closed by default: published posts, by Resonate or directly on LinkedIn, with link and reach.
+6. **Account line**, closed by default: "4 of 10 Buffer slots used, checked 2 minutes ago", limits, last import. `ScheduleReview` and `PostDetail` link here for limits, so it opens from `?section=limits`.
+
+Status words, used everywhere on the page: **Live**, **In Buffer**, **Confirmed, waiting for a slot**, **Not confirmed**, **Draft**, **Missed**, **Needs a check**, **Failed**. "Scheduled" is not used, because today it also means "approved with a date but never sent to Buffer".
+
+**Detail panel** (one, for every row): the full text, the article it promotes and whether it is live, every other post that promoted that article and when, series, account, dates, and the actions that apply. No ids, hashes, receipts or fingerprints.
+
+Copy uses the words of the publishing plan §4.2. New barred words on this page: held, eligible, dry run, reservation, receipt, payload, packet, capacity observation, provider.
+
+## 5. Slices
+
+Each slice ships as **two pull requests**: Convex first (additive only), then the screen once production Convex has the functions. Vercel publishes a merge minutes before the GitHub job deploys Convex, so one combined pull request breaks the page in between. Functions the old page calls are removed in a last cleanup pull request, not with the new page.
+
+### S1 — What was really published
+
+- `linkedInAccounts`: `userId, brandId, organizationId, channelId, channelName, kind ("page" | "profile"), importEnabled, createdAt`. Binds one person to one physical account. Written only by an internal function that needs the deployment key; no public function creates or widens a row. Checked on every import, every read of imported posts, every confirmation and every automatic send. If Buffer later returns a different channel for that brand, the import refuses.
+- `lib/historyChannels.ts` finds the account for a brand once, at binding time. Separate from the send mapping, so importing a profile can never make it sendable.
+- `lib/readBufferHistory.ts`: read-only GraphQL, 50 posts a page, sorted newest first. Checks GraphQL errors, cursors, status and channel of every row. Keeps pages read before a failure and reports incomplete.
+- `linkedInPosts`: `userId, brandId, organizationId, channelId, providerPostId, origin ("linkedin" | "buffer"), text, sentAt, url?, metrics?, links, postId?`. Unique by account and provider post id. A post missing from a later result is kept.
+- `postId` is set from the provider post id, or when the owner says "this is that post" (§S2 `markPosted`).
+- **Links.** LinkedIn rewrites every link in a published post to `lnkd.in`, and Buffer returns that text; all links in the real history look like this. Each short link is resolved once from LinkedIn's public notice page, never followed, and stored with the post. Addresses are compared without `www`, query or trailing slash. A post promotes an article when its links match, or when its local post has a companion link to it, so a link placed in the first comment still counts.
+- **Already posted?** Compares the text as it would be sent, with links and hashtags removed. A match is equal text, or 60% of the shorter text's 4-word runs. Posts under 12 words match when at most one word differs. It is a question, never a silent join. The answer is kept for that pair and both text versions. An unanswered match blocks confirmation and automatic sending.
+- Import runs on click, daily, and at the start of a top-up when the last complete import is over 12 hours old. If it cannot run, the top-up waits and the owner is told. A post made by hand inside that window can still be missed; the page says when it last looked.
+- Proven on the real accounts, read-only, before building: posts written on LinkedIn are returned for the page and the profile, with origin and numbers.
+- Calendar: imported posts with no Resonate post appear as "Posted on LinkedIn", read-only.
+
+### S2 — The new page
+
+- `lib/feed/schedule.ts` (pure). One feed timezone per account, saved with the cadence. All weeks, days and "today" are computed in it. A post saved in another timezone is placed on the feed day its instant falls on.
+- Every day has one of three states. **Covered**: live, accepted by Buffer with a time, or confirmed and able to go by itself. **Needs you**: something is dated there but not confirmed, or is blocked. **Free**. Buffer drafts, missed dates and blocked confirmations are never covered.
+- Weeks are worked out whole, then cut to the days shown. Short by = max(0, cadence − covered days). New suggestions = short by − days that need you, because confirming those closes the gap first. Fixed series and hand-dated posts are placed first and never moved. Holidays only remove days from suggestions. Preferred weekdays first, then other free weekdays, never two on one day, never less than two hours ahead. If fewer days remain than the target needs, the rest is reported as "2 short this week", not squeezed in.
+- `lib/feed/suggest.ts` (pure). Walks open days in order and reserves each post **and its article** as it goes, against what is out, dated and already proposed. Unused originals of one article are at least 14 days apart, repeats at least 60. Order: missed, undated approved, never-promoted article, longest-ago article. Every suggestion carries its reason.
+- `lib/feed/classify.ts` (pure): one status per post, from dispatch evidence through `lib/postDispatchState.ts`. It never decides whether a send is allowed.
+- `convex/feed.ts`: `overview`, `acceptDates`, `saveCadence`, `markPosted`, `archive`, `restore`.
+- `acceptDates` validates **every** row before writing any, including rows whose date does not change: owned, LinkedIn, unique in the request, not archived, not a pending or rejected variant, not unplaced, current save version, current series revision, dispatch state allows a date change, an explicit time and timezone, a future instant, the same current intent and account, and editor access. Then it builds the calendar **as it would be after the change** and checks that for two posts on one day, series order, article order and spacing, so swaps work and two moves to one day fail. It throws on the first failure so nothing is saved. It never touches a blog post, so it cannot trigger a GitHub date sync.
+- `lib`-level **publication hold**, one function used by readiness, submission context, claim and the last check before the request: published by hand, joined to an imported post, unanswered match, archived, manual only.
+- `markPosted`: stores the LinkedIn link and date as publication evidence that the hold reads. The dispatch loader alone is not enough: `bufferSubmissionContext` and `earlierSend` do not use it. If an imported post has that link, they are joined instead of listed twice.
+- `archive`: `v2Posts.archivedAt`. Only unsent or confirmed-cancelled posts. Hidden from calendar, queue and pickers. Refused at claim. Series archiving stays in PR #385.
+
+### S3 — Tell him (before anything sends by itself)
+
+- `feedWatch`, hourly, runs even when sending is switched off or Buffer is down: finds failed sends, unclear results, posts whose time passed, and confirmed posts with no slot within 24 hours of their time.
+- `feedEmails` is an outbox: `userId, kind, key, body facts, status ("pending" | "sent" | "failed"), tries, sentAt`. The row is written with the event, sent by a separate action, retried while pending, and carries its key as Resend's idempotency key. A crash between writing and sending leaves a pending row, not a lost alert.
+- The address is in a new owner-scoped table. The existing `settings` table has no owner and every signed-in user reads its first row.
+- Failures and unclear results write their outbox row in the same transaction that records the outcome. Passing dates are scheduled against the exact time. The hourly scan only catches what those missed. After five tries a row is `failed` and shown on the page.
+- Monday 07:00 in the feed's timezone: last week's posts, this week's posts, open days with suggestions, what needs him.
+- Missing settings show "Email is not set up" on the page. The count on **Queue** works without email.
+
+### S4 — Confirm the plan, then top up (not cleared to build; design below goes to review first)
+
+**What he confirms.** `feed.confirmPreview` builds, on the server, what would be sent: assembled text, images in order with their descriptions, first comment, account name, date, time and timezone. It does not depend on free slots, so sixteen posts can be confirmed while ten are in Buffer.
+
+**Owner of the account, everywhere.** Every path that reads, uploads, sends or cancels through Buffer requires the exact `linkedInAccounts` binding: person, brand, organisation, channel. Today brand membership is enough, and any signed-in user can give themselves that. Released as its own change, after the owner's accounts are bound in production, so his own sending never stops.
+
+**Two values, two jobs.**
+- *Authorization* (lasts until used): digest of the assembled post, ordered media with their approvals, due instant, account, intent, the article's editorial and artifact version, every series membership with its revision, variant state, the latest earlier attempt, and `authorizationRevision`.
+- *Execution review* (minutes): today's `buildReviewed` value, fetched fresh by the worker once readiness passes.
+
+The claim checks both. The existing reviewed attempt, claim binding, upload, receipt and recovery code is used unchanged.
+
+**`authorizationRevision`** is a counter on the post, raised by every edit, date change, unapproval, archive and replacement. Manual reviews bind it too. An old request can therefore never bring back an approval that was withdrawn, and unapproving during a manual send's image upload no longer gets undone.
+
+**Table `sendAuthorizations`:** `userId, brandId, postId, revision, digest, dueAt, confirmedAt, attemptId?, ended?: {reason, at}`. Open means neither `attemptId` nor `ended`. There is no second delivery state: once `attemptId` is set, everything shown comes from the attempt, its claim and the provider record, through the existing recovery rules. A timeout is never evidence that Buffer received nothing.
+
+**Before a claim, checks run in this order and the first one that applies wins:**
+1. Withdrawn: edited, re-dated, unapproved, archived, deleted, posted by hand, replaced, access or account binding gone → ended.
+2. Too late: less than 15 minutes to its time → ended. Checked again after an upload and in the last check.
+3. Changed: digest differs, variant rejected, image permanently refused → ended, with what changed.
+4. Unanswered "already posted" match → stays open, **needs you**; "no" lets it continue.
+5. No slot, stale check, low request allowance, Buffer asked to wait, sending switched off → stays open.
+
+Confirming again replaces an open authorization in one step. The claim sets `attemptId`; from then on the authorization is used, whatever happens.
+
+**Top-up.** An authorization mode of the existing `executeBufferSubmit`, not a second implementation. One post per scheduled step, soonest first. A short lock avoids duplicate checks; it is not what prevents a second send, the claim is.
+
+**First comment.** Support for it is confirmed by hand and lasts 24 hours. The page shows until when. When it runs out, the post needs him: confirm support again (post unchanged), or move the comment into the post, which shows the exact result and needs a new confirmation. Such a post is not counted as covered.
+
+**Slots.** One helper gives the channel's effective limit to planning, readiness, dispatch, series review and release: Buffer's reported number, or the owner's lower one. The owner's number no longer expires after 30 days, but it stops being evidence about Buffer and is only a personal ceiling. Zero shows as "Paused by you". Buffer documents the limit as per channel; the organisation-wide subtraction is removed only if a read-only check of the plan's limits confirms that, and otherwise stays.
+
+**Reservations.** Creating one is switched off on the server when the old page goes. Releasing stays. Neither accounting path counts one as a free slot. A post with one cannot be confirmed or claimed.
+
+**Requests.** The key allows 3,000 calls in 30 days, 600 a day. An hourly full check would cost 4,320 on its own. So a top-up runs only when something can have changed: right after a confirmation, ten minutes after a post in Buffer was due, and once a day. Destination and slot checks share one account lookup. Status checks stay one lookup per post, but only for posts that are due, just sent, or unchecked for a day. A shared counter on the Buffer control row records what the last answer said was left; every operation reserves what it needs in full before it starts. Under 300 left, imports pause and top-ups wait, and the owner is told. No rate-limit headers means the counter falls by what was used. Target: under 1,000 calls in 30 days, proven by a simulated month.
+
+**Switch.** Off unless `BUFFER_TOP_UPS=on`, which needs working alerts and Astra's 25 required tests.
+
+### S5 — Promote again
+
+- "Write a new angle" opens a small composer: article, account (page or profile), angle choices, optional note, one estimate of cost, **Write draft**.
+- Angle choices are worked out without a model: article sections that earlier posts share little wording with, related Ideas, and newer articles and posts that share terms.
+- One model call plus at most one humanizer revision, through the existing gateway, voice, grant and spend rules. A run is recorded before it calls and has a lease, a daily ceiling and an idempotency key.
+- The result must contain the article's exact URL, no other URL, no unpublishable text, and no number that is absent from its sources. A failure says what was wrong and saves nothing.
+- Saved as an unapproved draft linked to the article, on the chosen day.
+- Profile version: a personal-brand draft cannot use the companion link to a Corvo article (`articleDependencies` requires one brand). It stores `promotes: {articlePostId}`, readable only if the owner can read the article, and `manualOnly: true`, which the claim refuses whatever the deployment's channel mapping says. The panel offers Copy text and Open LinkedIn. The daily import finds it once posted.
+
+### S6 — Voice from real posts
+
+- "Compare with my posts" on the Voice page. One estimate, one click, one model call over a bounded sample of imported posts, excluding posts Resonate drafted.
+- Produces proposed edits: exact text to change, replacement, the posts it is based on. Accept or dismiss each. Accepting saves a new version through `voice.saveProfile`.
+
+## 6. Order and release
+
+S1 → S2 → S3 → S4 → S5 → S6. Alerts come before automatic sending. S4 stays ahead of new drafting because it is the cause of the missed posts.
+
+Each slice: tests first, lint, typecheck, unit, end-to-end, screenshots at 1360px and 390px, Astra review, fix, re-review when a finding was serious, merge, check production. New fields are optional and new tables need no migration.
+
+No merge between Dec 27 20:00 and the moment the Dec 28 post is confirmed live, both US Pacific, and no deployment job may still be running at the start of that window.
+
+## 7. How we know it worked
+
+- [ ] The first sentence of the page answers "is my feed covered?", and never counts a post nobody confirmed.
+- [ ] From an empty fortnight to a confirmed plan in under two minutes, without leaving the page.
+- [ ] Every row opens to its text, its article and its history.
+- [ ] No id, hash, receipt or barred word on the page.
+- [ ] Posts made directly on LinkedIn show up by the next day.
+- [ ] No approved post passes its date without the owner being told, including with Buffer down or sending switched off.
+- [ ] Another signed-in user cannot read, import, confirm or send anything of the owner's.
+- [ ] **The sixteen-post test.** Sixteen posts are confirmed while all ten slots are taken, against a fake Buffer that enforces the limit. On the way: one is unapproved during its image upload, one is rejected, one loses its response, one carries a first comment past 24 hours, the worker dies once before and once after a claim, one post is published by hand, and one article changes. Every post ends in a named state, nothing is sent twice, and nothing goes out unconfirmed.
+
+## 8. Answers to Astra's review of rev 1
+
+| Finding | Answer |
+|---|---|
+| 1 Revoked while sending | Accepted. Claim and last check both require the live confirmation and current approval; this path never approves |
+| 2 Retry after rejection | Accepted. Rule 3.2; the prior attempt is bound; any attempt uses the confirmation up |
+| 3 Cannot confirm beyond ten | Accepted. Preview does not depend on slots and shows images and first comment |
+| 4 Reservations | Accepted, smaller fix: no reservation counts as a free slot, and a reserved post cannot be confirmed. Production has none |
+| 5 Membership is not ownership | Accepted. `linkedInAccounts`, rule 3.8 |
+| 6 Slot accounting | Accepted in part. The channel limit comes from Buffer without expiry; organisation subtraction stays until a second channel gives evidence |
+| 7 Refresh needs a signed-in user; evidence expires mid-run | Accepted. Internal versions with the owner; one post per step |
+| 8 First comment expires | Accepted |
+| 9 Missing outcomes | Accepted. Transition table |
+| 10 Meaningful evidence | Accepted. Article version, series revision and variant state are bound |
+| 11 Imported duplicates and history | Accepted. Pair-and-version answers, short-text rule, article links, joining manual and imported records |
+| 12 `acceptDates` | Accepted. Own validation, not a loop over `reschedule` |
+| 13 Schedule rules | Accepted |
+| 14 Profile drafts | Accepted. `promotes`, `manualOnly` |
+| 15 Deploy order, alerts late | Accepted. Two pull requests per slice, alerts moved to S3, outbox |
+| 16 Page still too long | Accepted. Two weeks, one action, the rest closed |
+| Found while checking: request limit | Hourly polling would use up the monthly allowance once the queue is full; S4 makes checks event-driven |
+
+**Rev 2 review.** Accepted: B1 account binding on every Buffer path, B2 publication hold, B3 authorization revision, B4 two values, B5 ordered checks and no second delivery state, B6 event-driven checks, H1 keep single lookups, H2 link and match rules, H3 three day states, H5 no new reservations, H6 check the resulting calendar, H7 all memberships, H8 re-check after upload, H9 own notification settings and transactional alerts, H10 comment expiry. H4 depends on a read-only check of the plan's limits. The proposal to drop the list-read, the extra timer, the second state machine and the elaborate lease is taken in full.

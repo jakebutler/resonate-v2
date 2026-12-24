@@ -3,7 +3,7 @@ import { emptyBufferTextReason } from "./socialPayload";
 import { type LookupFn, BlockedUrlError, validateRemoteUrl } from "./urlGuard";
 import {scheduleToUtcIso} from "./schedules";
 export {scheduleToUtcIso} from "./schedules";
-import { type BufferDestination, type BufferRequestBudget, BufferRequestBudgetError, observeBufferRateLimit, safeLinkedInUrl, destinationHold, destinationIdentity } from "./bufferContracts";
+import { type BufferDestination, type BufferRequestBudget, BufferRequestBudgetError, observeBufferRateLimit, spendBufferRequest, safeLinkedInUrl, destinationHold, destinationIdentity } from "./bufferContracts";
 import type {
   BrandId,
   ChannelId,
@@ -272,7 +272,7 @@ export function createBufferGraphqlClient(context: ProviderAdapterContext) {
     async graphql(query: string, variables?: Record<string, unknown>) {
       const budget=context.requestBudget;
       if(budget && (budget.remaining<=0 || (budget.backoffUntil??0)>Date.now()))throw new BufferRequestBudgetError(budget.backoffUntil);
-      if(budget)budget.remaining-=1;
+      if(budget)spendBufferRequest(budget);
       const response = await fetchImpl("https://api.buffer.com", {
         method: "POST",
         signal:AbortSignal.timeout(15000),

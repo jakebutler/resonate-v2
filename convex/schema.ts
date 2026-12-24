@@ -1,3 +1,4 @@
+import { linkedInHistoryTables } from "./linkedInHistoryTables";
 import { humanizerValidator } from "../lib/humanizer/validator";
 import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator } from "./reviewedDispatch";
 import {companionLinkValidator,publicationEvidenceValidator} from "./articleValidators";
@@ -219,6 +220,7 @@ export default defineSchema({
   ...visualStorageTables,
   ...visualTextTables,
   ...aeoTables,
+  ...linkedInHistoryTables,
   articlePublications:defineTable({userId:v.string(),postId:v.id("v2Posts"),key:v.string(),evidence:publicationEvidenceValidator}).index("by_post_and_time",["postId","evidence.checkedAt"]).index("by_post_and_key",["postId","key"]),
   preparedImportPackages:defineTable({userId:v.string(),brandId:v2BrandId,packageKey:v.string(),title:v.string(),seriesId:v.optional(v.id("postSeries")),reviewBytes:v.optional(v.number()),createdAt:v.number()}).index("by_user_and_key",["userId","packageKey"]),
   preparedImportReviews:defineTable({userId:v.string(),brandId:v2BrandId,packageId:v.id("preparedImportPackages"),packageKey:v.string(),entryKey:v.string(),sourceHash:v.string(),items:v.any(),hero:v.any(),heroSourceHash:v.string(),attachedHeroStorageId:v.optional(v.id("_storage")),actions:v.array(v.string()),reason:v.optional(v.string()),checkedAt:v.number()}).index("by_user_entry_hash",["userId","packageKey","entryKey","sourceHash"]).index("by_user_package",["userId","packageKey"]),
@@ -233,7 +235,7 @@ export default defineSchema({
   queueDispatchGuards:defineTable({identity:v.string(),revision:v.number()}).index("by_identity",["identity"]),
   queueDispatchClaims:defineTable({userId:v.string(),postId:v.id("v2Posts"),intentId:v.id("v2PublishingIntents"),attemptId:v.id("v2PublishAttempts"),identity:v.string(),channelId:v.string(),organizationId:v.string(),destination:v.optional(destinationValidator),reviewVersion:v.optional(v.string()),snapshotId:v.optional(v.id("queueObservations")),reviewRowId:v.optional(v.id("queueReleaseRows")),dueAt:v.optional(v.string()),status:v.union(v.literal("active"),v.literal("uncertain"),v.literal("confirmed"),v.literal("released")),providerPostId:v.optional(v.string()),updatedAt:v.number()}).index("by_identity",["identity"]).index("by_organization",["organizationId"]).index("by_org_and_status",["organizationId","status"]).index("by_attempt",["attemptId"]).index("by_post",["postId"]),
   bufferDestinations:defineTable({userId:v.string(),brandId:v2BrandId,destination:v.optional(destinationValidator),refreshId:v.optional(v.string()),error:v.optional(v.string()),updatedAt:v.number()}).index("by_user_and_brand",["userId","brandId"]),
-  bufferPollControl:defineTable({key:v.string(),backoffUntil:v.optional(v.number()),claimedUntil:v.optional(v.number())}).index("by_key",["key"]),
+  bufferPollControl:defineTable({key:v.string(),backoffUntil:v.optional(v.number()),claimedUntil:v.optional(v.number()),claimToken:v.optional(v.string()),monthly:v.optional(v.object({remaining:v.number(),resetsAt:v.number()}))}).index("by_key",["key"]),
   seriesReviewSelections:defineTable({userId:v.string(),seriesId:v.id("postSeries"),postIds:v.array(v.id("v2Posts")),revision:v.number(),updatedAt:v.number()}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewPackets:defineTable({userId:v.string(),seriesId:v.id("postSeries"),selectionId:v.id("seriesReviewSelections"),selectionRevision:v.number(),seriesRevision:v.number(),status:v.union(v.literal("reviewed"),v.literal("approved")),createdAt:v.number(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_user_and_series",["userId","seriesId"]),
   seriesReviewRows:defineTable({packetId:v.id("seriesReviewPackets"),postId:v.id("v2Posts"),editorialVersion:v.string(),reviewVersion:v.string(),articleSignature:v.optional(v.string()),visualSignature:v.optional(v.string()),snapshot:v.any(),approvedAt:v.optional(v.number()),actor:v.optional(v.string())}).index("by_packet",["packetId"]),
@@ -400,7 +402,8 @@ export default defineSchema({
     .index("by_post", ["postId"])
     .index("by_intent", ["intentId"])
     .index("by_status", ["status"]).index("by_status_and_last_checked",["status","lastCheckedAt"])
-    .index("by_provider_status_and_last_checked",["providerId","status","lastCheckedAt"]),
+    .index("by_provider_status_and_last_checked",["providerId","status","lastCheckedAt"])
+    .index("by_provider_post",["providerId","providerPostId"]),
 
   v2PublishAttempts: defineTable({
     reviewed: v.optional(v.string()),

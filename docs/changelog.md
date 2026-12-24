@@ -6096,3 +6096,179 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-media-editor
+
+## 12/24/2026 00:36:07 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- A	convex/__tests__/linkedInHistory.test.ts
+- M	convex/_generated/api.d.ts
+- A	convex/bufferContext.ts
+- M	convex/bufferLive.ts
+- M	convex/crons.ts
+- A	convex/linkedInHistory.ts
+- A	convex/linkedInHistoryTables.ts
+- A	convex/linkedInImport.ts
+- M	convex/schema.ts
+- A	docs/linkedin-history.md
+- A	lib/__tests__/bufferHistory.test.ts
+- A	lib/__tests__/linkedInLinks.test.ts
+- A	lib/historyChannels.ts
+- A	lib/linkedInLinks.ts
+- A	lib/readBufferHistory.ts
+- A	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- A  convex/__tests__/linkedInHistory.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/bufferContext.ts
+- M  convex/bufferLive.ts
+- M  convex/crons.ts
+- A  convex/linkedInHistory.ts
+- A  convex/linkedInHistoryTables.ts
+- A  convex/linkedInImport.ts
+- M  convex/schema.ts
+- A  docs/linkedin-history.md
+- A  lib/__tests__/bufferHistory.test.ts
+- A  lib/__tests__/linkedInLinks.test.ts
+- A  lib/historyChannels.ts
+- A  lib/linkedInLinks.ts
+- A  lib/readBufferHistory.ts
+- A  plans/2026-12-24-queue-keep-the-feed-full.md
+- ?? lib/feed/
+
+### Branch
+
+- feat/linkedin-history
+
+## 12/24/2026 00:42:00 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/bufferLive.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInHistoryTables.ts
+- M	convex/linkedInImport.ts
+- M	convex/schema.ts
+- M	docs/linkedin-history.md
+- M	lib/__tests__/bufferHistory.test.ts
+- M	lib/__tests__/linkedInLinks.test.ts
+- M	lib/bufferContracts.ts
+- M	lib/linkedInLinks.ts
+- A	lib/linkedInShortLink.ts
+- M	lib/providerAdapters.ts
+- M	lib/readBufferHistory.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/bufferLive.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInHistoryTables.ts
+- M  convex/linkedInImport.ts
+- M  convex/schema.ts
+- M  docs/linkedin-history.md
+- M  lib/__tests__/bufferHistory.test.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/bufferContracts.ts
+- M  lib/linkedInLinks.ts
+- A  lib/linkedInShortLink.ts
+- M  lib/providerAdapters.ts
+- M  lib/readBufferHistory.ts
+- ?? lib/feed/
+
+### Branch
+
+- feat/linkedin-history
+
+## 12/24/2026 00:47:18 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInImport.ts
+- M	docs/linkedin-history.md
+- M	lib/bufferContracts.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInImport.ts
+- M  docs/linkedin-history.md
+- M  lib/bufferContracts.ts
+- M  lib/providerAdapters.ts
+- ?? lib/feed/
+
+### Branch
+
+- feat/linkedin-history
+
+## 12/24/2026 00:52:13 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInImport.ts
+- M	docs/linkedin-history.md
+- M	lib/bufferContracts.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInImport.ts
+- M  docs/linkedin-history.md
+- M  lib/bufferContracts.ts
+- ?? lib/feed/
+
+### Branch
+
+- feat/linkedin-history
+
+## 12/24/2026 00:55:50 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/linkedInHistory.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/linkedInImport.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/linkedInHistory.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/linkedInImport.ts
+
+### Branch
+
+- feat/linkedin-history
