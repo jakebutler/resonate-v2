@@ -1,4 +1,4 @@
-import { archivedPostIds, archiveVisibility, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { archivedPostIds, archiveVisibility, blockedMessage } from "./seriesArchive";
 import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
@@ -446,7 +446,8 @@ export async function buildQueuePlan(
     ) : undefined;
     let dueAt: string | null = null;
     let reason: string | null = null;
-    if (blocked.has(post._id)) reason = ARCHIVED_MESSAGE;
+    const archivedReason = blockedMessage(blocked, [post._id]);
+    if (archivedReason) reason = archivedReason;
     else if (route.kind !== "brand-route") reason = routeRefusal(route);
     else if (await manualPublication(ctx, post._id)) reason = publicationHoldMessage({ code: "published" });
     else if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;

@@ -1,4 +1,4 @@
-import { archiveVisibility, archivedSeriesId, requireActivePost, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { archiveHold, archiveVisibility, archivedSeriesId, requireActivePost, ARCHIVED_POST_MESSAGE } from "./seriesArchive";
 import { snapshotMedia } from "./bufferValidators";
 import {
   cachedAsset, fresh, inspectMedia, matchesMedia, mediaChanged, mediaDigest, mediaRows,
@@ -596,9 +596,9 @@ export const listPosts = query({
   },
 });
 
-async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2], archivedSeriesId?: Id<"postSeries">) {
+async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2], archivedSeriesId?: Id<"postSeries"> | null) {
   const intent = await latestIntent(ctx, post._id);
-  if (!archivedSeriesId && intent?.placement === "unplaced") return null;
+  if (!archivedSeriesId && post.archivedAt === undefined && intent?.placement === "unplaced") return null;
   const providerState = intent
     ? await ctx.db
         .query("v2ProviderStates")
@@ -1051,6 +1051,12 @@ export const deletePost = mutation({
 
     await deletePostMedia(ctx, args.postId);
     await ctx.db.delete(args.postId);
+    // The number beside Queue in the menu may have counted this post. No change is left that could tell.
+    const accounts = await ctx.db.query("linkedInAccounts").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", post.brandId)).collect();
+    for (const account of accounts) {
+      const look = await ctx.db.query("feedLooks").withIndex("by_account", (q) => q.eq("accountId", account._id)).unique();
+      if (look) await ctx.db.patch(look._id, { changedAt: undefined });
+    }
 
     await audit(ctx, {
       userId,
@@ -2161,7 +2167,8 @@ export async function bufferSubmissionContext(
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
-  if (await archivedSeriesId(ctx, post)) return { eligible: false as const, reason: ARCHIVED_MESSAGE };
+  const archived = await archiveHold(ctx, post);
+  if (archived) return { eligible: false as const, reason: archived };
   const published = await publicationHold(ctx, post, args.comparison);
   if (published) return { eligible: false as const, brandId: post.brandId, reason: publicationHoldMessage(published) };
   const rows = await mediaRows(ctx, post);
@@ -2336,6 +2343,8 @@ export const getBufferCancelContext = internalQuery({
     } catch {
       return { eligible: false as const, reason: "Brand access denied" };
     }
+    // Nothing of it is in Buffer any more, and another try would change its status.
+    if (post.archivedAt !== undefined) return { eligible: false as const, reason: ARCHIVED_POST_MESSAGE };
     if (post.channelId !== "linkedin") {
       return {
         eligible: false as const,
@@ -2456,7 +2465,8 @@ export const claimBufferSubmission = internalMutation({
     if (args.reviewed !== undefined) {
       const {post: stored, reason: access} = await bufferAccess(ctx, args.userId, args.postId);
       if (!stored) return refused("Post not found");
-      if (await archivedSeriesId(ctx, stored)) return refused(ARCHIVED_MESSAGE);
+      const archived = await archiveHold(ctx, stored);
+      if (archived) return refused(archived);
       const changed = changedReviewFields(args.reviewed, await buildReviewed(ctx, stored));
       if (changed.length) {
         const labels = changed.map(field => field === "firstComment" ? "first comment" : field);
@@ -3176,7 +3186,8 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
-    if (await archivedSeriesId(ctx, post)) return ARCHIVED_MESSAGE;
+    const archived = await archiveHold(ctx, post);
+    if (archived) return archived;
     const published = await publicationHold(ctx, post);
     if (published) return publicationHoldMessage(published);
     const { route, row } = await readPublishRoute(ctx, post);

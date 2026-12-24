@@ -16,6 +16,11 @@ type Page = {
   now: number; accountName: string | null; sendable: boolean; complete: boolean; cadence: FeedCadence; answer: FeedAnswer; weeks: readonly FeedWeek[];
   items: readonly Item[]; suggestions: readonly { candidateId: string; at: number }[];
 };
+/** Buffer says it will not send this post any more. */
+export type Ended = "failed" | "provider-draft";
+const endedWords: Record<Ended, string> = {
+  failed: "Buffer could not send it.", "provider-draft": "Buffer keeps it as a draft, so it does not go out by itself.",
+};
 export type Problem = { id: string; key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
 
 /** One line, whatever was typed. A line break must not start a new line of the email, or of its headers. */
@@ -25,17 +30,22 @@ const ended = (words: string) => (/[.?!…”]$/.test(words) ? words : `${words}
 
 /**
  * Everything that went wrong with a post, each with a key that changes when it
- * goes wrong again: at another time, or in another try. `tries` holds the last one of each post.
+ * goes wrong again: at another time, or in another try. `sends` holds the last
+ * try of each post, and whether Buffer gave up on it. That can be long after it
+ * took the post, and says more than that it is late.
  */
-export function problemsOf({ items, cadence, sendable }: Pick<Page, "items" | "cadence" | "sendable">, tries: ReadonlyMap<string, string | undefined> = new Map()): Problem[] {
+export function problemsOf(
+  { items, cadence, sendable }: Pick<Page, "items" | "cadence" | "sendable">, sends: ReadonlyMap<string, { id?: string; ended?: Ended }> = new Map(),
+): Problem[] {
   return items.flatMap(({ id, title, status, need, at, noTime }) => {
     if (status !== "failed" && status !== "needs-check" && status !== "missed") return [];
+    const { id: lastTry, ended } = sends.get(id) ?? {};
     const why = need === "new-date" && !sendable
       ? "It is yours to publish. Copy the text and post it, or mark it as posted if it is out."
-      : needWords(need);
+      : status === "needs-check" && ended ? `${endedWords[ended]} Check it before doing anything else.` : needWords(need);
     const when = at === null ? "" : ` ${whenWords({ at, noTime }, cadence.timezone)}.`;
-    const which = (status !== "missed" && tries.get(id)) || at;
-    return [{ id, key: `${id}:${status}:${which}`, title: plain(title), status, line: `${quoted(title)}:${when} ${why}` }];
+    const which = (status !== "missed" && lastTry) || at;
+    return [{ id, key: [id, status, which, ...(status === "needs-check" && ended ? [ended] : [])].join(":"), title: plain(title), status, line: `${quoted(title)}:${when} ${why}` }];
   });
 }
 

@@ -98,7 +98,7 @@ it("keeps shared posts visible until their last active series is archived", asyn
   await archive();
   expect(await user.query(api.publishing.listPosts, {})).toMatchObject([{ _id: postId }]);
   expect((await user.query(api.queuePlanning.plan, { brandId })).candidates).toMatchObject([
-    { post: { _id: postId } },
+    { post: { _id: postId }, hold: expect.stringMatching(archived) },
   ]);
   await user.mutation(api.series.archive, { seriesId });
   expect(await user.query(api.publishing.listCalendarItems, {})).toEqual([]);

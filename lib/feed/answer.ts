@@ -1,5 +1,7 @@
-import type { FeedNeed, FeedStatus } from "./classify";
-import type { FeedWeek } from "./schedule";
+import { localDay } from "../cadence";
+import { dayAt, dueAt } from "../schedules";
+import { LATE_MS, type FeedNeed, type FeedStatus } from "./classify";
+import { addDays, type FeedWeek } from "./schedule";
 
 export type AnswerItem = { id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null };
 export type FeedAnswer = {
@@ -24,12 +26,16 @@ export type FeedAnswer = {
 };
 
 const DAY = 86_400_000;
+/** How many days the answer is about, with today. */
+const NEAR_DAYS = 14;
+/** A post that missed its date asks for something this long. */
+const MISSED_MS = 7 * DAY;
 
 /** Today and the thirteen days after it, as the page lists them. Every count uses these same days. */
 export function nextFortnight(weeks: readonly FeedWeek[]) {
   const days = weeks.flatMap((week) => week.days);
   const today = days.findIndex((day) => !day.past);
-  return today < 0 ? [] : days.slice(today, today + 14);
+  return today < 0 ? [] : days.slice(today, today + NEAR_DAYS);
 }
 
 /**
@@ -67,7 +73,7 @@ export function feedAnswer(input: {
     missed: missed.length,
     sending: items.filter((i) => i.status === "sending").length,
     short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
-    waiting: problems.length + (sendable ? unconfirmed.length : 0) + missed.filter((i) => i.at !== null && i.at > now - 7 * DAY).length,
+    waiting: problems.length + (sendable ? unconfirmed.length : 0) + missed.filter((i) => i.at !== null && i.at > now - MISSED_MS).length,
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
@@ -79,4 +85,27 @@ export function feedAnswer(input: {
   if (open.length)
     return { counts, action: missed.length ? { code: "review-missed", count: missed.length } : { code: "fill", day: open[0].day } };
   return { counts, action: { code: "none", through } };
+}
+
+/**
+ * The next moment at which another number of posts can wait, though nobody
+ * changes anything. Null when there is none. That a post misses its own date is not in it.
+ */
+export function nextTurn({ now, items, timezone }: {
+  now: number; items: readonly { status: FeedStatus; at: number | null }[]; timezone: string;
+}): number | null {
+  const turns = items.flatMap(({ status, at }) => {
+    if (at === null) return [];
+    if (status === "in-buffer") return [at + LATE_MS];
+    if (status === "missed") return [at + MISSED_MS];
+    if (status !== "not-confirmed") return [];
+    // It counts from when its day comes near enough until that day is over. Without a time it can still
+    // be waiting then, where it is a day earlier.
+    return [1 - NEAR_DAYS, 1].map((days) => {
+      const day = { scheduledDate: addDays(localDay(at, timezone), days), timezone };
+      // In some places the clocks change at midnight, and that day begins at one.
+      return dueAt({ ...day, scheduledTime: "00:00" }) ?? dueAt({ ...day, scheduledTime: "01:00" }) ?? dayAt(day)!;
+    });
+  }).filter((at) => at > now);
+  return turns.length ? Math.min(...turns) : null;
 }

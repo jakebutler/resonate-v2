@@ -6946,3 +6946,277 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts
+
+## 12/24/2026 08:00:30 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/cadence.test.ts
+- M	convex/__tests__/cohesion.test.ts
+- M	convex/__tests__/feedWatch.test.ts
+- A	convex/__tests__/postArchive.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/bufferLive.ts
+- M	convex/cohesion.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedWatch.ts
+- M	convex/http.ts
+- A	convex/postArchive.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	convex/queue.ts
+- M	convex/queuePlanning.ts
+- M	convex/queueRelease.ts
+- M	convex/schema.ts
+- M	convex/seriesArchive.ts
+- M	convex/seriesCadence.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/__tests__/email.test.ts
+- M	lib/feed/email.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/cadence.test.ts
+- M  convex/__tests__/cohesion.test.ts
+- M  convex/__tests__/feedWatch.test.ts
+- A  convex/__tests__/postArchive.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/bufferLive.ts
+- M  convex/cohesion.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedWatch.ts
+- M  convex/http.ts
+- A  convex/postArchive.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  convex/queue.ts
+- M  convex/queuePlanning.ts
+- M  convex/queueRelease.ts
+- M  convex/schema.ts
+- M  convex/seriesArchive.ts
+- M  convex/seriesCadence.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/email.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 08:04:27 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/__tests__/postMedia.test.ts
+- M	convex/__tests__/queue.test.ts
+- M	convex/__tests__/seriesArchive.test.ts
+- M	convex/publishing.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/__tests__/queue.test.ts
+- M  convex/__tests__/seriesArchive.test.ts
+- M  convex/publishing.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 08:16:40 PST
+
+### Summary
+
+- Touched the captured ideas experience.
+
+### Staged Changes
+
+- M	convex/__tests__/cadence.test.ts
+- M	convex/__tests__/cohesion.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/__tests__/queue.test.ts
+- M	convex/cohesion.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/ideas.ts
+- M	convex/postArchive.ts
+- M	convex/publishing.ts
+- M	convex/queue.ts
+- M	convex/series.ts
+- M	convex/seriesCadence.ts
+- M	convex/seriesReview.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/cadence.test.ts
+- M  convex/__tests__/cohesion.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/__tests__/queue.test.ts
+- M  convex/cohesion.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/ideas.ts
+- M  convex/postArchive.ts
+- M  convex/publishing.ts
+- M  convex/queue.ts
+- M  convex/series.ts
+- M  convex/seriesCadence.ts
+- M  convex/seriesReview.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 08:30:56 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedWatch.ts
+- M	convex/postArchive.ts
+- M	convex/publishing.ts
+- M	convex/schema.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- M  convex/postArchive.ts
+- M  convex/publishing.ts
+- M  convex/schema.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 10:36:49 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedWatch.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/answer.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/answer.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 10:47:02 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/bufferDelivery.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedWatch.ts
+- A	lib/feed/__tests__/answer.test.ts
+- M	lib/feed/answer.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/bufferDelivery.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedWatch.ts
+- A  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/answer.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 10:55:04 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/feedWatch.ts
+- M	convex/postArchive.ts
+- M	lib/feed/__tests__/answer.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/classify.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/feedWatch.ts
+- M  convex/postArchive.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
+
+### Branch
+
+- feat/post-archive
+
+## 12/24/2026 11:04:01 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feedWatch.test.ts
+- M	lib/cadence.ts
+- M	lib/feed/__tests__/answer.test.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feedWatch.test.ts
+- M  lib/cadence.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/post-archive

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 07:47:27 PST
+Last updated: 12/24/2026 11:04:01 PST
 
 ## State
 
@@ -16,27 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 1c8e96b Write every queue email from what is true at that moment
+- f5001cf Let a post go that Buffer took and could not send
 
 ## Recent Commits
 
-- 1c8e96b Write every queue email from what is true at that moment
-- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
-- 970ed9c Tie every decision on the Queue page to what was on the screen
-- 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
-- 6ea975d Test what the emails leave out
+- f5001cf Let a post go that Buffer took and could not send
+- f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
+- 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
+- 1490263 Count what waits on the server, and say what Buffer did only when it is sure
+- 9fa37cd Archive only what was never out, and leave it out of its series too
 
 ## Local Working Tree
 
 - M  convex/__tests__/feedWatch.test.ts
-- M  convex/feedAlertTables.ts
-- M  convex/feedModel.ts
-- M  convex/feedWatch.ts
-- M  lib/__tests__/sendEmail.test.ts
-- M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/classify.ts
-- M  lib/feed/email.ts
-- M  lib/sendEmail.ts
+- M  lib/cadence.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/schedules.ts
 
 ## Next Agent Pickup
 
@@ -45,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts
+- feat/post-archive

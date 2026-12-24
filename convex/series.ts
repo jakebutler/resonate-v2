@@ -345,6 +345,7 @@ export const entries = query({
         continue;
       }
       const posts = [];
+      const archived = new Set<string>();
       for (const id of parsed.postIds) {
         const post = await ctx.db.get(id);
         if (
@@ -355,6 +356,11 @@ export const entries = query({
             !(series.setupStep && series.campaignId && series.campaignId === post.sourceCampaignId))
         )
           break;
+        // Keeps its place for when it is restored, but the series goes on without it.
+        if (post.archivedAt !== undefined) {
+          archived.add(id);
+          continue;
+        }
         const providerState = await ctx.db
           .query("v2ProviderStates")
           .withIndex("by_post", (q) => q.eq("postId", id))
@@ -371,8 +377,8 @@ export const entries = query({
         posts.push({ post, providerState, articlePublication, ...(await postedByHand(ctx, post)) });
       }
       page.push(
-        posts.length === parsed.postIds.length
-          ? { ...entry, kind: parsed.kind, posts }
+        posts.length + archived.size === parsed.postIds.length
+          ? { ...entry, companionPostIds: entry.companionPostIds.filter((id) => !archived.has(id)), kind: parsed.kind, posts }
           : {
               ...entry,
               kind: "malformed",

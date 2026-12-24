@@ -494,6 +494,13 @@ it("marks a ready persisted Queue release stale after an image upload", async ()
   expect(after.stale).toBe(true);
   expect(after.rows[0].staleReason).toMatch(/media/i);
 });
+it("names the archive as the reason when an archived post gets an image", async () => {
+  const f = await fixture();
+  await f.user.mutation(api.postArchive.archive, { postId: f.postId });
+  const response = await f.user.fetch(f.path(false), f.request());
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: "POST_ARCHIVED", message: "This post is archived. Restore it before continuing." });
+});
 it.each(["access", "sending", "approval", "uncertain"])("handles %s changes between validation and attach safely", async kind => {
   const { uploadPostMedia } = await import("../http");
   const f = await fixture();

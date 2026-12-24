@@ -1,4 +1,4 @@
-import { archivedPostIds, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { archivedPostIds, blockedMessage } from "./seriesArchive";
 import { scheduleMedia } from "./bufferMedia";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { brandTarget, serverRoute } from "./bufferDestinations";
@@ -268,8 +268,7 @@ export const read = internalQuery({
   },
 });
 async function archivedReview(ctx: Ctx, review: Awaited<ReturnType<typeof own>>["review"]) {
-  const blocked = await archivedPostIds(ctx, review.userId);
-  return review.postIds.some(id => blocked.has(id));
+  return blockedMessage(await archivedPostIds(ctx, review.userId), review.postIds);
 }
 
 export const begin = internalMutation({
@@ -283,7 +282,8 @@ export const begin = internalMutation({
     const { review, role } = await own(ctx, args.userId, args.reviewId);
     const result = await rows(ctx, review._id);
     if (role.role === "viewer") throw new Error("Editor access required");
-    if (await archivedReview(ctx, review)) return { execute: false, reason: ARCHIVED_MESSAGE };
+    const archived = await archivedReview(ctx, review);
+    if (archived) return { execute: false, reason: archived };
     if (review.status === "complete" || review.status === "stopped")
       return {
         execute: false,
