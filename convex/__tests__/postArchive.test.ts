@@ -104,14 +104,22 @@ describe("archiving one post", () => {
 
   it("stops everything that could change or send it", async () => {
     const f = await setup();
-    const { postId } = await f.add("Quiet", "2026-02-10");
+    const { postId, intentId } = await f.add("Quiet", "2026-02-10");
     const { postId: other } = await f.add("Other", "2026-03-20");
     const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
     const { version, seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
     const reviewId = await f.user.mutation(api.queueRelease.prepare, { brandId, postIds: [other, postId] });
     await f.user.mutation(api.queuePlanning.saveDryRun, { brandId });
     expect((await f.user.query(api.queuePlanning.lastPlan, { brandId })).rows).toHaveLength(2);
+    const seriesId = await f.series("Under review", postId);
+    await f.user.mutation(api.seriesReview.select, { seriesId, postIds: [postId], expectedRevision: 0 });
+    const packetId = await f.user.mutation(api.seriesReview.prepare, { seriesId, expectedRevision: 1 });
     await f.archive(postId);
+    // A send that already passed every earlier check when the post was put away.
+    const attemptId = await f.t.run((ctx) => ctx.db.insert("v2PublishAttempts", {
+      postId, intentId, userId: "owner", providerId: "buffer", status: "pending", retryCount: 0, idempotencyKey: "pending", sanitizedResponse: {}, createdAt: 1, updatedAt: 1,
+      submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
+    }));
     const before = await f.everything();
     for (const [name, action] of Object.entries({
       approve: () => f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" }),
@@ -129,6 +137,8 @@ describe("archiving one post", () => {
     for (const reviewed of [undefined, "old"])
       expect(await f.t.mutation(internal.publishing.claimBufferSubmission, { postId, userId: "owner", reviewed })).toMatchObject({ eligible: false, reason: expect.stringMatching(alone) });
     expect(await f.t.mutation(internal.queueRelease.begin, { reviewId, userId: "owner", runId: "batch" })).toMatchObject({ execute: false, reason: expect.stringMatching(alone) });
+    expect(await f.t.mutation(internal.publishing.revalidateBufferClaim, { attemptId, userId: "owner" })).toMatch(alone);
+    expect(await f.user.mutation(api.seriesReview.approve, { packetId, expectedSelectionRevision: 1 })).toMatchObject({ approved: false, errors: [{ postId, reason: expect.stringMatching(alone) }] });
     expect((await f.user.query(api.queuePlanning.lastPlan, { brandId })).rows).toHaveLength(1);
     expect(await f.user.query(api.publishReadiness.getPublishReadiness, { postId })).toMatchObject({
       ready: false, checks: [{ sentence: expect.stringMatching(alone), fix: { kind: "action", target: "postArchive.restore" } }],
@@ -155,6 +165,24 @@ describe("archiving one post", () => {
     await f.user.mutation(api.series.restore, { seriesId });
     expect((await f.lists()).calendar).toEqual([next]);
     expect((await f.overview()).archived).toEqual([{ id: postId, title: "Part" }]);
+  });
+});
+
+describe("archived posts of a campaign", () => {
+  it("stay hidden while its series is active, also next to another archived series", async () => {
+    const f = await setup();
+    const seriesId = await f.user.mutation(api.seriesSetup.start, { brandId, title: "Active", partCount: 2 });
+    const { campaignId } = (await f.user.query(api.seriesSetup.get, { seriesId }))!;
+    const { postId, intentId } = await f.add("Draft of the campaign");
+    const { postId: elsewhere } = await f.add("In an old series", undefined, { approved: false });
+    await f.t.run((ctx) => ctx.db.patch(postId, { sourceCampaignId: campaignId }));
+    await f.user.mutation(api.series.archive, { seriesId: await f.series("Old", elsewhere) });
+    expect((await f.lists()).posts).toEqual([postId]);
+    await f.archive(postId);
+    expect((await f.lists()).posts).toEqual([]);
+    // Its own page still opens, so it can be read and restored, also when it never was on the calendar.
+    await f.t.run((ctx) => ctx.db.patch(intentId, { placement: "unplaced" }));
+    expect(await f.user.query(api.publishing.getCalendarItem, { postId })).toMatchObject({ post: { _id: postId, archivedAt: NOW } });
   });
 });
 
@@ -187,6 +215,10 @@ describe("what may be archived", () => {
     ["is out", async (records) => { await attempt(records, "success", "p1"); await state(records, "published", "p1"); }],
     ["is being sent", async (records) => { await attempt(records, "pending"); await records.t.run((ctx) => ctx.db.patch(records.intentId, { activeBufferClaimKey: "claim" })); }],
     ["may have gone out", (records) => attempt(records, "ambiguous")],
+    ["failed without proof that it was stopped", async (records) => {
+      const attemptId = await attempt(records, "permanent-failure");
+      await records.t.run((ctx) => ctx.db.patch(attemptId, { reviewed: "what the owner saw" }));
+    }],
     ["needs a check", (records) => state(records, "needs-review")],
     ["was taken back once and sent again without an answer", async (records) => { await attempt(records, "success", "p1"); await attempt(records, "ambiguous"); await state(records, "removed", "p1"); }],
     ["holds a place in the queue", async ({ t, postId }) => t.run(async (ctx) => ctx.db.insert("queueReservations", {

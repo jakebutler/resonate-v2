@@ -659,7 +659,7 @@ export const getCalendarItem = query({
     const post = await getOwnedPost(ctx, userId, id).catch(() => null);
     if (!post) return null;
     const archived = await archivedSeriesId(ctx, post);
-    if (archived || post.archivedAt !== undefined) return calendarRow(ctx, post, undefined, archived);
+    if (archived) return calendarRow(ctx, post, undefined, archived);
     return isCalendarPost(post) ? calendarRow(ctx, post) : null;
   },
 });

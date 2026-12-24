@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 08:00:30 PST
+Last updated: 12/24/2026 08:04:27 PST
 
 ## State
 
@@ -16,41 +16,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 0abbe9e Merge branch 'feat/queue-alerts' into the released page
+- 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 
 ## Recent Commits
 
+- 83d9bc6 feat: archive one LinkedIn post, and tell when Buffer gives up on a late one
 - 0abbe9e Merge branch 'feat/queue-alerts' into the released page
 - 4049587 Tell what is new and true, once, whatever fails on the way
 - caa3b6b Merge pull request #389 from jakebutler/feat/queue-screen
 - 1c8e96b Write every queue email from what is true at that moment
-- 8487f5f Keep what was typed on the Queue page through imports, switches and slow saves
 
 ## Local Working Tree
 
-- M  convex/__tests__/cadence.test.ts
-- M  convex/__tests__/cohesion.test.ts
 - M  convex/__tests__/feedWatch.test.ts
-- A  convex/__tests__/postArchive.test.ts
-- M  convex/_generated/api.d.ts
-- M  convex/bufferLive.ts
-- M  convex/cohesion.ts
-- M  convex/feed.ts
-- M  convex/feedModel.ts
-- M  convex/feedWatch.ts
-- M  convex/http.ts
-- A  convex/postArchive.ts
-- M  convex/publishReadiness.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/__tests__/queue.test.ts
+- M  convex/__tests__/seriesArchive.test.ts
 - M  convex/publishing.ts
-- M  convex/queue.ts
-- M  convex/queuePlanning.ts
-- M  convex/queueRelease.ts
-- M  convex/schema.ts
-- M  convex/seriesArchive.ts
-- M  convex/seriesCadence.ts
-- M  convex/seriesReview.ts
-- M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/email.ts
 
 ## Next Agent Pickup
 

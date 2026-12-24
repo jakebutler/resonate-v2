@@ -303,6 +303,15 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on"]);
   });
 
+  it("has nothing to say to someone whose last account is gone", async () => {
+    const f = await setup();
+    await f.save({ address: "new@example.com" });
+    const hello = () => f.t.query(internal.feedWatch.next, { userId: "owner", kind: "hello", looked: [] });
+    expect(await hello()).toMatchObject({ to: "new@example.com" });
+    await f.loseAccess("corvo");
+    expect(await hello()).toBeNull();
+  });
+
   it("sends nothing more once emails are turned off between two of them", async () => {
     const f = await setup();
     await f.add("Today", "2026-03-04");
