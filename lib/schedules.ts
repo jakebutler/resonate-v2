@@ -1,3 +1,18 @@
+/** Making one takes far longer than using it, and a calendar needs hundreds of moments. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function minutesIn(timeZone: string) {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) formatters.set(timeZone, (formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  })));
+  return formatter;
+}
 export function scheduleToUtcIso(input: {
   scheduledDate: string;
   scheduledTime?: string;
@@ -19,15 +34,7 @@ export function scheduleToUtcIso(input: {
     !/^[A-Za-z_+-]+(?:\/[A-Za-z0-9_+-]+)+$/.test(input.timezone)
   )
     throw new Error("Select an IANA timezone.");
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: input.timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const formatter = minutesIn(input.timezone);
   const [year, month, day] = input.scheduledDate.split("-").map(Number);
   const [hour, minute] = (input.scheduledTime ?? "09:00")
     .split(":")

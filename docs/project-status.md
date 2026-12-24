@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 10:55:04 PST
+Last updated: 12/24/2026 11:04:01 PST
 
 ## State
 
@@ -16,25 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
+- f5001cf Let a post go that Buffer took and could not send
 
 ## Recent Commits
 
+- f5001cf Let a post go that Buffer took and could not send
 - f48a8d2 Close the last gaps in the menu count, and greet a returning address for real
 - 5cd99a2 Keep the menu count right when only time passes, and archived problems told once
 - 1490263 Count what waits on the server, and say what Buffer did only when it is sure
 - 9fa37cd Archive only what was never out, and leave it out of its series too
-- 373ddf3 test: cover what stops an archived post, down to the last check before sending
 
 ## Local Working Tree
 
 - M  convex/__tests__/feedWatch.test.ts
-- M  convex/__tests__/postArchive.test.ts
-- M  convex/feedWatch.ts
-- M  convex/postArchive.ts
+- M  lib/cadence.ts
 - M  lib/feed/__tests__/answer.test.ts
-- M  lib/feed/answer.ts
-- M  lib/feed/classify.ts
+- M  lib/schedules.ts
 
 ## Next Agent Pickup
 

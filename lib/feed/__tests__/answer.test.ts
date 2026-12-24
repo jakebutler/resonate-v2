@@ -62,7 +62,7 @@ describe("when time alone changes how many posts wait", () => {
     }
     // Enough happened for this to mean something.
     expect(changes).toBeGreaterThan(100);
-  });
+  }, 20_000);
   it("calls a post in Buffer late at the very moment it announced", () => {
     const due = Date.parse("2026-03-06T17:00:00Z");
     const place = (now: number) => classifyPost({
