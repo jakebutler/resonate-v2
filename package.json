@@ -15,6 +15,7 @@
     "test": "vitest",
     "test:ci": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:e2e:bypass": "node scripts/e2e-bypass.mjs",
     "test:e2e:ui": "playwright test --ui",
     "seed:verification": "node scripts/seed-verification.mjs",
     "verify:feature": "tsx scripts/verify-feature.ts"

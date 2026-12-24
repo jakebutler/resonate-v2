@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 16:16:06 PST
+Last updated: 12/23/2026 15:50:20 PST
 
 ## State
 
@@ -13,34 +13,27 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 ## Session Focus
 
 - Updated repository documentation and handoff records.
-- Touched auth or environment wiring.
 
 ## Last Completed Task
 
-- 4b4ffea feat: add images and alt text in the LinkedIn post editor
+- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
 
 ## Recent Commits
 
-- 4b4ffea feat: add images and alt text in the LinkedIn post editor
-- ad77726 fix: detect image type, retry expired sign-ins and explain animated images
-- 18b0296 fix: keep finished uploads, honour Buffer waits and give the real reason a send stopped
-- 4d8f6b0 feat: send LinkedIn posts with reviewed images through Buffer
-- 8075c65 feat: upload post images through a signed-in endpoint
+- 36af2c9 Merge pull request #361 from jakebutler/codex/humanizer-li-port
+- 65e2188 Keep emoji sequences intact and soften typographic space findings
+- 92fb505 Extend general LinkedIn wording and structure checks with literal-use coverage
+- 526e919 Flag invisible characters and clean generated series copy before review
+- 8625d1e Pin LinkedIn humanizer and add advisory specificity, voice and sentence CV checks
 
 ## Local Working Tree
 
-- M  components/ConvexClientProvider.tsx
-- M  components/publishing/PostComposer.tsx
-- M  components/publishing/PostMediaEditor.tsx
-- M  components/publishing/__tests__/PostMediaEditor.test.tsx
-- M  components/publishing/__tests__/composerMediaQueue.test.tsx
-- M  components/publishing/__tests__/mediaSaveChain.test.tsx
-- M  components/publishing/usePublishingActions.ts
-- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
-- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
-- M  docs/verification/reports/lm-02.md
-- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
-- M  e2e/test-support/mockConvexSync.ts
+- M  docs/e2e-authenticated-sessions.md
+- M  e2e/global-setup.ts
+- M  package.json
+- M  playwright.config.ts
+- A  scripts/__tests__/e2e-bypass.test.ts
+- A  scripts/e2e-bypass.mjs
 
 ## Next Agent Pickup
 
@@ -49,4 +42,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/linkedin-media-editor
+- fix/e2e-cloud-bypass
