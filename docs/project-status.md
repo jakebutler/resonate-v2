@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:40:53 PST
+Last updated: 12/24/2026 06:41:06 PST
 
 ## State
 
@@ -16,23 +16,19 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 0252a0f Answer the eighth review of the feed backend
+- 41b8b7f Merge branch 'feat/queue-feed' into feat/queue-screen
 
 ## Recent Commits
 
+- 41b8b7f Merge branch 'feat/queue-feed' into feat/queue-screen
+- f106c54 Let evidence of a running send outrank the status of its answer
+- 517f35f Merge branch 'feat/queue-feed' into feat/queue-screen
 - 0252a0f Answer the eighth review of the feed backend
-- 0995cb4 Answer the seventh review of the feed backend
-- bb09f53 Close the gaps the sixth review found
-- 2529377 Answer the fifth review of the feed backend
-- c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
+- e411258 Match the fixture to posts with several articles
 
 ## Local Working Tree
 
-- M  convex/__tests__/feed.test.ts
-- M  convex/__tests__/queueRelease.test.ts
-- M  convex/publishReadiness.ts
-- M  lib/__tests__/bufferReceipt.test.ts
-- M  lib/providerAdapters.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
 
 ## Next Agent Pickup
 
@@ -41,4 +37,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-feed
+- feat/queue-screen
