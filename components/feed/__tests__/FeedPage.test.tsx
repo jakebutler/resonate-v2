@@ -472,6 +472,7 @@ it("corrects the number in the menu once, and only when it differs", () => {
   expect(fx.recount).toHaveBeenCalledOnce();
   ui.unmount();
   // An account that is not linked has no number, and a failed read is no count.
+  fx.answer = page();
   fx.waiting = [];
   render(<FeedPage />).unmount();
   fx.waiting = new Error("offline");
