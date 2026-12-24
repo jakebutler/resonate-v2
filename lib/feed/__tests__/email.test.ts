@@ -17,28 +17,37 @@ const page = (rows: Row[], over: { sendable?: boolean; perWeek?: number } = {}) 
     state: ["live", "in-buffer"].includes(item.status) ? "covered" : item.status === "missed" ? "past" : "needs-you",
   }));
   const weeks = feedWeeks({ cadence, now, weeks: 3, items: marks });
-  return { now, accountName: "Page", sendable, cadence, weeks, items, suggestions: [] as { candidateId: string; at: number }[], answer: feedAnswer({ now, items, weeks, sendable }) };
+  return { now, accountName: "Page", sendable, complete: true, cadence, weeks, items, suggestions: [] as { candidateId: string; at: number }[], answer: feedAnswer({ now, items, weeks, sendable }) };
 };
+const monday = "2026-03-02";
 const account = { name: "Page", brandId: "corvo" };
+const told = (problems: ReturnType<typeof problemsOf>) => problemsMail([{ ...account, problems }]);
 
 it("gives each problem a key that changes when it goes wrong again", () => {
   const keys = (rows: Row[]) => problemsOf(page(rows)).map(({ key }) => key);
   const [first] = keys([["A", "missed", "2026-02-24", "new-date"]]);
   expect(keys([["A", "missed", "2026-02-25", "new-date"]])).not.toContain(first);
   expect(keys([["A", "failed", "2026-02-24", "retry"]])).not.toContain(first);
+  // Another try is another problem, but another date for a post that missed one is all that counts there.
+  const failed = page([["A", "failed", "2026-02-24", "retry"], ["B", "missed", "2026-02-24", "new-date"]]);
+  const tried = (id: string) => problemsOf(failed, new Map([["A", id], ["B", id]])).map(({ key }) => key);
+  expect(tried("one")[0]).not.toBe(tried("two")[0]);
+  expect(tried("one")[1]).toBe(tried("two")[1]);
   expect(keys([["A", "live", "2026-02-24"], ["B", "not-confirmed", "2026-03-04", "send"], ["C", "draft", "2026-02-24", "date"]])).toEqual([]);
 });
 
 it("names one problem in the subject and counts several", () => {
   const one = problemsOf(page([["A", "failed", "2026-03-04", "retry"]]));
-  expect(problemsMail(one, account)).toMatchObject({ subject: "“A” could not be sent", path: "/queue?brandId=corvo" });
+  expect(told(one)).toMatchObject({ subject: "“A” could not be sent", path: "/queue?brandId=corvo" });
   const two = problemsOf(page([["A", "missed", "2026-02-24", "answer"], ["B", "needs-check", "2026-02-25", "check"]]));
-  const mail = problemsMail(two, account);
+  const mail = told(two);
   expect(mail.subject).toBe("2 posts need you");
   expect(mail.parts[0].lists[0].lines).toEqual([
     "“A”: Tuesday, Feb 24 at 9:00 AM. This looks like a post that is already out or on its way.",
     "“B”: Wednesday, Feb 25 at 9:00 AM. We could not confirm this went out. Check it before doing anything else.",
   ]);
+  const both = problemsMail([{ ...account, problems: one }, { name: "Me", brandId: "personal", problems: one }]);
+  expect(both).toMatchObject({ subject: "2 posts need you", path: "/queue", parts: [{ title: "Page" }, { title: "Me" }] });
 });
 
 it("tells the week: what went out, what is coming and which days are open", () => {
@@ -47,7 +56,7 @@ it("tells the week: what went out, what is coming and which days are open", () =
     ["Planned", "in-buffer", "2026-03-03"], ["Unsure", "not-confirmed", "2026-03-04", "send"],
   ]);
   const thursday = view.weeks[0].days.find((day) => day.state === "open")!.at!;
-  expect(weekPart({ ...view, suggestions: [{ candidateId: "Waiting", at: thursday }] }, "Page")).toEqual({
+  expect(weekPart({ ...view, suggestions: [{ candidateId: "Waiting", at: thursday }] }, "Page", monday)).toEqual({
     title: "Page",
     text: ["1 post will not go out until you confirm it.", "4 days in the next two weeks are still open.", "1 post missed its date and can still fill open days."],
     lists: [
@@ -60,15 +69,15 @@ it("tells the week: what went out, what is coming and which days are open", () =
 
 it("mentions missed posts once, and calls only those theirs to publish on an account without sending", () => {
   const view = page([["Waiting", "missed", "2026-02-10", "new-date"]]);
-  expect(weekPart(view, "Page")!.text).toEqual(["6 days in the next two weeks are open.", "1 post missed its date and can fill them."]);
+  expect(weekPart(view, "Page", monday)!.text).toEqual(["6 days in the next two weeks are open.", "1 post missed its date and can fill them."]);
   const [missed, repeat] = problemsOf(page([["A", "missed", "2026-02-24", "new-date"], ["B", "missed", "2026-02-25", "answer"]], { sendable: false }));
   expect(missed.line).toContain("It is yours to publish.");
   expect(repeat.line).toContain("This looks like a post that is already out");
 });
 
 it("leaves out an account without posts, plans or a rhythm", () => {
-  expect(weekPart(page([], { sendable: false, perWeek: 0 }), "Me")).toBeNull();
-  expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me")).not.toBeNull();
+  expect(weekPart(page([], { sendable: false, perWeek: 0 }), "Me", monday)).toBeNull();
+  expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me", monday)).not.toBeNull();
 });
 
 it("counts what waits for the owner, but not old misses or posts for later that are theirs to publish", () => {
@@ -82,13 +91,35 @@ it("counts what waits for the owner, but not old misses or posts for later that 
 
 it("shows a title as text, never as markup, and links to the right page", () => {
   const problems = problemsOf(page([["<img src=x> & “Q”", "failed", "2026-03-04", "retry"]]));
-  const { html, text } = renderMail(problemsMail(problems, account), "https://app.example.com");
+  const { html, text } = renderMail(told(problems), "https://app.example.com");
   expect(html).not.toContain("<img");
   expect(html).toContain("&#60;img src=x&#62; &#38; “Q”");
   expect(html).toContain('href="https://app.example.com/queue?brandId=corvo"');
   expect(text).toContain("- “<img src=x> & “Q””");
-  const week = renderMail(weekMail([weekPart(page([["Planned", "in-buffer", "2026-03-03"]]), "Page")!]), "https://app.example.com");
+  const week = renderMail(weekMail([weekPart(page([["Planned", "in-buffer", "2026-03-03"]]), "Page", monday)!]), "https://app.example.com");
   expect(week.subject).toBe("Your week: 5 days in the next two weeks are open");
-  expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me")!.text).toEqual(["Nothing is planned for the next two weeks."]);
+  expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me", monday)!.text).toEqual(["Nothing is planned for the next two weeks."]);
   expect(renderMail(helloMail(), "https://app.example.com").text).toContain("Every Monday at 7 AM");
+});
+
+it("never says more than is true of every post", () => {
+  const text = (rows: Row[], over = {}) => weekPart(page(rows, over), "Page", monday)!.text;
+  const [failed, unsure]: Row[] = [["A", "failed", "2026-03-03", "retry"], ["B", "needs-check", "2026-03-04", "check"]];
+  expect(text([failed, unsure])[0]).toBe("2 posts may not have gone out.");
+  expect(text([failed])[0]).toBe("1 post could not be sent.");
+  const none = { sendable: true, perWeek: 0 };
+  expect(text([["C", "sending", "2026-03-03"]], none)[0]).toBe("Your next post is on its way to Buffer.");
+  // The page asks for a rhythm here. An email does not, also when all there is today was missed.
+  expect(text([["D", "missed", monday, "new-date"]], { sendable: false, perWeek: 0 })).toEqual([
+    "Nothing is planned for the next two weeks.", "1 post missed its date.",
+  ]);
+  expect(weekPart({ ...page([failed]), complete: false }, "Page", monday)!.text.join(" ")).toMatch(/some may be missing here/);
+});
+
+it("keeps a subject on one line and short", () => {
+  const problems = problemsOf(page([["First line\r\nBcc: someone@example.com", "failed", "2026-03-04", "retry"]]));
+  const mail = renderMail(told(problems), "https://app.example.com");
+  expect(mail.subject).toBe("“First line Bcc: someone@example.com” could not be sent");
+  expect(mail.text).toContain("- “First line Bcc: someone@example.com”: Wednesday");
+  expect(renderMail({ ...helloMail(), subject: "word ".repeat(100) }, "https://app.example.com").subject).toMatch(/^.{100,149}…$/);
 });

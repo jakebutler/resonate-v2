@@ -23,8 +23,10 @@ type Reader = QueryCtx | MutationCtx;
 type Post = Doc<"v2Posts">;
 export type Published = Doc<"linkedInPosts">;
 type SeriesPlace = { id: Id<"postSeries">; title: string; kind: "article" | "sequence"; order: number; revision: number };
-/** One request can read this many posts with all their records. The newest ones come first. */
+/** One request can read this many posts with all their records. */
 const MOST_POSTS = 300;
+/** A dated post that is not over can still go wrong, however long ago it was written. It comes before every other. */
+const canStillGoWrong = (post: Post) => Boolean(post.scheduledDate) && !["published", "cancelled", "removed"].includes(post.status);
 const MOST_SERIES = 20;
 /** How often to post until the owner saves a rhythm. The page asks for one on every other account. */
 const FIRST_RHYTHM: Partial<Record<BrandId, number>> = { corvo: defaultCadence.perWeek };
@@ -98,16 +100,15 @@ export async function loadFeed(
 ) {
   const now = Date.now();
   const membership = await requireBrandAccess(ctx, userId, brandId);
-  const [{ account, lapsed, foreign, route, destination }, saved, all] = await Promise.all([
+  const [{ account, lapsed, foreign, route, destination }, saved, mine] = await Promise.all([
     feedAccount(ctx, userId, brandId),
     readCadence(ctx, userId, brandId),
-    ctx.db.query("v2Posts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+    ctx.db.query("v2Posts").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).collect(),
   ]);
   const sendable = route.kind === "brand-route" && route.routable && !foreign;
   const cadence: FeedCadence = saved?.cadence ?? {
     ...defaultCadence, perWeek: sendable ? FIRST_RHYTHM[brandId] ?? 0 : 0, timezone: timezone ?? "UTC",
   };
-  const mine = all.filter((post) => post.brandId === brandId);
   const articles = new Map(mine.filter((post) => post.channelId === "corvo-blog").map((post) => [post._id, post]));
   const live = new Set<string>();
   const articleByLink = new Map<string, Id<"v2Posts">>();
@@ -122,7 +123,8 @@ export async function loadFeed(
   const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
-  const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
+  const linkedIn = mine.filter((post) => post.channelId === "linkedin")
+    .sort((a, b) => Number(canStillGoWrong(b)) - Number(canStillGoWrong(a)) || b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
     linkedIn.filter((post, index) => index < MOST_POSTS || post._id === also).map(async (post): Promise<FeedEntry> => {
@@ -172,7 +174,7 @@ export async function loadFeed(
   const listed = new Set(entries.flatMap(({ place, published }) => (place.status === "live" && published ? [published._id] : [])));
   const history = recent.filter((row) => !listed.has(row._id));
   return {
-    now, membership, account, lapsed, destination,
+    now, userId, brandId, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
     cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, recent, complete,
   };

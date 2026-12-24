@@ -1,4 +1,9 @@
-export type SendResult = { ok: true } | { ok: false; problem: string };
+/** Why an email did not go out, in words of our own. What the service answers never reaches the page. */
+export type MailProblem = "setup" | "refused" | "limit" | "unavailable";
+export type SendResult = { ok: true } | { ok: false; problem: MailProblem } | { ok: false; busy: true };
+
+const problemOf = (status: number): MailProblem =>
+  status === 401 || status === 403 ? "setup" : status === 429 ? "limit" : status >= 400 && status < 500 ? "refused" : "unavailable";
 
 /**
  * One email through Resend. The same key never sends twice within a day, so an
@@ -19,10 +24,11 @@ export async function sendEmail(
     });
     if (response.ok) return { ok: true };
     const { name } = (await response.json().catch(() => ({}))) as { name?: unknown };
-    // This key was used before with other words, so an earlier try did arrive.
-    if (name === "invalid_idempotent_request") return { ok: true };
-    return { ok: false, problem: `${response.status} ${typeof name === "string" ? name.slice(0, 60) : "error"}` };
+    // The same email is being sent at this moment, and whoever does that will hear how it went.
+    if (name === "concurrent_idempotent_requests") return { ok: false, busy: true };
+    console.error("An email was refused", response.status, String(name).replace(/[^a-z_]/gi, "").slice(0, 60));
+    return { ok: false, problem: problemOf(response.status) };
   } catch {
-    return { ok: false, problem: "no answer" };
+    return { ok: false, problem: "unavailable" };
   }
 }

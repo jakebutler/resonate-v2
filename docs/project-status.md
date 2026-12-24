@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:59:08 PST
+Last updated: 12/24/2026 07:36:17 PST
 
 ## State
 
@@ -16,36 +16,31 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
+- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
 
 ## Recent Commits
 
+- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
+- 970ed9c Tie every decision on the Queue page to what was on the screen
 - 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
+- 6ea975d Test what the emails leave out
 - c36d5ab Take nothing for a refusal that cannot be read
-- b9ace0d Match the queue fixture to posts with several articles
-- 84ce3bc Merge branch 'feat/queue-feed' into feat/queue-screen
-- 41b8b7f Merge branch 'feat/queue-feed' into feat/queue-screen
 
 ## Local Working Tree
 
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedAnswer.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/NeedsYou.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- A  components/feed/usePin.ts
-- A  components/feed/useReturnFocus.ts
-- M  components/publishing/PublishingCalendar.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/crons.ts
 - M  convex/feed.ts
-- M  e2e/queue.spec.ts
-- M  lib/feed/__tests__/words.test.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedModel.ts
+- M  convex/feedWatch.ts
+- M  convex/schema.ts
+- M  lib/__tests__/sendEmail.test.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/email.ts
 - M  lib/feed/words.ts
+- M  lib/sendEmail.ts
 
 ## Next Agent Pickup
 
@@ -54,4 +49,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-screen
+- feat/queue-alerts

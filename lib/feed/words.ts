@@ -136,7 +136,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     case "check":
       return { sentence: `${posts(counts.problems)} may not have gone out`, detail: named(action.id), button: "See what happened" };
     case "retry":
-      return { sentence: `${posts(counts.problems)} could not be sent`, detail: named(action.id), button: "See what happened" };
+      // Of a mixed lot, only the weaker thing is true of every one.
+      return { sentence: `${posts(counts.problems)} ${counts.failed < counts.problems ? "may not have gone out" : "could not be sent"}`, detail: named(action.id), button: "See what happened" };
     case "answer":
       return { sentence: "Does this repeat another post?", detail: named(action.id), button: "Compare the two" };
     case "confirm": {

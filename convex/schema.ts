@@ -357,6 +357,7 @@ export default defineSchema({
     .index("by_channel", ["channelId"])
     .index("by_scheduled_date", ["scheduledDate"])
     .index("by_user_and_scheduled_date", ["userId", "scheduledDate"])
+    .index("by_user_and_brand", ["userId", "brandId"])
     .index("by_user_and_campaign", ["userId", "sourceCampaignId"])
     .index("by_user_and_status", ["userId", "status"]),
 
