@@ -121,39 +121,56 @@ function wentWrongAt({ place, evidence }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
+/** When a post of this account, or a series it can be in, last changed. */
+async function lastChange(ctx: Reader, { userId, brandId }: Account) {
+  const [post, series] = await Promise.all([
+    ctx.db.query("v2Posts").withIndex("by_user_channel_and_change", (q) =>
+      q.eq("userId", userId).eq("brandId", brandId).eq("channelId", "linkedin")).order("desc").first(),
+    // Archiving a series changes none of its posts.
+    ctx.db.query("postSeries").withIndex("by_user_brand_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first(),
+  ]);
+  return Math.max(post?.updatedAt ?? 0, series?.updatedAt ?? 0);
+}
+
 /** Looks at one account the way its page does, and remembers what its owner should hear about. */
+async function lookNow(ctx: MutationCtx, account: Account) {
+  const { _id: accountId, userId, brandId } = account;
+  const [alerts, last] = await Promise.all([alertsFor(ctx, userId), lookAt(ctx, account)]);
+  const feed = await loadFeed(ctx, userId, brandId, alerts?.timezone);
+  const page = await overviewOf(ctx, feed);
+  const name = page.accountName ?? account.channelName;
+  const entries = new Map(feed.entries.map((entry) => [entry.post._id as string, entry]));
+  const sends = new Map([...entries].map(([id, { evidence: { attempts, providerStates: [state] } }]) => {
+    const last = attempts.at(-1);
+    // Only what Buffer says about this very try, and only once that try has an answer. Until then it may be out.
+    const settled = last && last._id === state?.lastAttemptId && !["pending", "ambiguous"].includes(last.status);
+    return [id, { id: last?._id, ...(settled && (state.status === "failed" || state.status === "provider-draft") ? { ended: state.status } : {}) }];
+  }));
+  // What was wrong before emails were turned on, or before this account was linked, is on the page and no news.
+  const from = Math.max(alerts?.since ?? 0, account._creationTime);
+  const told = new Map(last?.problems.map((problem) => [problem.key, problem.told]));
+  const known = (problem: { id: string; key: string }) => told.get(problem.key) ||
+    // Once there was a look after that moment, whatever it did not find is new.
+    (!(last && last.at > from) && wentWrongAt(entries.get(problem.id)!) < from);
+  const monday = mondayDue(alerts, page.now);
+  const inBuffer = page.items.flatMap(({ status, at }) => (status === "in-buffer" && at !== null ? [at + LATE_MS] : []));
+  const found = {
+    at: page.now, name, waiting: page.answer.counts.waiting, changedAt: await lastChange(ctx, account),
+    lateAt: inBuffer.length ? Math.min(...inBuffer) : null,
+    watched: feed.entries.filter(({ place }) => ["in-buffer", "sending", "needs-check", "failed"].includes(place.status))
+      .flatMap(({ evidence }) => evidence.providerStates.map((state) => ({ id: state._id, seen: seenOf(state) }))).slice(0, MOST_WATCHED),
+    problems: problemsOf(page, sends).map(({ id, ...problem }) => ({ ...problem, told: known({ id, ...problem }) || false })),
+    week: monday ? { monday, part: weekPart(page, name, monday) } : null,
+  };
+  if (last) await ctx.db.patch(last._id, found);
+  else await ctx.db.insert("feedLooks", { accountId, ...found });
+}
 export const look = internalMutation({
   args: { accountId: v.id("linkedInAccounts") },
   returns: v.null(),
   handler: async (ctx, { accountId }) => {
     const account = await ctx.db.get(accountId);
-    if (!account) return null;
-    const { userId, brandId } = account;
-    const [alerts, last] = await Promise.all([alertsFor(ctx, userId), lookAt(ctx, account)]);
-    const feed = await loadFeed(ctx, userId, brandId, alerts?.timezone);
-    const page = await overviewOf(ctx, feed);
-    const name = page.accountName ?? account.channelName;
-    const entries = new Map(feed.entries.map((entry) => [entry.post._id as string, entry]));
-    const sends = new Map([...entries].map(([id, { evidence: { attempts, providerStates: [state] } }]) =>
-      [id, { id: attempts.at(-1)?._id, ...(state?.status === "failed" || state?.status === "provider-draft" ? { ended: state.status } : {}) }]));
-    // What was wrong before emails were turned on, or before this account was linked, is on the page and no news.
-    const from = Math.max(alerts?.since ?? 0, account._creationTime);
-    const told = new Map(last?.problems.map((problem) => [problem.key, problem.told]));
-    const known = (problem: { id: string; key: string }) => told.get(problem.key) ||
-      // Once there was a look after that moment, whatever it did not find is new.
-      (!(last && last.at > from) && wentWrongAt(entries.get(problem.id)!) < from);
-    const monday = mondayDue(alerts, page.now);
-    const inBuffer = page.items.flatMap(({ status, at }) => (status === "in-buffer" && at !== null ? [at + LATE_MS] : []));
-    const found = {
-      at: page.now, name, waiting: page.answer.counts.waiting,
-      lateAt: inBuffer.length ? Math.min(...inBuffer) : null,
-      watched: feed.entries.filter(({ place }) => ["in-buffer", "sending", "needs-check", "failed"].includes(place.status))
-        .flatMap(({ evidence }) => evidence.providerStates.map((state) => ({ id: state._id, seen: seenOf(state) }))).slice(0, MOST_WATCHED),
-      problems: problemsOf(page, sends).map(({ id, ...problem }) => ({ ...problem, told: known({ id, ...problem }) || false })),
-      week: monday ? { monday, part: weekPart(page, name, monday) } : null,
-    };
-    if (last) await ctx.db.patch(last._id, found);
-    else await ctx.db.insert("feedLooks", { accountId, ...found });
+    if (account) await lookNow(ctx, account);
     return null;
   },
 });
@@ -297,23 +314,29 @@ export const run = internalAction({
 /** How many posts wait for this person, per linked account. */
 export const waiting = query({
   args: {},
-  returns: v.array(v.object({ brandId: brandIdValidator, waiting: v.number() })),
+  returns: v.array(v.object({
+    brandId: brandIdValidator, waiting: v.number(),
+    /** Something changed since they were counted. */
+    old: v.boolean(),
+  })),
   handler: async (ctx) => {
-    const accounts = await linkedAccounts(ctx, await requireUserId(ctx));
-    return Promise.all(accounts.map(async (account) => ({
-      brandId: account.brandId, waiting: (await lookAt(ctx, account))?.waiting ?? 0,
+    const accounts = await withLooks(ctx, await linkedAccounts(ctx, await requireUserId(ctx)));
+    return Promise.all(accounts.map(async ({ account, last }) => ({
+      brandId: account.brandId, waiting: last?.waiting ?? 0, old: last?.changedAt !== (await lastChange(ctx, account)),
     })));
   },
 });
 
-/** The page just counted again, so the menu does not have to wait for the next look. Only this person sees the number. */
-export const recount = mutation({
-  args: { brandId: brandIdValidator, waiting: v.number() },
+/**
+ * Counts what waits again, so the menu does not have to wait for the next look.
+ * It is counted here: a page that is open for long can be behind, and two of them would keep correcting each other.
+ */
+export const count = mutation({
+  args: { brandId: brandIdValidator, /** Leave a number alone that nothing has changed since. */ onlyIfOld: v.optional(v.boolean()) },
   returns: v.null(),
-  handler: async (ctx, { brandId, waiting }) => {
+  handler: async (ctx, { brandId, onlyIfOld }) => {
     const account = await linkedInAccountFor(ctx, await requireUserId(ctx), brandId);
-    const last = account && (await lookAt(ctx, account));
-    if (last && Number.isSafeInteger(waiting) && waiting >= 0) await ctx.db.patch(last._id, { waiting });
+    if (account && !(onlyIfOld && (await lookAt(ctx, account))?.changedAt === (await lastChange(ctx, account)))) await lookNow(ctx, account);
     return null;
   },
 });
@@ -331,7 +354,8 @@ export const settings = query({
     const alerts = await alertsFor(ctx, userId);
     return {
       ready: setup() !== null, on: alerts?.on ?? false, address: alerts?.address ?? null,
-      sentAt: alerts?.sentAt ?? null, problem: alerts?.problem ?? null,
+      // An email to an earlier address says nothing about this one.
+      sentAt: (alerts?.greeted === alerts?.address && alerts?.sentAt) || null, problem: alerts?.problem ?? null,
     };
   },
 });

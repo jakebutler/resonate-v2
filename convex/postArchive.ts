@@ -23,7 +23,9 @@ async function partOfSet(ctx: QueryCtx, post: Post) {
 /** Anything that says this post was out, also when it was taken down again. */
 async function wentOut(ctx: QueryCtx, post: Post, { providerStates, attempts, manualReceipt }: Evidence) {
   return Boolean(manualReceipt) ||
-    providerStates.some((state) => !state.simulated && (state.status === "removed" || state.publishedAt || state.publishedUrl)) ||
+    providerStates.some((state) => !state.simulated && (state.status === "removed" || state.publishedAt || state.publishedUrl ||
+      // Taken back only after its time: Buffer may have been quicker.
+      (state.status === "cancelled" && Date.parse(state.dueAt ?? "") <= state.updatedAt))) ||
     attempts.some((attempt) => attempt.providerId === "buffer" && attempt.observedDeliveryStatus === "published") ||
     (await ctx.db.query("linkedInPosts").withIndex("by_post", (q) => q.eq("postId", post._id)).first()) !== null;
 }

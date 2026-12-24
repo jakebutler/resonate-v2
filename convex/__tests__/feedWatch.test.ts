@@ -55,9 +55,9 @@ async function setup({ on = true } = {}) {
   const settle = () => t.finishAllScheduledFunctions(vi.runAllTimers);
   const intentOf = (postId: Id<"v2Posts">) => t.run(async (ctx) =>
     (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first())!._id);
-  const attempt = async (postId: Id<"v2Posts">, status: "pending" | "success" | "permanent-failure", createdAt: number, brandId: BrandId = "corvo") => {
+  const attempt = async (postId: Id<"v2Posts">, status: "pending" | "ambiguous" | "success" | "permanent-failure", createdAt: number, brandId: BrandId = "corvo") => {
     const intentId = await intentOf(postId);
-    await t.run((ctx) => ctx.db.insert("v2PublishAttempts", {
+    return t.run((ctx) => ctx.db.insert("v2PublishAttempts", {
       postId, intentId, userId: "owner", providerId: "buffer", status, idempotencyKey: `${postId}-${brandId}-${createdAt}`, retryCount: 0, sanitizedResponse: {},
       createdAt, updatedAt: createdAt, submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
     }));
@@ -65,11 +65,11 @@ async function setup({ on = true } = {}) {
   /** Buffer took this post. */
   const inBuffer = async (postId: Id<"v2Posts">, dueAt: number) => {
     const intentId = await intentOf(postId);
+    const lastAttemptId = await attempt(postId, "success", NOW);
     await t.run((ctx) => ctx.db.insert("v2ProviderStates", {
       postId, intentId, providerId: "buffer", status: "queued", providerPostId: `real-${postId}`, createdAt: NOW, updatedAt: NOW,
-      dueAt: new Date(dueAt).toISOString(),
+      dueAt: new Date(dueAt).toISOString(), lastAttemptId,
     }));
-    await attempt(postId, "success", NOW);
   };
   /** The hourly check hears from Buffer how it went. No new try is made for that. */
   const hear = (postId: Id<"v2Posts">, status: "queued" | "failed" | "published" | "provider-draft", dueAt?: number) => t.run(async (ctx) => {
@@ -160,7 +160,7 @@ describe("emails about problems", () => {
     // A later post there is not waiting for anything yet.
     await f.add("Next one", "2026-03-06", { brandId: "personal" });
     await f.run(la("2026-03-05", "10:25"));
-    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 0 }, { brandId: "personal", waiting: 1 }]);
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 0, old: false }, { brandId: "personal", waiting: 1, old: false }]);
   });
 
   it("keeps quiet about what went wrong just before emails were turned on", async () => {
@@ -396,6 +396,27 @@ describe("emails about problems", () => {
     expect(f.sent.slice(1).map((mail) => mail.text)).toEqual([expect.stringContaining("Buffer could not send it.")]);
   });
 
+  it.each([
+    ["the answer to that try is not certain", "ambiguous" as const, false],
+    ["a newer try still waits for its answer", "pending" as const, true],
+    ["a newer try got another answer", "success" as const, true],
+  ])("does not say that Buffer could not send it when %s", async (_, status, again) => {
+    const f = await setup();
+    const postId = await f.add("Unsure", "2026-03-20");
+    await f.inBuffer(postId, la("2026-03-20"));
+    await f.run(la("2026-03-04", "01:25"));
+    vi.setSystemTime(la("2026-03-04", "02:10"));
+    await f.hear(postId, "failed");
+    await f.t.run(async (ctx) => {
+      const tried = (await ctx.db.query("v2PublishAttempts").first())!;
+      const { _id, _creationTime, ...rest } = tried;
+      if (again) await ctx.db.insert("v2PublishAttempts", { ...rest, idempotencyKey: "again", status, createdAt: Date.now(), updatedAt: Date.now() });
+      else await ctx.db.patch(tried._id, { status });
+    });
+    await f.run(la("2026-03-04", "02:25"));
+    expect(f.sent.map((mail) => mail.text)).toEqual([expect.stringContaining("We could not confirm this went out.")]);
+  });
+
   it("finds an old post that went wrong among hundreds of newer ones", async () => {
     const f = await setup();
     await f.add("Written long ago", "2026-03-04");
@@ -424,8 +445,9 @@ describe("emails about problems", () => {
     await f.add("Today", "2026-03-04");
     await f.run();
     vi.setSystemTime(la("2026-03-04", "09:05"));
-    await f.user.mutation(api.feedWatch.recount, { brandId: "corvo", waiting: 1 });
-    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 1 }]);
+    await f.user.mutation(api.feedWatch.count, { brandId: "corvo" });
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 1, old: false }]);
+    expect(f.sent).toEqual([]);
     await f.run(la("2026-03-04", "09:25"));
     expect(f.sent).toHaveLength(1);
   });
@@ -500,10 +522,10 @@ describe("news from Buffer", () => {
     await f.hear(moved, "queued", la("2026-03-05", "01:00"));
     await f.run(la("2026-03-05", "03:25"));
     expect(f.sent.slice(1).map((mail) => mail.subject)).toEqual(["“Moved up” needs a check"]);
-    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 2 }]);
+    expect(await f.user.query(api.feedWatch.waiting, {})).toMatchObject([{ brandId: "corvo", waiting: 2 }]);
     await f.hear(moved, "published");
     await f.run(la("2026-03-05", "04:25"));
-    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 1 }]);
+    expect(await f.user.query(api.feedWatch.waiting, {})).toMatchObject([{ brandId: "corvo", waiting: 1 }]);
     expect(f.sent).toHaveLength(2);
   });
 });
@@ -591,6 +613,75 @@ describe("the weekly email", () => {
   });
 });
 
+describe("the number in the menu", () => {
+  const read = async (f: Awaited<ReturnType<typeof setup>>) => (await f.user.query(api.feedWatch.waiting, {}))[0];
+  /** What the menu asks for once it hears that its number is old. */
+  const count = (f: Awaited<ReturnType<typeof setup>>) => f.user.mutation(api.feedWatch.count, { brandId: "corvo", onlyIfOld: true });
+
+  it("says that it is old after any change, until it is counted again", async () => {
+    const f = await setup({ on: false });
+    // Nobody ever counted.
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 0, old: true });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 0, old: false });
+    // Another account, and articles, are not in this number.
+    vi.setSystemTime(NOW + HOUR);
+    await f.add("Elsewhere", "2026-03-06", { brandId: "personal" });
+    await f.add("Article", "2026-03-06", { blog: true });
+    expect(await read(f)).toMatchObject({ old: false });
+    await f.add("Far away", "2026-05-06");
+    await count(f);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    const postId = await f.add("Soon", "2026-03-06");
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 0, old: true });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 1, old: false });
+    vi.setSystemTime(NOW + 3 * HOUR);
+    await f.user.mutation(api.postArchive.archive, { postId });
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 1, old: true });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 0, old: false });
+  });
+
+  it("is old after a post is gone, or its series is put away", async () => {
+    const f = await setup({ on: false });
+    const [gone, kept] = [await f.add("Gone", "2026-03-06"), await f.add("In a series", "2026-03-10")];
+    vi.setSystemTime(NOW + HOUR);
+    await f.add("The last change", "2026-03-12");
+    const seriesId = await f.t.run(async (ctx) => {
+      const series = await ctx.db.insert("postSeries", { userId: "owner", brandId: "corvo", kind: "sequence", title: "Series", revision: 0, createdAt: NOW, updatedAt: NOW });
+      const entryId = await ctx.db.insert("seriesEntries", { kind: "sequence", seriesId: series, key: "one", partId: "one", sequence: 1, companionPostIds: [kept] });
+      await ctx.db.insert("seriesPostLinks", { seriesId: series, entryId, postId: kept });
+      return series;
+    });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 3, old: false });
+    await f.user.mutation(api.publishing.deletePost, { postId: gone });
+    expect(await read(f)).toMatchObject({ old: true });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 2, old: false });
+    vi.setSystemTime(NOW + 2 * HOUR);
+    // What archiving a series does. A dated part keeps a real one from being archived.
+    await f.t.run((ctx) => ctx.db.patch(seriesId, { archivedAt: Date.now(), updatedAt: Date.now() }));
+    expect(await read(f)).toMatchObject({ old: true });
+    await count(f);
+    expect(await read(f)).toEqual({ brandId: "corvo", waiting: 1, old: false });
+  });
+
+  it("reads the posts again only when that can give another number, or when the page asks for it", async () => {
+    const f = await setup({ on: false });
+    await f.add("Today", "2026-03-04");
+    await count(f);
+    const at = () => f.t.run(async (ctx) => (await ctx.db.query("feedLooks").first())!.at);
+    // Time passes too. The page notices that a post missed its date, and nothing about the post changed.
+    vi.setSystemTime(NOW + 12 * HOUR);
+    await count(f);
+    expect(await at()).toBe(NOW);
+    await f.user.mutation(api.feedWatch.count, { brandId: "corvo" });
+    expect(await at()).toBe(NOW + 12 * HOUR);
+  });
+});
+
 describe("sending", () => {
   it("tries again with the same key until it goes out", async () => {
     const f = await setup();
@@ -672,7 +763,7 @@ describe("settings", () => {
     await f.save({ address: "new@example.com" });
     await f.settle();
     expect(f.sent.map((mail) => mail.to[0])).toEqual(["me@example.com", "new@example.com"]);
-    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: true, address: "new@example.com" });
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ on: true, address: "new@example.com", sentAt: Date.now() });
     // Only the last of two quick changes is greeted.
     await f.save({ address: "typo@example.com" });
     await f.save({ address: "me@example.com" });
@@ -682,6 +773,8 @@ describe("settings", () => {
     expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(2);
     f.sent.length = 0;
     await f.save({ address: "third@example.com" });
+    // The last email went to another address.
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ address: "third@example.com", sentAt: null });
     await f.save({ on: false });
     await f.settle();
     await f.run(NOW + HOUR);
@@ -709,9 +802,12 @@ describe("settings", () => {
     await other.mutation(api.publishing.seedMvpWorkspace, {});
     expect(await other.query(api.feedWatch.settings, {})).toBeNull();
     expect(await other.query(api.feedWatch.waiting, {})).toEqual([]);
-    await other.mutation(api.feedWatch.recount, { brandId: "corvo", waiting: 9 });
-    for (const waiting of [-1, 1.5, NaN]) await f.user.mutation(api.feedWatch.recount, { brandId: "corvo", waiting });
-    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 0 }]);
+    const looks = () => f.t.run((ctx) => ctx.db.query("feedLooks").collect());
+    const before = await looks();
+    vi.setSystemTime(NOW + HOUR);
+    await other.mutation(api.feedWatch.count, { brandId: "corvo" });
+    expect(await looks()).toEqual(before);
+    await expect(f.t.mutation(api.feedWatch.count, { brandId: "corvo" })).rejects.toThrow();
     await expect(f.save({}, other)).rejects.toEqual(refusal(/nothing to email about/));
     for (const read of [api.feedWatch.settings, api.feedWatch.waiting] as const) await expect(f.t.query(read, {})).rejects.toThrow();
     // A link that was made with an earlier membership shows and sends nothing any more.

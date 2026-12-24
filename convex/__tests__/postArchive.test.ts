@@ -257,7 +257,7 @@ describe("what may be archived", () => {
       ...(providerPostId ? { providerPostId } : {}),
       submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
     }));
-  const state = ({ t, postId, intentId }: Records, status: "queued" | "removed" | "cancelled" | "failed" | "published" | "needs-review", providerPostId?: string, over: { publishedAt?: string; lastAttemptId?: Id<"v2PublishAttempts"> } = {}) =>
+  const state = ({ t, postId, intentId }: Records, status: "queued" | "removed" | "cancelled" | "failed" | "published" | "needs-review", providerPostId?: string, over: { publishedAt?: string; dueAt?: string; updatedAt?: number; lastAttemptId?: Id<"v2PublishAttempts"> } = {}) =>
     t.run((ctx) => ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status, createdAt: 2, updatedAt: 2, ...(providerPostId ? { providerPostId } : {}), ...over }));
 
   const reserve = ({ t, postId }: Records) => t.run(async (ctx) => ctx.db.insert("queueReservations", {
@@ -268,7 +268,10 @@ describe("what may be archived", () => {
   it.each<[string, (records: Records) => Promise<unknown>]>([
     ["a draft", async () => null],
     ["one that Buffer refused", (records) => attempt(records, "permanent-failure")],
-    ["one that was taken back from Buffer", async (records) => { await attempt(records, "success", "p1"); await state(records, "cancelled", "p1"); }],
+    ["one that was taken back from Buffer", async (records) => {
+      await attempt(records, "success", "p1");
+      await state(records, "cancelled", "p1", { dueAt: "2026-02-10T17:00:00Z", updatedAt: Date.parse("2026-02-10T16:59:00Z") });
+    }],
     ["one that was taken back when the try did not keep Buffer’s id yet", async (records) => {
       await attempt(records, "permanent-failure");
       await state(records, "cancelled", "p1", { lastAttemptId: await attempt(records, "success") });
@@ -287,6 +290,10 @@ describe("what may be archived", () => {
     ["is out", async (records) => { await attempt(records, "success", "p1"); await state(records, "published", "p1"); }],
     ["was out and then taken down", async (records) => { await attempt(records, "success", "p1"); await state(records, "removed", "p1"); }],
     ["was out, whatever became of it", async (records) => { await attempt(records, "success", "p1"); await state(records, "cancelled", "p1", { publishedAt: "2026-02-10T17:00:00Z" }); }],
+    ["was taken back only after its time", async (records) => {
+      await attempt(records, "success", "p1");
+      await state(records, "cancelled", "p1", { dueAt: "2026-02-10T17:00:00Z", updatedAt: Date.parse("2026-02-10T17:02:00Z") });
+    }],
     ["was out according to its last try", async (records) => {
       const attemptId = await attempt(records, "success", "p1");
       await records.t.run((ctx) => ctx.db.patch(attemptId, { observedDeliveryStatus: "published" }));

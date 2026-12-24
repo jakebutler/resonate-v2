@@ -1051,6 +1051,12 @@ export const deletePost = mutation({
 
     await deletePostMedia(ctx, args.postId);
     await ctx.db.delete(args.postId);
+    // The number beside Queue in the menu may have counted this post. No change is left that could tell.
+    const accounts = await ctx.db.query("linkedInAccounts").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", post.brandId)).collect();
+    for (const account of accounts) {
+      const look = await ctx.db.query("feedLooks").withIndex("by_account", (q) => q.eq("accountId", account._id)).unique();
+      if (look) await ctx.db.patch(look._id, { changedAt: undefined });
+    }
 
     await audit(ctx, {
       userId,

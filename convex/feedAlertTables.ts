@@ -40,6 +40,8 @@ export const feedAlertTables = {
     name: v.string(),
     /** Posts that need the owner. Shown beside Queue in the menu. */
     waiting: v.number(),
+    /** The last change that is in that number. After a later one, it may be wrong. */
+    changedAt: v.optional(v.number()),
     /** When a post in Buffer is late, if nothing is heard of it before. */
     lateAt: v.union(v.number(), v.null()),
     /** What Buffer said about the posts it has. Something else means it is time to look again. */
