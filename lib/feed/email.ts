@@ -16,7 +16,7 @@ type Page = {
   now: number; accountName: string | null; sendable: boolean; complete: boolean; cadence: FeedCadence; answer: FeedAnswer; weeks: readonly FeedWeek[];
   items: readonly Item[]; suggestions: readonly { candidateId: string; at: number }[];
 };
-export type Problem = { key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
+export type Problem = { id: string; key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
 
 /** One line, whatever was typed. A line break must not start a new line of the email, or of its headers. */
 const plain = (text: string) => text.replace(/[\s\p{Cc}]+/gu, " ").trim();
@@ -35,13 +35,13 @@ export function problemsOf({ items, cadence, sendable }: Pick<Page, "items" | "c
       : needWords(need);
     const when = at === null ? "" : ` ${whenWords({ at, noTime }, cadence.timezone)}.`;
     const which = (status !== "missed" && tries.get(id)) || at;
-    return [{ key: `${id}:${status}:${which}`, title: plain(title), status, line: `${quoted(title)}:${when} ${why}` }];
+    return [{ id, key: `${id}:${status}:${which}`, title: plain(title), status, line: `${quoted(title)}:${when} ${why}` }];
   });
 }
 
 const happened = { failed: "could not be sent", "needs-check": "needs a check", missed: "missed its date" };
 /** One email about everything that went wrong, account by account. */
-export function problemsMail(accounts: readonly { name: string; brandId: string; problems: readonly Omit<Problem, "key">[] }[]): Mail {
+export function problemsMail(accounts: readonly { name: string; brandId: string; problems: readonly Omit<Problem, "id" | "key">[] }[]): Mail {
   const all = accounts.flatMap(({ problems }) => problems);
   return {
     subject: all.length === 1 ? `${quoted(all[0].title)} ${happened[all[0].status]}` : `${posts(all.length)} need you`,
@@ -102,7 +102,7 @@ export const weekMail = (parts: MailPart[]): Mail => ({
 export const helloMail = (): Mail => ({
   subject: "Emails from your queue are on",
   parts: [{ title: "You will hear from Resonate", text: [
-    "Every Monday at 7 AM: what went out, what is coming, and which days are open.",
+    "Every Monday morning: what went out, what is coming, and which days are open.",
     "Within about an hour when a post fails, may not have gone out, or misses its date.",
   ], lists: [] }],
   button: "Open the queue", path: "/queue",

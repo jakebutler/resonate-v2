@@ -29,6 +29,8 @@ export const feedAlertTables = {
     sentAt: v.optional(v.number()),
     /** Why an email that was due did not go out. */
     problem: v.optional(mailProblem),
+    /** While someone is writing to this person, nobody else does. */
+    busyUntil: v.optional(v.number()),
   }).index("by_user", ["userId"]),
 
   /** What the last look at one linked account found. */
@@ -40,6 +42,8 @@ export const feedAlertTables = {
     waiting: v.number(),
     /** When a post in Buffer is late, if nothing is heard of it before. */
     lateAt: v.union(v.number(), v.null()),
+    /** What Buffer said about the posts it has. Something else means it is time to look again. */
+    watched: v.array(v.object({ id: v.id("v2ProviderStates"), seen: v.string() })),
     /** What is wrong now, and whether the owner was told or never has to be. */
     problems: v.array(v.object({
       key: v.string(), title: v.string(), line: v.string(), told: v.boolean(),

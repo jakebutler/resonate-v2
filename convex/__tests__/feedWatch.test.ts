@@ -46,13 +46,22 @@ async function setup({ on = true } = {}) {
   };
   const due = async (at: number) => {
     vi.setSystemTime(at);
-    return (await t.query(internal.feedWatch.due, {})).accounts.length;
+    const { accounts, people } = await t.mutation(internal.feedWatch.start, {});
+    for (const userId of people) await t.mutation(internal.feedWatch.finish, { userId, outcome: null });
+    return accounts.length;
   };
   const save = (over: Partial<{ on: boolean; address: string; timezone: string }> = {}, who = user) =>
     who.mutation(api.feedWatch.saveSettings, { on: true, address: "me@example.com", timezone: zone, ...over });
   const settle = () => t.finishAllScheduledFunctions(vi.runAllTimers);
   const intentOf = (postId: Id<"v2Posts">) => t.run(async (ctx) =>
     (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first())!._id);
+  const attempt = async (postId: Id<"v2Posts">, status: "pending" | "success" | "permanent-failure", createdAt: number, brandId: BrandId = "corvo") => {
+    const intentId = await intentOf(postId);
+    await t.run((ctx) => ctx.db.insert("v2PublishAttempts", {
+      postId, intentId, userId: "owner", providerId: "buffer", status, idempotencyKey: `${postId}-${brandId}-${createdAt}`, retryCount: 0, sanitizedResponse: {},
+      createdAt, updatedAt: createdAt, submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
+    }));
+  };
   /** Buffer took this post. */
   const inBuffer = async (postId: Id<"v2Posts">, dueAt: number) => {
     const intentId = await intentOf(postId);
@@ -60,12 +69,20 @@ async function setup({ on = true } = {}) {
       postId, intentId, providerId: "buffer", status: "queued", providerPostId: `real-${postId}`, createdAt: NOW, updatedAt: NOW,
       dueAt: new Date(dueAt).toISOString(),
     }));
+    await attempt(postId, "success", NOW);
   };
   /** The hourly check hears from Buffer how it went. No new try is made for that. */
-  const hear = (postId: Id<"v2Posts">, status: "failed" | "published") => t.run(async (ctx) => {
+  const hear = (postId: Id<"v2Posts">, status: "queued" | "failed" | "published" | "provider-draft", dueAt?: number) => t.run(async (ctx) => {
     const state = (await ctx.db.query("v2ProviderStates").withIndex("by_post", (q) => q.eq("postId", postId)).collect()).find((row) => row.providerPostId)!;
-    await ctx.db.patch(state._id, { status, updatedAt: Date.now() });
+    await ctx.db.patch(state._id, { status, updatedAt: Date.now(), ...(dueAt ? { dueAt: new Date(dueAt).toISOString() } : {}) });
     await ctx.db.patch(postId, { status, updatedAt: Date.now() });
+    const tried = (await ctx.db.query("v2PublishAttempts").collect()).find((row) => row.postId === postId)!;
+    if (status === "failed") await ctx.db.patch(tried._id, { status: "permanent-failure", updatedAt: Date.now() });
+  });
+  /** A look reads the rhythm, so with this one it fails. */
+  const zoneOf = (timezone: string) => t.run(async (ctx) => {
+    const row = (await ctx.db.query("feedCadences").first())!;
+    await ctx.db.patch(row._id, { cadence: { ...row.cadence, timezone } });
   });
   const loseAccess = (brandId: BrandId) => t.run(async (ctx) => {
     const row = (await ctx.db.query("v2BrandMemberships").collect()).find((m) => m.userId === "owner" && m.brandId === brandId)!;
@@ -74,13 +91,8 @@ async function setup({ on = true } = {}) {
   /** Resonate asked Buffer to take this post. */
   const send = async (postId: Id<"v2Posts">, status: "pending" | "permanent-failure", createdAt: number, brandId: BrandId = "corvo") => {
     const intentId = await intentOf(postId);
-    await t.run(async (ctx) => {
-      if (status === "pending") await ctx.db.patch(intentId, { activeBufferClaimKey: "claim" });
-      await ctx.db.insert("v2PublishAttempts", {
-        postId, intentId, userId: "owner", providerId: "buffer", status, idempotencyKey: `${postId}-${brandId}-${createdAt}`, retryCount: 0, sanitizedResponse: {},
-        createdAt, updatedAt: createdAt, submissionSnapshot: { postId, brandId, channelId: "linkedin", title: "t", content: "c", timezone: zone },
-      });
-    });
+    if (status === "pending") await t.run((ctx) => ctx.db.patch(intentId, { activeBufferClaimKey: "claim" }));
+    await attempt(postId, status, createdAt, brandId);
   };
   /** Emails are on, and what is there now is known. */
   const turnOn = async () => {
@@ -89,7 +101,7 @@ async function setup({ on = true } = {}) {
     sent.length = 0;
   };
   if (on) await turnOn();
-  return { t, user, link, add, run, due, save, settle, turnOn, sent, answer, inBuffer, hear, loseAccess, send };
+  return { t, user, link, add, run, due, save, settle, turnOn, sent, answer, inBuffer, hear, zoneOf, loseAccess, send };
 }
 const refusal = (message: RegExp) => expect.objectContaining({ data: { code: "FEED_REFUSED", message: expect.stringMatching(message) } });
 
@@ -204,6 +216,100 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Today” missed its date"]);
   });
 
+  it("hears about an account that was just linked, but only what goes wrong from then on", async () => {
+    const f = await setup();
+    await f.add("Old news", "2026-03-03", { brandId: "lower-db" });
+    vi.setSystemTime(la("2026-03-04", "08:40"));
+    await f.link("lower-db", "The other page");
+    await f.add("Fresh news", "2026-03-04", { brandId: "lower-db" });
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Fresh news” missed its date"]);
+  });
+
+  it("knows old news from new when the first look failed", async () => {
+    const f = await setup({ on: false });
+    await f.add("Before", "2026-03-04", { time: "08:00" });
+    await f.send(await f.add("Refused before", "2026-03-20"), "permanent-failure", la("2026-03-04", "08:05"));
+    const late = await f.add("Late before", "2026-03-04", { time: "07:00" });
+    await f.inBuffer(late, la("2026-03-04", "07:00"));
+    await f.send(await f.add("Refused after", "2026-03-21"), "permanent-failure", la("2026-03-04", "08:45"));
+    await f.add("After", "2026-03-04", { time: "09:00" });
+    await f.zoneOf("Nowhere/Else");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.setSystemTime(la("2026-03-04", "08:30"));
+    await f.turnOn();
+    error.mockRestore();
+    await f.zoneOf(zone);
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].text).toMatch(/“After”/);
+    expect(f.sent[0].text).toMatch(/“Refused after”/);
+    expect(f.sent[0].text).not.toMatch(/before/);
+  });
+
+  it("does not repeat what an earlier look said when a new one fails", async () => {
+    const f = await setup();
+    const postId = await f.add("Today", "2026-03-04");
+    f.answer.next = () => Response.json({}, { status: 500 });
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toHaveLength(1);
+    f.answer.next = () => Response.json({ id: "one" });
+    vi.setSystemTime(la("2026-03-04", "09:35"));
+    const { seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    await f.user.mutation(api.feed.markPosted, { postId, seen, at: la("2026-03-04", "09:01") });
+    await f.zoneOf("Nowhere/Else");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await f.run(la("2026-03-04", "09:40"));
+    error.mockRestore();
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it("lets one run write to a person at a time, so nothing is told twice", async () => {
+    const f = await setup();
+    await f.add("First", "2026-03-04", { time: "09:00" });
+    await f.add("Second", "2026-03-04", { time: "09:26" });
+    let done!: () => void;
+    const answered = new Promise<void>((resolve) => { done = resolve; });
+    f.answer.next = async () => { await answered; return Response.json({ id: "one" }); };
+    const slow = f.run(la("2026-03-04", "09:25"));
+    await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+    f.answer.next = () => Response.json({ id: "one" });
+    // Someone saves their settings while the first email is still on its way.
+    vi.setSystemTime(la("2026-03-04", "09:27"));
+    await f.t.action(internal.feedWatch.run, { userId: "owner" });
+    expect(f.sent).toHaveLength(1);
+    done();
+    await slow;
+    await f.settle();
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“First” missed its date", "“Second” missed its date"]);
+    // A run that broke off does not keep the others out for good.
+    await f.t.mutation(internal.feedWatch.start, {});
+    await f.add("Third", "2026-03-04", { time: "10:00" });
+    await f.run(la("2026-03-04", "10:25"));
+    expect(f.sent).toHaveLength(3);
+  });
+
+  it("checks between two emails whether an account is still theirs", async () => {
+    const f = await setup({ on: false });
+    await f.turnOn();
+    await f.add("Today", "2026-03-04");
+    vi.setSystemTime(la("2026-03-04", "09:25"));
+    f.answer.next = async () => { await f.loseAccess("corvo"); return Response.json({ id: "one" }); };
+    await f.save({ address: "new@example.com" });
+    await f.settle();
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on"]);
+  });
+
+  it("sends nothing more once emails are turned off between two of them", async () => {
+    const f = await setup();
+    await f.add("Today", "2026-03-04");
+    vi.setSystemTime(la("2026-03-04", "09:25"));
+    f.answer.next = async () => { await f.save({ on: false }); return Response.json({ id: "one" }); };
+    await f.save({ address: "new@example.com" });
+    await f.settle();
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on"]);
+  });
+
   it("tells nobody about an account that is no longer theirs", async () => {
     const f = await setup();
     await f.link("lower-db", "The other page");
@@ -243,16 +349,12 @@ describe("emails about problems", () => {
     await f.run();
     f.answer.next = () => Response.json({}, { status: 500 });
     await f.run(la("2026-03-04", "09:25"));
-    const zoneOf = (timezone: string) => f.t.run(async (ctx) => {
-      const row = (await ctx.db.query("feedCadences").first())!;
-      await ctx.db.patch(row._id, { cadence: { ...row.cadence, timezone } });
-    });
-    await zoneOf("Nowhere/Else");
+    await f.zoneOf("Nowhere/Else");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await f.run(la("2026-03-04", "10:25"));
     expect(f.sent).toHaveLength(1);
     error.mockRestore();
-    await zoneOf(zone);
+    await f.zoneOf(zone);
     await f.run(la("2026-03-04", "11:25"));
     expect(f.sent).toHaveLength(2);
   });
@@ -277,6 +379,17 @@ describe("emails about problems", () => {
       for (let index = 0; index < 320; index++) await ctx.db.insert("v2Posts", { ...post, title: `Idea ${index}` });
     });
     await f.run();
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Written long ago” missed its date"]);
+  }, 20_000);
+
+  it("reads the posts nearest to today first when there are too many", async () => {
+    const f = await setup();
+    await f.add("Written long ago", "2026-03-04");
+    await f.t.run(async (ctx) => {
+      const { _id, _creationTime, ...post } = (await ctx.db.query("v2Posts").collect()).find((row) => row.title === "Written long ago")!;
+      for (let index = 0; index < 320; index++) await ctx.db.insert("v2Posts", { ...post, title: `Far ${index}`, scheduledDate: index % 2 ? "2026-09-01" : "2025-09-01" });
+    });
     await f.run(la("2026-03-04", "09:25"));
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Written long ago” missed its date"]);
   }, 20_000);
@@ -332,7 +445,7 @@ describe("news from Buffer", () => {
     const [fails, moved] = [await f.add("Fails", "2026-03-20"), await f.add("Moved in Buffer", "2026-03-25")];
     await f.inBuffer(fails, la("2026-03-20"));
     await f.inBuffer(moved, la("2026-03-05", "13:00"));
-    await f.run();
+    await f.run(NOW + 2 * HOUR);
     expect(await f.due(la("2026-03-04", "09:25"))).toBe(0);
     vi.setSystemTime(la("2026-03-04", "10:15"));
     await f.hear(fails, "failed");
@@ -344,6 +457,29 @@ describe("news from Buffer", () => {
     expect(f.sent).toHaveLength(1);
     await f.run(la("2026-03-05", "14:25"));
     expect(f.sent.slice(1).map((mail) => mail.subject)).toEqual(["“Moved in Buffer” needs a check"]);
+  });
+
+  it("looks as soon as Buffer says something else about a post, also when it went out after all", async () => {
+    const f = await setup();
+    const [held, moved] = [await f.add("Held", "2026-03-20"), await f.add("Moved up", "2026-03-25")];
+    await f.inBuffer(held, la("2026-03-20"));
+    await f.inBuffer(moved, la("2026-03-25"));
+    await f.run(la("2026-03-05", "00:25"));
+    // The hourly check hears the same as before.
+    vi.setSystemTime(la("2026-03-05", "01:15"));
+    await f.hear(held, "queued");
+    expect(await f.due(la("2026-03-05", "01:25"))).toBe(0);
+    await f.hear(held, "provider-draft");
+    await f.run(la("2026-03-05", "02:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Held” needs a check"]);
+    await f.hear(moved, "queued", la("2026-03-05", "01:00"));
+    await f.run(la("2026-03-05", "03:25"));
+    expect(f.sent.slice(1).map((mail) => mail.subject)).toEqual(["“Moved up” needs a check"]);
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 2 }]);
+    await f.hear(moved, "published");
+    await f.run(la("2026-03-05", "04:25"));
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 1 }]);
+    expect(f.sent).toHaveLength(2);
   });
 });
 
@@ -380,13 +516,37 @@ describe("the weekly email", () => {
     expect(f.sent[0].text).toMatch(/This week\n- Wednesday, Mar 11, 9:00 AM: “On Wednesday”/);
   });
 
+  it("writes a late Monday email from what is true by then", async () => {
+    const f = await setup();
+    const postId = await f.add("Early post", "2026-03-09", { time: "06:30" });
+    await f.run(monday("06:35"));
+    f.answer.next = () => Response.json({}, { status: 500 });
+    await f.run(monday("07:25"));
+    expect(f.sent.at(-1)!.text).toMatch(/“Early post”\. Missed/);
+    vi.setSystemTime(monday("08:15"));
+    const { seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    await f.user.mutation(api.feed.markPosted, { postId, seen, at: monday("06:31") });
+    f.answer.next = () => Response.json({ id: "one" });
+    await f.run(monday("08:25"));
+    expect(f.sent.at(-1)!.subject).toMatch(/^Your week/);
+    expect(f.sent.at(-1)!.text).toMatch(/“Early post”\. Live/);
+    expect(await f.due(monday("09:25"))).toBe(0);
+  });
+
+  it("looks no more often on a Monday when emails are off", async () => {
+    const f = await setup();
+    await f.save({ on: false });
+    await f.run(monday("07:25"));
+    expect(await f.due(monday("08:25"))).toBe(0);
+  });
+
   it("marks a Monday with nothing to tell as done", async () => {
     const f = await setup();
     await f.user.mutation(api.feed.saveCadence, { brandId: "corvo", cadence: { perWeek: 0, weekdays: [], time: "09:00", timezone: zone } });
     await f.run(monday("07:25"));
     expect(f.sent).toEqual([]);
     expect(await f.due(monday("08:25"))).toBe(0);
-    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: null });
+    expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: null, sentAt: NOW });
   });
 
   it("says so when one account cannot be read, and still tells about the other", async () => {
@@ -419,11 +579,11 @@ describe("sending", () => {
     f.answer.next = () => Response.json({ id: "one" });
     await f.run(la("2026-03-04", "11:25"));
     expect(new Set(f.sent.map((mail) => mail.key)).size).toBe(1);
-    expect(f.sent).toHaveLength(3);
+    // A lost answer is asked for again at once.
+    expect(f.sent).toHaveLength(4);
     expect(await f.user.query(api.feedWatch.settings, {})).toMatchObject({ problem: null, sentAt: la("2026-03-04", "11:25") });
     await f.run(la("2026-03-04", "12:25"));
-    expect(f.sent).toHaveLength(3);
-
+    expect(f.sent).toHaveLength(4);
   });
 
   it("keeps saying that a warning did not go out, whatever else does", async () => {

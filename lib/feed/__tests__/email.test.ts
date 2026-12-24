@@ -99,7 +99,7 @@ it("shows a title as text, never as markup, and links to the right page", () => 
   const week = renderMail(weekMail([weekPart(page([["Planned", "in-buffer", "2026-03-03"]]), "Page", monday)!]), "https://app.example.com");
   expect(week.subject).toBe("Your week: 5 days in the next two weeks are open");
   expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me", monday)!.text).toEqual(["Nothing is planned for the next two weeks."]);
-  expect(renderMail(helloMail(), "https://app.example.com").text).toContain("Every Monday at 7 AM");
+  expect(renderMail(helloMail(), "https://app.example.com").text).toContain("Every Monday morning");
 });
 
 it("never says more than is true of every post", () => {
