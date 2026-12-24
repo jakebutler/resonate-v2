@@ -1,3 +1,4 @@
+import { archivedPostIds, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { brandTarget, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY } from "../lib/publishRoute";
@@ -187,7 +188,7 @@ export const latest = query({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
-    if (args.seriesId) await ownedSeries(ctx, userId, args.seriesId);
+    if (args.seriesId && (await ownedSeries(ctx, userId, args.seriesId)).archivedAt !== undefined) return null;
     const recent = await ctx.db
       .query("queueReleaseReviews")
       .withIndex("by_user_and_brand", (q) =>
@@ -196,7 +197,7 @@ export const latest = query({
       .order("desc")
       .take(50);
     const review = recent.find((r) => r.seriesId === args.seriesId);
-    if (!review) return null;
+    if (!review || await archivedReview(ctx, review)) return null;
     const result = await rows(ctx, review._id);
     let stale = Date.now() - review.createdAt > 300000;
     const sharedCapacity = await queueCapacity(ctx, brandTarget(userId, review.brandId));
@@ -260,6 +261,11 @@ export const read = internalQuery({
     };
   },
 });
+async function archivedReview(ctx: Ctx, review: Awaited<ReturnType<typeof own>>["review"]) {
+  const blocked = await archivedPostIds(ctx, review.userId);
+  return review.postIds.some(id => blocked.has(id));
+}
+
 export const begin = internalMutation({
   args: {
     reviewId: v.id("queueReleaseReviews"),
@@ -271,6 +277,7 @@ export const begin = internalMutation({
     const { review, role } = await own(ctx, args.userId, args.reviewId);
     const result = await rows(ctx, review._id);
     if (role.role === "viewer") throw new Error("Editor access required");
+    if (await archivedReview(ctx, review)) return { execute: false, reason: ARCHIVED_MESSAGE };
     if (review.status === "complete" || review.status === "stopped")
       return {
         execute: false,

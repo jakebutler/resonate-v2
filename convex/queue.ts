@@ -1,3 +1,4 @@
+import { archiveVisibility, archivedCampaignSeries, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { normalizeScheduledDate } from "../lib/calendarDates";
 import { UNPLACED_MESSAGE } from "./intentPlacement";
 import { requireSourceAccess } from "./sourceAccess";
@@ -123,6 +124,7 @@ export const materializeDraftSet = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
+    if (await archivedCampaignSeries(ctx, campaign)) throw new Error(ARCHIVED_MESSAGE);
 
     const plan = await ctx.db.query("campaignShapes")
       .withIndex("by_campaign", q => q.eq("campaignId", campaign._id))
@@ -159,6 +161,8 @@ export const materializeDraftSet = mutation({
       campaign._id,
       userId
     );
+    const { blocked } = await archiveVisibility(ctx, userId, drafts.map(d => d.post));
+    if (drafts.some(d => blocked.has(d.post._id))) throw new Error(ARCHIVED_MESSAGE);
     if (drafts.length === 0) {
       throw new Error("No drafts found for this campaign.");
     }
@@ -329,7 +333,9 @@ export const getCampaignQueue = query({
     const userId = await requireUserId(ctx);
     const campaign = await getOwnedCampaign(ctx, userId, args.campaignId);
 
-    const { drafts } = await loadCampaignDrafts(ctx, campaign._id, userId);
+    const loaded = await loadCampaignDrafts(ctx, campaign._id, userId);
+    const { hidden } = await archiveVisibility(ctx, userId, loaded.drafts.map(d => d.post));
+    const drafts = loaded.drafts.filter(d => !hidden.has(d.post._id));
 
     const queue = [];
     let unplacedCount = 0;

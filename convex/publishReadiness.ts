@@ -1,3 +1,4 @@
+import { archivedSeriesId, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { corvoWritingIssue } from "../lib/corvoWriting";
 import type { PublishRecovery } from "../lib/publishRecovery";
 import { v } from "convex/values";
@@ -269,6 +270,8 @@ export async function readPublishReadiness(
   const { post, reason: access } = await bufferAccess(ctx, userId ?? (await requireUserId(ctx)), postId);
   if (!post) throw new Error("Post not found");
   const { route, row } = await readPublishRoute(ctx, post);
+  if (await archivedSeriesId(ctx, post))
+    return {ready:false, route, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
   const intent = await latestIntent(ctx, postId);
   const routable = route.kind === "brand-route" && route.routable;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;

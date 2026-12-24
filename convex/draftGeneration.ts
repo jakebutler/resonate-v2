@@ -1,3 +1,4 @@
+import { archivedCampaignSeries, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { requireCitations } from "./sourceAccess";
 // Live campaign draft generation (real LLM drafting over the citation
 // plumbing). The mock-gated placeholder path stays in convex/draftSet.ts,
@@ -81,6 +82,7 @@ export const loadLiveDraftContext = internalQuery({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    if (await archivedCampaignSeries(ctx, campaign)) throw new Error(ARCHIVED_MESSAGE);
     await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db
@@ -186,6 +188,7 @@ export const recordLiveDraftSet = internalMutation({
   }),
   handler: async (ctx, args) => {
     const campaign = await getOwnedCampaign(ctx, args.userId, args.campaignId);
+    if (await archivedCampaignSeries(ctx, campaign)) throw new Error(ARCHIVED_MESSAGE);
     await refuseSequence(ctx, campaign._id);
 
     const shape = await ctx.db

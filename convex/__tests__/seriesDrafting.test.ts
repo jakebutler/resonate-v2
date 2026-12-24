@@ -996,3 +996,13 @@ it("cleans hidden marks in edits before checking protected numbers, including th
   expect(posts[0]).toMatchObject({ content: edited, humanizer: { applied: true } });
   expect(posts[1]).toMatchObject({ content: flagged, humanizer: { applied: false, rejectedReason: expect.stringMatching(/measurement/) } });
 });
+
+it.each([true, false])("excludes archive and draft claims in both directions with reverse link %s", async reverse => {
+  const { user, t, seriesId, campaignId, claim } = await fixture();
+  if (reverse) await t.run(ctx => ctx.db.patch(seriesId, {campaignId}));
+  await user.mutation(api.series.archive, {seriesId});
+  expect(await claim()).toMatchObject({ok:false,message:expect.stringMatching(/series is archived/i)});
+  await user.mutation(api.series.restore, {seriesId});
+  expect(await claim()).toMatchObject({ok:true});
+  await expect(user.mutation(api.series.archive, {seriesId})).rejects.toThrow(/drafting/i);
+});

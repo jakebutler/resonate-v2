@@ -1542,6 +1542,17 @@ describe("PersistedPublishingPanel", () => {
     expect(screen.getByLabelText("Date")).toHaveValue("");
   });
 
+  it("explains an archived editor link without opening the composer", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return {...approvedItem, archivedSeriesId:"series_1"};
+      if (ref === "publishing:listCalendarItems") return [];
+    });
+    render(<PersistedPublishingPanel initialPostId="post_2" />);
+    expect(screen.getByText(/series is archived/i)).toBeVisible();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+  });
+
   it("opens a cancelled composer link without changing filters", () => {
     const item = {...approvedItem, post: {...approvedItem.post, status: "cancelled"}};
     vi.mocked(useQuery).mockImplementation(ref => {

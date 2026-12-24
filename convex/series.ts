@@ -1,3 +1,4 @@
+import { archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
@@ -126,12 +127,14 @@ export async function ownedSeries(
   userId: string,
   seriesId: Id<"postSeries">,
   edit = false,
+  options?: { allowArchived: boolean },
 ) {
   const series = await ctx.db.get(seriesId);
   if (!series || series.userId !== userId) throw new Error("Series not found");
   const membership = await requireBrandAccess(ctx, userId, series.brandId);
   if (edit && membership.role === "viewer")
     throw new Error("Series editing requires an editor");
+  if (edit && !options?.allowArchived) requireActiveSeries(series);
   return series;
 }
 export async function seriesPost(
@@ -139,11 +142,13 @@ export async function seriesPost(
   userId: string,
   brandId: string,
   postId: Id<"v2Posts">,
+  options?: { allowArchived: boolean },
 ) {
   const post = await ctx.db.get(postId);
   if (!post || post.userId !== userId || post.brandId !== brandId)
     throw new Error("Post ownership or brand mismatch");
   await requireBrandAccess(ctx, userId, post.brandId);
+  if (!options?.allowArchived) await requireActivePost(ctx, post);
   return post;
 }
 export async function attachEntry(
@@ -239,27 +244,60 @@ export const create = mutation({
     });
   },
 });
+function changeArchive(archive: boolean) {
+  return mutation({
+    args: { seriesId: v.id("postSeries") },
+    returns: v.null(),
+    handler: async (ctx, { seriesId }) => {
+      const userId = await requireUserId(ctx);
+      const series = await ownedSeries(ctx, userId, seriesId, true, { allowArchived: true });
+      if ((series.archivedAt !== undefined) === archive) return null;
+      if (archive) await assertArchivable(ctx, series);
+      const now = Date.now();
+      // Never reactivate a review packet prepared before an archive.
+      await ctx.db.patch(seriesId, {
+        archivedAt: archive ? now : undefined,
+        updatedAt: now,
+        revision: series.revision + 1,
+      });
+      await audit(ctx, {
+        userId, brandId: series.brandId, action: archive ? "series.archive" : "series.restore",
+        summary: archive ? "Archived the series and retained its drafts." : "Restored the series.",
+        metadata: { seriesId },
+      });
+      return null;
+    },
+  });
+}
+
+export const archive = changeArchive(true);
+export const restore = changeArchive(false);
+
 export const list = query({
-  args: { brandId: v.optional(brandIdValidator) },
+  args: { brandId: v.optional(brandIdValidator), archived: v.optional(v.boolean()) },
   returns: v.any(),
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const rows = args.brandId
+    const rows = args.archived
+      ? await ctx.db.query("postSeries").withIndex("by_user_archive", q =>
+          q.eq("userId", userId).gt("archivedAt", undefined)).order("desc").take(500)
+      : args.brandId
       ? await ctx.db
           .query("postSeries")
           .withIndex("by_user_and_brand", (q) =>
             q.eq("userId", userId).eq("brandId", args.brandId!),
           )
-          .take(200)
+          .filter(q => q.eq(q.field("archivedAt"), undefined)).take(200)
       : await ctx.db
           .query("postSeries")
-          .withIndex("by_user", (q) => q.eq("userId", userId))
+          .withIndex("by_user_archive", (q) => q.eq("userId", userId).eq("archivedAt", undefined))
           .take(200);
     const visible = [];
     for (const row of rows) {
       try {
-        await requireBrandAccess(ctx, userId, row.brandId);
-        visible.push({ ...row, kind: row.kind ?? "article" });
+        if (args.brandId && row.brandId !== args.brandId) continue;
+        const access = await requireBrandAccess(ctx, userId, row.brandId);
+        visible.push({ ...row, kind: row.kind ?? "article", ...(args.archived && {canEdit: access.role !== "viewer"}) });
       } catch {
         /* revoked brands are omitted */
       }
@@ -276,7 +314,8 @@ export const get = query({
       await requireUserId(ctx),
       args.seriesId,
     );
-    return { ...series, kind: series.kind ?? "article" };
+    const access = await requireBrandAccess(ctx, series.userId, series.brandId);
+    return { ...series, kind: series.kind ?? "article", canEdit: access.role !== "viewer" };
   },
 });
 export const entries = query({
@@ -362,7 +401,9 @@ export const picker = query({
         numItems: Math.min(args.paginationOpts.numItems, 100),
       });
     const page = [];
+    const { blocked } = await archiveVisibility(ctx, userId, result.page);
     for (const post of result.page) {
+      if (blocked.has(post._id)) continue;
       if (post.brandId !== series.brandId) continue;
       const linked = await ctx.db
         .query("seriesPostLinks")

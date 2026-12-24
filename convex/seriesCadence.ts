@@ -38,7 +38,7 @@ async function linkedSequence(ctx: QueryCtx, post: Post) {
   const links = ctx.db.query("seriesPostLinks").withIndex("by_post", q => q.eq("postId", post._id));
   for await (const link of links) {
     const series = await ctx.db.get(link.seriesId);
-    if (!series || series.userId !== post.userId || series.brandId !== post.brandId || series.kind !== "sequence") continue;
+    if (!series || series.archivedAt !== undefined || series.userId !== post.userId || series.brandId !== post.brandId || series.kind !== "sequence") continue;
     const entry = await ctx.db.get(link.entryId);
     if (!entry) continue;
     const parsed = readEntry(series, entry);
