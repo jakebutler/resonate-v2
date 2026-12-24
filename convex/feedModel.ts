@@ -228,13 +228,14 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
  * undated posts never were. A refused one keeps its date until it passes,
  * because it can be sent again. Every imported post counts, also one that the list
  * shows as the same as a marked post: only its own text may name the article.
+ * One that was sent and never seen may be out, so it counts, but not as known.
  */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [
     ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
       at !== null && !skip.has(post._id) && (status === "failed" ? at > feed.now
         : ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status))
-        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle })) : []),
+        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, unsure: at <= feed.now && status !== "live" })) : []),
     ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];
 }

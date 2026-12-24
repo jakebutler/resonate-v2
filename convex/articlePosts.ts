@@ -17,7 +17,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { hasGrant } from "./accessGrants";
 import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
-import { feedDay, feedItems, loadFeed, promotions, type Feed } from "./feedModel";
+import { feedDay, feedItems, loadFeed, promotions, type Feed, type FeedEntry } from "./feedModel";
 import { startValidator } from "./feedTables";
 import { createCanonicalPost } from "./publishing";
 import { sha256 } from "./queueDispatch";
@@ -46,11 +46,22 @@ const clip = (text: string, length: number) => {
   return plain.length <= length ? plain : `${plain.slice(0, length).replace(/\s+\S*$/, "")}…`;
 };
 
-/** Every post about this article, the newest first. Drafts count too: they would say the same twice. */
+/** It never went out, and never will. */
+const putAway = ({ post, place, archived }: FeedEntry) => Boolean(archived) || post.variantReviewStatus === "rejected" || place.status === "cancelled";
+/** What readers see of it. An import can come without its words. */
+const shownAs = ({ published }: FeedEntry) => (published?.text.trim() ? published : null);
+/**
+ * Every post about this article, the newest first. Drafts count too: they would
+ * say the same twice. Of a post that is out, only what LinkedIn shows counts,
+ * because it is often changed on the way. One that was put away says nothing.
+ */
 function postsAbout(feed: Feed, articleId: Id<"v2Posts">) {
+  const about = feed.entries.filter(({ articles }) => articles.includes(articleId));
+  const out = new Set([...feed.recent.filter((row) => feed.articlesFor(historyLinkKeys(row)).includes(articleId)), ...about.flatMap((entry) => shownAs(entry) ?? [])]);
   return [
-    ...feed.entries.filter(({ articles }) => articles.includes(articleId)).map(({ post, place }) => ({ text: post.content, at: place.at ?? post.createdAt })),
-    ...feed.history.filter((row) => feed.articlesFor(historyLinkKeys(row)).includes(articleId)).map((row) => ({ text: row.text, at: row.sentAt })),
+    ...about.filter((entry) => !shownAs(entry) && !putAway(entry))
+      .map(({ post, place }) => ({ text: post.content, at: place.at ?? post.createdAt })),
+    ...[...out].map((row) => ({ text: row.text, at: row.sentAt })),
   ].sort((a, b) => b.at - a.at).map(({ text }) => text);
 }
 const wentLive = (article: Post) => dueAt(article) ?? dayAt(article) ?? article.createdAt;
@@ -112,7 +123,7 @@ async function startOf(ctx: Reader, feed: Feed, article: Post, start: Run["start
   }
   if (start.kind === "article") {
     const other = feed.articles.get(start.articleId);
-    if (!other || !feed.live.has(other._id)) throw gone;
+    if (!other || !feed.live.has(other._id) || wentLive(other) <= wentLive(article)) throw gone;
     return { kind: "article", title: other.title, text: plainText(other.content) };
   }
   const idea = await ctx.db.get(start.ideaId);

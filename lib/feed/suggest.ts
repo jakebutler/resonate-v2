@@ -7,6 +7,8 @@ export type Promotion = {
   articleId: string; at: number;
   /** By a post that was written to promote it once more. */
   repeat?: boolean;
+  /** It was sent, but nobody has seen it published. It keeps its distance and is never called the last post. */
+  unsure?: boolean;
 };
 export type Candidate = {
   id: string;
@@ -17,8 +19,6 @@ export type Candidate = {
   approved: boolean;
   /** Written to promote an article once more, so it keeps the long distance to its other posts. */
   repeat?: boolean;
-  /** An article without a known promotion that may have had one, longer ago than anyone looked. */
-  unsure?: boolean;
   /** The missed date, the day an undated post was written, or the day the article went live. */
   at: number;
 };
@@ -27,8 +27,8 @@ export type Suggestion = {
   candidateId: string;
   kind: Candidate["kind"];
   reason:
-    | { code: "never-promoted" }
-    | { code: "not-lately" }
+    /** Something posted by hand can be unknown, so this is not the same as never. */
+    | { code: "no-known-post" }
     | { code: "missed"; at: number }
     | { code: "undated" }
     | { code: "last-promoted"; days: number };
@@ -38,7 +38,7 @@ const rank = { missed: 0, undated: 1, promote: 2 } as const;
 
 function lastBefore(promotions: readonly Promotion[], { articleIds }: Pick<Candidate, "articleIds">, at: number) {
   return promotions
-    .filter((p) => articleIds.includes(p.articleId) && p.at <= at)
+    .filter((p) => !p.unsure && articleIds.includes(p.articleId) && p.at <= at)
     .reduce<number | null>((latest, p) => (latest === null || p.at > latest ? p.at : latest), null);
 }
 
@@ -58,9 +58,9 @@ export function restHold(
   return near.length ? Math.max(...near.map((p) => p.at + rest(p))) : null;
 }
 
-/** Existing posts first, then articles. Inside each: never promoted, then longest ago, then oldest. */
+/** Existing posts first, then articles. Inside each: no known promotion, then longest ago, then oldest. */
 export function orderCandidates(candidates: readonly Candidate[], promotions: readonly Promotion[], now: number) {
-  const last = (c: Candidate) => lastBefore(promotions, c, now) ?? (c.unsure ? 1 : 0);
+  const last = (c: Candidate) => lastBefore(promotions, c, now) ?? 0;
   return [...candidates].sort(
     (a, b) =>
       rank[a.kind] - rank[b.kind] ||
@@ -101,7 +101,7 @@ export function suggestForDays(input: {
           : candidate.kind === "undated"
             ? { code: "undated" }
             : last === null
-              ? { code: candidate.unsure ? "not-lately" : "never-promoted" }
+              ? { code: "no-known-post" }
               : { code: "last-promoted", days: Math.floor((input.now - last) / DAY) },
     });
     const repeat = candidate.kind === "promote" || candidate.repeat;
