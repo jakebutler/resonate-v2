@@ -2,8 +2,9 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
 import { nextFortnight } from "@/lib/feed/answer";
-import { clockWords, dayWords, excerptWords, reasonWords, statusFor, weekLine, weekWords } from "@/lib/feed/words";
-import type { FeedRow, Overview } from "./types";
+import { clockWords, dayWords, excerptWords, lastWords, reasonWords, statusFor, weekLine, weekWords } from "@/lib/feed/words";
+import type { Article, FeedRow, Overview } from "./types";
+import type { WriteRequest } from "./useWriting";
 
 function DateBlock({ day }: { day: string }) {
   const [weekday, date] = dayWords(day).split(", ");
@@ -32,8 +33,13 @@ function PostLine({ row, day, timezone, sendable, canEdit, marked, onOpen }: {
   </button>;
 }
 
-function OpenLine({ day, suggestion, title, timezone, canEdit, onFill }: {
-  day: string; suggestion?: Overview["suggestions"][number]; title?: string; timezone: string; canEdit: boolean; onFill: () => void;
+type Suggestion = Overview["suggestions"][number];
+function OpenLine({ day, suggestion, title, article, now, timezone, onFill, onWrite }: {
+  day: string; suggestion?: Suggestion; title?: string; now: number; timezone: string;
+  /** What to write about on a day that no waiting post fits. */
+  article?: Article;
+  /** Left out for someone who cannot change anything, or when there is nothing to choose from. */
+  onFill?: () => void; onWrite: () => void;
 }) {
   return <div className="flex flex-wrap items-start gap-3 px-4 py-3">
     <DateBlock day={day} />
@@ -41,19 +47,20 @@ function OpenLine({ day, suggestion, title, timezone, canEdit, onFill }: {
       <p className="font-medium">Open day</p>
       {suggestion && title
         ? <p className="text-rs-sm break-words text-rs-ink-muted">You could use “{title}”. {reasonWords(suggestion.reason, timezone)}.</p>
-        : <p className="text-rs-sm text-rs-ink-muted">No waiting post fits this day.</p>}
+        : <p className="text-rs-sm break-words text-rs-ink-muted">{article ? `You could write about “${article.title}”. ${lastWords(article, now, timezone)}.` : "No waiting post fits this day."}</p>}
     </div>
-    {canEdit && <Button size="sm" variant="secondary" aria-label={`Fill ${dayWords(day, "long")}`} onClick={onFill}>Fill this day</Button>}
+    {onFill && <Button size="sm" variant={article ? "ghost" : "secondary"} aria-label={`Fill ${dayWords(day, "long")}`} onClick={onFill}>Fill this day</Button>}
+    {article && <Button size="sm" variant="secondary" aria-label={`Write a post for ${dayWords(day, "long")}`} onClick={onWrite}>Write a post</Button>}
   </div>;
 }
 
 export const dayId = (day: string) => `day-${day}`;
 
 /** Every day that holds something or could, week by week. */
-export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
+export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onWrite, onMore }: {
   /** Every week that was read. Otherwise only the ones the answer above is about. */
   more: boolean;
-  page: Overview; seriesId?: string; onOpen: (id: string) => void; onFill: (day: string) => void; onMore?: () => void;
+  page: Overview; seriesId?: string; onOpen: (id: string) => void; onFill: (day: string) => void; onWrite: (request: WriteRequest) => void; onMore?: () => void;
 }) {
   const rows = new Map(page.items.map((item) => [item.id, item]));
   const { timezone, perWeek } = page.cadence;
@@ -72,12 +79,16 @@ export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
           : <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
             {days.map((day) => {
               const suggestion = page.suggestions.find((s) => s.at === day.at);
+              const writing = page.writing.find((s) => s.at === day.at);
               return <li key={day.day} id={dayId(day.day)} tabIndex={-1} className="scroll-mt-4 divide-y divide-rs-line outline-none focus:bg-rs-action-soft">
                 {day.itemIds.map((id) => rows.get(id)).filter((row) => row !== undefined).map((row) =>
                   <PostLine key={row.id} row={row} day={day.day} timezone={timezone} sendable={page.sendable} canEdit={page.canEdit} onOpen={() => onOpen(row.id)}
                     marked={Boolean(seriesId && row.kind === "post" && row.series.some((s) => s.id === seriesId))} />)}
-                {day.state === "open" && <OpenLine day={day.day} suggestion={suggestion} timezone={timezone} canEdit={page.canEdit}
-                  title={suggestion && rows.get(suggestion.candidateId)?.title} onFill={() => onFill(day.day)} />}
+                {day.state === "open" && <OpenLine day={day.day} suggestion={suggestion} timezone={timezone}
+                  title={suggestion && rows.get(suggestion.candidateId)?.title}
+                  now={page.now} article={writing && page.articles.find(({ id }) => id === writing.candidateId)}
+                  onFill={page.canEdit && (!writing || page.candidates.length > 0) ? () => onFill(day.day) : undefined}
+                  onWrite={() => onWrite({ day: day.day, articleId: writing?.candidateId })} />}
               </li>;
             })}
           </ul>}

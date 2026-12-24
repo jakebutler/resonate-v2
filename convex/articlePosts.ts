@@ -339,8 +339,9 @@ export const orders = query({
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
     const now = Date.now();
-    const runs = await ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", now - TOLD_FOR)).order("desc").take(50);
-    return Promise.all(runs.filter(({ closed }) => !closed).map(async (run) => {
+    const runs = await ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", now - TOLD_FOR))
+      .order("desc").filter((q) => q.neq(q.field("closed"), true)).take(50);
+    return Promise.all(runs.map(async (run) => {
       const { brandId, articleId, start, note, day, timezone, requestId } = run;
       const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
         : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };

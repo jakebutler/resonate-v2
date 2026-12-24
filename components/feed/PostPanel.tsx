@@ -112,13 +112,13 @@ function CopyButton({ text, primary }: { text: string; primary: boolean }) {
   }}>{now ? (now.ok ? "Copied" : "Select the text to copy it") : "Copy the text"}</Button>;
 }
 
-type BodyProps = Pick<PanelProps, "brandId" | "page" | "onOpen" | "onRead"> & {
+type BodyProps = Pick<PanelProps, "brandId" | "page" | "onOpen" | "onRead" | "onWrite" | "note"> & {
   post: Detail;
   /** A save is running. Until it ends, nothing else may start and the panel stays. */
   busy: boolean; onBusy: (busy: boolean) => void;
 };
 
-function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyProps) {
+function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, onBusy }: BodyProps) {
   const { timezone } = page.cadence;
   const { sendable } = page;
   const unsent = post.kind === "post" && ["missed", "draft", "not-confirmed", "failed"].includes(post.status) && !post.question;
@@ -147,6 +147,7 @@ function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyPro
   const need = post.kind === "post" ? needWords(post.need, sendable, post.canEdit) : null;
   return <>
     {post.archivedAt !== null && <ArchivedPost postId={post.id as Id<"v2Posts">} canEdit={post.canEdit} blocked={busy} onBusy={onBusy} />}
+    {note && !saved && <Notice tone="success" title="The draft is written">{note}</Notice>}
     {saved?.holds(post) && <Notice tone="success">{saved.text}</Notice>}
     {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={() => { version.release(); read.release(); }}>I have read it</Button>}>
       What you see now is the newest version. Read it again before you go on.</Notice>}
@@ -164,6 +165,8 @@ function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyPro
       <p className="break-words">{post.articleUrl && post.article.live
         ? <a className="text-rs-action underline" href={post.articleUrl} target="_blank" rel="noreferrer">{post.article.title}</a> : post.article.title}
         {!post.article.live && <span className="text-rs-ink-muted"> · Not confirmed as live</span>}</p>
+      {post.status === "live" && page.articles.some(({ id }) => id === post.article!.id) &&
+        <Button size="sm" variant="link" className="px-0" disabled={busy} onClick={() => onWrite(post.article!.id)}>Write another post about it</Button>}
     </Section>}
     {post.kind === "post" && post.series.length > 0 && <Section title="Series">
       {post.series.map((series) => <p key={series.id} className="break-words"><Link className="text-rs-action underline" href={`/series?seriesId=${encodeURIComponent(series.id)}`}>{series.title}</Link>{series.kind === "sequence" && `, part ${series.order}`}</p>)}
@@ -182,6 +185,10 @@ function PostBody({ post, brandId, page, onOpen, onRead, busy, onBusy }: BodyPro
 type PanelProps = {
   id: string; brandId: BrandId; page: Overview; left: number;
   onOpen: (id: string) => void; onNext?: () => void;
+  /** Another post about this article. */
+  onWrite: (articleId: string) => void;
+  /** What to know about a draft that was just written. */
+  note?: string;
   /** This version of a post was on the screen. */
   onRead?: (id: string, version: string) => void;
 };
@@ -189,7 +196,7 @@ type PanelProps = {
 /** What just opened is the next thing to do. Always the same function, so that it only runs then. */
 const focusOnce = (link: HTMLElement | null) => link?.focus();
 
-function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, onBusy, panel }:
+function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, onWrite, busy, onBusy, panel }:
   PanelProps & Pick<BodyProps, "busy" | "onBusy"> & { panel: RefObject<HTMLDivElement | null> }) {
   const { failed, post: found } = usePostDetail(id);
   const slow = useSlow(busy);
@@ -232,7 +239,7 @@ function PostContent({ id, brandId, page, left, onOpen, onNext, onRead, busy, on
         : <Notice tone="attention" action={<Button asChild size="sm" variant="secondary"><a ref={focusOnce} href="/#connections" target="_blank" rel="noreferrer">Open Settings</a></Button>}>
           Resonate has not checked this account in Buffer yet. Check it in Settings first, then come back here.</Notice>}</Section>}
       {found && failed && <Notice tone="attention">This post could not be read again. You see it as it was a moment ago.</Notice>}
-      {found ? <PostBody post={found} brandId={brandId} page={page} onOpen={onOpen} onRead={onRead} busy={busy} onBusy={onBusy} />
+      {found ? <PostBody post={found} brandId={brandId} page={page} note={note} onOpen={onOpen} onRead={onRead} onWrite={onWrite} busy={busy} onBusy={onBusy} />
         : found === null ? <Notice tone="danger">This post is not there any more.</Notice>
         : failed ? <Notice tone="danger">This post could not be loaded. Close it and try again.</Notice>
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
