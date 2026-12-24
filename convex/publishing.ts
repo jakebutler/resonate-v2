@@ -625,6 +625,9 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Paramete
     intent,
     saveVersion: postSaveVersion({ post, intent }),
     providerState,
+    /** When it really went out, if the owner posted it by hand. The saved date stays as it was. */
+    postedAt: post.channelId === "linkedin" && post.status === "published"
+      ? ((await manualPublication(ctx, post._id))?.at ?? null) : null,
     articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
     attemptCount: attempts.length,
     lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,

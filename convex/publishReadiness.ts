@@ -376,7 +376,11 @@ export async function readPublishReadiness(
       : pass("plan-limit", "The account’s queue limit is confirmed."),
     ...(post.companionLink || article ? [articleCheck(article)] : []),
     earlierCheck(earlier),
-    ...(published ? [fail("already-published", publicationHoldMessage(published), action("feed.answer"))] : []),
+    ...(published ? [fail(
+      "already-published",
+      published.code === "asked" ? "This looks like a post that is already on LinkedIn." : publicationHoldMessage(published),
+      action("feed.answer"),
+    )] : []),
     until
       ? fail("service-wait", "Buffer asked us to wait before trying again.", {
           kind: "wait",

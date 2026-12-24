@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 01:03:21 PST
+Last updated: 12/24/2026 01:19:14 PST
 
 ## State
 
@@ -16,36 +16,50 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 84ae971 fix: spend at most two Buffer requests while the balance is unknown
+- d05bc50 feat: one shared picture of each LinkedIn feed
 
 ## Recent Commits
 
+- d05bc50 feat: one shared picture of each LinkedIn feed
 - 84ae971 fix: spend at most two Buffer requests while the balance is unknown
 - 3d50fed fix: never read Buffer without a known request balance
 - 9166f9d fix: count every Buffer request against the monthly reserve
 - f079a53 fix: harden the LinkedIn import after review
-- 6e183b1 feat: import published LinkedIn posts through Buffer
 
 ## Local Working Tree
 
-- A  convex/__tests__/feed.test.ts
-- M  convex/_generated/api.d.ts
-- A  convex/feed.ts
-- A  convex/feedModel.ts
-- A  convex/feedTables.ts
-- M  convex/postDispatchEvidence.ts
-- A  convex/publicationHold.ts
+- M  components/__tests__/calendarView.test.ts
+- A  components/feed/AlreadyPosted.tsx
+- A  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  components/publishing/useCalendarState.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferAttempts.ts
+- M  convex/bufferLive.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/publicationHold.ts
 - M  convex/publishReadiness.ts
 - M  convex/publishing.ts
-- M  convex/schema.ts
-- A  lib/feed/__tests__/classify.test.ts
-- A  lib/feed/__tests__/schedule.test.ts
-- A  lib/feed/__tests__/suggest.test.ts
-- A  lib/feed/alreadyPosted.ts
-- A  lib/feed/answer.ts
-- A  lib/feed/classify.ts
-- A  lib/feed/schedule.ts
-- A  lib/feed/suggest.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
+- A  lib/feed/refusal.ts
+- M  lib/feed/schedule.ts
+- M  lib/feed/suggest.ts
+- A  lib/feed/words.ts
+- ?? components/feed/FeedAnswer.tsx
+- ?? components/feed/FeedWeeks.tsx
+- ?? components/feed/FillPanel.tsx
+- ?? components/feed/types.ts
 
 ## Next Agent Pickup
 

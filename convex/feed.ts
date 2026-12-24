@@ -1,25 +1,25 @@
 import { ConvexError, v } from "convex/values";
 import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { feedAnswer } from "../lib/feed/answer";
-import { cadenceProblem, feedWeeks } from "../lib/feed/schedule";
+import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
 import { linkKey } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
-import { postSaveVersion } from "../lib/postVersion";
 import { currentChannelLimit } from "../lib/queueCapacity";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
-import { brandTarget, readPublishRoute } from "./bufferDestinations";
+import { brandTarget } from "./bufferDestinations";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  articleLive, dueAt, feedDay, feedItems, loadFeed, promotions, readCadence, type Feed, type FeedEntry, type Published,
+  dueAt, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
+  type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator } from "./feedTables";
 import { historyLinkKeys, linkedInAccountFor } from "./linkedInHistory";
 import { getOwnedPost } from "./ownedPost";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { manualPublication, matchTexts, sentText } from "./publicationHold";
+import { manualPublication, matchTexts, seenVersion, sentText } from "./publicationHold";
 import { writeSchedule } from "./publishing";
 import { queueCapacity } from "./queuePlanning";
 
@@ -32,13 +32,13 @@ const clip = (text: string, length: number) => {
 };
 const firstLine = (text: string) => clip(text.trim().split("\n")[0] || "LinkedIn post", 90);
 
-const publishedView = (row: Published) => ({
-  id: row._id, text: row.text, at: row.sentAt, url: row.url ?? null, impressions: row.metrics?.impressions ?? null,
-});
+function articleView(feed: Feed, articleId: Id<"v2Posts"> | null) {
+  const article = articleId ? feed.articles.get(articleId) : undefined;
+  return article ? { id: article._id, title: article.title, live: feed.live.has(article._id) } : null;
+}
 
 function postRow(feed: Feed, entry: FeedEntry) {
-  const { post, place, published, question, evidence, intent } = entry;
-  const article = entry.articleId ? feed.articles.get(entry.articleId) : undefined;
+  const { post, place, published, question, evidence } = entry;
   return {
     kind: "post" as const,
     id: post._id as string,
@@ -48,18 +48,15 @@ function postRow(feed: Feed, entry: FeedEntry) {
     need: place.need,
     at: place.at,
     approved: post.approvalState === "approved",
-    saveVersion: postSaveVersion({ post, intent }),
-    article: article ? { id: article._id, title: article.title, live: articleLive(article) } : null,
+    article: articleView(feed, entry.articleId),
     series: entry.series,
     url: evidence.manualReceipt?.url ?? published?.url ?? null,
     impressions: published?.metrics?.impressions ?? null,
-    question: question ? publishedView(question) : null,
-    canMove: feed.membership.role !== "viewer" && allowedTransition("change-date", evidence).allowed,
+    question: question?._id ?? null,
+    canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
   };
 }
 function historyRow(feed: Feed, row: Published) {
-  const articleId = feed.articleFor(historyLinkKeys(row));
-  const article = articleId ? feed.articles.get(articleId) : undefined;
   return {
     kind: "linkedin" as const,
     id: row._id as string,
@@ -68,7 +65,7 @@ function historyRow(feed: Feed, row: Published) {
     status: "live" as const,
     need: null,
     at: row.sentAt,
-    article: article ? { id: article._id, title: article.title, live: articleLive(article) } : null,
+    article: articleView(feed, feed.articleFor(historyLinkKeys(row))),
     url: row.url ?? null,
     impressions: row.metrics?.impressions ?? null,
   };
@@ -79,12 +76,12 @@ function historyRow(feed: Feed, row: Published) {
  * but never suggested: its place in the series was planned on purpose.
  */
 function candidatesFor(feed: Feed) {
-  const list = feed.entries.flatMap(({ post, place, articleId, series, question, evidence }) => {
-    if (question || !post.content.trim() || !allowedTransition("change-date", evidence).allowed) return [];
+  const list = feed.entries.flatMap((entry) => {
+    const { post, place, articleId, series } = entry;
+    if (!post.content.trim() || moveHold(entry)) return [];
     if (place.status !== "missed" && place.status !== "draft") return [];
-    const article = articleId ? feed.articles.get(articleId) : undefined;
     const hold =
-      article && !articleLive(article) ? "article" as const
+      articleId && !feed.live.has(articleId) ? "article" as const
         : series.some((s) => s.kind === "sequence") ? "sequence" as const : null;
     const candidate: Candidate = {
       id: post._id,
@@ -122,24 +119,27 @@ export const overview = query({
       cadence: feed.cadence, now: feed.now, items: feedItems(feed),
       weeks: Math.min(9, Math.max(3, Math.floor(args.weeks ?? 3))),
     });
-    const posts = feed.entries
+    const posts = await Promise.all(feed.entries
       .filter(({ place }) => place.status !== "hidden" && place.status !== "cancelled")
-      .map((entry) => postRow(feed, entry));
+      .map(async (entry) => ({ ...postRow(feed, entry), version: await moveVersion(feed, entry) })));
     const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
       .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
     const { ordered, before } = candidatesFor(feed);
     const suggestions = suggestForDays({
-      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))),
+      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
       candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
       promotions: before,
       now: feed.now,
     });
-    const { row } = await readPublishRoute(ctx, brandTarget(userId, args.brandId));
     const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
     return {
       now: feed.now,
-      accountName: row?.destination?.displayName ?? feed.account?.channelName ?? null,
+      accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
       linked: feed.account !== null,
+      /** The link was made with an earlier membership. Nothing is sent until it is made again. */
+      linkAgain: feed.lapsed,
+      /** False when this account has more posts than one page can check. */
+      complete: feed.complete,
       sendable: feed.sendable,
       canEdit: feed.membership.role !== "viewer",
       cadence: { ...feed.cadence, saved: feed.cadenceSaved },
@@ -149,6 +149,7 @@ export const overview = query({
       candidates: ordered,
       suggestions,
       buffer: capacity && {
+        identity: feed.identity,
         used: capacity.snapshot ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
         limit: currentChannelLimit(capacity.constraint) ?? null,
         checkedAt: capacity.snapshot?.checkedAt ?? null,
@@ -172,6 +173,7 @@ export const detail = query({
     const published = feed.history.find((row) => row._id === historyId) ?? null;
     if (!entry && !published) return null;
     const row = entry ? postRow(feed, entry) : historyRow(feed, published!);
+    const question = entry?.question ?? null;
     const article = row.article ? feed.articles.get(row.article.id) : undefined;
     const others = article
       ? [
@@ -186,6 +188,15 @@ export const detail = query({
       : [];
     return {
       ...row,
+      question: question && {
+        id: question._id, text: question.text, at: question.sentAt, url: question.url ?? null,
+        impressions: question.metrics?.impressions ?? null, seen: await seenVersion(entry!.post, question),
+      },
+      /** Sent back with an answer, so it only counts for the text that was shown. */
+      seen: entry ? await seenVersion(entry.post, null) : null,
+      version: entry ? await moveVersion(feed, entry) : null,
+      timezone: feed.cadence.timezone,
+      canEdit: feed.membership.role !== "viewer",
       text: entry ? sentText(entry.post) : published!.text,
       firstComment: entry?.post.linkedinFirstComment?.trim() || null,
       markedByHand: Boolean(entry?.evidence.manualReceipt),
@@ -225,7 +236,7 @@ export const acceptDates = mutation({
     timezone: v.string(),
     moves: v.array(v.object({
       postId: v.id("v2Posts"),
-      expectedSaveVersion: v.string(),
+      expectedVersion: v.string(),
       scheduledDate: v.string(),
       scheduledTime: v.string(),
     })),
@@ -235,20 +246,19 @@ export const acceptDates = mutation({
     const userId = await requireUserId(ctx);
     const feed = await loadFeed(ctx, userId, brandId, timezone);
     if (feed.membership.role === "viewer") throw refuse("Changing dates needs an editor.");
+    if (!feed.complete) throw refuse("This account has more posts than can be checked at once. Change dates in the editor.");
     const moving = new Set<string>(moves.map((move) => move.postId));
-    if (!moves.length || moves.length > 30 || moving.size !== moves.length)
-      throw refuse("Choose 1 to 30 different posts.");
+    if (!moves.length || moves.length > MOST_DATES || moving.size !== moves.length)
+      throw refuse(`Choose 1 to ${MOST_DATES} different posts.`);
 
     const planned = [];
-    for (const { postId, expectedSaveVersion, scheduledDate, scheduledTime } of moves) {
+    for (const { postId, expectedVersion, scheduledDate, scheduledTime } of moves) {
       const entry = feed.entries.find(({ post }) => post._id === postId);
-      if (!entry || entry.place.status === "hidden" || !entry.intent)
-        throw refuse("This post cannot get a date here.", postId);
-      if (expectedSaveVersion !== postSaveVersion({ post: entry.post, intent: entry.intent }))
+      if (!entry?.intent) throw refuse("This post cannot get a date here.", postId);
+      const hold = moveHold(entry);
+      if (hold) throw refuse(hold, postId);
+      if (expectedVersion !== (await moveVersion(feed, entry)))
         throw refuse("This post changed since the dates were proposed. Look at it again.", postId);
-      if (!allowedTransition("change-date", entry.evidence).allowed || (await providerScheduleHold(ctx, postId)))
-        throw refuse("This post was already sent, or is being sent.", postId);
-      if (entry.question) throw refuse("First say whether this post is already on LinkedIn.", postId);
       const at = dueAt({ scheduledDate, scheduledTime, timezone });
       if (at === null) throw refuse("Choose a valid date and time.", postId);
       if (at <= feed.now) throw refuse("Choose a time in the future.", postId);
@@ -263,8 +273,12 @@ export const acceptDates = mutation({
       if (taken.has(day)) throw refuse("Another post already goes out on that day.", post._id);
       taken.add(day);
       const article = articleId ? feed.articles.get(articleId) : undefined;
-      if (article && !articleLive(article) && (dueAt(article) ?? Infinity) > row.at)
-        throw refuse("Its article will not be live by then.", post._id);
+      if (article && !feed.live.has(article._id)) {
+        // A date that has passed without the page going live is no promise either.
+        const goesLive = dueAt(article);
+        if (goesLive === null || goesLive <= feed.now || goesLive > row.at)
+          throw refuse("Its article will not be live by then.", post._id);
+      }
       const near = [
         ...rested,
         ...planned.flatMap((other) =>
@@ -309,10 +323,17 @@ async function sameAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
   return rows.find((row) => linkKey(row.url) === key) ?? null;
 }
 
+/** The answer was given for this text. Editing the draft, or a newer import, asks again. */
+async function assertSeen(post: Doc<"v2Posts">, row: Published | null, seen: string) {
+  if (seen !== (await seenVersion(post, row)))
+    throw refuse("The text changed since you opened this. Look at it again.", post._id);
+}
+
 /** "I posted this myself." From now on Resonate never sends it. */
 export const markPosted = mutation({
   args: {
     postId: v.id("v2Posts"),
+    seen: v.string(),
     /** The imported post it turned out to be, or when and where it went out. */
     linkedInPostId: v.optional(v.id("linkedInPosts")),
     at: v.optional(v.number()),
@@ -326,22 +347,29 @@ export const markPosted = mutation({
     if (await manualPublication(ctx, post._id)) return null;
     const url = args.url?.trim() ? safeLinkedInUrl(args.url.trim()) : undefined;
     if (args.url?.trim() && !url) throw refuse("Paste the address of the post on LinkedIn.", post._id);
-    // The same rule as a new date: a post that is out, or on its way, keeps its own record.
-    if (!allowedTransition("change-date", await loadDispatchEvidence(ctx, post)).allowed)
+    // The same rule as a new date: a post that is out, or may still go out, keeps its own record.
+    const evidence = await loadDispatchEvidence(ctx, post);
+    if (!allowedTransition("change-date", evidence).allowed || (await providerScheduleHold(ctx, post._id)))
       throw refuse("Buffer has a record of sending this post. Check that first.", post._id);
-    const row = args.linkedInPostId
-      ? await accountRow(ctx, post, args.linkedInPostId)
-      : url ? await sameAddress(ctx, post, url) : null;
+    const chosen = args.linkedInPostId ? await accountRow(ctx, post, args.linkedInPostId) : null;
+    await assertSeen(post, chosen, args.seen);
+    const row = chosen ?? (url ? await sameAddress(ctx, post, url) : null);
     if (row?.postId && row.postId !== post._id && (await ctx.db.get(row.postId)))
       throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
     const at = row?.sentAt ?? args.at;
     if (at === undefined || !Number.isFinite(at) || at > Date.now() + 5 * 60_000 || at < Date.UTC(2010, 0, 1))
       throw refuse("Choose the day it went out.", post._id);
+    const now = Date.now();
+    const joins = row && row.postId !== post._id;
     await ctx.db.insert("manualPublications", {
-      userId, postId: post._id, at, url: row?.url ?? url, linkedInPostId: row?._id, previousStatus: post.status,
+      userId, postId: post._id, at, url: row?.url ?? url, previousStatus: post.status,
+      ...(joins ? { linkedInPostId: row._id } : {}),
     });
-    if (row) await ctx.db.patch(row._id, { postId: post._id });
-    await ctx.db.patch(post._id, { status: "published", updatedAt: Date.now() });
+    if (joins) await ctx.db.patch(row._id, { postId: post._id });
+    // Nothing will be sent for this post, so it must not keep a place in Buffer.
+    for (const slot of evidence.reservations)
+      if (slot.status === "reserved") await ctx.db.patch(slot._id, { status: "released", actor: userId, updatedAt: now });
+    await ctx.db.patch(post._id, { status: "published", updatedAt: now });
     await audit(ctx, {
       userId, brandId: post.brandId, postId: post._id, action: "feed.marked_posted",
       summary: "Marked as published on LinkedIn by hand.",
@@ -360,9 +388,16 @@ export const undoPosted = mutation({
     const manual = await manualPublication(ctx, postId);
     if (!manual) return null;
     const row = manual.linkedInPostId ? await ctx.db.get(manual.linkedInPostId) : null;
-    if (row?.postId === postId) await ctx.db.patch(row._id, { postId: undefined });
+    if (row?.postId === postId) {
+      await accountRow(ctx, post, row._id);
+      await ctx.db.patch(row._id, { postId: undefined });
+    }
     await ctx.db.delete(manual._id);
-    await ctx.db.patch(postId, { status: manual.previousStatus as Doc<"v2Posts">["status"], updatedAt: Date.now() });
+    // Only take back what marking changed. A record that arrived meanwhile stays.
+    const before = manual.previousStatus as Doc<"v2Posts">["status"];
+    const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
+    if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
+      await ctx.db.patch(postId, { status: before, updatedAt: Date.now() });
     await audit(ctx, {
       userId, brandId: post.brandId, postId, action: "feed.unmarked_posted",
       summary: "No longer marked as published by hand.",
@@ -373,12 +408,13 @@ export const undoPosted = mutation({
 
 /** "These are two different posts." Remembered until either text changes. */
 export const keepSeparate = mutation({
-  args: { postId: v.id("v2Posts"), linkedInPostId: v.id("linkedInPosts") },
+  args: { postId: v.id("v2Posts"), linkedInPostId: v.id("linkedInPosts"), seen: v.string() },
   returns: v.null(),
-  handler: async (ctx, { postId, linkedInPostId }) => {
+  handler: async (ctx, { postId, linkedInPostId, seen }) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, postId, true);
     const row = await accountRow(ctx, post, linkedInPostId);
+    await assertSeen(post, row, seen);
     const old = (await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())
       .find((answer) => answer.linkedInPostId === linkedInPostId);
     const texts = matchTexts(post, row);

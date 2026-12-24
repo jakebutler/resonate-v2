@@ -6324,3 +6324,79 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 01:19:14 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/calendarView.test.ts
+- A	components/feed/AlreadyPosted.tsx
+- A	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/calendarItem.ts
+- M	components/publishing/calendarView.ts
+- M	components/publishing/useCalendarState.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/bufferAttempts.ts
+- M	convex/bufferLive.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/classify.ts
+- A	lib/feed/refusal.ts
+- M	lib/feed/schedule.ts
+- M	lib/feed/suggest.ts
+- A	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/calendarView.test.ts
+- A  components/feed/AlreadyPosted.tsx
+- A  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  components/publishing/useCalendarState.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferAttempts.ts
+- M  convex/bufferLive.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
+- A  lib/feed/refusal.ts
+- M  lib/feed/schedule.ts
+- M  lib/feed/suggest.ts
+- A  lib/feed/words.ts
+- ?? components/feed/FeedAnswer.tsx
+- ?? components/feed/FeedWeeks.tsx
+- ?? components/feed/FillPanel.tsx
+- ?? components/feed/types.ts
+
+### Branch
+
+- feat/queue-feed

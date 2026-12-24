@@ -18,6 +18,7 @@ import {
   fallbackDisplayTimezone,
   formatYMD,
   itemScheduledDate,
+  itemWhen,
 } from "./calendarView";
 import { defaultBrands, defaultPlatforms, defaultStatuses } from "./filterOptions";
 
@@ -111,9 +112,7 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
         .sort((a, b) => {
           const aDate = itemScheduledDate(a) ?? "";
           const bDate = itemScheduledDate(b) ?? "";
-          return `${aDate} ${a.intent?.scheduledTime ?? ""}`.localeCompare(
-            `${bDate} ${b.intent?.scheduledTime ?? ""}`
-          );
+          return `${aDate} ${itemWhen(a).time ?? ""}`.localeCompare(`${bDate} ${itemWhen(b).time ?? ""}`);
         }),
     [visibleDateKeys, visibleItems]
   );

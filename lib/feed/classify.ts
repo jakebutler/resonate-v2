@@ -3,6 +3,7 @@ import type { dispatchClass } from "../postDispatchState";
 export type FeedStatus =
   | "live"
   | "in-buffer"
+  | "sending"
   | "not-confirmed"
   | "draft"
   | "missed"
@@ -27,11 +28,17 @@ export type FeedFacts = {
   publishedAt: number | null;
   /** It resembles a post found on LinkedIn, and the owner has not answered yet. */
   asked: boolean;
+  /** An earlier send was never settled, so this post must not be sent or moved. */
+  held: boolean;
+  /** When the send that is still running began. */
+  sendingSince: number | null;
 };
 export type FeedPlace = { status: FeedStatus; at: number | null; need: FeedNeed | null };
 
 /** Buffer can be a little late. After this, a post it still holds needs a look. */
 const LATE_MS = 60 * 60_000;
+/** A send takes seconds. After this, nobody is waiting for its answer any more. */
+const SENDING_MS = 10 * 60_000;
 const parse = (value: string | undefined) => {
   const at = value ? Date.parse(value) : NaN;
   return Number.isFinite(at) ? at : null;
@@ -54,18 +61,20 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
     case "withdrawn":
       return { status: "cancelled", at: dueAt, need: null };
     case "failed":
-      return { status: "failed", at: dueAt, need: "retry" };
+      return facts.held ? check() : { status: "failed", at: dueAt, need: facts.asked ? "answer" : "retry" };
     case "sent":
     case "in-flight": {
       if (provider?.status === "published" || (!provider && facts.postStatus === "published")) return live();
       if (provider && ["cancelled", "removed"].includes(provider.status))
         return { status: "cancelled", at: dueAt, need: null };
       const at = parse(provider?.dueAt) ?? dueAt;
-      // A Buffer draft, or a cancellation that is not settled, will not go out by itself.
-      if (provider && ["provider-draft", "cancel-requested", "cancel-intent-recorded", "failed", "unavailable"].includes(provider.status))
-        return check(at);
-      if (at === null || at + LATE_MS < now) return check(at);
-      return { status: "in-buffer", at, need: null };
+      // Only Buffer's own answer covers a day. A send without one yet does not.
+      if (provider && ["queued", "publishing"].includes(provider.status))
+        return at === null || at + LATE_MS < now ? check(at) : { status: "in-buffer", at, need: null };
+      const running = facts.sendingSince !== null && now - facts.sendingSince < SENDING_MS;
+      if (facts.dispatch === "in-flight" && running && (!provider || provider.status === "failed"))
+        return { status: "sending", at, need: null };
+      return check(at);
     }
     case "inconsistent":
       if (facts.postStatus === "published") return live();
@@ -74,6 +83,7 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
     default:
       break;
   }
+  if (facts.held) return check();
   const place = (status: FeedStatus, need: FeedNeed): FeedPlace => ({
     status, at: dueAt, need: facts.asked ? "answer" : need,
   });
@@ -86,7 +96,6 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
 export function feedState(place: FeedPlace): "covered" | "needs-you" | "past" | null {
   if (place.at === null) return null;
   if (place.status === "live" || place.status === "in-buffer") return "covered";
-  if (place.status === "not-confirmed") return "needs-you";
-  if (place.status === "failed" || place.status === "needs-check") return "needs-you";
+  if (["not-confirmed", "sending", "failed", "needs-check"].includes(place.status)) return "needs-you";
   return place.status === "missed" ? "past" : null;
 }

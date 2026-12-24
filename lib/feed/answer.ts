@@ -15,6 +15,13 @@ export type FeedAnswer = {
 
 const DAY = 86_400_000;
 
+/** Today and the thirteen days after it, as the page lists them. Every count uses these same days. */
+export function nextFortnight(weeks: readonly FeedWeek[]) {
+  const days = weeks.flatMap((week) => week.days);
+  const today = days.findIndex((day) => !day.past);
+  return today < 0 ? [] : days.slice(today, today + 14);
+}
+
 /**
  * Answers "is my feed covered?" for the next two weeks. A post in trouble
  * comes before anything about empty days, and only posts that will go out by
@@ -22,14 +29,15 @@ const DAY = 86_400_000;
  */
 export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; weeks: readonly FeedWeek[] }): FeedAnswer {
   const { now, items, weeks } = input;
-  const until = now + 14 * DAY;
-  const soon = (item: AnswerItem) => item.at !== null && item.at > now && item.at <= until;
+  const days = weeks.flatMap((week) => week.days);
+  const fortnight = nextFortnight(weeks);
+  const near = new Set(fortnight.flatMap((day) => day.itemIds));
+  const soon = (item: AnswerItem) => near.has(item.id) && item.at !== null && item.at > now;
   const byDate = (a: AnswerItem, b: AnswerItem) => (a.at ?? 0) - (b.at ?? 0);
   const problems = items.filter((i) => i.status === "failed" || i.status === "needs-check").sort(byDate);
   const missed = items.filter((i) => i.status === "missed");
   const unconfirmed = items.filter((i) => i.status === "not-confirmed" && soon(i)).sort(byDate);
-  const days = weeks.flatMap((week) => week.days);
-  const open = days.filter((day) => day.state === "open" && day.at !== null && day.at <= until);
+  const open = fortnight.filter((day) => day.state === "open");
   const counts = {
     inBuffer: items.filter((i) => i.status === "in-buffer" && soon(i)).length,
     live: items.filter((i) => i.status === "live" && i.at !== null && i.at > now - 7 * DAY).length,

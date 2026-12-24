@@ -17,7 +17,8 @@ export async function priorDispatchHold(ctx: QueryCtx | MutationCtx, postId: Id<
   return dispatchHistoryHold(await priorBufferAttempts(ctx, postId));
 }
 
-function dispatchHistoryHold({ rows, overflow }: Awaited<ReturnType<typeof priorBufferAttempts>>) {
+type AttemptHistory = Awaited<ReturnType<typeof priorBufferAttempts>>;
+function dispatchHistoryHold({ rows, overflow }: AttemptHistory) {
   if (overflow) return "Attempt history exceeds this bounded dispatch review; reconcile first.";
   if (
     rows.some(
@@ -129,16 +130,24 @@ export function activeClaimHold(intent: Doc<"v2PublishingIntents"> | null, key: 
   return active && (!retry || active === key) ? "Duplicate submission prevented." : null;
 }
 
-// A confirmed deletion permits date planning, while submission still retains
-// the original no-replay guard. An uncertain or unrelated attempt never does.
 export async function providerScheduleHold(ctx: QueryCtx | MutationCtx, postId: Id<"v2Posts">) {
   const state = await ctx.db
     .query("v2ProviderStates")
     .withIndex("by_post", (q) => q.eq("postId", postId))
     .order("desc")
     .first();
+  return scheduleHold(state, await priorBufferAttempts(ctx, postId));
+}
+
+/**
+ * The same rule for records that are already loaded: the newest provider state,
+ * and the Buffer attempts, newest first. A confirmed deletion permits date
+ * planning, while submission still retains the original no-replay guard. An
+ * uncertain or unrelated attempt never does.
+ */
+export function scheduleHold(state: Doc<"v2ProviderStates"> | null, history: AttemptHistory) {
   if (state?.providerId === "buffer" && ["cancelled", "removed"].includes(state.status)) {
-    const { rows, overflow } = await priorBufferAttempts(ctx, postId);
+    const { rows, overflow } = history;
     if (
       !overflow &&
       rows.every(
@@ -150,7 +159,7 @@ export async function providerScheduleHold(ctx: QueryCtx | MutationCtx, postId: 
     )
       return null;
   }
-  const hold = await priorDispatchHold(ctx, postId);
+  const hold = dispatchHistoryHold(history);
   if (hold) return hold;
   if (
     state?.providerId === "buffer" &&

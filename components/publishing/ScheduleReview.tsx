@@ -12,6 +12,7 @@ import { List } from "@/components/ui/list";
 import { Notice } from "@/components/ui/notice";
 import { Field, FieldTitle } from "@/components/ui/field";
 import { StatusPill } from "@/components/ui/status-pill";
+import { AlreadyPosted } from "@/components/feed/AlreadyPosted";
 
 // Keep the optional recovery contract shared with UX-19c as it lands.
 type Readiness = PublishReadiness & { recovery?: PublishRecovery };
@@ -244,7 +245,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     </>;
   } else if (prepared && (!prepared.ready || !reviewCurrent)) {
     const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter(check => check.result === "fail" || check.result === "unknown");
-    body = checks.length ? <ReadinessBlockers checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
+    body = checks.length ? <ReadinessBlockers postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
     controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
   } else if (prepared && reviewCurrent) {
     body = <ReviewText preview={prepared.preview} />;
@@ -282,8 +283,8 @@ export function ReviewText({ preview }: { preview?: Preview }) {
   if (!preview) return <Notice tone="attention">The review is unavailable. Check again before scheduling.</Notice>;
   return <div className="space-y-4"><StatusPill tone="action">Ready to review</StatusPill><Field><FieldTitle>Text to send</FieldTitle><p data-testid="schedule-review-text" className="whitespace-pre-wrap break-words">{preview.text}</p></Field>{preview.firstComment && <Field><FieldTitle>First comment</FieldTitle><p className="whitespace-pre-wrap break-words">{preview.firstComment}</p></Field>}{Boolean(preview.media?.length) && <Field><FieldTitle>Images to send</FieldTitle><ol className="space-y-3">{preview.media!.map((image, index) => <li key={image.id} className="flex items-start gap-3"><img src={image.thumbnailUrl} alt="" className="h-20 w-20 shrink-0 rounded-control object-cover" /><div className="min-w-0 space-y-1"><p className="text-rs-sm font-medium">Image {index + 1}</p><p className="break-words">{image.decorative ? "Decorative, no description" : image.altText}</p></div></li>)}</ol></Field>}<ReviewAccount preview={preview} /></div>;
 }
-function ReadinessBlockers({ checks, onFix, onRecheck }: { checks: ReadinessCheck[]; onFix: (target: string) => void; onRecheck: () => void }) {
-  return <List aria-label="What needs attention">{checks.map(check => <li key={check.id} className="space-y-3 p-3"><p>{checkSentence(check)}</p>{check.fix?.kind === "setting" ? <details><summary>How to fix</summary><p>Open Settings and check {check.fix.target}{check.fix.alternatives?.map(target => `, ${target}`)}.</p><Button variant="secondary" onClick={() => onFix("Settings")}>Open Settings</Button></details> : <div className="flex flex-wrap gap-2">{[check.fix?.target ?? "review", ...(check.fix?.alternatives ?? [])].map(target => <Button key={target} variant="secondary" onClick={() => check.fix?.kind === "wait" || target === "review" || (target === "bufferDestinations.pin" || target === "bufferLive.refreshPostCapacity") ? onRecheck() : onFix(target)}>{fixName(check, target)}</Button>)}</div>}</li>)}</List>;
+function ReadinessBlockers({ postId, checks, onFix, onRecheck }: { postId: Id<"v2Posts">; checks: ReadinessCheck[]; onFix: (target: string) => void; onRecheck: () => void }) {
+  return <List aria-label="What needs attention">{checks.map(check => <li key={check.id} className="space-y-3 p-3"><p>{checkSentence(check)}</p>{check.id === "already-published" ? <AlreadyPosted postId={postId} onAnswered={onRecheck} /> : check.fix?.kind === "setting" ? <details><summary>How to fix</summary><p>Open Settings and check {check.fix.target}{check.fix.alternatives?.map(target => `, ${target}`)}.</p><Button variant="secondary" onClick={() => onFix("Settings")}>Open Settings</Button></details> : <div className="flex flex-wrap gap-2">{[check.fix?.target ?? "review", ...(check.fix?.alternatives ?? [])].map(target => <Button key={target} variant="secondary" onClick={() => check.fix?.kind === "wait" || target === "review" || (target === "bufferDestinations.pin" || target === "bufferLive.refreshPostCapacity") ? onRecheck() : onFix(target)}>{fixName(check, target)}</Button>)}</div>}</li>)}</List>;
 }
 
 // Both entry points route a blocker to the same existing account/editor control.

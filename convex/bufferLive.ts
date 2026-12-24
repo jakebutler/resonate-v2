@@ -2,6 +2,7 @@
 
 import { uploadBufferMedia } from "../lib/bufferMediaUpload";
 import { mediaChanged, mediaRefusals } from "./bufferMedia";
+import { publicationRefusals } from "./publicationHold";
 import { stopGuidance } from "../lib/publishRecovery";
 import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
@@ -135,6 +136,11 @@ export async function executeBufferSubmit(
   } catch (error) {
     result = providerFailureFromError(error);
   }
+  // Nothing was created, and the owner can answer. An older send without a
+  // review keeps no proof of that, so record that it can be tried again.
+  if (args.reviewed === undefined && result.sanitizedResponse?.phase === "preflight" &&
+      publicationRefusals.has(result.reason ?? ""))
+    result = { ...result, status: "retryable-failure", providerStateStatus: "failed" };
 
   if (result.providerPostId?.startsWith("mock-"))
     result = {

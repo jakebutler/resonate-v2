@@ -429,6 +429,38 @@ describe("explicit reviewed queue execution", () => {
         .status,
     ).toBe("released");
   });
+  it("can release a post again after a look-alike stopped it and the owner said it is another post", async () => {
+    const f = await fixture(3);
+    gates();
+    await f.t.mutation(internal.linkedInHistory.bind, {
+      userId: "editor", brandId: "corvo", organizationId: "fixture-org", channelId: "fixture-page", channelName: "fixture", kind: "page",
+    });
+    const postId = f.posts[2];
+    let imported = false;
+    const p = provider({
+      // The import lands after the claim, and before Buffer is asked to create anything.
+      beforeChannels: async () => {
+        if (imported) return;
+        imported = true;
+        const text = (await f.t.run((ctx) => ctx.db.get(postId)))!.content;
+        await f.t.run((ctx) => ctx.db.insert("linkedInPosts", {
+          userId: "editor", brandId: "corvo", organizationId: "fixture-org", channelId: "fixture-page", providerPostId: "hand",
+          origin: "linkedin", text, sentAt: Date.now() - 86_400_000, links: [], linksPending: false,
+        }));
+      },
+    });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(0);
+    const { question, status, need } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    expect([status, need]).toEqual(["failed", "answer"]);
+    // Still stopped until somebody answers.
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(0);
+    await f.user.mutation(api.feed.keepSeparate, { postId, linkedInPostId: question!.id, seen: question!.seen });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(1);
+    expect(await f.user.query(api.feed.detail, { id: postId })).toMatchObject({ status: "in-buffer" });
+  });
   it("serializes concurrent single/batch allocation and cannot borrow unselected reserved slots", async () => {
     const f = await fixture(4, 3);
     const reviewId = await review(f, [f.posts[2]]);

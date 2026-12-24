@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { type BlogPublishSnapshot, blogPrBlockedReason, blogPrReady } from "./BlogFields";
 import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
-import { formatDateTime, formatTimestamp } from "./calendarView";
+import { formatDateTime, formatTimestamp, itemDelivery, itemWhen } from "./calendarView";
 import { PersistedPostComposer } from "./PostComposer";
 
 function prStatusLabel(status?: string) {
@@ -92,6 +92,7 @@ export function PublishingDetailDrawer(props: {
     item.lastAttempt?.status === "retryable-failure" ||
     item.lastAttempt?.status === "ambiguous";
   const isLinkedIn = post.channelId === "linkedin";
+  const when = itemWhen(item);
   const hasRoute = hasSubmissionRoute(item);
   const showLiveBuffer = isLinkedIn && props.bufferLiveEnabled;
   const showSimulate =
@@ -133,9 +134,9 @@ export function PublishingDetailDrawer(props: {
             </div>
             <h3 className="mt-2 text-lg font-semibold">{post.title}</h3>
             <p className="mt-1 text-sm text-gray-600">
-              {formatDateTime(intent?.scheduledDate, intent?.scheduledTime, intent?.timezone)}
+              {formatDateTime(when.date, when.time, when.timezone)}
               {" · "}
-              {providerState?.status ?? "not-submitted"}
+              {itemDelivery(item)}
             </p>
           </div>
           <button
@@ -221,11 +222,7 @@ export function PublishingDetailDrawer(props: {
                 <KeyValue label="Platform" value={channelLabel(post.channelId)} />
                 <KeyValue
                   label="Schedule"
-                  value={formatDateTime(
-                    intent?.scheduledDate,
-                    intent?.scheduledTime,
-                    intent?.timezone
-                  )}
+                  value={formatDateTime(when.date, when.time, when.timezone)}
                 />
                 <KeyValue label="Approval" value={post.approvalState} />
                 <KeyValue

@@ -1,6 +1,5 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { postSaveVersion } from "../../lib/postVersion";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -62,19 +61,51 @@ async function setup() {
     origin: "linkedin", text: `Something published by hand ${count}`, sentAt: NOW - DAY,
     url: `https://www.linkedin.com/feed/update/${count}`, links: [], linksPending: false, ...over,
   } as never));
-  const saveVersion = (postId: Id<"v2Posts">) => t.run(async (ctx) => postSaveVersion({
-    post: (await ctx.db.get(postId))!,
-    intent: await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first(),
-  }));
+  const detail = (postId: Id<"v2Posts">) => user.query(api.feed.detail, { id: postId });
   const move = async (postId: Id<"v2Posts">, scheduledDate: string, scheduledTime = "09:00") => ({
-    postId, scheduledDate, scheduledTime, expectedSaveVersion: await saveVersion(postId),
+    postId, scheduledDate, scheduledTime, expectedVersion: (await detail(postId))!.version!,
   });
+  const answers = ownerAnswers(user);
   const accept = async (...moves: Awaited<ReturnType<typeof move>>[]) =>
     user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves });
   const overview = () => user.query(api.feed.overview, { brandId: "corvo" });
   const get = (postId: Id<"v2Posts">) => t.run((ctx) => ctx.db.get(postId));
   const dates = async (...ids: Id<"v2Posts">[]) => Promise.all(ids.map(async (id) => (await get(id))!.scheduledDate));
-  return { t, user, add, article, publish, move, accept, overview, get, dates };
+  /** What tomorrow's import would find. */
+  const importPosts = async (...posts: { providerPostId: string; text: string; sentAt: number; url?: string }[]) => {
+    const accountId = await t.run(async (ctx) => {
+      const account = (await ctx.db.query("linkedInAccounts").first())!;
+      await ctx.db.patch(account._id, { runId: "run", startedAt: Date.now() });
+      return account._id;
+    });
+    await t.mutation(internal.linkedInHistory.save, {
+      accountId, runId: "run", posts: posts.map((post) => ({ channelId: "page", origin: "linkedin" as const, ...post })),
+    });
+    return t.run((ctx) => ctx.db.query("linkedInPosts").order("desc").collect());
+  };
+  /** Leaving a brand and joining again, which anyone can do. */
+  const rejoin = () => t.run(async (ctx) => {
+    const old = (await ctx.db.query("v2BrandMemberships").collect()).find((row) => row.userId === "owner" && row.brandId === "corvo")!;
+    const { _id, _creationTime, ...rest } = old;
+    await ctx.db.delete(_id);
+    await ctx.db.insert("v2BrandMemberships", rest);
+  });
+  return { t, user, add, article, publish, detail, move, accept, overview, get, dates, importPosts, rejoin, ...answers };
+}
+type Owner = ReturnType<ReturnType<typeof convexTest>["withIdentity"]>;
+/** Answers the way the page does: with the version of the text that was on the screen. */
+function ownerAnswers(user: Pick<Owner, "query" | "mutation">) {
+  const seen = async (postId: Id<"v2Posts">) => (await user.query(api.feed.detail, { id: postId }))!;
+  return {
+    mark: async (postId: Id<"v2Posts">, args: { linkedInPostId?: Id<"linkedInPosts">; at?: number; url?: string }) => {
+      const post = await seen(postId);
+      return user.mutation(api.feed.markPosted, {
+        postId, seen: args.linkedInPostId && post.question ? post.question.seen : post.seen!, ...args,
+      });
+    },
+    keep: async (postId: Id<"v2Posts">, linkedInPostId: Id<"linkedInPosts">) =>
+      user.mutation(api.feed.keepSeparate, { postId, linkedInPostId, seen: (await seen(postId)).question!.seen }),
+  };
 }
 const refusal = (message: RegExp) => expect.objectContaining({ data: expect.objectContaining({
   code: "FEED_REFUSED", message: expect.stringMatching(message),
@@ -106,9 +137,9 @@ describe("the overview", () => {
 
   it("shows a joined post once, with its reach and address", async () => {
     const f = await setup();
-    const postId = await f.add({ day: "2026-02-10" });
-    const linkedInPostId = await f.publish({ metrics: { impressions: 120 }, sentAt: la("2026-02-11") });
-    await f.user.mutation(api.feed.markPosted, { postId, linkedInPostId });
+    const postId = await f.add({ day: "2026-02-10", content: "The same words" });
+    const linkedInPostId = await f.publish({ metrics: { impressions: 120 }, sentAt: la("2026-02-11"), text: "The same words" });
+    await f.mark(postId, { linkedInPostId });
     const page = await f.overview();
     expect(page.items).toHaveLength(1);
     expect(page.items[0]).toMatchObject({
@@ -156,12 +187,69 @@ describe("the overview", () => {
     const page = await f.overview();
     expect(page.suggestions).toEqual([]);
     expect(page.answer.action).toEqual({ code: "answer", id: postId });
-    expect(page.items.find((i) => i.id === postId)).toMatchObject({ need: "answer", question: { id: linkedInPostId } });
-    await f.user.mutation(api.feed.keepSeparate, { postId, linkedInPostId });
+    expect(page.items.find((i) => i.id === postId)).toMatchObject({ need: "answer", question: linkedInPostId, canMove: false });
+    expect((await f.detail(postId))?.question).toMatchObject({ id: linkedInPostId, text: expect.stringContaining(text) });
+    await f.keep(postId, linkedInPostId);
     expect((await f.overview()).suggestions).toHaveLength(1);
     // The answer was about these exact words.
     await f.t.run((ctx) => ctx.db.patch(postId, { content: `${text} today` }));
     expect((await f.overview()).answer.action).toEqual({ code: "answer", id: postId });
+  });
+
+  it("proposes no more dates than one step accepts, and only for posts that can take one", async () => {
+    const f = await setup();
+    await f.user.mutation(api.feed.saveCadence, {
+      brandId: "corvo", cadence: { perWeek: 7, weekdays: [1, 2, 3, 4, 5, 6, 7], time: "09:00", timezone: zone },
+    });
+    const stray = await f.add({ day: "2026-01-01", approved: true });
+    await f.t.run(async (ctx) => {
+      for (const intent of await ctx.db.query("v2PublishingIntents").collect()) if (intent.postId === stray) await ctx.db.delete(intent._id);
+    });
+    for (let i = 0; i < 40; i++) await f.add({ day: "2026-02-10", time: `08:${10 + i}`, approved: true });
+    const { suggestions, weeks, items, candidates } = await f.user.query(api.feed.overview, { brandId: "corvo", weeks: 9 });
+    expect(suggestions).toHaveLength(30);
+    expect(candidates.map((c) => c.id)).not.toContain(stray);
+    const days = new Map(weeks.flatMap((week) => week.days).map((day) => [day.at, day.day]));
+    const versions = new Map(items.flatMap((item) => (item.kind === "post" ? [[item.id, item.version]] : [])));
+    expect(await f.user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves: suggestions.map((s) => ({
+      postId: s.candidateId as Id<"v2Posts">, expectedVersion: versions.get(s.candidateId)!,
+      scheduledDate: days.get(s.at)!, scheduledTime: "09:00",
+    })) })).toEqual({ moved: 30 });
+  });
+
+  it("does not call an article live because its pull request was merged", async () => {
+    const f = await setup();
+    const article = await f.article("merged", false, { day: "2026-02-20" });
+    const postId = await f.add({ day: "2026-02-10", approved: true, article });
+    const evidence = (availability: string) => f.t.run(async (ctx) => {
+      await ctx.db.patch(article, { blogPrStatus: "merged" });
+      await ctx.db.insert("articlePublications", { postId: article, userId: "owner", key: availability, evidence: {
+        checkedAt: Date.now(), editorialVersion: "e", artifactVersion: "a", prState: "merged", deploymentState: "success", availability,
+      } } as never);
+    });
+    await evidence("blocked");
+    const page = await f.overview();
+    expect(page.suggestions).toEqual([]);
+    expect(page.items.find((i) => i.id === postId)).toMatchObject({ article: { live: false } });
+    // The article's own date has passed too, so it promises nothing.
+    await expect(f.accept(await f.move(postId, "2026-03-03"))).rejects.toEqual(refusal(/will not be live/));
+    await evidence("verified");
+    expect((await f.overview()).suggestions).toHaveLength(1);
+    expect(await f.accept(await f.move(postId, "2026-03-03"))).toEqual({ moved: 1 });
+  });
+
+  it("says when an account has more posts than it can check, and accepts no dates then", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-02-10", approved: true });
+    await f.t.run(async (ctx) => {
+      const { _id, _creationTime, ...post } = (await ctx.db.get(postId))!;
+      for (let i = 0; i < 300; i++) await ctx.db.insert("v2Posts", { ...post, status: "cancelled" });
+    });
+    const page = await f.overview();
+    expect(page.complete).toBe(false);
+    await expect(f.user.mutation(api.feed.acceptDates, { brandId: "corvo", timezone: zone, moves: [{
+      postId, expectedVersion: "any", scheduledDate: "2026-03-03", scheduledTime: "09:00",
+    }] })).rejects.toEqual(refusal(/more posts than/));
   });
 
   it("keeps other people’s posts out, and sets no target for an account Resonate cannot post to", async () => {
@@ -202,6 +290,15 @@ describe("accepting dates", () => {
     ["a post that changed meanwhile", /changed since/, async (f, good) => {
       const move = await f.move(good, "2026-03-03");
       await f.t.run((ctx) => ctx.db.patch(good, { content: "Edited" }));
+      return f.accept(move);
+    }],
+    ["a post that joined a series meanwhile", /changed since/, async (f, good) => {
+      const move = await f.move(good, "2026-03-03");
+      const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title: "Parts", kind: "sequence" }) as Id<"postSeries">;
+      await f.t.run(async (ctx) => {
+        const entryId = await ctx.db.insert("seriesEntries", { kind: "sequence", partId: "one", key: "one", seriesId, sequence: 1, companionPostIds: [good] });
+        await ctx.db.insert("seriesPostLinks", { seriesId, entryId, postId: good });
+      });
       return f.accept(move);
     }],
     ["the same post twice", /different posts/, async (f, good) => f.accept(await f.move(good, "2026-03-03"), await f.move(good, "2026-03-04"))],
@@ -268,7 +365,7 @@ describe("posted by hand", () => {
     const f = await setup();
     const postId = await f.add({ day: "2026-02-10", approved: true });
     const rowId = await f.publish({ url: "https://www.linkedin.com/feed/update/urn:li:share:7", sentAt: la("2026-02-11") });
-    await f.user.mutation(api.feed.markPosted, { postId, url: "https://linkedin.com/feed/update/urn:li:share:7/?utm=1" });
+    await f.mark(postId, { url: "https://linkedin.com/feed/update/urn:li:share:7/?utm=1" });
     expect(await f.get(postId)).toMatchObject({ status: "published" });
     expect(await f.t.run((ctx) => ctx.db.get(rowId))).toMatchObject({ postId });
     await expect(f.accept(await f.move(postId, "2026-03-03"))).rejects.toEqual(refusal(/already sent/));
@@ -281,16 +378,122 @@ describe("posted by hand", () => {
 
   it("needs a day, refuses other sites, the future, and a LinkedIn post that belongs elsewhere", async () => {
     const f = await setup();
-    const [a, b] = [await f.add(), await f.add()];
-    const mark = (args: Record<string, unknown>, postId = a) => f.user.mutation(api.feed.markPosted, { postId, ...args });
+    const [a, b] = [await f.add({ content: "The same words" }), await f.add({ content: "The same words" })];
+    const mark = (args: Parameters<typeof f.mark>[1], postId = a) => f.mark(postId, args);
     await expect(mark({})).rejects.toEqual(refusal(/day it went out/));
     await expect(mark({ at: NOW + DAY })).rejects.toEqual(refusal(/day it went out/));
     await expect(mark({ at: NOW - DAY, url: "https://example.com/x" })).rejects.toEqual(refusal(/address/));
-    const linkedInPostId = await f.publish();
+    const linkedInPostId = await f.publish({ text: "The same words" });
     await mark({ linkedInPostId });
     await expect(mark({ linkedInPostId }, b)).rejects.toEqual(refusal(/belongs to another/));
     const foreign = await f.publish({ channelId: "someone-else" });
     await expect(mark({ linkedInPostId: foreign }, b)).rejects.toEqual(refusal(/not on this account/));
+  });
+
+  it("only counts for the text that was on the screen", async () => {
+    const f = await setup();
+    const text = "We rebuilt the whole intake flow in a week and here is exactly what broke along the way";
+    const postId = await f.add({ content: text, day: "2026-02-10" });
+    const linkedInPostId = await f.publish({ text });
+    const { question, seen } = (await f.detail(postId))!;
+    const pair = { postId, linkedInPostId, seen: question!.seen };
+    const changed = refusal(/text changed/);
+    await f.t.run((ctx) => ctx.db.patch(postId, { content: `${text} today` }));
+    await expect(f.user.mutation(api.feed.keepSeparate, pair)).rejects.toEqual(changed);
+    await expect(f.user.mutation(api.feed.markPosted, pair)).rejects.toEqual(changed);
+    await expect(f.user.mutation(api.feed.markPosted, { postId, seen: seen!, at: NOW - DAY })).rejects.toEqual(changed);
+    await f.t.run(async (ctx) => { await ctx.db.patch(postId, { content: text }); await ctx.db.patch(linkedInPostId, { text: `${text} now` }); });
+    await expect(f.user.mutation(api.feed.keepSeparate, pair)).rejects.toEqual(changed);
+    expect(await f.get(postId)).toMatchObject({ status: "scheduled" });
+    expect((await f.overview()).answer.action).toEqual({ code: "answer", id: postId });
+  });
+
+  it("joins the post when the import finds it later, by its address or by its words around that day", async () => {
+    const f = await setup();
+    const text = "We rebuilt the whole intake flow in a week and here is exactly what broke along the way";
+    const [byUrl, byText, far] = [await f.add(), await f.add({ content: text }), await f.add({ content: `${text} again and again` })];
+    await f.mark(byUrl, { at: NOW - DAY, url: "https://www.linkedin.com/feed/update/urn:li:share:1" });
+    await f.mark(byText, { at: NOW - 2 * DAY });
+    await f.mark(far, { at: NOW - 60 * DAY });
+    const rows = await f.importPosts(
+      { providerPostId: "one", text: "Other words entirely", sentAt: NOW - DAY / 2, url: "https://www.linkedin.com/feed/update/urn:li:share:1/" },
+      { providerPostId: "two", text, sentAt: NOW - 3 * DAY },
+    );
+    expect(Object.fromEntries(rows.map((row) => [row.providerPostId, row.postId]))).toEqual({ one: byUrl, two: byText });
+    const page = await f.overview();
+    expect(page.items.map((i) => [i.id, i.kind, i.at])).toEqual([
+      [far, "post", NOW - 60 * DAY], [byText, "post", NOW - 3 * DAY], [byUrl, "post", NOW - DAY / 2],
+    ]);
+    // Undoing it also breaks a join the import made because of it, for good.
+    await f.user.mutation(api.feed.undoPosted, { postId: byUrl });
+    expect((await f.importPosts({ providerPostId: "one", text: "Other words entirely", sentAt: NOW - DAY / 2 }))
+      .find((row) => row.providerPostId === "one")?.postId).toBeUndefined();
+  });
+
+  it("joins nothing when two marked posts could be the one", async () => {
+    const f = await setup();
+    const text = "We rebuilt the whole intake flow in a week and here is exactly what broke along the way";
+    for (const content of [text, `${text} today`]) await f.mark(await f.add({ content }), { at: NOW - DAY });
+    expect((await f.importPosts({ providerPostId: "one", text, sentAt: NOW - DAY }))[0].postId).toBeUndefined();
+  });
+
+  it("shows the real day on the calendar, and the planned one again after undo", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-02-10" });
+    const row = () => f.user.query(api.publishing.getCalendarItem, { postId });
+    expect((await row())?.postedAt).toBeNull();
+    await f.mark(postId, { at: la("2026-02-11", "07:00") });
+    expect(await row()).toMatchObject({ postedAt: la("2026-02-11", "07:00"), post: { scheduledDate: "2026-02-10" } });
+    await f.user.mutation(api.feed.undoPosted, { postId });
+    expect((await row())?.postedAt).toBeNull();
+  });
+
+  it("gives back the place it held in Buffer", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-03-03" });
+    const slot = await f.t.run(async (ctx) => {
+      const seriesId = await ctx.db.insert("postSeries", { kind: "article", userId: "owner", brandId: "corvo", title: "S", revision: 1, createdAt: 1, updatedAt: 1 });
+      return ctx.db.insert("queueReservations", {
+        userId: "owner", brandId: "corvo", identity: "page", channelId: "page", organizationId: "org", seriesId, postId, status: "reserved",
+        actor: "owner", updatedAt: 1,
+      });
+    });
+    await f.mark(postId, { at: NOW - DAY });
+    expect(await f.t.run((ctx) => ctx.db.get(slot))).toMatchObject({ status: "released" });
+  });
+
+  it("keeps a record that arrived while it was marked, and refuses to mark a send that is not settled", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-02-10", approved: true });
+    await f.mark(postId, { at: NOW - DAY });
+    const state = (status: string) => f.t.run(async (ctx) => {
+      const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first())!;
+      await ctx.db.insert("v2ProviderStates", {
+        postId, intentId: intent._id, providerId: "buffer", status, providerPostId: "real", createdAt: NOW, updatedAt: NOW,
+      } as never);
+      await ctx.db.patch(postId, { status: status as never });
+    });
+    await state("queued");
+    await f.user.mutation(api.feed.undoPosted, { postId });
+    expect(await f.get(postId)).toMatchObject({ status: "queued" });
+    expect(await f.detail(postId)).toMatchObject({ markedByHand: false });
+    await expect(f.mark(postId, { at: NOW - DAY })).rejects.toEqual(refusal(/record of sending/));
+  });
+
+  it("does not undo, or answer, through an account link that has lapsed", async () => {
+    const f = await setup();
+    const postId = await f.add({ content: "The same words" });
+    const linkedInPostId = await f.publish({ text: "The same words" });
+    await f.mark(postId, { linkedInPostId });
+    await f.rejoin();
+    expect(await f.overview()).toMatchObject({ linked: false, linkAgain: true });
+    await expect(f.user.mutation(api.feed.undoPosted, { postId })).rejects.toEqual(refusal(/not on this account/));
+    expect(await f.get(postId)).toMatchObject({ status: "published" });
+    await f.t.mutation(internal.linkedInHistory.bind, {
+      userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page",
+    });
+    await f.user.mutation(api.feed.undoPosted, { postId });
+    expect(await f.get(postId)).toMatchObject({ status: "draft" });
   });
 
   const fixture = async () => {
@@ -303,12 +506,12 @@ describe("posted by hand", () => {
       userId: f.userId, brandId: "corvo", organizationId: "org", channelId: "page", providerPostId: "hand",
       origin: "linkedin", text, sentAt: Date.now() - DAY, links: [], linksPending: false,
     }));
-    return { ...f, publish };
+    return { ...f, publish, ...ownerAnswers(f.user) };
   };
 
   it("stops a confirmed send at every step, before anything reaches Buffer", async () => {
     const f = await fixture();
-    await f.user.mutation(api.feed.markPosted, { postId: f.postId, at: Date.now() - DAY });
+    await f.mark(f.postId, { at: Date.now() - DAY });
     expect(await f.read()).toMatchObject({ ready: false });
     const refused = /already published/;
     expect(await f.t.mutation(internal.publishing.claimBufferSubmission, { postId: f.postId, userId: f.userId }))
@@ -324,7 +527,7 @@ describe("posted by hand", () => {
     const before = await f.read();
     expect(before.ready).toBe(false);
     expect(before.checks.find((check) => check.id === "already-published")).toMatchObject({ result: "fail" });
-    await f.user.mutation(api.feed.keepSeparate, { postId: f.postId, linkedInPostId: row });
+    await f.keep(f.postId, row);
     const after = await f.read();
     expect(after.checks.some((check) => check.id === "already-published")).toBe(false);
     expect((await f.confirm(after.reviewed!)).outcome).toBe("scheduled");
@@ -337,5 +540,33 @@ describe("posted by hand", () => {
     const outcome = await f.confirm((await f.read()).reviewed!);
     expect(outcome.outcome).not.toBe("scheduled");
     expect(f.service.creates).toEqual([]);
+  });
+
+  it.each(["a new membership", "another Buffer account"])("sends nothing when the linked account no longer matches: %s", async (change) => {
+    const f = await fixture();
+    expect((await f.read()).ready).toBe(true);
+    await f.t.run(async (ctx) => {
+      const link = (await ctx.db.query("linkedInAccounts").first())!;
+      if (change === "another Buffer account") return ctx.db.patch(link._id, { channelId: "other" });
+      const { _id, _creationTime, ...rest } = f.membership;
+      await ctx.db.delete(_id);
+      return ctx.db.insert("v2BrandMemberships", rest);
+    });
+    const readiness = await f.read();
+    expect(readiness.checks.find((check) => check.id === "already-published")).toMatchObject({ result: "fail", sentence: expect.stringMatching(/linked again/) });
+    expect((await f.confirm()).outcome).not.toBe("scheduled");
+    expect(f.service.creates).toEqual([]);
+  });
+
+  it("does not mark a post whose send was never settled", async () => {
+    const f = await fixture();
+    // The worker stops after the claim, so no answer is ever recorded.
+    await f.t.mutation(internal.publishing.claimBufferSubmission, { postId: f.postId, userId: f.userId, reviewed: f.reviewed });
+    const [attempt] = (await f.state()).attempts;
+    expect(await f.user.query(api.feed.detail, { id: f.postId })).toMatchObject({ status: "sending", canMove: false });
+    vi.useFakeTimers({ toFake: ["Date"], now: attempt.createdAt + 600_000 });
+    await f.user.mutation(api.publishing.settleUnknownSend, { postId: f.postId, attemptId: attempt._id });
+    expect(await f.user.query(api.feed.detail, { id: f.postId })).toMatchObject({ status: "needs-check", canMove: false });
+    await expect(f.mark(f.postId, { at: Date.now() - DAY })).rejects.toEqual(refusal(/record of sending/));
   });
 });

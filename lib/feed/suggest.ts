@@ -60,17 +60,19 @@ export function orderCandidates(candidates: readonly Candidate[], promotions: re
 }
 
 /**
- * Walks the open days in order. Each choice uses up its post and rests its
- * article, so later days are checked against earlier suggestions as well.
+ * Walks the open days in order, taking the first candidate that fits. Each
+ * choice uses up its post and rests its article, so later days are checked
+ * against earlier suggestions as well.
  */
 export function suggestForDays(input: {
   openAt: readonly number[];
+  /** Best first, as orderCandidates returns them. */
   candidates: readonly Candidate[];
   promotions: readonly Promotion[];
   now: number;
 }): Suggestion[] {
   const promotions = [...input.promotions];
-  const left = orderCandidates(input.candidates, input.promotions, input.now);
+  const left = [...input.candidates];
   const suggestions: Suggestion[] = [];
   for (const at of [...input.openAt].sort((a, b) => a - b)) {
     const index = left.findIndex((candidate) => restHold(candidate, at, promotions) === null);

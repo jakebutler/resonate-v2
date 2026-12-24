@@ -46,8 +46,20 @@ export function endOfMonth(date: Date) {
 }
 
 export function itemScheduledDate(item: PersistedCalendarItem) {
-  return normalizeScheduledDate(item.intent?.scheduledDate ?? item.post.scheduledDate);
+  return normalizeScheduledDate(itemWhen(item).date ?? item.post.scheduledDate);
 }
+
+/** The day and time to show: the saved ones, or the real ones of a post that went out by hand. */
+export function itemWhen({ intent, post, postedAt }: PersistedCalendarItem) {
+  if (!postedAt) return { date: intent?.scheduledDate, time: intent?.scheduledTime, timezone: intent?.timezone };
+  const timezone = intent?.timezone ?? post.timezone ?? fallbackDisplayTimezone();
+  const [date, time] = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short", timeStyle: "short" })
+    .format(postedAt).split(" ");
+  return { date, time, timezone };
+}
+
+export const itemDelivery = (item: PersistedCalendarItem) =>
+  item.postedAt ? "posted by hand" : (item.providerState?.status ?? "not-submitted");
 
 export function formatDateLabel(date: string) {
   return parseScheduledDate(date).toLocaleDateString("en-US", {

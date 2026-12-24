@@ -25,11 +25,13 @@ export const feedTables = {
     postId: v.id("v2Posts"),
     at: v.number(),
     url: v.optional(v.string()),
-    /** The imported post this turned out to be. */
+    /** The imported post this turned out to be. Only set when this record made the join, so undoing it can break it. */
     linkedInPostId: v.optional(v.id("linkedInPosts")),
     /** Put back when the owner says it was a mistake. */
     previousStatus: v.string(),
-  }).index("by_post", ["postId"]),
+  })
+    .index("by_post", ["postId"])
+    .index("by_user_and_import", ["userId", "linkedInPostId"]),
 
   /** The owner looked at a similar published post and said it is a different one. */
   postedAnswers: defineTable({

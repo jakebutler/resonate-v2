@@ -39,6 +39,8 @@ export const defaultCadence: Omit<FeedCadence, "timezone"> = {
   time: "09:00",
 };
 export const LEAD_MS = 2 * 60 * 60_000;
+/** The most dates that can be proposed, and accepted, in one step. */
+export const MOST_DATES = 30;
 
 export function cadenceProblem(cadence: FeedCadence): string | null {
   if (!Number.isInteger(cadence.perWeek) || cadence.perWeek < 0 || cadence.perWeek > 7)

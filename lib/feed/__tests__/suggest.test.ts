@@ -8,7 +8,7 @@ const candidate = (id: string, over: Partial<Candidate> = {}): Candidate =>
   ({ id, kind: "missed", articleId: id, approved: true, at: now - 50 * DAY, ...over });
 const days = (...offsets: number[]) => offsets.map((d) => now + d * DAY);
 const pick = (openAt: number[], candidates: Candidate[], promotions: { articleId: string; at: number }[] = []) =>
-  suggestForDays({ openAt, candidates, promotions, now }).map((s) => s.candidateId);
+  suggestForDays({ openAt, candidates: orderCandidates(candidates, promotions, now), promotions, now }).map((s) => s.candidateId);
 
 describe("what goes on an open day", () => {
   it("uses finished posts first, then unfinished ones, then articles", () => {
@@ -21,7 +21,7 @@ describe("what goes on an open day", () => {
     const promotions = [{ articleId: "a", at: now - 70 * DAY }, { articleId: "b", at: now - 90 * DAY }];
     const list = ["a", "b", "c"].map((id) => candidate(id, { kind: "promote" }));
     expect(pick(days(1, 2, 3), list, promotions)).toEqual(["c", "b", "a"]);
-    expect(suggestForDays({ openAt: days(1, 2), candidates: list, promotions, now }).map((s) => s.reason)).toEqual([
+    expect(suggestForDays({ openAt: days(1, 2), candidates: orderCandidates(list, promotions, now), promotions, now }).map((s) => s.reason)).toEqual([
       { code: "never-promoted" }, { code: "last-promoted", days: 90 },
     ]);
   });
