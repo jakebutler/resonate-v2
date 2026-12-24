@@ -62,8 +62,13 @@ export function observeBufferRateLimit(response:Response,budget:BufferRequestBud
   if(retry&&((seconds>0)||Number.isFinite(date)))budget.backoffUntil=Math.max(budget.backoffUntil??0,seconds>0?now+seconds*1000:date);
   const reported:NonNullable<BufferRequestBudget["observedWindows"]>=[];
   for(const policy of (headers?.get?.("ratelimit")??"").split(/,\s*(?=")/)){const remaining=policy.match(/(?:^|;)\s*r\s*=\s*(\d+)/);const reset=policy.match(/(?:^|;)\s*t\s*=\s*(\d+)/);if(remaining){reported.push({policy:policy.match(/"([^"]+)"/)?.[1]??"unknown",remaining:Number(remaining[1]),resetsAt:now+Number(reset?.[1]??0)*1000});budget.remaining=Math.min(budget.remaining,Number(remaining[1]));if(Number(remaining[1])===0&&reset)budget.backoffUntil=Math.max(budget.backoffUntil??0,now+Number(reset[1])*1000);}}
-  // A window this answer does not mention keeps its counted-down number.
-  if(reported.length)budget.observedWindows=[...(budget.observedWindows??[]).filter(w=>!reported.some(r=>r.policy===w.policy)),...reported];
+  // A window this answer does not mention keeps its counted-down number. When a
+  // reserve must be kept, a repeated old number does not give requests back.
+  const before=budget.observedWindows??[];
+  if(reported.length)budget.observedWindows=[...before.filter(w=>!reported.some(r=>r.policy===w.policy)),...reported.map(r=>{
+    const old=budget.monthlyReserve===undefined?undefined:before.find(w=>w.policy===r.policy&&w.resetsAt>now);
+    return old?{...r,remaining:Math.min(r.remaining,old.remaining)}:r;
+  })];
   const monthly=monthlyWindow(budget);
   if(monthly&&budget.monthlyReserve!==undefined)budget.remaining=Math.min(budget.remaining,monthly.remaining-budget.monthlyReserve);
   if(response.status===429){budget.remaining=0;budget.backoffUntil=Math.max(budget.backoffUntil??0,now+60000);}

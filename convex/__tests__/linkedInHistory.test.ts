@@ -22,6 +22,7 @@ function world(options: {
   channels?: unknown[];
   pages?: Record<string, unknown[][]>;
   failPage?: number;
+  /** Defaults to plenty of requests left. */
   headers?: Record<string, string>;
   /** Send `headers` with this many answers only. */
   headersFor?: number;
@@ -40,7 +41,9 @@ function world(options: {
     const { query, variables } = JSON.parse(String(init?.body));
     if (/mutation/i.test(query)) throw new Error("The import must never write to Buffer");
     const json = (data: unknown) =>
-      Response.json({ data }, { headers: calls.length <= (options.headersFor ?? Infinity) ? options.headers : undefined });
+      Response.json({ data }, {
+        headers: calls.length <= (options.headersFor ?? Infinity) ? (options.headers ?? { ratelimit: `"30d"; r=2900; t=864000` }) : undefined,
+      });
     if (query.includes("organizations")) return calls.push("account"), json({ account: { organizations: [{ id: "org" }] } });
     if (query.includes("channels(")) return calls.push("channels"), json({ channels: options.channels ?? [channelRow()] });
     calls.push("posts");
@@ -154,6 +157,10 @@ describe("importing what was published", () => {
     }
   });
 
+  const balance = (t: Awaited<ReturnType<typeof setup>>["t"]) =>
+    t.run(async (ctx) => (await ctx.db.query("bufferPollControl").first())?.monthly?.remaining);
+  const long = { "page-1": Array.from({ length: 30 }, (_, i) => [node(`p${i}`)]) };
+
   it("keeps the monthly reserve for sending, and remembers it without asking again", async () => {
     const { t, owner } = await setup();
     const low = (r: number, hours: number) => ({ ratelimit: `"15m"; r=140; t=600, "24h"; r=500; t=3600, "30d"; r=${r}; t=${hours * 3600}` });
@@ -176,27 +183,28 @@ describe("importing what was published", () => {
     const pages = { "page-1": Array.from({ length: 9 }, (_, i) => [node(`p${i}`)]) };
     const { calls } = world({ pages, headers: { ratelimit: `"3000-in-30days"; r=304; t=864000` } });
     expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).reason).toMatch(/monthly/);
-    expect(calls.length).toBeLessThanOrEqual(5);
+    // Buffer repeats the same number, but our own count still goes down.
+    expect(calls).toHaveLength(5);
+    expect(await balance(t)).toBe(300);
     expect((await rows()).length).toBeGreaterThan(0);
+    const again = world({ pages, headers: { ratelimit: `"3000-in-30days"; r=304; t=864000` } });
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect(again.calls).toHaveLength(0);
     await t.run(async (ctx) => {
       const row = (await ctx.db.query("bufferPollControl").first())!;
       await ctx.db.patch(row._id, { monthly: { remaining: 900, resetsAt: Date.now() + 5 * DAY } });
     });
-    const quiet = world();
+    const quiet = world({ headersFor: 0 });
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     expect((await t.run((ctx) => ctx.db.query("bufferPollControl").first()))?.monthly?.remaining).toBe(900 - quiet.calls.length);
   });
-
-  const balance = (t: Awaited<ReturnType<typeof setup>>["t"]) =>
-    t.run(async (ctx) => (await ctx.db.query("bufferPollControl").first())?.monthly?.remaining);
-  const long = { "page-1": Array.from({ length: 30 }, (_, i) => [node(`p${i}`)]) };
 
   it("spends only what is left above the reserve when Buffer reports no limits", async () => {
     const { t, owner } = await setup();
     await t.run((ctx) => ctx.db.insert("bufferPollControl", {
       key: "buffer", monthly: { remaining: 301, resetsAt: Date.now() + 5 * DAY },
     }));
-    const { calls } = world({ pages: long });
+    const { calls } = world({ pages: long, headersFor: 0 });
     expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).reason).toMatch(/monthly/);
     expect(calls).toHaveLength(1);
     expect(await balance(t)).toBe(300);
@@ -214,6 +222,22 @@ describe("importing what was published", () => {
     const next = world({ pages: long });
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     expect(next.calls).toHaveLength(0);
+  });
+
+  it("stops after the account lookup when nobody knows how many requests are left, then waits an hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { owner, rows } = await setup();
+    const run = async (headersFor: number) => {
+      const { calls } = world({ headersFor });
+      return { result: await owner.action(api.linkedInImport.importNow, { brandId: "corvo" }), calls };
+    };
+    const first = await run(0);
+    expect(first.result.reason).toMatch(/did not report/);
+    expect(first.calls).toEqual(["account", "channels"]);
+    expect((await run(9)).calls).toEqual([]);
+    vi.setSystemTime(Date.now() + 61 * 60_000);
+    expect((await run(9)).result.ok).toBe(true);
+    expect(await rows()).toHaveLength(1);
   });
 
   it("lets a late finish lower the remembered number, never raise it", async () => {
@@ -393,6 +417,23 @@ describe("linking to Resonate posts", () => {
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     expect((await rows())[0].postId).toBeUndefined();
   });
+  it("undoes a join when the record turns out to name another account", async () => {
+    const { t, owner, rows } = await setup();
+    const postId = await sent(t, "owner");
+    world();
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect((await rows())[0].postId).toBe(postId);
+    await t.run(async (ctx) => {
+      const state = (await ctx.db.query("v2ProviderStates").collect()).find((row) => row.providerPostId === "a")!;
+      await ctx.db.patch(state._id, { destination: {
+        channelId: "page-7", organizationId: "org", displayName: "Fixture", handle: "fixture", accountType: "page",
+        disconnected: false, locked: false, queuePaused: false, flagsVerified: true, checkedAt: 1,
+        firstComment: { value: "unknown", source: "unknown", checkedAt: 1, evidence: "Fixture" },
+      } });
+    });
+    await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect((await rows())[0].postId).toBeUndefined();
+  });
   it("undoes a join when a second record contradicts it, and keeps it when the post was sent again", async () => {
     const { t, owner, rows } = await setup();
     const postId = await sent(t, "owner");
@@ -488,6 +529,23 @@ describe("who may read or import", () => {
         { brandId: "personal", result: "linked" },
         { brandId: "lower-db", result: "not-connected" },
       ]);
+  });
+  it("links under the same request limit and lock as an import, and frees the lock", async () => {
+    const { t } = await setup(false);
+    const link = () => t.action(internal.linkedInImport.linkAccounts, { userId: "owner", brandIds: ["corvo"] });
+    const control = () => t.run((ctx) => ctx.db.query("bufferPollControl").first());
+    world();
+    await link();
+    expect(await control()).toMatchObject({ monthly: { remaining: 2899 } });
+    expect((await control())?.claimedUntil).toBeUndefined();
+    await t.mutation(internal.bufferDelivery.claimPoll, { token: "status" });
+    const quiet = world();
+    await expect(link()).rejects.toThrow(/busy/);
+    await t.mutation(internal.bufferDelivery.finishPoll, {
+      token: "status", monthly: { remaining: 300, resetsAt: Date.now() + DAY },
+    });
+    await expect(link()).rejects.toThrow(/nearly used up/);
+    expect(quiet.calls).toEqual([]);
   });
 });
 

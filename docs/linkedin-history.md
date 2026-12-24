@@ -29,7 +29,7 @@ A daily job at 12:40 UTC, or `linkedInImport.importNow` for one brand. Each run 
 
 - A run that stops halfway keeps what it read and is not marked complete.
 - It shares one lock and one "wait" time with the status checks. Only the run that took the lock can release it.
-- It stops at 300 requests left in Buffer's 30-day window, so sending keeps working. The last known number is remembered, so a refused run costs no request.
+- It stops at 300 requests left in Buffer's 30-day window, so sending keeps working. The last known number is remembered, so a refused run costs no request. If Buffer does not report the number, a run stops after its two account lookups and the next one waits an hour. Linking an account uses the same lock and limit.
 - A value missing from a later answer never erases one we already have.
 - LinkedIn replaces every link in a published post with `lnkd.in`. Each short link is looked up on LinkedIn's public notice page until it answers, at most three times for each post that uses it. The address behind it is stored but never opened.
 

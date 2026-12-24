@@ -1,7 +1,7 @@
 "use node";
 
 import { v } from "convex/values";
-import { BufferRequestBudgetError, pollResult, type BufferRequestBudget } from "../lib/bufferContracts";
+import { BufferRequestBudgetError, monthlyWindow, pollResult, type BufferRequestBudget } from "../lib/bufferContracts";
 import { historyChannelFor, type HistoryChannel } from "../lib/historyChannels";
 import { resolveShortLink } from "../lib/linkedInShortLink";
 import { listBufferLinkedInChannels } from "../lib/providerAdapters";
@@ -23,7 +23,7 @@ const reasons: Record<Problem, string> = {
   "too-many": "There are more posts than one check can read. Posts found so far were kept.",
   "unreadable-rows": "Some posts could not be read. The others were kept.",
   disconnected: "This LinkedIn account is no longer connected in Buffer.",
-  "request-limit": "Buffer’s monthly request limit is nearly used up. Checks start again when it resets.",
+  "request-limit": "Buffer’s monthly request limit is nearly used up, or Buffer did not report it. Checks start again later.",
 };
 const refusals = {
   "not-linked": "No LinkedIn account is linked to this brand.",
@@ -31,6 +31,35 @@ const refusals = {
   busy: "Buffer is busy with another check. Try again in a few minutes.",
   "request-limit": reasons["request-limit"],
 };
+
+const UNKNOWN_LIMIT_MS = 60 * 60_000;
+
+/**
+ * Everything that reads Buffer here: one budget, counted and handed back with
+ * the lock, whatever happens.
+ */
+async function withBuffer<T>(
+  ctx: ActionCtx,
+  runId: string,
+  claim: { requests: number; known: boolean },
+  read: (context: ReturnType<typeof bufferAdapterContext>, connected: Awaited<ReturnType<typeof channels>>) => Promise<T>,
+) {
+  const budget: BufferRequestBudget = { remaining: claim.requests, monthlyReserve: MONTHLY_RESERVE };
+  const context = bufferAdapterContext(budget);
+  try {
+    const connected = await channels(context);
+    // Without a number, now or remembered, the reserve cannot be kept.
+    if (connected && !claim.known && !monthlyWindow(budget)) throw new BufferRequestBudgetError();
+    return await read(context, connected);
+  } finally {
+    const result = pollResult(runId, budget);
+    await ctx.runMutation(internal.bufferDelivery.finishPoll, {
+      ...result,
+      monthly: result.monthly ??
+        (claim.known ? undefined : { remaining: 0, resetsAt: Date.now() + UNKNOWN_LIMIT_MS }),
+    });
+  }
+}
 
 async function channels(context: ReturnType<typeof bufferAdapterContext>) {
   const result = await listBufferLinkedInChannels(context);
@@ -67,36 +96,33 @@ async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Pro
   if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused] };
 
   const accounts: Account[] = begun.accounts;
-  const budget: BufferRequestBudget = { remaining: begun.requests, monthlyReserve: MONTHLY_RESERVE };
-  const context = bufferAdapterContext(budget);
   // Until an account is read to the end, assume the read failed.
   const problems = new Map<Id<"linkedInAccounts">, Problem | undefined>(
     accounts.map(({ accountId }) => [accountId, "provider"]));
   let added = 0;
   try {
     try {
-      const connected = await channels(context);
-      for (const { accountId, organizationId, channelId } of connected ? accounts : []) {
-        const channel = connected!.find((c) => c.id === channelId && c.organizationId === organizationId);
-        if (!channel || channel.disconnected) {
-          problems.set(accountId, "disconnected");
-          continue;
+      await withBuffer(ctx, runId, begun, async (context, connected) => {
+        for (const { accountId, organizationId, channelId } of connected ? accounts : []) {
+          const channel = connected!.find((c) => c.id === channelId && c.organizationId === organizationId);
+          if (!channel || channel.disconnected) {
+            problems.set(accountId, "disconnected");
+            continue;
+          }
+          const history = await readBufferHistory({ organizationId, channelIds: [channelId] }, context);
+          for (let start = 0; start < history.posts.length; start += 50)
+            added += (
+              await ctx.runMutation(internal.linkedInHistory.save, {
+                accountId, runId, posts: history.posts.slice(start, start + 50),
+              })
+            ).added;
+          problems.set(accountId, history.error);
         }
-        const history = await readBufferHistory({ organizationId, channelIds: [channelId] }, context);
-        for (let start = 0; start < history.posts.length; start += 50)
-          added += (
-            await ctx.runMutation(internal.linkedInHistory.save, {
-              accountId, runId, posts: history.posts.slice(start, start + 50),
-            })
-          ).added;
-        problems.set(accountId, history.error);
-      }
+      });
     } catch (error) {
       if (!(error instanceof BufferRequestBudgetError)) throw error;
       for (const [accountId, problem] of problems)
         if (problem === "provider") problems.set(accountId, "request-limit");
-    } finally {
-      await ctx.runMutation(internal.bufferDelivery.finishPoll, pollResult(runId, budget));
     }
     // Links are a bonus: a refusal here never turns a good import into a failed one.
     for (const { accountId } of accounts) await resolveLinks(ctx, accountId, runId).catch(() => null);
@@ -132,7 +158,10 @@ export const linkAccounts = internalAction({
   args: { userId: v.string(), brandIds: v.array(brandIdValidator) },
   returns: v.array(v.object({ brandId: brandIdValidator, result: v.string() })),
   handler: async (ctx, { userId, brandIds }): Promise<{ brandId: BrandId; result: string }[]> => {
-    const connected = await channels(bufferAdapterContext({ remaining: 10 }));
+    const runId = crypto.randomUUID();
+    const claim = await ctx.runMutation(internal.linkedInHistory.beginLinking, { runId });
+    if (claim.refused) throw new Error(refusals[claim.refused]);
+    const connected = await withBuffer(ctx, runId, claim, async (_, found) => found);
     if (!connected) throw new Error("Buffer did not return the connected accounts.");
     const results: { brandId: BrandId; result: string }[] = [];
     for (const brandId of brandIds) {

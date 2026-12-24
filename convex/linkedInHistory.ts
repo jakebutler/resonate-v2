@@ -129,6 +129,29 @@ const started = v.object({
   channelId: v.string(),
 });
 
+const claimed = { requests: v.number(), known: v.boolean() };
+
+/** Take the shared Buffer lock, with only the requests left above the reserve. */
+async function claimRequests(ctx: MutationCtx, runId: string) {
+  const now = Date.now();
+  const monthly = (await readBufferControl(ctx))?.monthly;
+  const known = Boolean(monthly && monthly.resetsAt > now);
+  const requests = known ? Math.min(REQUESTS_PER_RUN, monthly!.remaining - MONTHLY_RESERVE) : REQUESTS_PER_RUN;
+  if (requests <= 0) return { refused: "request-limit" as const };
+  if (!(await claimPollLock(ctx, runId))) return { refused: "busy" as const };
+  return { requests, known };
+}
+
+/** For the operator's account lookup, which has no linked account to check yet. */
+export const beginLinking = internalMutation({
+  args: { runId: v.string() },
+  returns: v.union(
+    v.object(claimed),
+    v.object({ refused: v.union(v.literal("request-limit"), v.literal("busy")) }),
+  ),
+  handler: (ctx, { runId }) => claimRequests(ctx, runId),
+});
+
 /**
  * Checks who is asking, then takes the shared Buffer lock, in one step. Someone
  * without a linked account never touches the lock.
@@ -136,7 +159,7 @@ const started = v.object({
 export const begin = internalMutation({
   args: { userId: v.string(), brandId: v.optional(brandIdValidator), runId: v.string() },
   returns: v.union(
-    v.object({ accounts: v.array(started), requests: v.number() }),
+    v.object({ accounts: v.array(started), ...claimed }),
     v.object({
       refused: v.union(
         v.literal("not-linked"), v.literal("running"), v.literal("request-limit"), v.literal("busy")),
@@ -154,15 +177,12 @@ export const begin = internalMutation({
     if (!linked.length) return { refused: "not-linked" as const };
     const free = linked.filter((row) => !running(row, now));
     if (!free.length) return { refused: "running" as const };
-    const monthly = (await readBufferControl(ctx))?.monthly;
-    const requests = monthly && monthly.resetsAt > now
-      ? Math.min(REQUESTS_PER_RUN, monthly.remaining - MONTHLY_RESERVE)
-      : REQUESTS_PER_RUN;
-    if (requests <= 0) return { refused: "request-limit" as const };
-    if (!(await claimPollLock(ctx, runId))) return { refused: "busy" as const };
+    const claim = await claimRequests(ctx, runId);
+    if (claim.refused) return { refused: claim.refused };
     for (const row of free) await ctx.db.patch(row._id, { runId, startedAt: now });
     return {
-      requests,
+      requests: claim.requests,
+      known: claim.known,
       accounts: free.map((row) => ({
         accountId: row._id, organizationId: row.organizationId, channelId: row.channelId,
       })),
@@ -204,7 +224,7 @@ async function sentPost(
   }
   if (found.size) return found.size === 1 ? [...found][0] : undefined;
   // Sending a post again replaces its record. The first one still went out from it.
-  return known && (await ours(known)) ? known : undefined;
+  return known && !states.length && (await ours(known)) ? known : undefined;
 }
 
 export const save = internalMutation({
