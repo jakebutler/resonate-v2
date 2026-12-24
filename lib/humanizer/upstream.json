@@ -2,8 +2,8 @@
   "upstream": [
     {
       "repo": "blader/humanizer",
-      "sha": "a7d8ee075f06e624024beac0d4485b179a5e16ab",
-      "reviewedAt": "2026-12-18",
+      "sha": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+      "reviewedAt": "2026-12-23",
       "notes": "Editorial patterns, factual fidelity and attribution."
     },
     {
