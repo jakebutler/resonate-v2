@@ -446,6 +446,7 @@ describe("while it is being sent", () => {
   it.each([
     ["schedules", "while LinkedIn is read", "BufferHistory"], ["schedules", "while the one before it is created", "BufferCreatePost"],
     ["changes", "while LinkedIn is read", "BufferHistory"], ["changes", "while the one before it is created", "BufferCreatePost"],
+    ["changes what was just sent", "before the next one goes", "BufferQueueLimits"],
   ])("sees what the owner %s in Buffer %s", async (does, _, request) => {
     const f = await topUpFixture();
     f.fill();
@@ -455,8 +456,11 @@ describe("while it is being sent", () => {
     await f.settle();
     f.buffer.posts.splice(-5);
     f.buffer.during[request] = async () => {
+      const own = f.buffer.posts.find(({ id }) => id.startsWith("sent-"));
+      if (request === "BufferQueueLimits" && !own) return;
       f.buffer.during = {};
-      if (does === "schedules") f.buffer.byHand(await f.textOf(second), `${day(9)}T17:00:00Z`);
+      if (own && request === "BufferQueueLimits") own.text = await f.textOf(second);
+      else if (does === "schedules") f.buffer.byHand(await f.textOf(second), `${day(9)}T17:00:00Z`);
       else f.buffer.posts[0].text = await f.textOf(second);
     };
     await f.run(NOW + DAY);

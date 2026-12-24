@@ -7614,3 +7614,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - fix/check-article-in-review
+
+## 12/24/2026 15:50:11 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/topUp.test.ts
+- M	convex/topUp.ts
+- M	convex/topUpRun.ts
+- M	lib/feed/alreadyPosted.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/topUp.test.ts
+- M  convex/topUp.ts
+- M  convex/topUpRun.ts
+- M  lib/feed/alreadyPosted.ts
+
+### Branch
+
+- feat/send-confirmations

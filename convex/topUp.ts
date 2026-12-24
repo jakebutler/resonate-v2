@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { localDay } from "../lib/cadence";
-import { samePost, textPrint } from "../lib/feed/alreadyPosted";
+import { samePost, sameWriting, textPrint } from "../lib/feed/alreadyPosted";
 import { likelyFree, type QueueObservation } from "../lib/queueCapacity";
 import { dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -45,10 +45,9 @@ async function queuedNow(ctx: Reader, row: QueueObservation["providerPosts"][num
   const state = await ctx.db.query("v2ProviderStates").withIndex("by_provider_post", (q) =>
     q.eq("providerId", "buffer").eq("providerPostId", row.id)).first();
   const attempt = state?.lastAttemptId ? await ctx.db.get(state.lastAttemptId) : null;
-  const squeezed = (text?: string) => text?.replace(/\s+/g, " ").trim();
   return {
     dueAt: row.dueAt, ours: state !== null, print: row.text === undefined ? null : textPrint(row.text),
-    compared: attempt !== null && squeezed(row.text) === squeezed(attempt.submissionSnapshot.content),
+    compared: attempt !== null && sameWriting(row.text, attempt.submissionSnapshot.content),
   };
 }
 
@@ -231,7 +230,7 @@ export const next = internalMutation({
     v.object({ step: v.literal("stop") }),
     v.object({ step: v.literal("article"), articleId: v.id("v2Posts") }),
     v.object({
-      step: v.literal("send"), confirmationId: v.id("sendConfirmations"), postId: v.id("v2Posts"), reviewed: v.string(),
+      step: v.literal("send"), confirmationId: v.id("sendConfirmations"), postId: v.id("v2Posts"), reviewed: v.string(), text: v.string(),
     }),
   ),
   handler: async (ctx, { accountId, refreshed, done }) => {
@@ -253,7 +252,7 @@ export const next = internalMutation({
       if (judged.code === "over") continue;
       if (judged.code === "ready" && judged.reviewed) {
         await note(ctx, row, null);
-        return { step: "send" as const, confirmationId: row._id, postId: row.postId, reviewed: judged.reviewed };
+        return { step: "send" as const, confirmationId: row._id, postId: row.postId, reviewed: judged.reviewed, text: sentText((await ctx.db.get(row.postId))!) };
       }
       // An image that was refused is not looked at here, so its time stays as it was.
       if (judged.code === "held") await note(ctx, row, judged.held, judged.held.check !== "image");
