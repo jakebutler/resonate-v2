@@ -435,3 +435,16 @@ test("a draft that failed while the page was closed is still there, with its not
   expect(sent(fx, "articlePosts:close")).toHaveLength(2);
   expect(sent(fx, "articlePosts:close")).toContainEqual({ requestId: "kept" });
 });
+
+test("a note that was typed for a post is still there after the form was closed", async ({ page }) => {
+  await open(page, (fx) => { fx.posts = fx.posts.filter((post) => !/^(missed|draft|part)/.test(post.id)); });
+  await page.getByRole("button", { name: /^Write a post for/ }).first().click();
+  const note = dialog(page).getByLabel("Something to add (optional)");
+  await note.fill("The crew was tired.");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByText(/^You typed something for a post about/)).toBeVisible();
+  await shot(page, "writing-unsent");
+  await page.getByRole("button", { name: "Go on writing" }).click();
+  await expect(note).toHaveValue("The crew was tired.");
+});

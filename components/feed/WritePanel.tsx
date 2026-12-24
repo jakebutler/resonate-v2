@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -78,9 +78,13 @@ type FormProps = {
   /** Opens a post on top of this form. */
   onOpen: (id: string) => void;
   onClose: () => void;
+  /** What the form holds now, for when it is closed. */
+  onFill: (left: Left) => void;
 };
+/** A form as it was closed, and what it was about. */
+type Left = { request: WriteRequest; title: string };
 
-function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen, onClose }: FormProps) {
+function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen, onClose, onFill }: FormProps) {
   const articles = byRest(page.articles);
   const find = (id: string) => page.articles.find((article) => article.id === id);
   const [articleId, setArticleId] = useState(() =>
@@ -101,6 +105,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const locked = busy || unclear;
 
   const article = find(articleId);
+  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note }, title: article?.title ?? "" }));
   const open = openDays(page);
   const at = open.find((d) => d.day === day)?.at;
   const sections = options?.sections ?? [];
@@ -167,7 +172,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
           </optgroup>)}
         </select>
       </FormField>
-      {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and try again.</Notice>
+      {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and open it again. Your note is kept.</Notice>
           : <p role="status" className="text-rs-ink-muted">Reading the article…</p>
         : !choices.length && !locked ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas">Save an idea</Link></Button>}>
             There is nothing to start from. This article has no part that is long enough, and there is no newer article on its subject and no saved idea to use.</Notice>
@@ -212,21 +217,25 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
 }
 
 /** A new post about an article that is already live. It is a draft: nothing goes out before the owner confirms it. */
-export function WritePanel({ page, failed, home, ...form }: Omit<FormProps, "page"> & {
+export function WritePanel({ page, failed, home, onClose, ...form }: Omit<FormProps, "page" | "onClose" | "onFill"> & {
   page: Overview | undefined; failed: boolean; home: () => HTMLElement | null;
+  /** With what was in the form, if it was there. */
+  onClose: (left?: Left) => void;
 }) {
   const returnFocus = useReturnFocus(home);
+  const left = useRef<Left>(undefined);
+  const close = () => onClose(left.current);
   // What is typed in the form stays, also when a later read finds no articles.
   const [begun, setBegun] = useState(false);
   if (page?.articles.length && !begun) setBegun(true);
-  return <Sheet open onOpenChange={(next) => { if (!next) form.onClose(); }}>
+  return <Sheet open onOpenChange={(next) => { if (!next) close(); }}>
     <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
       <SheetHeader className="gap-1 border-b border-rs-line pr-12">
         <SheetTitle className="text-rs-xl font-semibold">Write a post about an article</SheetTitle>
         <SheetDescription className="text-rs-ink-muted">In your account’s voice, with the article’s link in it. You get a draft to read. Nothing is sent.</SheetDescription>
         {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
       </SheetHeader>
-      {page ? begun ? <WriteForm {...form} page={page} />
+      {page ? begun ? <WriteForm {...form} page={page} onClose={close} onFill={(now) => { left.current = now; }} />
           : <div className="p-4"><Notice>{noArticles(page)}</Notice></div>
         : <div className="p-4">{failed ? <Notice tone="danger">Your articles could not be loaded. Close this and try again.</Notice>
           : <p role="status" className="text-rs-ink-muted">Finding your articles…</p>}</div>}

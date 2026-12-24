@@ -74,7 +74,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [look, setLook] = useState<string>();
   const setWriting = (request?: WriteRequest) => { setLook(undefined); showForm(request); };
   const [refreshKey, setRefreshKey] = useState(0);
-  const { jobs, start, forget, reopen } = useWriting(refreshKey);
+  const { jobs, start, forget, reopen, leave } = useWriting(refreshKey);
   const own = writing && jobs.find((job) => job.from === writing);
   // The form that asked for it is still open: its draft takes its place.
   if (own?.state === "written") {
@@ -142,11 +142,11 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     setForm(undefined);
   };
   /** What became of the drafts whose form is closed. It says whose draft it is when that is not this account. */
-  const jobNotices = jobs.filter((job) => job !== own && (!writing || job.state !== "failed")).map((job) => {
-    const { brandId: owner, day: wanted, requestId } = job.args;
+  const jobNotices = jobs.filter((job) => job !== own && (!writing || !["failed", "unsent"].includes(job.state))).map((job) => {
+    const { brandId: owner, requestId } = job.args;
     const toOwner = () => { if (owner !== brandId) switchTo(owner); };
-    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => void start(job)} onForget={() => forget(job)} {...(!writing && {
-      onRead: () => { toOwner(); forget(job); if (job.state === "written") setPost({ id: job.postId, note: writtenWords({ wanted, dated: job.dated }) }); },
+    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => { if (job.state !== "unsent") void start(job); }} onForget={() => forget(job)} {...(!writing && {
+      onRead: () => { toOwner(); forget(job); if (job.state === "written") setPost({ id: job.postId, note: writtenWords({ wanted: job.args.day, dated: job.dated }) }); },
       onReopen: () => { toOwner(); setWriting(reopen(job)); },
     })} />;
   });
@@ -219,7 +219,10 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {post && <PostPanel id={post.id} brandId={brandId} page={page} note={post.note} onWrite={(articleId) => openWriting({ articleId })} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
       onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
-    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={() => setWriting(undefined)}
+    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={(left) => {
+        if (left) leave(writing, left.request, brandId, left.title);
+        setWriting(undefined);
+      }}
       own={own} notices={jobNotices} wait={jobs.some((job) => job !== own && ["writing", "unclear"].includes(job.state))}
       onWrite={(order) => void start(order)} onOpen={setLook} />}
     {/* The posts to look at here are all about the article of the form, so another one about it is written there. */}

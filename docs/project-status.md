@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 13:26:45 PST
+Last updated: 12/24/2026 13:48:03 PST
 
 ## State
 
@@ -16,25 +16,23 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 69abc26 Follow ordered drafts through lost answers, reloads and other accounts
+- 3b69798 Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
 
 ## Recent Commits
 
+- 3b69798 Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
+- fcbc4e9 Keep a failed order until it is let go of or replaced
+- b9fba16 Merge pull request #396 from jakebutler/feat/article-post-orders
 - 69abc26 Follow ordered drafts through lost answers, reloads and other accounts
 - ffe16cc Merge the server part
-- e4eaaf4 Tell what became of an ordered draft until it is dealt with
-- 3f54a33 Merge main
-- 4385b0c Keep an ordered draft and its answer until it is settled
 
 ## Local Working Tree
 
 - M  components/feed/FeedPage.tsx
-- M  components/feed/FillPanel.tsx
+- M  components/feed/JobNotice.tsx
 - M  components/feed/WritePanel.tsx
 - M  components/feed/__tests__/FeedPage.test.tsx
 - M  components/feed/useWriting.ts
-- M  convex/__tests__/articlePosts.test.ts
-- M  convex/articlePosts.ts
 - M  e2e/queue.spec.ts
 
 ## Next Agent Pickup

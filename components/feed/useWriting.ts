@@ -8,26 +8,32 @@ import { writingFailure } from "@/lib/feed/refusal";
 /** What the writing form opens with. */
 export type WriteRequest = { articleId?: string; day?: string; picked?: string; ideaId?: string; note?: string };
 type Stored = FunctionReturnType<typeof api.articlePosts.orders>[number];
+type Args = FunctionArgs<typeof api.articlePosts.write>;
 export type Order = {
-  args: FunctionArgs<typeof api.articlePosts.write>;
+  args: Args;
   title: string;
   /** The form it belongs to, while this page is open. */
   from?: WriteRequest;
   /** The failed ones it was filled in from. They are kept until the server has this one. */
   instead?: string[];
+  /** What the form held when it was closed, if that is not what was ordered. */
+  left?: WriteRequest;
 };
-export type Job = Order & (
+/** A form that was closed with a note in it that nothing was ordered with. Only this page knows it. */
+type Unsent = { state: "unsent"; args: Pick<Args, "brandId" | "requestId">; title: string; from: WriteRequest; left: WriteRequest };
+export type Job = Unsent | Order & (
   | { state: "writing" }
   | { state: "unclear" | "failed"; problem: string }
   | { state: "written"; postId: string; dated: boolean });
 
+const replacedBy = (job: Job) => (job.state === "unsent" ? [] : job.instead ?? []);
 const over = ({ state }: Job) => state === "written" || state === "failed";
 /** An order as it is known here, with what the server says came of it. */
 const withAnswer = (job: Job, there?: Stored): Job =>
-  (!there || over(job) ? job : { ...there, args: job.args, from: job.from, instead: job.instead });
-const same = (id: string) => ({ args }: Order) => args.requestId === id;
+  (!there || job.state === "unsent" || over(job) ? job : { ...there, args: job.args, from: job.from, instead: job.instead });
+const same = (id: string) => ({ args }: { args: { requestId: string } }) => args.requestId === id;
 /** Everything that was filled in for an order. */
-const filled = ({ args: { articleId, day = "", start, note } }: Order): WriteRequest => ({
+const ordered = ({ args: { articleId, day = "", start, note } }: Order): WriteRequest => ({
   articleId, day, note,
   ...(start.kind === "idea" ? { picked: "idea", ideaId: start.ideaId } : { picked: start.kind === "article" ? `article:${start.articleId}` : `section:${start.key}` }),
 });
@@ -58,7 +64,7 @@ export function useWriting(refreshKey: number) {
   const [closed, setClosed] = useState<string[]>([]);
   const told = useRef(new Set<string>());
   useEffect(() => {
-    const replaced = given.filter(({ args }) => stored.some(same(args.requestId))).flatMap(({ instead }) => instead ?? []);
+    const replaced = given.filter(({ args }) => stored.some(same(args.requestId))).flatMap(replacedBy);
     for (const requestId of [...closed, ...replaced]) if (!told.current.has(requestId)) {
       told.current.add(requestId);
       // Not worth a word. Should it go wrong, the notice is there again next time.
@@ -66,7 +72,7 @@ export function useWriting(refreshKey: number) {
     }
   }, [closed, given, stored, close]);
 
-  const gone = [...closed, ...given.flatMap(({ instead }) => instead ?? [])];
+  const gone = [...closed, ...given.flatMap(replacedBy)];
   const jobs: Job[] = [
     ...given.map((job) => withAnswer(job, stored.find(same(job.args.requestId)))),
     ...stored.filter(({ args }) => !given.some(same(args.requestId))),
@@ -76,11 +82,16 @@ export function useWriting(refreshKey: number) {
   /** Once it is known what came of an order, a lost answer does not change that. */
   const tell = (job: Job) => setGiven((old) => (old.some((other) => same(job.args.requestId)(other) && over(other)) ? old : put(old, job)));
   /** Only for what the owner has read or lets go of: a note that was typed goes with it. */
-  const forget = (...done: Job[]) => { if (done.length) setClosed((old) => [...old, ...done.flatMap(({ args, instead = [] }) => [args.requestId, ...instead])]); };
+  const forget = (...done: Job[]) => {
+    const orders = done.filter(({ state }) => state !== "unsent");
+    if (orders.length) setClosed((old) => [...old, ...orders.flatMap((job) => [job.args.requestId, ...replacedBy(job)])]);
+    if (orders.length < done.length) setGiven((old) => old.filter((job) => job.state !== "unsent" || !done.some(same(job.args.requestId))));
+  };
   async function start({ args, title, from, instead = [] }: Order) {
     // The same form once more takes the place of its last try.
-    const last = jobs.filter((job) => from && job.from === from && job.state === "failed");
-    const order = { args, title, from, instead: [...instead, ...last.flatMap((job) => [job.args.requestId, ...(job.instead ?? [])])] };
+    const last = jobs.filter((job) => from && job.from === from);
+    forget(...last.filter(({ state }) => state === "unsent"));
+    const order = { args, title, from, instead: [...instead, ...last.filter(({ state }) => state === "failed").flatMap((job) => [job.args.requestId, ...replacedBy(job)])] };
     tell({ ...order, state: "writing" });
     try {
       tell({ ...order, state: "written", ...await write(args) });
@@ -88,11 +99,18 @@ export function useWriting(refreshKey: number) {
       tell({ ...order, ...writingFailure(error) });
     }
   }
-  /** Puts an order that failed back into a form, with what was said about it. */
+  /** Puts what was not written back into a form, with what was said about it. */
   function reopen(job: Job) {
-    const from = filled(job);
+    const from = job.state === "unsent" ? { ...job.left } : { ...(job.left ?? ordered(job)) };
     setGiven((old) => put(old, { ...job, from }));
     return from;
   }
-  return { jobs, start, forget, reopen };
+  /** A form is closed. What was ordered in it goes on. What it held is kept, once there is a note in it or an order. */
+  function leave(from: WriteRequest, left: WriteRequest, brandId: Args["brandId"], title: string) {
+    const own = jobs.find((job) => job.from === from);
+    if (own?.state === "unsent" && !left.note?.trim()) forget(own);
+    else if (own) setGiven((old) => old.map((job) => (same(own.args.requestId)(job) ? { ...job, left, ...(job.state === "unsent" && { title }) } : job)));
+    else if (left.note?.trim()) setGiven((old) => put(old, { state: "unsent", args: { brandId, requestId: crypto.randomUUID() }, title, from, left }));
+  }
+  return { jobs, start, forget, reopen, leave };
 }
