@@ -378,7 +378,7 @@ export async function readPublishReadiness(
     earlierCheck(earlier),
     ...(published ? [fail(
       "already-published",
-      published.code === "asked" ? "This looks like a post that is already on LinkedIn." : publicationHoldMessage(published),
+      published.code === "asked" ? "This looks like a post that is already out or on its way." : publicationHoldMessage(published),
       action("feed.answer"),
     )] : []),
     until

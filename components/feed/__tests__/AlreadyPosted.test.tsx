@@ -18,7 +18,7 @@ vi.mock("convex/react", () => ({
 const postId = "post" as Id<"v2Posts">;
 const post = {
   text: "My draft", timezone: "UTC", canEdit: true, receipt: null as string | null,
-  question: { id: "found", text: "What went out", at: Date.parse("2026-02-11T12:00:00Z"), url: "https://www.linkedin.com/feed/update/1", seen: "pair", from: null as string | null },
+  question: { id: "found", text: "What went out", at: Date.parse("2026-02-11T12:00:00Z"), url: "https://www.linkedin.com/feed/update/1", seen: "pair", coming: false, from: null as string | null },
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -40,6 +40,16 @@ it("shows both texts and sends each answer with what was on the screen", async (
   fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
   await waitFor(() => expect(answered).toHaveBeenCalledTimes(2));
   expect(fx.keep).toHaveBeenCalledExactlyOnceWith(args);
+});
+
+it("does not call a post out while it still waits in Buffer", async () => {
+  fx.detail = { ...post, question: { ...post.question, coming: true, url: null, from: "The other draft" } };
+  render(<AlreadyPosted postId={postId} />);
+  expect(screen.getByText(/On its way, Feb 11/)).toBeVisible();
+  expect(screen.getByText(/already sending that one, from “The other draft”/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /already out/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
+  await waitFor(() => expect(fx.keep).toHaveBeenCalledExactlyOnceWith({ postId, publishedId: "found", seen: "pair" }));
 });
 
 it("shows the server’s reason, but never the text of an unexpected error", async () => {
@@ -68,12 +78,12 @@ it("lets a post marked by mistake come back, and gives a viewer no buttons", asy
 
 it("answers inside the schedule review, then checks the post again", async () => {
   const blocked = { ready: false, route: { kind: "brand-route" }, checks: [
-    { id: "already-published", result: "fail", sentence: "This looks like a post that is already on LinkedIn.", fix: { kind: "action", target: "feed.answer" } },
+    { id: "already-published", result: "fail", sentence: "This looks like a post that is already out or on its way.", fix: { kind: "action", target: "feed.answer" } },
   ] };
   fx.readiness = blocked;
   fx.prepare.mockResolvedValue(blocked);
   render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
-  expect(await screen.findByText("This looks like a post that is already on LinkedIn.")).toBeVisible();
+  expect(await screen.findByText("This looks like a post that is already out or on its way.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "How to fix" })).toBeNull();
   const ready = { ready: true, checks: [], reviewed: "r", route: { kind: "brand-route" }, preview: { text: "My draft", accountLabel: "Page", date: "2035-01-01", time: "09:00", timezone: "UTC" } };
   fx.keep.mockImplementation(async () => { fx.readiness = ready; fx.prepare.mockResolvedValue(ready); return null; });

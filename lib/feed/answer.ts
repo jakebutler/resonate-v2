@@ -49,7 +49,7 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
     open: open.length,
     problems: problems.length,
     missed: missed.length,
-    sending: items.filter((i) => i.status === "sending" && soon(i)).length,
+    sending: items.filter((i) => i.status === "sending").length,
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };

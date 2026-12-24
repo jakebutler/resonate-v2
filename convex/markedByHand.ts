@@ -1,83 +1,107 @@
-import { samePost, textPrint } from "../lib/feed/alreadyPosted";
-import { sameLinkedInPost } from "../lib/linkedInLinks";
+import { probablePairs, textPrint, TYPED_DAY_MS } from "../lib/feed/alreadyPosted";
+import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { BrandId } from "./campaignAccess";
 import { sha256 } from "./queueDispatch";
 
 type Reader = QueryCtx | MutationCtx;
-type Receipt = Doc<"manualPublications">;
-/** The newest marked posts of one brand that are still compared with drafts and imports. */
-const RECEIPTS = 200;
-/** How far the day the owner typed can be from the real one. */
-const TYPED_DAY_MS = 7 * 86_400_000;
+export type Receipt = Doc<"manualPublications">;
+type Row = Doc<"linkedInPosts">;
+/** When and where it went out, the imported post it is, and whether another Resonate post stands for it. */
+export type Known = { at: number; url?: string; row: Row | null; repeat: boolean };
+export const MATCH_DAYS_MS = TYPED_DAY_MS;
 
 export function manualPublication(ctx: Reader, postId: Id<"v2Posts">) {
   return ctx.db.query("manualPublications").withIndex("by_post", (q) => q.eq("postId", postId)).first();
 }
-export function manualPublications(ctx: Reader, userId: string, brandId: BrandId) {
-  return ctx.db
-    .query("manualPublications")
-    .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
-    .order("desc")
-    .take(RECEIPTS);
-}
-/** Which record an "undo" was clicked for. A corrected one is another record. */
+/** Which record was on the screen. A corrected one is another record. */
 export const receiptVersion = (receipt: Receipt) =>
-  sha256(JSON.stringify([receipt._id, receipt.at, receipt.url, receipt.linkedInPostId]));
+  sha256(JSON.stringify([receipt._id, receipt.at, receipt.url, receipt.publishedId]));
+
+/**
+ * When and where a marked post went out, as far as is known now. It is a
+ * repeat while another Resonate post stands for the same publication. Worked
+ * out on every read, so taking one record back never touches another.
+ */
+export async function resolveReceipt(ctx: Reader, receipt: Receipt): Promise<Known> {
+  const own = { at: receipt.at, url: receipt.url, row: null, repeat: false };
+  if (!receipt.publishedId) return own;
+  const marked = ctx.db.normalizeId("manualPublications", receipt.publishedId);
+  if (marked) {
+    const other = await ctx.db.get(marked);
+    return other ? { ...(await resolveReceipt(ctx, other)), repeat: true } : own;
+  }
+  const sentId = ctx.db.normalizeId("v2PublishAttempts", receipt.publishedId);
+  if (sentId) {
+    const attempt = await ctx.db.get(sentId);
+    return { ...own, repeat: Boolean(attempt && (await ctx.db.get(attempt.postId))) };
+  }
+  const rowId = ctx.db.normalizeId("linkedInPosts", receipt.publishedId);
+  const row = rowId && (await ctx.db.get(rowId));
+  if (!row) return own;
+  const first = await ctx.db.query("manualPublications").withIndex("by_published", (q) => q.eq("publishedId", rowId)).first();
+  const sent = row.postId !== undefined && row.postId !== receipt.postId && (await ctx.db.get(row.postId)) !== null;
+  return { at: row.sentAt, url: row.url ?? receipt.url, row, repeat: sent || first?._id !== receipt._id };
+}
+
+/**
+ * The same for several at once, beside what was imported. A record that was
+ * never tied to an imported post is paired by its words, so a list does not
+ * show one publication twice. That is a guess: it is never stored, and nothing
+ * that decides about sending reads it. `claimed` are the imported posts that a
+ * marked one already stands for.
+ */
+export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], rows: readonly Row[]) {
+  const known = new Map<Id<"manualPublications">, Known>();
+  for (const receipt of receipts) known.set(receipt._id, await resolveReceipt(ctx, receipt));
+  const claimed = new Set([...known.values()].flatMap(({ row }) => (row ? [row._id] : [])));
+  const loose = receipts.filter(({ _id }) => !known.get(_id)!.row && !known.get(_id)!.repeat);
+  const apart = new Set<string>();
+  for (const { _id, postId } of loose)
+    for (const { publishedId } of await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())
+      apart.add(`${_id} ${publishedId}`);
+  const pairs = loose.length ? probablePairs(
+    loose.map(({ _id, text, at, url }) => ({ id: _id as string, print: textPrint(text), at, url })),
+    rows.filter((row) => !row.postId && !claimed.has(row._id))
+      .map((row) => ({ id: row._id as string, print: textPrint(row.text, historyLinkKeys(row)), at: row.sentAt, url: row.url, row })),
+    (receiptId, rowId) => apart.has(`${receiptId} ${rowId}`),
+  ) : null;
+  for (const { _id } of loose) {
+    const row = pairs?.get(_id)?.row;
+    if (!row) continue;
+    const { url, ...rest } = known.get(_id)!;
+    known.set(_id, { ...rest, row, url: url ?? row.url });
+    claimed.add(row._id);
+  }
+  return { known, claimed };
+}
 
 /** For lists of posts: when a post went out by hand, and whether another post already stands for it. */
 export async function postedByHand(ctx: Reader, post: Doc<"v2Posts">) {
   const receipt = post.channelId === "linkedin" && post.status === "published" ? await manualPublication(ctx, post._id) : null;
-  return { postedAt: receipt?.at ?? null, postedCopy: Boolean(receipt?.copyOf) };
-}
-
-async function join(ctx: MutationCtx, receipt: Receipt, row: Doc<"linkedInPosts">) {
-  const guess = receipt.linkedInPostId ? await ctx.db.get(receipt.linkedInPostId) : null;
-  if (guess?.postId === receipt.postId) await ctx.db.patch(guess._id, { postId: undefined });
-  await ctx.db.patch(row._id, { postId: receipt.postId });
-  // From now on the imported record says when and where it went out.
-  await ctx.db.patch(receipt._id, { linkedInPostId: row._id, at: row.sentAt, url: row.url ?? receipt.url });
-  // Drafts the owner told apart from this post stay told apart.
-  const answers = await ctx.db.query("postedAnswers").withIndex("by_published", (q) => q.eq("publishedId", receipt._id)).collect();
-  for (const { userId, postId, texts } of answers)
-    await ctx.db.insert("postedAnswers", { userId, postId, publishedId: row._id, texts: [texts[0], row.text] });
+  const known = receipt && (await resolveReceipt(ctx, receipt));
+  return { postedAt: known?.at ?? null, postedCopy: known?.repeat ?? false };
 }
 
 /**
- * Finds the imported post for everything the owner marked before the import
- * had seen it. An address the owner typed decides alone, even over an earlier
- * guess. Without one, the words have to match close to that day, and only when
- * no other pair is possible. A pair the owner told apart is never joined.
+ * The owner can type an address before the import has seen that post. Once it
+ * has, the two are the same post for certain. Similar words are never enough.
  */
-export async function joinMarked(
-  ctx: MutationCtx, account: Doc<"linkedInAccounts">, rows: Doc<"linkedInPosts">[], complete: boolean,
+export async function linkAddresses(
+  ctx: MutationCtx, account: Doc<"linkedInAccounts">, readRows: () => Promise<Row[]>,
 ) {
-  const receipts = (await manualPublications(ctx, account.userId, account.brandId)).filter((r) => !r.copyOf);
-  const taken = new Set<string>();
-  for (const receipt of receipts) {
-    if (!receipt.typedUrl) continue;
-    const found = rows.filter((row) => sameLinkedInPost(row.url, receipt.typedUrl));
-    if (found.length !== 1 || (found[0].postId && found[0].postId !== receipt.postId) || taken.has(found[0]._id)) continue;
-    taken.add(found[0]._id).add(receipt._id);
-    if (receipt.linkedInPostId !== found[0]._id) await join(ctx, receipt, found[0]);
-  }
-  // A later page of a half-finished import could hold a better match.
-  if (!complete) return;
-  const free = rows.filter((row) => !row.postId && !taken.has(row._id)).map((row) => ({ row, print: textPrint(row.text) }));
-  const pairs: { receipt: Receipt; row: Doc<"linkedInPosts"> }[] = [];
-  for (const receipt of receipts) {
-    if (receipt.linkedInPostId || taken.has(receipt._id)) continue;
-    const print = textPrint(receipt.text);
-    const near = free.filter((other) =>
-      Math.abs(receipt.at - other.row.sentAt) < TYPED_DAY_MS &&
-      sameLinkedInPost(other.row.url, receipt.typedUrl) !== false && samePost(print, other.print));
-    if (!near.length) continue;
+  const waiting = (await ctx.db
+    .query("manualPublications")
+    .withIndex("by_user_brand_and_published", (q) =>
+      q.eq("userId", account.userId).eq("brandId", account.brandId).eq("publishedId", undefined))
+    .collect()).filter((receipt) => receipt.url);
+  if (!waiting.length) return;
+  const rows = await readRows();
+  for (const receipt of waiting) {
+    const found = rows.filter((row) => sameLinkedInPost(row.url, receipt.url));
+    if (found.length !== 1) continue;
     const answers = await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", receipt.postId)).collect();
-    for (const { row } of near)
-      if (!answers.some((answer) => answer.publishedId === row._id)) pairs.push({ receipt, row });
+    if (answers.some((answer) => answer.publishedId === found[0]._id)) continue;
+    await ctx.db.patch(receipt._id, { publishedId: found[0]._id, at: found[0].sentAt });
   }
-  const only = (match: (pair: (typeof pairs)[number]) => boolean) => pairs.filter(match).length === 1;
-  for (const { receipt, row } of pairs)
-    if (only((pair) => pair.receipt === receipt) && only((pair) => pair.row === row)) await join(ctx, receipt, row);
 }

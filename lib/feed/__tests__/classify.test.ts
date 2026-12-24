@@ -114,6 +114,10 @@ describe("the sentence at the top", () => {
       sentence: "Your feed is covered through Thursday, Feb 5", detail: "1 post is still being sent to Buffer.",
     });
     expect(words([on("2026-02-03")], rest("2026-02-03")).sentence).toBe("Your next post is on its way to Buffer");
+    // Its time can pass while Buffer is still answering.
+    expect(words([item("s", { status: "sending", at: now - 60_000 })], full.filter((d) => d !== "2026-02-02")).sentence)
+      .not.toMatch(/Nothing is planned/);
+    expect(answer([item("s", { status: "sending", at: now - 60_000 })], full).counts.sending).toBe(1);
     // One open day beside it: "everything else" is not covered either.
     expect(words([on("2026-02-03")], rest("2026-02-03").filter((d) => d !== "2026-02-10"))).toMatchObject({
       sentence: "Tuesday, Feb 10 is open", detail: "1 post is still being sent to Buffer.",

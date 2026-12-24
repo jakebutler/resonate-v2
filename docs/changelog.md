@@ -6472,3 +6472,63 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 01:56:29 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/SeriesWorkspace.tsx
+- M	components/__tests__/SeriesWorkspace.test.tsx
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	convex/__tests__/bufferText.test.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/schema.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  components/SeriesWorkspace.tsx
+- M  components/__tests__/SeriesWorkspace.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  convex/__tests__/bufferText.test.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/schema.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/queue-feed

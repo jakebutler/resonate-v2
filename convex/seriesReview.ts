@@ -205,6 +205,7 @@ export async function reviewRow(
     .withIndex("by_post", (q) => q.eq("postId", post._id))
     .order("desc")
     .first();
+  const posted = await postedByHand(ctx, post);
   const snapshot = {
     post,
     finalContent:
@@ -218,7 +219,7 @@ export async function reviewRow(
     approvalError,
     ...source,
     providerState: state,
-    ...(await postedByHand(ctx, post)),
+    ...posted,
   };
   const reviewVersion = JSON.stringify([
     postScheduleVersion(post),
@@ -233,6 +234,8 @@ export async function reviewRow(
     source,
     approvalError,
     holds,
+    // Only there when it was marked, so reviews of other posts stay valid.
+    ...(posted.postedAt === null ? [] : [posted]),
   ]);
   return { snapshot, editorialVersion: editorialVersion(post), reviewVersion };
 }

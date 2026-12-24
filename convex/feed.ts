@@ -3,25 +3,26 @@ import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
-import { sameLinkedInPost } from "../lib/linkedInLinks";
+import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { currentChannelLimit } from "../lib/queueCapacity";
+import { dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  dueAt, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
+  feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
-import { historyLinkKeys, linkedInAccountFor } from "./linkedInHistory";
+import { linkedInAccountFor } from "./linkedInHistory";
 import { getOwnedPost } from "./ownedPost";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { manualPublication, manualPublications, receiptVersion } from "./markedByHand";
+import { manualPublication, receiptVersion } from "./markedByHand";
 import {
-  importedCopy, markedCopy, matchTexts, seenVersion, sentText, type PublishedCopy,
+  importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy,
 } from "./publicationHold";
 import { writeSchedule } from "./publishing";
 import { queueCapacity } from "./queuePlanning";
@@ -41,7 +42,7 @@ function articleView(feed: Feed, articleId: Id<"v2Posts"> | null) {
 }
 
 function postRow(feed: Feed, entry: FeedEntry) {
-  const { post, place, published, question, evidence } = entry;
+  const { post, place, published, question, marked } = entry;
   return {
     kind: "post" as const,
     id: post._id as string,
@@ -53,7 +54,7 @@ function postRow(feed: Feed, entry: FeedEntry) {
     approved: post.approvalState === "approved",
     article: articleView(feed, entry.articleId),
     series: entry.series,
-    url: evidence.manualReceipt?.url ?? published?.url ?? null,
+    url: marked?.url ?? published?.url ?? null,
     impressions: published?.metrics?.impressions ?? null,
     question: question?.id ?? null,
     canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
@@ -193,7 +194,7 @@ export const detail = query({
       ...row,
       question: question && {
         id: question.id, text: question.text, at: question.sentAt, url: question.url ?? null,
-        impressions: question.impressions, seen: await seenVersion(entry!.post, question),
+        impressions: question.impressions, coming: question.coming, seen: await seenVersion(entry!.post, question),
         /** Another post in Resonate that it went out from. */
         from: (question.postId && feed.entries.find(({ post }) => post._id === question.postId)?.post.title) ?? null,
       },
@@ -306,40 +307,41 @@ export const acceptDates = mutation({
   },
 });
 
-/** An imported post on the same account as this Resonate post. */
-async function accountRow(ctx: QueryCtx, post: Doc<"v2Posts">, id: Id<"linkedInPosts">) {
+/** The published post an answer is about, if it is this person's, on this account and still what it was. */
+async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedCopy["id"]) {
+  const mine = (row: { userId: string; brandId: string } | null) => row?.userId === post.userId && row.brandId === post.brandId;
+  const receiptId = ctx.db.normalizeId("manualPublications", id);
+  if (receiptId) {
+    const receipt = await ctx.db.get(receiptId);
+    if (!receipt || !mine(receipt)) throw refuse("That post is no longer marked as published.", post._id);
+    return markedCopy(ctx, receipt);
+  }
+  const attemptId = ctx.db.normalizeId("v2PublishAttempts", id);
+  if (attemptId) {
+    const attempt = await ctx.db.get(attemptId);
+    const copy = attempt && mine({ userId: attempt.userId, brandId: attempt.submissionSnapshot.brandId }) ? await sentCopy(ctx, attempt) : null;
+    if (!copy) throw refuse("That post is no longer going out.", post._id);
+    return copy;
+  }
   const account = await linkedInAccountFor(ctx, post.userId, post.brandId);
-  const row = await ctx.db.get(id);
+  const row = await ctx.db.get(id as Id<"linkedInPosts">);
   if (!account || !row || row.userId !== post.userId ||
       row.organizationId !== account.organizationId || row.channelId !== account.channelId)
     throw refuse("That LinkedIn post is not on this account.", post._id);
-  return row;
+  return importedCopy(row);
 }
 
-async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedCopy["id"]) {
-  const receiptId = ctx.db.normalizeId("manualPublications", id);
-  if (!receiptId) return importedCopy(await accountRow(ctx, post, id as Id<"linkedInPosts">));
-  const receipt = await ctx.db.get(receiptId);
-  if (!receipt || receipt.copyOf || receipt.userId !== post.userId || receipt.brandId !== post.brandId)
-    throw refuse("That post is no longer marked as published.", post._id);
-  return markedCopy(receipt);
-}
-
-/** What is already known to be at this address. */
+/**
+ * What is already known to be at this address. An older post is found by the
+ * next import instead.
+ */
 async function atAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
-  const marked = (await manualPublications(ctx, post.userId, post.brandId))
-    .find((receipt) => !receipt.copyOf && sameLinkedInPost(receipt.url, url));
-  if (marked) return markedCopy(marked);
-  const account = await linkedInAccountFor(ctx, post.userId, post.brandId);
-  if (!account) return null;
-  const rows = await ctx.db
-    .query("linkedInPosts")
-    .withIndex("by_account_and_sent", (q) =>
-      q.eq("userId", account.userId).eq("organizationId", account.organizationId).eq("channelId", account.channelId))
-    .order("desc")
-    .take(500);
-  const row = rows.find((row) => sameLinkedInPost(row.url, url));
-  return row ? importedCopy(row) : null;
+  const { copies } = await recentCopies(ctx, post.userId, post.brandId, await linkedInAccountFor(ctx, post.userId, post.brandId));
+  for (const { read } of copies) {
+    const copy = await read(ctx);
+    if (copy && sameLinkedInPost(copy.url, url)) return copy;
+  }
+  return null;
 }
 
 /** The answer was given for this text. Editing the draft, or a newer import, asks again. */
@@ -372,21 +374,19 @@ export const markPosted = mutation({
       throw refuse("Buffer has a record of sending this post. Check that first.", post._id);
     const chosen = args.publishedId ? await publishedCopy(ctx, post, args.publishedId) : null;
     await assertSeen(post, chosen, args.seen);
+    if (chosen?.coming) throw refuse("That post has not gone out yet.", post._id);
     const copy = chosen ?? (url ? await atAddress(ctx, post, url) : null);
-    // Two drafts with the same text can both be the post that went out. The first one stands for it.
-    const other = copy?.postId && copy.postId !== post._id && (await ctx.db.get(copy.postId)) ? copy.postId : null;
-    if (other && !chosen) throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
+    // Two drafts can both be the post that went out, but only the owner can say so. An address alone does not.
+    if (!chosen && copy?.postId && copy.postId !== post._id && (await ctx.db.get(copy.postId)))
+      throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
     const at = copy?.sentAt ?? args.at;
     if (at === undefined || !Number.isFinite(at) || at > Date.now() + 5 * 60_000 || at < Date.UTC(2010, 0, 1))
       throw refuse("Choose the day it went out.", post._id);
     const now = Date.now();
-    const rowId = copy && !other && copy.postId !== post._id ? ctx.db.normalizeId("linkedInPosts", copy.id) : null;
     await ctx.db.insert("manualPublications", {
       userId, brandId: post.brandId, postId: post._id, text: sentText(post), at, url: copy?.url ?? url,
-      previousStatus: post.status,
-      ...(url ? { typedUrl: url } : {}), ...(rowId ? { linkedInPostId: rowId } : {}), ...(other ? { copyOf: other } : {}),
+      publishedId: copy?.id, previousStatus: post.status,
     });
-    if (rowId) await ctx.db.patch(rowId, { postId: post._id });
     // Nothing will be sent for this post, so it must not keep a place in Buffer.
     for (const slot of evidence.reservations)
       if (slot.status === "reserved") await ctx.db.patch(slot._id, { status: "released", actor: userId, updatedAt: now });
@@ -399,25 +399,7 @@ export const markPosted = mutation({
   },
 });
 
-async function takeBack(ctx: MutationCtx, post: Doc<"v2Posts">, receipt: Doc<"manualPublications">) {
-  const row = receipt.linkedInPostId ? await ctx.db.get(receipt.linkedInPostId) : null;
-  if (row?.postId === post._id) {
-    await accountRow(ctx, post, row._id);
-    await ctx.db.patch(row._id, { postId: undefined });
-  }
-  await ctx.db.delete(receipt._id);
-  // Only take back what marking changed. A record that arrived meanwhile stays.
-  const before = receipt.previousStatus as Doc<"v2Posts">["status"];
-  const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
-  if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
-    await ctx.db.patch(post._id, { status: before, updatedAt: Date.now() });
-  await audit(ctx, {
-    userId: post.userId, brandId: post.brandId, postId: post._id, action: "feed.unmarked_posted",
-    summary: "No longer marked as published by hand.",
-  });
-}
-
-/** Undo "I posted this myself", for the record that was on the screen. */
+/** Undo "I posted this myself", for the record that was on the screen. Nothing else changes. */
 export const undoPosted = mutation({
   args: { postId: v.id("v2Posts"), receipt: v.string() },
   returns: v.null(),
@@ -428,12 +410,16 @@ export const undoPosted = mutation({
     if (!receipt) return null;
     if (args.receipt !== (await receiptVersion(receipt)))
       throw refuse("This record changed since you opened it. Look at it again.", post._id);
-    await takeBack(ctx, post, receipt);
-    // Without the publication they repeat, its repeats are drafts again.
-    for (const repeat of await ctx.db.query("manualPublications").withIndex("by_copy", (q) => q.eq("copyOf", post._id)).collect()) {
-      const other = await ctx.db.get(repeat.postId);
-      if (other) await takeBack(ctx, other, repeat);
-    }
+    await ctx.db.delete(receipt._id);
+    // Only take back what marking changed. A record that arrived meanwhile stays.
+    const before = receipt.previousStatus as Doc<"v2Posts">["status"];
+    const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
+    if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
+      await ctx.db.patch(post._id, { status: before, updatedAt: Date.now() });
+    await audit(ctx, {
+      userId, brandId: post.brandId, postId: post._id, action: "feed.unmarked_posted",
+      summary: "No longer marked as published by hand.",
+    });
     return null;
   },
 });
