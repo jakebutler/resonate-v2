@@ -2,6 +2,8 @@ import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
+import { manualPublication } from "./markedByHand";
+import { publicationHoldMessage } from "./publicationHold";
 import { v } from "convex/values";
 import {
   query,
@@ -437,6 +439,7 @@ export async function buildQueuePlan(
     let dueAt: string | null = null;
     let reason: string | null = null;
     if (route.kind !== "brand-route") reason = routeRefusal(route);
+    else if (await manualPublication(ctx, post._id)) reason = publicationHoldMessage({ code: "published" });
     else if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;
     else if (
       post.approvalState !== "approved" ||

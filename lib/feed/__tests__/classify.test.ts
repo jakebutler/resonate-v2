@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { feedAnswer, type AnswerItem } from "../answer";
+import { answerWords } from "../words";
 import { classifyPost, feedState, type FeedFacts } from "../classify";
 import { feedWeeks } from "../schedule";
 
@@ -103,6 +104,23 @@ describe("the sentence at the top", () => {
     const result = answer([], full);
     expect(result.action).toEqual({ code: "none", through: "2026-02-17" });
     expect(result.counts.open).toBe(0);
+  });
+  it("never calls the feed covered past a post Buffer has not accepted yet", () => {
+    const words = (items: AnswerItem[], days: string[]) => answerWords(answer(items, days), () => undefined);
+    const on = (day: string) => item("s", { status: "sending", at: Date.parse(`${day}T09:00:00Z`) });
+    const rest = (day: string) => full.filter((d) => d !== day);
+    expect(answer([on("2026-02-10")], rest("2026-02-10")).action).toEqual({ code: "none", through: "2026-02-05" });
+    expect(words([on("2026-02-10")], rest("2026-02-10"))).toMatchObject({
+      sentence: "Your feed is covered through Thursday, Feb 5", detail: "1 post is still being sent to Buffer.",
+    });
+    expect(words([on("2026-02-03")], rest("2026-02-03")).sentence).toBe("Your next post is on its way to Buffer");
+    // One open day beside it: "everything else" is not covered either.
+    expect(words([on("2026-02-03")], rest("2026-02-03").filter((d) => d !== "2026-02-10"))).toMatchObject({
+      sentence: "Tuesday, Feb 10 is open", detail: "1 post is still being sent to Buffer.",
+    });
+    // A later post that still needs a yes ends the promise as well.
+    const later = item("n", { status: "not-confirmed", need: "send", at: Date.parse("2026-02-17T09:00:00Z") });
+    expect(answer([later], [...rest("2026-02-17"), "2026-02-18"]).action).toEqual({ code: "none", through: "2026-02-12" });
   });
   it("does not nag about missed posts when every day is covered", () => {
     expect(answer([item("m", { status: "missed", need: "new-date", at: now - HOUR })], full).action.code).toBe("none");

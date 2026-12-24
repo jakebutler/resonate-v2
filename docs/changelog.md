@@ -6400,3 +6400,75 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 01:36:44 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/SeriesReviewPanel.tsx
+- M	components/SeriesWorkspace.tsx
+- M	components/__tests__/calendarView.test.ts
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/calendarItem.ts
+- M	components/publishing/calendarView.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- A	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queuePlanning.ts
+- M	convex/series.ts
+- M	convex/seriesReview.ts
+- M	lib/__tests__/linkedInLinks.test.ts
+- M	lib/deliverySummary.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
+
+### Working Tree Snapshot
+
+- M  components/SeriesReviewPanel.tsx
+- M  components/SeriesWorkspace.tsx
+- M  components/__tests__/calendarView.test.ts
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- A  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queuePlanning.ts
+- M  convex/series.ts
+- M  convex/seriesReview.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/deliverySummary.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
+
+### Branch
+
+- feat/queue-feed

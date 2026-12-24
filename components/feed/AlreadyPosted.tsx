@@ -15,7 +15,12 @@ function Text({ label, text, url }: { label: string; text: string; url?: string 
 }
 
 /** Is this draft the same as a post that is already on LinkedIn? Only the owner can say. */
-export function AlreadyPosted({ postId, onAnswered }: { postId: Id<"v2Posts">; onAnswered?: () => void }) {
+export function AlreadyPosted({ postId, sentence, onAnswered }: {
+  postId: Id<"v2Posts">;
+  /** Why this is shown, when nothing around it says so. */
+  sentence?: string;
+  onAnswered?: () => void;
+}) {
   const post = useQuery(api.feed.detail, { id: postId });
   const markPosted = useMutation(api.feed.markPosted);
   const keepSeparate = useMutation(api.feed.keepSeparate);
@@ -36,19 +41,23 @@ export function AlreadyPosted({ postId, onAnswered }: { postId: Id<"v2Posts">; o
   }
   if (post === undefined) return <p role="status" className="text-rs-ink-muted">Finding the other post…</p>;
   const question = post?.question;
-  const pair = question && { postId, linkedInPostId: question.id, seen: question.seen };
+  const pair = question && { postId, publishedId: question.id, seen: question.seen };
+  const receipt = post?.receipt;
+  if (!question && !receipt) return null;
   return <div className="space-y-3">
+    {sentence && <p>{sentence}</p>}
     {question && <div className="grid gap-3 sm:grid-cols-2">
       <Text label="This draft" text={post.text} />
       <Text label={`On LinkedIn, ${dateWords(question.at, post.timezone)}`} text={question.text} url={question.url} />
     </div>}
+    {question?.from && <p className="text-rs-sm text-rs-ink-muted">It went out from “{question.from}”.</p>}
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
     {post?.canEdit && <div className="flex flex-wrap gap-2">
       {pair && <>
         <Button disabled={busy} onClick={() => void answer(() => markPosted(pair))}>Yes, it is already out</Button>
         <Button variant="secondary" disabled={busy} onClick={() => void answer(() => keepSeparate(pair))}>No, a different post</Button>
       </>}
-      {post.markedByHand && <Button variant="secondary" disabled={busy} onClick={() => void answer(() => undoPosted({ postId }))}>It is not on LinkedIn</Button>}
+      {receipt && <Button variant="secondary" disabled={busy} onClick={() => void answer(() => undoPosted({ postId, receipt }))}>It is not on LinkedIn</Button>}
     </div>}
   </div>;
 }

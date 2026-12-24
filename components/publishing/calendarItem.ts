@@ -42,6 +42,8 @@ export type PersistedCalendarItem = {
   };
   /** When the owner posted it by hand, if they did. */
   postedAt?: number | null;
+  /** Another post already stands for that publication. */
+  postedCopy?: boolean;
   articlePublication?: import("@/convex/_generated/dataModel").Doc<"articlePublications">|null;
   intent?: {
     _id?: Id<"v2PublishingIntents">;

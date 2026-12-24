@@ -1,4 +1,5 @@
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
+import { postedByHand } from "./markedByHand";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import {
@@ -328,7 +329,7 @@ export const entries = query({
                 .order("desc")
                 .first()
             : null;
-        posts.push({ post, providerState, articlePublication });
+        posts.push({ post, providerState, articlePublication, ...(await postedByHand(ctx, post)) });
       }
       page.push(
         posts.length === parsed.postIds.length

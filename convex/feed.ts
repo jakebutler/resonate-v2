@@ -3,7 +3,7 @@ import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
-import { linkKey } from "../lib/linkedInLinks";
+import { sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { currentChannelLimit } from "../lib/queueCapacity";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -15,11 +15,14 @@ import {
   dueAt, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
-import { feedCadenceValidator } from "./feedTables";
+import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
 import { historyLinkKeys, linkedInAccountFor } from "./linkedInHistory";
 import { getOwnedPost } from "./ownedPost";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { manualPublication, matchTexts, seenVersion, sentText } from "./publicationHold";
+import { manualPublication, manualPublications, receiptVersion } from "./markedByHand";
+import {
+  importedCopy, markedCopy, matchTexts, seenVersion, sentText, type PublishedCopy,
+} from "./publicationHold";
 import { writeSchedule } from "./publishing";
 import { queueCapacity } from "./queuePlanning";
 
@@ -52,7 +55,7 @@ function postRow(feed: Feed, entry: FeedEntry) {
     series: entry.series,
     url: evidence.manualReceipt?.url ?? published?.url ?? null,
     impressions: published?.metrics?.impressions ?? null,
-    question: question?._id ?? null,
+    question: question?.id ?? null,
     canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
   };
 }
@@ -189,8 +192,10 @@ export const detail = query({
     return {
       ...row,
       question: question && {
-        id: question._id, text: question.text, at: question.sentAt, url: question.url ?? null,
-        impressions: question.metrics?.impressions ?? null, seen: await seenVersion(entry!.post, question),
+        id: question.id, text: question.text, at: question.sentAt, url: question.url ?? null,
+        impressions: question.impressions, seen: await seenVersion(entry!.post, question),
+        /** Another post in Resonate that it went out from. */
+        from: (question.postId && feed.entries.find(({ post }) => post._id === question.postId)?.post.title) ?? null,
       },
       /** Sent back with an answer, so it only counts for the text that was shown. */
       seen: entry ? await seenVersion(entry.post, null) : null,
@@ -199,7 +204,8 @@ export const detail = query({
       canEdit: feed.membership.role !== "viewer",
       text: entry ? sentText(entry.post) : published!.text,
       firstComment: entry?.post.linkedinFirstComment?.trim() || null,
-      markedByHand: Boolean(entry?.evidence.manualReceipt),
+      /** Set when the owner marked it as posted. Sent back to undo exactly that record. */
+      receipt: entry?.evidence.manualReceipt ? await receiptVersion(entry.evidence.manualReceipt) : null,
       articleUrl: article?.blogArtifact?.canonicalUrl ?? null,
       others,
     };
@@ -310,22 +316,35 @@ async function accountRow(ctx: QueryCtx, post: Doc<"v2Posts">, id: Id<"linkedInP
   return row;
 }
 
-async function sameAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
+async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedCopy["id"]) {
+  const receiptId = ctx.db.normalizeId("manualPublications", id);
+  if (!receiptId) return importedCopy(await accountRow(ctx, post, id as Id<"linkedInPosts">));
+  const receipt = await ctx.db.get(receiptId);
+  if (!receipt || receipt.copyOf || receipt.userId !== post.userId || receipt.brandId !== post.brandId)
+    throw refuse("That post is no longer marked as published.", post._id);
+  return markedCopy(receipt);
+}
+
+/** What is already known to be at this address. */
+async function atAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
+  const marked = (await manualPublications(ctx, post.userId, post.brandId))
+    .find((receipt) => !receipt.copyOf && sameLinkedInPost(receipt.url, url));
+  if (marked) return markedCopy(marked);
   const account = await linkedInAccountFor(ctx, post.userId, post.brandId);
   if (!account) return null;
-  const key = linkKey(url);
   const rows = await ctx.db
     .query("linkedInPosts")
     .withIndex("by_account_and_sent", (q) =>
       q.eq("userId", account.userId).eq("organizationId", account.organizationId).eq("channelId", account.channelId))
     .order("desc")
     .take(500);
-  return rows.find((row) => linkKey(row.url) === key) ?? null;
+  const row = rows.find((row) => sameLinkedInPost(row.url, url));
+  return row ? importedCopy(row) : null;
 }
 
 /** The answer was given for this text. Editing the draft, or a newer import, asks again. */
-async function assertSeen(post: Doc<"v2Posts">, row: Published | null, seen: string) {
-  if (seen !== (await seenVersion(post, row)))
+async function assertSeen(post: Doc<"v2Posts">, copy: PublishedCopy | null, seen: string) {
+  if (seen !== (await seenVersion(post, copy)))
     throw refuse("The text changed since you opened this. Look at it again.", post._id);
 }
 
@@ -334,8 +353,8 @@ export const markPosted = mutation({
   args: {
     postId: v.id("v2Posts"),
     seen: v.string(),
-    /** The imported post it turned out to be, or when and where it went out. */
-    linkedInPostId: v.optional(v.id("linkedInPosts")),
+    /** The published post it turned out to be, or when and where it went out. */
+    publishedId: v.optional(publishedIdValidator),
     at: v.optional(v.number()),
     url: v.optional(v.string()),
   },
@@ -351,21 +370,23 @@ export const markPosted = mutation({
     const evidence = await loadDispatchEvidence(ctx, post);
     if (!allowedTransition("change-date", evidence).allowed || (await providerScheduleHold(ctx, post._id)))
       throw refuse("Buffer has a record of sending this post. Check that first.", post._id);
-    const chosen = args.linkedInPostId ? await accountRow(ctx, post, args.linkedInPostId) : null;
+    const chosen = args.publishedId ? await publishedCopy(ctx, post, args.publishedId) : null;
     await assertSeen(post, chosen, args.seen);
-    const row = chosen ?? (url ? await sameAddress(ctx, post, url) : null);
-    if (row?.postId && row.postId !== post._id && (await ctx.db.get(row.postId)))
-      throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
-    const at = row?.sentAt ?? args.at;
+    const copy = chosen ?? (url ? await atAddress(ctx, post, url) : null);
+    // Two drafts with the same text can both be the post that went out. The first one stands for it.
+    const other = copy?.postId && copy.postId !== post._id && (await ctx.db.get(copy.postId)) ? copy.postId : null;
+    if (other && !chosen) throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
+    const at = copy?.sentAt ?? args.at;
     if (at === undefined || !Number.isFinite(at) || at > Date.now() + 5 * 60_000 || at < Date.UTC(2010, 0, 1))
       throw refuse("Choose the day it went out.", post._id);
     const now = Date.now();
-    const joins = row && row.postId !== post._id;
+    const rowId = copy && !other && copy.postId !== post._id ? ctx.db.normalizeId("linkedInPosts", copy.id) : null;
     await ctx.db.insert("manualPublications", {
-      userId, postId: post._id, at, url: row?.url ?? url, previousStatus: post.status,
-      ...(joins ? { linkedInPostId: row._id } : {}),
+      userId, brandId: post.brandId, postId: post._id, text: sentText(post), at, url: copy?.url ?? url,
+      previousStatus: post.status,
+      ...(url ? { typedUrl: url } : {}), ...(rowId ? { linkedInPostId: rowId } : {}), ...(other ? { copyOf: other } : {}),
     });
-    if (joins) await ctx.db.patch(row._id, { postId: post._id });
+    if (rowId) await ctx.db.patch(rowId, { postId: post._id });
     // Nothing will be sent for this post, so it must not keep a place in Buffer.
     for (const slot of evidence.reservations)
       if (slot.status === "reserved") await ctx.db.patch(slot._id, { status: "released", actor: userId, updatedAt: now });
@@ -378,48 +399,59 @@ export const markPosted = mutation({
   },
 });
 
-/** Undo "I posted this myself". */
+async function takeBack(ctx: MutationCtx, post: Doc<"v2Posts">, receipt: Doc<"manualPublications">) {
+  const row = receipt.linkedInPostId ? await ctx.db.get(receipt.linkedInPostId) : null;
+  if (row?.postId === post._id) {
+    await accountRow(ctx, post, row._id);
+    await ctx.db.patch(row._id, { postId: undefined });
+  }
+  await ctx.db.delete(receipt._id);
+  // Only take back what marking changed. A record that arrived meanwhile stays.
+  const before = receipt.previousStatus as Doc<"v2Posts">["status"];
+  const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
+  if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
+    await ctx.db.patch(post._id, { status: before, updatedAt: Date.now() });
+  await audit(ctx, {
+    userId: post.userId, brandId: post.brandId, postId: post._id, action: "feed.unmarked_posted",
+    summary: "No longer marked as published by hand.",
+  });
+}
+
+/** Undo "I posted this myself", for the record that was on the screen. */
 export const undoPosted = mutation({
-  args: { postId: v.id("v2Posts") },
+  args: { postId: v.id("v2Posts"), receipt: v.string() },
   returns: v.null(),
-  handler: async (ctx, { postId }) => {
+  handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const post = await getOwnedPost(ctx, userId, postId, true);
-    const manual = await manualPublication(ctx, postId);
-    if (!manual) return null;
-    const row = manual.linkedInPostId ? await ctx.db.get(manual.linkedInPostId) : null;
-    if (row?.postId === postId) {
-      await accountRow(ctx, post, row._id);
-      await ctx.db.patch(row._id, { postId: undefined });
+    const post = await getOwnedPost(ctx, userId, args.postId, true);
+    const receipt = await manualPublication(ctx, post._id);
+    if (!receipt) return null;
+    if (args.receipt !== (await receiptVersion(receipt)))
+      throw refuse("This record changed since you opened it. Look at it again.", post._id);
+    await takeBack(ctx, post, receipt);
+    // Without the publication they repeat, its repeats are drafts again.
+    for (const repeat of await ctx.db.query("manualPublications").withIndex("by_copy", (q) => q.eq("copyOf", post._id)).collect()) {
+      const other = await ctx.db.get(repeat.postId);
+      if (other) await takeBack(ctx, other, repeat);
     }
-    await ctx.db.delete(manual._id);
-    // Only take back what marking changed. A record that arrived meanwhile stays.
-    const before = manual.previousStatus as Doc<"v2Posts">["status"];
-    const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
-    if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
-      await ctx.db.patch(postId, { status: before, updatedAt: Date.now() });
-    await audit(ctx, {
-      userId, brandId: post.brandId, postId, action: "feed.unmarked_posted",
-      summary: "No longer marked as published by hand.",
-    });
     return null;
   },
 });
 
 /** "These are two different posts." Remembered until either text changes. */
 export const keepSeparate = mutation({
-  args: { postId: v.id("v2Posts"), linkedInPostId: v.id("linkedInPosts"), seen: v.string() },
+  args: { postId: v.id("v2Posts"), publishedId: publishedIdValidator, seen: v.string() },
   returns: v.null(),
-  handler: async (ctx, { postId, linkedInPostId, seen }) => {
+  handler: async (ctx, { postId, publishedId, seen }) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, postId, true);
-    const row = await accountRow(ctx, post, linkedInPostId);
-    await assertSeen(post, row, seen);
+    const copy = await publishedCopy(ctx, post, publishedId);
+    await assertSeen(post, copy, seen);
     const old = (await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())
-      .find((answer) => answer.linkedInPostId === linkedInPostId);
-    const texts = matchTexts(post, row);
+      .find((answer) => answer.publishedId === publishedId);
+    const texts = matchTexts(post, copy);
     if (old) await ctx.db.patch(old._id, { texts });
-    else await ctx.db.insert("postedAnswers", { userId, postId, linkedInPostId, texts });
+    else await ctx.db.insert("postedAnswers", { userId, postId, publishedId, texts });
     return null;
   },
 });

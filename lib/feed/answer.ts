@@ -10,7 +10,11 @@ export type FeedAnswer = {
     | { code: "confirm"; ids: string[] }
     | { code: "fill"; day: string }
     | { code: "none"; through: string | null };
-  counts: { inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number };
+  counts: {
+    inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number;
+    /** On their way to Buffer, which has not said yes yet. */
+    sending: number;
+  };
 };
 
 const DAY = 86_400_000;
@@ -45,6 +49,7 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
     open: open.length,
     problems: problems.length,
     missed: missed.length,
+    sending: items.filter((i) => i.status === "sending" && soon(i)).length,
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
@@ -55,10 +60,8 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
   if (unconfirmed.length) return { counts, action: { code: "confirm", ids: unconfirmed.map((i) => i.id) } };
   if (open.length)
     return { counts, action: missed.length ? { code: "review-missed", count: missed.length } : { code: "fill", day: open[0].day } };
-  const covered = days.filter((day) => day.state === "covered").map((day) => day.day);
-  const firstOpen = days.find((day) => day.state === "open")?.day;
-  return {
-    counts,
-    action: { code: "none", through: covered.filter((day) => !firstOpen || day < firstOpen).at(-1) ?? null },
-  };
+  // The promise ends at the first day that is empty, or that still needs something.
+  const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));
+  const safe = days.slice(0, gap < 0 ? undefined : gap).filter((day) => day.state === "covered");
+  return { counts, action: { code: "none", through: safe.at(-1)?.day ?? null } };
 }

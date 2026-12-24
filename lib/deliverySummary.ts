@@ -23,6 +23,9 @@ export function deliverySummary(
       simulated?: boolean;
       providerPostId?: string;
     } | null;
+    /** Set when the owner posted it by hand. A copy repeats a post that is counted already. */
+    postedAt?: number | null;
+    postedCopy?: boolean;
   }[],
   now = Date.now(),
 ) {
@@ -36,6 +39,10 @@ export function deliverySummary(
   };
   for (const item of items) {
     const state = item.providerState;
+    if (item.postedAt) {
+      if (!item.postedCopy) result.published++;
+      continue;
+    }
     if (state?.simulated || state?.providerPostId?.startsWith("mock-")) {
       result.simulated++;
       continue;

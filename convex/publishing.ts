@@ -55,7 +55,8 @@ import schema from "./schema";
 import { publicationVisualsValidator } from "./visualWorkflowTables";
 import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
-import { manualPublication, publicationHold, publicationHoldMessage } from "./publicationHold";
+import { manualPublication, postedByHand } from "./markedByHand";
+import { publicationHold, publicationHoldMessage } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
 import { approvalArticleSignature, publicationMetadataSignature, resolvePublicationSchedule, publicationTransitionRequired } from "../lib/publicationReview";
@@ -626,8 +627,7 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Paramete
     saveVersion: postSaveVersion({ post, intent }),
     providerState,
     /** When it really went out, if the owner posted it by hand. The saved date stays as it was. */
-    postedAt: post.channelId === "linkedin" && post.status === "published"
-      ? ((await manualPublication(ctx, post._id))?.at ?? null) : null,
+    ...(await postedByHand(ctx, post)),
     articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
     attemptCount: attempts.length,
     lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
