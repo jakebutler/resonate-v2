@@ -1,31 +1,35 @@
 import { ConvexError, v } from "convex/values";
 import { localDay } from "../lib/cadence";
-import { helloMail, problemsMail, problemsOf, renderMail, unreadPart, weekMail, weekPart } from "../lib/feed/email";
+import { helloMail, problemsMail, problemsOf, renderMail, unreadPart, weekMail, weekPart, type Mail } from "../lib/feed/email";
 import { addDays, weekdayOf } from "../lib/feed/schedule";
 import { dayAt, dueAt } from "../lib/schedules";
-import { sendEmail } from "../lib/sendEmail";
+import { sendEmail, type MailProblem } from "../lib/sendEmail";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
-  internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx,
+  internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx,
 } from "./_generated/server";
 import { brandIdValidator, requireUserId } from "./campaignAccess";
-import { readOverview } from "./feed";
-import { mail } from "./feedAlertTables";
+import { overviewOf } from "./feed";
+import { mailPart, mailProblem } from "./feedAlertTables";
+import { loadFeed } from "./feedModel";
 import { linkedInAccountFor, stillLinked } from "./linkedInLink";
+import { sha256 } from "./queueDispatch";
 
 type Reader = QueryCtx | MutationCtx;
 type Account = Doc<"linkedInAccounts">;
+type Alerts = Doc<"feedAlerts"> | null;
+type Look = Doc<"feedLooks"> | null;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 /** The weekly email goes out on Monday from this hour on, where the person lives. */
 const WEEKLY_HOUR = 7;
-const MOST_TRIES = 5;
 
-const lookAt = (ctx: Reader, account: Account) =>
+const lookAt = (ctx: Reader, account: Account): Promise<Look> =>
   ctx.db.query("feedLooks").withIndex("by_account", (q) => q.eq("accountId", account._id)).unique();
-const alertsFor = (ctx: Reader, userId: string) =>
+const alertsFor = (ctx: Reader, userId: string): Promise<Alerts> =>
   ctx.db.query("feedAlerts").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+/** Every account that is still this person's, or everyone's. */
 async function linkedAccounts(ctx: Reader, userId?: string) {
   const rows = userId === undefined
     ? await ctx.db.query("linkedInAccounts").take(100)
@@ -33,59 +37,82 @@ async function linkedAccounts(ctx: Reader, userId?: string) {
   const linked = await Promise.all(rows.map((account) => stillLinked(ctx, account)));
   return rows.filter((_, index) => linked[index]);
 }
+const withLooks = (ctx: Reader, accounts: Account[]) =>
+  Promise.all(accounts.map(async (account) => ({ account, last: await lookAt(ctx, account) })));
 
 /** The Monday whose email should be out by now. */
 function weekOf(now: number, timezone: string) {
   const day = localDay(now - WEEKLY_HOUR * HOUR, timezone);
   return addDays(day, 1 - weekdayOf(day));
 }
-const weeklyDue = (alerts: Doc<"feedAlerts"> | null, now: number) =>
-  Boolean(alerts?.on && alerts.week < weekOf(now, alerts.timezone));
+/** That Monday while its email still has to go out, otherwise null. */
+function mondayDue(alerts: Alerts, now: number) {
+  const monday = alerts?.on ? weekOf(now, alerts.timezone) : "";
+  return alerts && alerts.week < monday ? monday : null;
+}
+const weekReady = (last: Look, monday: string, now: number, timezone: string) =>
+  last?.week?.monday === monday && localDay(last.at, timezone) === localDay(now, timezone);
 
-/**
- * True when a post may have changed since the last look: one was sent, or its
- * time came. A look reads everything this person ever wrote, so it is not
- * worth one every hour. The daily look finds whatever this misses.
- */
-async function worthALook(ctx: Reader, { userId, brandId }: Account, since: number, now: number) {
-  if (now - since >= DAY - HOUR / 2) return true;
-  const sent = await ctx.db.query("v2PublishAttempts").withIndex("by_owner_and_time", (q) =>
-    // An hour earlier too: a send that never got an answer only shows as a problem later.
-    q.eq("userId", userId).eq("providerId", "buffer").eq("submissionSnapshot.brandId", brandId).gt("createdAt", since - HOUR)).first();
-  if (sent) return true;
+/** What may have changed for this person, in a few small reads. Every account is held against the same rows. */
+async function recentChanges(ctx: Reader, userId: string, now: number) {
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
-  const near = await ctx.db.query("v2Posts").withIndex("by_user_and_scheduled_date", (q) =>
-    q.eq("userId", userId).gte("scheduledDate", day(since - 2 * DAY)).lte("scheduledDate", day(now + DAY))).collect();
-  return near.some((post) => {
-    if (post.brandId !== brandId || post.channelId !== "linkedin") return false;
-    const due = dueAt(post);
-    const noon = dayAt(post);
-    // Buffer gets an hour before a post counts as late. Without a time, the whole day has to pass.
-    const moments = due !== null ? [due, due + HOUR] : noon !== null ? [noon + DAY / 2] : [];
-    return moments.some((at) => at >= since && at <= now);
-  });
+  const [dated, failed, unclear] = await Promise.all([
+    ctx.db.query("v2Posts").withIndex("by_user_and_scheduled_date", (q) =>
+      q.eq("userId", userId).gte("scheduledDate", day(now - 3 * DAY)).lte("scheduledDate", day(now + DAY))).collect(),
+    ...(["failed", "needs-review"] as const).map((status) =>
+      ctx.db.query("v2Posts").withIndex("by_user_and_status", (q) => q.eq("userId", userId).eq("status", status)).collect()),
+  ]);
+  return { dated, trouble: [...failed, ...unclear] };
 }
 
-/** The accounts to look at now, and the people whose weekly email is due. */
+/**
+ * True when a look may find something new. A look reads every post of an
+ * account, so it is not worth one every hour. A daily one finds whatever this misses.
+ */
+async function worthALook(
+  ctx: Reader, { userId, brandId }: Account, last: Look, alerts: Alerts, now: number,
+  { dated, trouble }: Awaited<ReturnType<typeof recentChanges>>,
+) {
+  if (!last || now - last.at >= DAY - HOUR / 2) return true;
+  if (alerts?.on && (last.at < alerts.since || last.problems.some(({ told }) => !told))) return true;
+  const monday = mondayDue(alerts, now);
+  if (monday && !weekReady(last, monday, now, alerts!.timezone)) return true;
+  if (last.lateAt !== null && now >= last.lateAt) return true;
+  const mine = (post: Doc<"v2Posts">) => post.brandId === brandId && post.channelId === "linkedin";
+  // Buffer's answer can change a post at any time, also one that is planned for much later.
+  if (trouble.some((post) => mine(post) && post.updatedAt >= last.at)) return true;
+  if (dated.some((post) => {
+    // Without a time, the whole day has to pass.
+    const noon = dayAt(post);
+    const over = dueAt(post) ?? (noon === null ? null : noon + DAY / 2);
+    return mine(post) && over !== null && over >= last.at && over <= now;
+  })) return true;
+  return (await ctx.db.query("v2PublishAttempts").withIndex("by_owner_and_time", (q) =>
+    // An hour earlier too: a send that never got an answer only shows as a problem later.
+    q.eq("userId", userId).eq("providerId", "buffer").eq("submissionSnapshot.brandId", brandId).gt("createdAt", last.at - HOUR)).first()) !== null;
+}
+
+/** The accounts to look at now, and the people who get emails. */
 export const due = internalQuery({
-  args: {},
-  returns: v.object({ accounts: v.array(v.id("linkedInAccounts")), weekly: v.array(v.string()) }),
-  handler: async (ctx) => {
+  args: { userId: v.optional(v.string()) },
+  returns: v.object({ accounts: v.array(v.id("linkedInAccounts")), people: v.array(v.string()) }),
+  handler: async (ctx, { userId }) => {
     const now = Date.now();
-    const linked = await linkedAccounts(ctx);
-    const weekly = new Set<string>();
-    for (const userId of new Set(linked.map((account) => account.userId)))
-      if (weeklyDue(await alertsFor(ctx, userId), now)) weekly.add(userId);
+    const linked = await linkedAccounts(ctx, userId);
     const accounts = [];
-    for (const account of linked) {
-      const last = await lookAt(ctx, account);
-      if (!last || weekly.has(account.userId) || (await worthALook(ctx, account, last.at, now))) accounts.push(account._id);
+    const people = [];
+    for (const person of new Set(linked.map((account) => account.userId))) {
+      const [alerts, changes, mine] = await Promise.all([
+        alertsFor(ctx, person), recentChanges(ctx, person, now), withLooks(ctx, linked.filter((account) => account.userId === person)),
+      ]);
+      if (alerts?.on) people.push(person);
+      for (const { account, last } of mine) if (await worthALook(ctx, account, last, alerts, now, changes)) accounts.push(account._id);
     }
-    return { accounts, weekly: [...weekly] };
+    return { accounts, people };
   },
 });
 
-/** Looks at one account the way its page does, and saves an email about what went wrong since the last look. */
+/** Looks at one account the way its page does, and remembers what its owner should hear about. */
 export const look = internalMutation({
   args: { accountId: v.id("linkedInAccounts") },
   returns: v.null(),
@@ -94,64 +121,95 @@ export const look = internalMutation({
     if (!account || !(await stillLinked(ctx, account))) return null;
     const { userId, brandId } = account;
     const [alerts, last] = await Promise.all([alertsFor(ctx, userId), lookAt(ctx, account)]);
-    const page = await readOverview(ctx, userId, { brandId, timezone: alerts?.timezone });
-    const problems = problemsOf(page);
+    const feed = await loadFeed(ctx, userId, brandId, alerts?.timezone);
+    const page = await overviewOf(ctx, feed);
     const name = page.accountName ?? account.channelName;
+    const tries = new Map(feed.entries.map(({ post, evidence }) => [post._id as string, evidence.attempts.at(-1)?._id as string | undefined]));
+    // What was there before emails were turned on, or before the first look, is on the page.
+    const quiet = !last || !alerts?.on || last.at < alerts.since;
+    const told = new Map(last?.problems.map((problem) => [problem.key, problem.told]));
+    const monday = mondayDue(alerts, page.now);
+    const inBuffer = page.items.flatMap(({ status, at }) => (status === "in-buffer" && at !== null ? [at + HOUR] : []));
     const found = {
-      at: page.now, waiting: page.answer.counts.waiting, problems: problems.map(({ key }) => key), week: weekPart(page, name),
+      at: page.now, name, waiting: page.answer.counts.waiting,
+      lateAt: inBuffer.length ? Math.min(...inBuffer) : null,
+      problems: problemsOf(page, tries).map((problem) => ({ ...problem, told: quiet || (told.get(problem.key) ?? false) })),
+      week: monday ? { monday, part: weekPart(page, name, monday) } : null,
     };
     if (last) await ctx.db.patch(last._id, found);
     else await ctx.db.insert("feedLooks", { accountId, ...found });
-    // The first look only learns what is already there. The page shows those.
-    const fresh = last ? problems.filter(({ key }) => !last.problems.includes(key)) : [];
-    if (alerts?.on && fresh.length)
-      await ctx.db.insert("feedEmails", { userId, mail: problemsMail(fresh, { name, brandId }), tries: 0 });
     return null;
   },
 });
 
-/** Monday's email: one for all accounts of a person. */
-export const weekly = internalMutation({
-  args: { userId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { userId }) => {
+const mailKind = v.union(v.literal("hello"), v.literal("problems"), v.literal("week"));
+const mail = v.object({ subject: v.string(), parts: v.array(mailPart), button: v.string(), path: v.string() });
+
+/** One email that has to go out now, written from what is true and allowed at this moment. */
+export const next = internalQuery({
+  args: { userId: v.string(), kind: mailKind },
+  returns: v.union(v.null(), v.object({
+    to: v.string(),
+    /** Null when Monday has nothing to tell. */
+    mail: v.union(v.null(), mail),
+    told: v.array(v.string()), week: v.optional(v.string()),
+  })),
+  handler: async (ctx, { userId, kind }) => {
     const now = Date.now();
     const alerts = await alertsFor(ctx, userId);
-    if (!alerts || !weeklyDue(alerts, now)) return null;
-    await ctx.db.patch(alerts._id, { week: weekOf(now, alerts.timezone) });
-    const parts = (await Promise.all((await linkedAccounts(ctx, userId)).map(async (account) => {
-      const last = await lookAt(ctx, account);
-      // An old look tells about last week. Saying nothing would look like nothing is planned.
-      if (!last || now - last.at > HOUR / 2) return [unreadPart(account.channelName)];
-      return last.week ? [last.week] : [];
-    }))).flat();
-    if (parts.length) await ctx.db.insert("feedEmails", { userId, mail: weekMail(parts), tries: 0 });
+    if (!alerts?.on) return null;
+    const accounts = await withLooks(ctx, await linkedAccounts(ctx, userId));
+    if (!accounts.length) return null;
+    const to = alerts.address;
+    // A look that failed leaves an old one behind, and that may tell about something that is long solved.
+    const fresh = (last: Look) => (last && last.at >= alerts.since && now - last.at < HOUR / 2 ? last : null);
+    switch (kind) {
+      case "hello":
+        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [] };
+      case "problems": {
+        const parts = accounts.flatMap(({ account, last }) => {
+          const problems = fresh(last)?.problems.filter(({ told }) => !told) ?? [];
+          return problems.length ? [{ name: last!.name, brandId: account.brandId, problems }] : [];
+        });
+        return parts.length ? { to, mail: problemsMail(parts), told: parts.flatMap(({ problems }) => problems.map(({ key }) => key)) } : null;
+      }
+      case "week": {
+        const monday = mondayDue(alerts, now);
+        if (!monday) return null;
+        const parts = accounts.flatMap(({ account, last }) =>
+          // An older look tells about another week. Saying nothing would look like nothing is planned.
+          weekReady(last, monday, now, alerts.timezone) ? last!.week!.part ?? [] : unreadPart(account.channelName));
+        return { to, mail: parts.length ? weekMail(parts) : null, told: [], week: monday };
+      }
+    }
+  },
+});
+
+/** Remembers that an email went out, so it is not sent again. */
+export const settle = internalMutation({
+  args: { userId: v.string(), kind: mailKind, to: v.string(), told: v.array(v.string()), week: v.optional(v.string()), sent: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { userId, kind, to, told, week, sent }) => {
+    const alerts = await alertsFor(ctx, userId);
+    if (!alerts) return null;
+    const keys = new Set(told);
+    if (keys.size) for (const { last } of await withLooks(ctx, await linkedAccounts(ctx, userId)))
+      if (last?.problems.some(({ key }) => keys.has(key)))
+        await ctx.db.patch(last._id, { problems: last.problems.map((problem) => (keys.has(problem.key) ? { ...problem, told: true } : problem)) });
+    await ctx.db.patch(alerts._id, {
+      ...(sent ? { sentAt: Date.now() } : {}), ...(kind === "hello" ? { greeted: to } : {}), ...(week && week > alerts.week ? { week } : {}),
+    });
     return null;
   },
 });
 
-export const pending = internalQuery({
-  args: {},
-  returns: v.array(v.object({ id: v.id("feedEmails"), to: v.string(), mail })),
-  handler: async (ctx) => {
-    const rows = await ctx.db.query("feedEmails").take(20);
-    return (await Promise.all(rows.map(async ({ _id, userId, mail }) => {
-      const alerts = await alertsFor(ctx, userId);
-      return alerts?.on ? [{ id: _id, to: alerts.address, mail }] : [];
-    }))).flat();
-  },
-});
-
-export const settle = internalMutation({
-  args: { id: v.id("feedEmails"), problem: v.optional(v.string()) },
+/** How the last round of emails went. A round tries everything that still has to go out, so one that went well leaves nothing behind. */
+export const report = internalMutation({
+  args: { userId: v.string(), problem: v.union(mailProblem, v.null()) },
   returns: v.null(),
-  handler: async (ctx, { id, problem }) => {
-    const row = await ctx.db.get(id);
-    if (!row) return null;
-    const alerts = await alertsFor(ctx, row.userId);
-    if (alerts) await ctx.db.patch(alerts._id, problem ? { problem } : { problem: undefined, sentAt: Date.now() });
-    if (problem && row.tries + 1 < MOST_TRIES) await ctx.db.patch(id, { tries: row.tries + 1 });
-    else await ctx.db.delete(id);
+  handler: async (ctx, { userId, problem }) => {
+    const alerts = await alertsFor(ctx, userId);
+    if (alerts?.on) await ctx.db.patch(alerts._id, { problem: problem ?? undefined });
     return null;
   },
 });
@@ -161,27 +219,36 @@ const setup = () => {
   return apiKey && from && site ? { apiKey, from, site } : null;
 };
 
-export const deliver = internalAction({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const settings = setup();
-    for (const { id, to, mail } of await ctx.runQuery(internal.feedWatch.pending, {})) {
-      const result = settings
-        ? await sendEmail({ key: `feed-${id}`, to, ...renderMail(mail, settings.site) }, settings)
-        : { ok: false as const, problem: "not set up" };
-      await ctx.runMutation(internal.feedWatch.settle, { id, ...(result.ok ? {} : { problem: result.problem }) });
+async function tell(ctx: ActionCtx, userId: string) {
+  const settings = setup();
+  let tried = false;
+  let problem: MailProblem | null = null;
+  for (const kind of ["hello", "problems", "week"] as const) {
+    // Asked again for each email: a moment ago they may have been turned off, or have got another address.
+    const next: { to: string; mail: Mail | null; told: string[]; week?: string } | null = await ctx.runQuery(internal.feedWatch.next, { userId, kind });
+    if (!next) continue;
+    const { mail, ...rest } = next;
+    if (mail) {
+      if (!settings) { tried = true; problem ??= "setup"; continue; }
+      const email = { to: rest.to, ...renderMail(mail, settings.site) };
+      // The key stands for exactly this email, so it can be asked for again but never means another one.
+      const key = `feed-${await sha256(JSON.stringify([settings.from, email, rest.told, rest.week]))}`;
+      const result = await sendEmail({ key, ...email }, settings);
+      if ("busy" in result) continue;
+      tried = true;
+      if (!result.ok) { problem ??= result.problem; continue; }
     }
-    return null;
-  },
-});
+    await ctx.runMutation(internal.feedWatch.settle, { userId, kind, ...rest, sent: mail !== null });
+  }
+  if (tried) await ctx.runMutation(internal.feedWatch.report, { userId, problem });
+}
 
-/** Every hour, just after the check of what Buffer sent. */
+/** Every hour, just after the check of what Buffer sent. For one person right after they turned emails on. */
 export const run = internalAction({
-  args: {},
+  args: { userId: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx) => {
-    const { accounts, weekly } = await ctx.runQuery(internal.feedWatch.due, {});
+  handler: async (ctx, args) => {
+    const { accounts, people } = await ctx.runQuery(internal.feedWatch.due, args);
     for (const accountId of accounts)
       try {
         await ctx.runMutation(internal.feedWatch.look, { accountId });
@@ -189,8 +256,7 @@ export const run = internalAction({
         // One account that cannot be read must not keep the others from being told.
         console.error("Could not look at a queue", accountId, error);
       }
-    for (const userId of weekly) await ctx.runMutation(internal.feedWatch.weekly, { userId });
-    await ctx.runAction(internal.feedWatch.deliver, {});
+    for (const userId of people) await tell(ctx, userId);
     return null;
   },
 });
@@ -224,7 +290,7 @@ export const settings = query({
   args: {},
   returns: v.union(v.null(), v.object({
     ready: v.boolean(), on: v.boolean(), address: v.union(v.string(), v.null()),
-    sentAt: v.union(v.number(), v.null()), problem: v.union(v.string(), v.null()),
+    sentAt: v.union(v.number(), v.null()), problem: v.union(mailProblem, v.null()),
   })),
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
@@ -246,9 +312,6 @@ export const saveSettings = mutation({
     const old = await alertsFor(ctx, userId);
     if (!args.on) {
       if (old) await ctx.db.patch(old._id, { on: false });
-      // By the time emails are turned on again, these would be old news.
-      const unsent = await ctx.db.query("feedEmails").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
-      for (const row of unsent) await ctx.db.delete(row._id);
       return null;
     }
     if (!(await linkedAccounts(ctx, userId)).length) throw refuse("No LinkedIn account is linked, so there is nothing to email about.");
@@ -263,12 +326,14 @@ export const saveSettings = mutation({
     } catch {
       throw refuse("Choose a valid time zone.");
     }
-    const value = { on: true, address, timezone: args.timezone, week, problem: undefined };
+    const value = {
+      on: true, address, timezone: args.timezone, week, problem: undefined,
+      ...(old?.on ? {} : { since: Date.now(), greeted: undefined }),
+    };
     if (old) await ctx.db.patch(old._id, value);
-    else await ctx.db.insert("feedAlerts", { userId, ...value });
-    if (old?.on && old.address === address) return null;
-    await ctx.db.insert("feedEmails", { userId, mail: helloMail(), tries: 0 });
-    await ctx.scheduler.runAfter(0, internal.feedWatch.deliver, {});
+    else await ctx.db.insert("feedAlerts", { userId, since: Date.now(), ...value });
+    // Looks at once, so that only what goes wrong from now on is news.
+    await ctx.scheduler.runAfter(0, internal.feedWatch.run, { userId });
     return null;
   },
 });

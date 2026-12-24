@@ -196,6 +196,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
   function readiness(post: Post) {
     const base = { route: { kind: "brand-route" }, preview: reviewPreview(post) };
     return fixture.buffer.limit !== null ? { ...base, ready: true, checks: [], reviewed: "review-1" } : { ...base, ready: false, checks: [
+      { id: "capacity", result: "unknown", sentence: "Queue space is unknown until the plan limit is confirmed.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
       { id: "plan-limit", result: "unknown", sentence: "The plan limit is unknown.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
     ] };
   }

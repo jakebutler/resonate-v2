@@ -109,14 +109,11 @@ function candidatesFor(feed: Feed) {
 }
 
 /** One account's feed: what is out, what is coming, what is stuck and what could fill the open days. */
-export async function readOverview(
-  ctx: QueryCtx | MutationCtx, userId: string, args: { brandId: BrandId; weeks?: number; timezone?: string },
-) {
-  const feed = await loadFeed(ctx, userId, args.brandId, args.timezone);
+export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted = 3) {
   // Three whole weeks always contain the next fourteen days.
   const weeks = feedWeeks({
     cadence: feed.cadence, now: feed.now, items: feedItems(feed),
-    weeks: Math.min(9, Math.max(3, Math.floor(args.weeks ?? 3))),
+    weeks: Math.min(9, Math.max(3, Math.floor(wanted))),
   });
   const posts = await Promise.all(feed.entries
     .filter(({ place }) => place.status !== "hidden" && place.status !== "cancelled")
@@ -130,7 +127,7 @@ export async function readOverview(
     promotions: before,
     now: feed.now,
   });
-  const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
+  const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(feed.userId, feed.brandId)) : null;
   return {
     now: feed.now,
     accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
@@ -167,7 +164,8 @@ export const overview = query({
     /** Changes when time alone makes the last answer old. */
     refreshKey: v.optional(v.number()),
   },
-  handler: async (ctx, args) => readOverview(ctx, await requireUserId(ctx), args),
+  handler: async (ctx, { brandId, weeks, timezone }) =>
+    overviewOf(ctx, await loadFeed(ctx, await requireUserId(ctx), brandId, timezone), weeks),
 });
 
 /** Everything about one post, for the side panel. Works for Resonate posts and imported ones. */

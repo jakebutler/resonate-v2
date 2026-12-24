@@ -19,11 +19,15 @@ it("sends one email under its own key", async () => {
 });
 
 it.each([
-  ["an earlier try that did arrive", () => Response.json({ name: "invalid_idempotent_request" }, { status: 409 }), { ok: true }],
-  ["a try that is still running", () => Response.json({ name: "concurrent_idempotent_requests" }, { status: 409 }), { ok: false, problem: "409 concurrent_idempotent_requests" }],
-  ["a refusal", () => Response.json({ name: "validation_error", message: "secret details" }, { status: 422 }), { ok: false, problem: "422 validation_error" }],
-  ["an answer nobody can read", () => new Response("<html>", { status: 502 }), { ok: false, problem: "502 error" }],
-  ["no answer", () => Promise.reject(new Error("timeout")), { ok: false, problem: "no answer" }],
-])("knows what %s means", async (_, answer, expected) => {
+  ["a try that is still running", () => Response.json({ name: "concurrent_idempotent_requests" }, { status: 409 }), { ok: false, busy: true }],
+  ["a refusal", () => Response.json({ name: "validation_error", message: "secret details" }, { status: 422 }), { ok: false, problem: "refused" }],
+  ["a sender that is not set up", () => Response.json({ name: "validation_error" }, { status: 403 }), { ok: false, problem: "setup" }],
+  ["too many emails", () => Response.json({ name: "daily_quota_exceeded" }, { status: 429 }), { ok: false, problem: "limit" }],
+  ["an answer nobody can read", () => new Response("<html>", { status: 502 }), { ok: false, problem: "unavailable" }],
+  ["no answer", () => Promise.reject(new Error("timeout")), { ok: false, problem: "unavailable" }],
+])("knows what %s means, without repeating what the service wrote", async (_, answer, expected) => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
   expect(await send(answer).result).toEqual(expected);
+  expect(JSON.stringify(error.mock.calls)).not.toMatch(/secret|html/);
+  error.mockRestore();
 });

@@ -1,4 +1,5 @@
 import { localDay } from "../cadence";
+import type { MailProblem } from "../sendEmail";
 import type { FeedAnswer } from "./answer";
 import type { FeedNeed, FeedStatus } from "./classify";
 import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
@@ -109,11 +110,12 @@ export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence)
 }
 
 /** Why the last email did not arrive, without the words of the service that sends it. */
-export function mailProblemWords(problem: string) {
-  if (problem.startsWith("422")) return "The last email was refused. Check the address.";
-  if (/^40[13]/.test(problem) || problem === "not set up") return "The last email could not be sent, because email is not set up correctly.";
-  return "The last email could not be sent.";
-}
+export const mailProblemWords: Record<MailProblem, string> = {
+  setup: "The last email could not be sent, because email is not set up correctly.",
+  refused: "The last email was refused. Check the address.",
+  limit: "The last email has to wait, because too many went out. Resonate tries again every hour.",
+  unavailable: "The last email could not be sent just now. Resonate tries again every hour.",
+};
 
 /** One week in a line. It never leaves out what the week can no longer reach. */
 export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, { sendable, canEdit = true }: Reader) {
@@ -145,7 +147,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
     case "check":
       return { sentence: `${posts(counts.problems)} may not have gone out`, detail: about(action.id), button: "See what happened" };
     case "retry":
-      return { sentence: `${posts(counts.problems)} could not be sent`, detail: about(action.id), button: "See what happened" };
+      // Of a mixed lot, only the weaker thing is true of every one.
+      return { sentence: `${posts(counts.problems)} ${counts.failed < counts.problems ? "may not have gone out" : "could not be sent"}`, detail: about(action.id), button: "See what happened" };
     case "answer":
       return { sentence: "Does this repeat another post?", detail: about(action.id), button: "Compare the two" };
     case "confirm": {

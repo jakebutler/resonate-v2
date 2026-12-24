@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 07:31:11 PST
+Last updated: 12/24/2026 07:36:17 PST
 
 ## State
 
@@ -16,33 +16,31 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- b4002fb Restore the pictures that a local test run had drawn again
+- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
 
 ## Recent Commits
 
-- b4002fb Restore the pictures that a local test run had drawn again
-- b202881 Keep a changed post out of a plan until that version was read
-- b7a2bb1 Merge remote-tracking branch 'origin/main' into feat/queue-screen
+- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
 - 970ed9c Tie every decision on the Queue page to what was on the screen
-- bd18e1c Merge pull request #388 from jakebutler/feat/queue-feed
+- 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
+- 6ea975d Test what the emails leave out
+- c36d5ab Take nothing for a refusal that cannot be read
 
 ## Local Working Tree
 
-- M  components/feed/AlreadyPosted.tsx
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/NeedsYou.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/__tests__/AlreadyPosted.test.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useSave.ts
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  convex/__tests__/feedWatch.test.ts
+- M  convex/crons.ts
+- M  convex/feed.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedModel.ts
+- M  convex/feedWatch.ts
+- M  convex/schema.ts
+- M  lib/__tests__/sendEmail.test.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/email.ts
 - M  lib/feed/words.ts
+- M  lib/sendEmail.ts
 
 ## Next Agent Pickup
 
@@ -51,4 +49,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-screen
+- feat/queue-alerts

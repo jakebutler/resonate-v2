@@ -6,8 +6,13 @@ export const mailPart = v.object({
   text: v.array(v.string()),
   lists: v.array(v.object({ title: v.string(), lines: v.array(v.string()) })),
 });
-export const mail = v.object({ subject: v.string(), parts: v.array(mailPart), button: v.string(), path: v.string() });
+export const mailProblem = v.union(v.literal("setup"), v.literal("refused"), v.literal("limit"), v.literal("unavailable"));
 
+/**
+ * No email is ever stored. What still has to be told is, and each email is
+ * written from that just before it goes out. So a retry cannot give advice
+ * that is out of date, or reach an address or a person that should not get it.
+ */
 export const feedAlertTables = {
   /** Where one person gets emails about their queue. */
   feedAlerts: defineTable({
@@ -15,28 +20,32 @@ export const feedAlertTables = {
     on: v.boolean(),
     address: v.string(),
     timezone: v.string(),
+    /** When emails were turned on. What went wrong before that is on the page, not in an email. */
+    since: v.number(),
+    /** The address that was told that emails are on. */
+    greeted: v.optional(v.string()),
     /** The Monday of the last week that needs no weekly email any more. */
     week: v.string(),
     sentAt: v.optional(v.number()),
-    /** Why the last email did not arrive. */
-    problem: v.optional(v.string()),
+    /** Why an email that was due did not go out. */
+    problem: v.optional(mailProblem),
   }).index("by_user", ["userId"]),
 
   /** What the last look at one linked account found. */
   feedLooks: defineTable({
     accountId: v.id("linkedInAccounts"),
     at: v.number(),
+    name: v.string(),
     /** Posts that need the owner. Shown beside Queue in the menu. */
     waiting: v.number(),
-    /** The problems it saw. Only new ones are emailed. */
-    problems: v.array(v.string()),
-    /** This account's part of Monday's email. */
-    week: v.union(mailPart, v.null()),
+    /** When a post in Buffer is late, if nothing is heard of it before. */
+    lateAt: v.union(v.number(), v.null()),
+    /** What is wrong now, and whether the owner was told or never has to be. */
+    problems: v.array(v.object({
+      key: v.string(), title: v.string(), line: v.string(), told: v.boolean(),
+      status: v.union(v.literal("failed"), v.literal("needs-check"), v.literal("missed")),
+    })),
+    /** This account's part of Monday's email, while that one is due. */
+    week: v.union(v.null(), v.object({ monday: v.string(), part: v.union(mailPart, v.null()) })),
   }).index("by_account", ["accountId"]),
-
-  /**
-   * Emails that still have to go out. Each is saved in the same step as what
-   * it tells about, so nothing is lost when sending stops halfway.
-   */
-  feedEmails: defineTable({ userId: v.string(), mail, tries: v.number() }).index("by_user", ["userId"]),
 };

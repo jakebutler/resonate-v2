@@ -144,7 +144,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
     {page.linkAgain && <Notice tone="danger" title="This LinkedIn account has to be linked again">
       Your access to this brand changed, or Buffer now sends to another account. Nothing is sent until the link is made again.</Notice>}
-    {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Only the newest are shown, and dates have to be changed in the editor.</Notice>}
+    {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Posts that still have to go out come first, some older ones are left out, and dates have to be changed in the editor.</Notice>}
     <div ref={answerRef} tabIndex={-1} className="outline-none"><FeedAnswer page={page} onAct={act} onDay={showDay} /></div>
     {series && <Notice action={<Button size="sm" variant="secondary" onClick={() => setSeriesId(undefined)}>Stop highlighting</Button>}>
       The posts of “{series.title}” are highlighted below.</Notice>}

@@ -97,14 +97,14 @@ function EmailRow({ now }: { now: number }) {
       event.preventDefault();
       void store(true, address).then((ok) => ok && close());
     }}>
-      <FormField label="Send them to"><Input type="email" autoFocus required maxLength={254} autoComplete="email" value={address} onChange={(event) => { setAddress(event.target.value); setProblem(undefined); }} /></FormField>
+      <FormField label="Send them to"><Input type="email" autoFocus required disabled={busy} maxLength={254} autoComplete="email" value={address} onChange={(event) => { setAddress(event.target.value); setProblem(undefined); }} /></FormField>
       {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
       <div className="flex gap-2"><Button type="submit" loading={busy}>{on ? "Save" : "Turn on"}</Button><Button type="button" variant="secondary" disabled={busy} onClick={close}>Cancel</Button></div>
     </form></Row>;
   return <Row title="Emails" action={<Button size="sm" variant="ghost" aria-label={on ? "Change where emails go" : undefined} onClick={() => setAddress(settings.address ?? "")}>{on ? "Change" : "Turn on"}</Button>}>
     {!on ? <p>Get an email when a post fails or misses its date, and a short one on Mondays about the week.</p> : <>
       <p className="break-words">To {settings.address}, when a post fails or misses its date, and on Mondays. For all your accounts.</p>
-      {settings.problem ? <p className="text-rs-danger">{mailProblemWords(settings.problem)}</p>
+      {settings.problem ? <p className="text-rs-danger">{mailProblemWords[settings.problem]}</p>
         : <p>{sentAt === null ? "The first one is on its way." : `Last sent ${agoWords(sentAt, Math.max(now, sentAt))}.`}</p>}
       <Button size="sm" variant="link" className="px-0" loading={busy} onClick={() => void store(false, settings.address ?? "")}>Turn off</Button>
     </>}

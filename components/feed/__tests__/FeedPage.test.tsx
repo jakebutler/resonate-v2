@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FeedPage } from "../FeedPage";
 import { feedAnswer } from "@/lib/feed/answer";
 import { feedWeeks } from "@/lib/feed/schedule";
@@ -11,18 +11,22 @@ const fx = vi.hoisted(() => ({
   brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
   asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
   waiting: undefined as unknown, settings: null as unknown, recount: vi.fn(), settle: vi.fn(),
+  readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: async () => fx.readiness }),
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useQuery: (ref: Ref) => ({ "publishing:listBrands": fx.brands, "feed:detail": fx.detail, "feedWatch:settings": fx.settings })[getFunctionName(ref) as string] ?? null,
   useQueries: (queries: Record<string, Query>) => Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => {
     if (getFunctionName(query) === "feed:detail") return [key, fx.detail];
     if (getFunctionName(query) === "feedWatch:waiting") return [key, fx.waiting];
+    if (getFunctionName(query) === "publishReadiness:getPublishReadiness") return [key, fx.readiness];
     fx.asked.push(args);
     return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
   })),
-  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:recount": fx.recount, "feedWatch:saveSettings": fx.settle })[getFunctionName(ref) as string] ?? fx.other,
-  useAction: () => fx.other,
+  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:recount": fx.recount, "feedWatch:saveSettings": fx.settle,
+    "queuePlanning:confirmConstraint": fx.limit, "feed:keepSeparate": fx.keep })[getFunctionName(ref) as string] ?? fx.other,
+  useAction: (ref: Ref) => (getFunctionName(ref) === "prepareForPublish:prepareForPublish" ? async () => fx.readiness : fx.other),
 }));
 
 const now = Date.parse("2035-02-05T17:00:00Z");
@@ -493,9 +497,10 @@ it("turns emails on for the address that was typed, and off again", async () => 
   expect(screen.getByText("The first one is on its way.")).toBeVisible();
   change(ui, () => { fx.settings = { ...on, sentAt: now - 3 * 60_000 }; });
   expect(screen.getByText("Last sent 3 min ago.")).toBeVisible();
-  change(ui, () => { fx.settings = { ...on, sentAt: now, problem: "422 validation_error" }; });
+  change(ui, () => { fx.settings = { ...on, sentAt: now, problem: "refused" }; });
   expect(screen.getByText("The last email was refused. Check the address.")).toBeVisible();
-  expect(screen.queryByText(/422|validation/)).toBeNull();
+  change(ui, () => { fx.settings = { ...on, sentAt: now, problem: "unavailable" }; });
+  expect(screen.getByText(/Resonate tries again every hour/)).toBeVisible();
   fx.settle.mockResolvedValueOnce(null);
   fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
   expect(fx.settle).toHaveBeenLastCalledWith(expect.objectContaining({ on: false }));
@@ -703,4 +708,83 @@ it("lets the owner out when a save hangs", async () => {
   act(() => { vi.advanceTimersByTime(1_000); });
   expect(screen.queryByRole("dialog")).toBeNull();
   fx.accept.mockReset();
+});
+
+describe("a limit that is missing in the middle of a review", () => {
+  const post = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-07T09:00:00Z") };
+  const buffer = { identity: "org:one", used: 0, limit: null, checkedAt: now, certain: true };
+  const open = async (over: Record<string, unknown>) => {
+    const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: post.id, at: post.at, state: "needs-you" }] });
+    const answer = (more: Record<string, unknown>) => page({ weeks, answer: feedAnswer({ now, items: [post] as never, weeks }), suggestions: [], candidates: [], ...more }, [post]);
+    fx.answer = answer(over);
+    fx.detail = detail(post);
+    const fix = { kind: "action", target: "queuePlanning.confirmConstraint" };
+    fx.readiness = { ready: false, route: { kind: "brand-route" }, checks: [
+      { id: "capacity", result: "unknown", sentence: "Queue space is unknown.", fix }, { id: "plan-limit", result: "unknown", sentence: "The queue limit is unknown.", fix },
+    ] };
+    const ui = render(<FeedPage />);
+    fireEvent.click(within(top()).getByRole("button", { name: "Review it" }));
+    const panel = within(await screen.findByRole("dialog"));
+    fireEvent.click(panel.getByRole("button", { name: "Review and confirm" }));
+    // One thing to do, however many checks wait for it.
+    fireEvent.click(await panel.findByRole("button", { name: "Check queue limits" }));
+    return { ui, panel, answer };
+  };
+  const save = (panel: ReturnType<typeof within>) => fireEvent.click(panel.getByRole("button", { name: "Save" }));
+
+  it("keeps the post open until the limit is saved, also when it is refused", async () => {
+    const { panel } = await open({ buffer });
+    const evidence = panel.getByLabelText("Where you saw this number");
+    fireEvent.change(evidence, { target: { value: "Plan page" } });
+    let refuse!: (error: unknown) => void;
+    fx.limit.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+    save(panel);
+    expect(panel.getByRole("button", { name: "Review and confirm" })).toBeDisabled();
+    fireEvent.click(panel.getByRole("button", { name: "Close" }));
+    await act(async () => refuse({ data: { code: "FEED_REFUSED", message: "Not now." } }));
+    expect(panel.getByRole("alert")).toBeVisible();
+    expect(evidence).toHaveValue("Plan page");
+    expect(panel.getByRole("button", { name: "Review and confirm" })).toBeEnabled();
+  });
+
+  it("does not use what was seen for one account for another", async () => {
+    const { ui, panel, answer } = await open({ buffer });
+    fireEvent.change(panel.getByLabelText("Where you saw this number"), { target: { value: "Plan page" } });
+    change(ui, () => { fx.answer = answer({ buffer: { ...buffer, identity: "org:two" } }); });
+    expect(panel.getByRole("alert")).toHaveTextContent("another account in Buffer");
+    expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
+    change(ui, () => { fx.answer = answer({ buffer }); });
+    save(panel);
+    expect(fx.limit).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", identity: "org:one", channelLimit: 10, evidence: "Plan page" });
+    await act(async () => {});
+  });
+
+  it("says what comes first when the account was never checked, without leaving the page", async () => {
+    const { panel } = await open({ buffer: { ...buffer, identity: null } });
+    expect(panel.getByText(/Resonate has not checked this account in Buffer yet/)).toBeVisible();
+    expect(panel.getByRole("link", { name: "Open Settings" })).toHaveAttribute("target", "_blank");
+  });
+});
+
+it("asks nothing else while a date is saved, and remembers what was compared", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  let done!: (value: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  const question = { id: "found", text: "What went out", at: now, url: null, impressions: null, coming: false, seen: "pair", from: null };
+  const asked = (over = {}) => detail({ canMove: false, need: "answer", question: { ...question, ...over } });
+  change(ui, () => { fx.detail = asked(); });
+  const no = () => panel.getByRole("button", { name: "No, a different post" });
+  expect(no()).toBeDisabled();
+  await act(async () => done({ moved: 1 }));
+  expect(no()).toBeEnabled();
+  // It goes for a moment, and comes back with another text.
+  change(ui, () => { fx.detail = detail({ canMove: false }); });
+  change(ui, () => { fx.detail = asked({ text: "Other words", seen: "pair-2" }); });
+  expect(no()).toBeDisabled();
+  fireEvent.click(panel.getByRole("button", { name: "I have compared them" }));
+  expect(no()).toBeEnabled();
 });

@@ -11,7 +11,9 @@ export type FeedAnswer = {
     | { code: "fill"; day: string }
     | { code: "none"; through: string | null };
   counts: {
-    inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number;
+    inBuffer: number; live: number; notConfirmed: number; open: number; missed: number;
+    /** Failed ones, and ones that may not have gone out. */
+    problems: number; failed: number;
     /** On their way to Buffer, which has not said yes yet. */
     sending: number;
     /** Posts that the weeks up to the promised day stay behind, with no good day left for them. */
@@ -61,6 +63,7 @@ export function feedAnswer(input: {
     notConfirmed: unconfirmed.length,
     open: open.length,
     problems: problems.length,
+    failed: problems.filter((i) => i.status === "failed").length,
     missed: missed.length,
     sending: items.filter((i) => i.status === "sending").length,
     short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
