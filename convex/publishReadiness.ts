@@ -26,6 +26,7 @@ import {
 } from "./bufferSubmissionChecks";
 import { requireUserId } from "./campaignAccess";
 import { latestIntent, UNPLACED_MESSAGE } from "./intentPlacement";
+import { publicationHold, publicationHoldMessage } from "./publicationHold";
 import { buildReviewed } from "./publishReview";
 import { dispatchCapacity } from "./queueDispatch";
 
@@ -45,6 +46,7 @@ type CheckId =
   | "plan-limit"
   | "article"
   | "earlier-send"
+  | "already-published"
   | "service-wait"
   | "approval"
   | "account-review";
@@ -303,6 +305,7 @@ export async function readPublishReadiness(
   const article = await companionArticleHold(ctx, post);
   const earlier = await earlierSend(ctx, postId, intent, retry, { reviewed: !retry, viewer: !!access });
   const recovery = earlier.recovery;
+  const published = access ? null : await publicationHold(ctx, post);
   const until = bufferWaitUntil(await readBufferControl(ctx));
   const checks: ReadinessCheck[] = [
     ...liveChecks(),
@@ -373,6 +376,7 @@ export async function readPublishReadiness(
       : pass("plan-limit", "The account’s queue limit is confirmed."),
     ...(post.companionLink || article ? [articleCheck(article)] : []),
     earlierCheck(earlier),
+    ...(published ? [fail("already-published", publicationHoldMessage(published), action("feed.answer"))] : []),
     until
       ? fail("service-wait", "Buffer asked us to wait before trying again.", {
           kind: "wait",

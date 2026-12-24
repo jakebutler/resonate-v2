@@ -6272,3 +6272,55 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-history
+
+## 12/24/2026 01:03:21 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- A	convex/__tests__/feed.test.ts
+- M	convex/_generated/api.d.ts
+- A	convex/feed.ts
+- A	convex/feedModel.ts
+- A	convex/feedTables.ts
+- M	convex/postDispatchEvidence.ts
+- A	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	convex/schema.ts
+- A	lib/feed/__tests__/classify.test.ts
+- A	lib/feed/__tests__/schedule.test.ts
+- A	lib/feed/__tests__/suggest.test.ts
+- A	lib/feed/alreadyPosted.ts
+- A	lib/feed/answer.ts
+- A	lib/feed/classify.ts
+- A	lib/feed/schedule.ts
+- A	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- A  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/feed.ts
+- A  convex/feedModel.ts
+- A  convex/feedTables.ts
+- M  convex/postDispatchEvidence.ts
+- A  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  convex/schema.ts
+- A  lib/feed/__tests__/classify.test.ts
+- A  lib/feed/__tests__/schedule.test.ts
+- A  lib/feed/__tests__/suggest.test.ts
+- A  lib/feed/alreadyPosted.ts
+- A  lib/feed/answer.ts
+- A  lib/feed/classify.ts
+- A  lib/feed/schedule.ts
+- A  lib/feed/suggest.ts
+
+### Branch
+
+- feat/queue-feed

@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { feedAnswer, type AnswerItem } from "../answer";
+import { classifyPost, feedState, type FeedFacts } from "../classify";
+import { feedWeeks } from "../schedule";
+
+const now = Date.parse("2026-02-02T16:00:00Z");
+const HOUR = 3_600_000;
+const later = now + 48 * HOUR;
+const facts = (over: Partial<FeedFacts> = {}): FeedFacts => ({
+  now, hidden: false, approved: true, postStatus: "scheduled", dispatch: "unsent",
+  provider: null, dueAt: later, publishedAt: null, asked: false, ...over,
+});
+const at = (ms: number) => new Date(ms).toISOString();
+const is = (over: Partial<FeedFacts>) => { const p = classifyPost(facts(over)); return [p.status, p.need]; };
+
+describe("one status and one next step per post", () => {
+  it("separates approved, unapproved, undated and missed", () => {
+    expect(is({})).toEqual(["not-confirmed", "send"]);
+    expect(is({ approved: false })).toEqual(["not-confirmed", "approve"]);
+    expect(is({ dueAt: null })).toEqual(["draft", "date"]);
+    expect(is({ dueAt: now })).toEqual(["missed", "new-date"]);
+    expect(is({ dueAt: now - HOUR, approved: false })).toEqual(["missed", "new-date"]);
+  });
+  it("says In Buffer only while Buffer will still send it", () => {
+    const queued = (dueAt: number, status = "queued") => is({ dispatch: "sent", provider: { status, dueAt: at(dueAt) } });
+    expect(queued(later)).toEqual(["in-buffer", null]);
+    expect(queued(now - HOUR / 2)).toEqual(["in-buffer", null]);
+    expect(queued(now - 2 * HOUR)).toEqual(["needs-check", "check"]);
+    for (const status of ["provider-draft", "cancel-requested", "cancel-intent-recorded", "failed"])
+      expect(queued(later, status)).toEqual(["needs-check", "check"]);
+  });
+  it("trusts Buffer’s date over the saved one", () => {
+    expect(classifyPost(facts({ dispatch: "sent", provider: { status: "queued", dueAt: at(later + HOUR) } })).at).toBe(later + HOUR);
+  });
+  it("never shows an unclear, failed or cancelled send as planned", () => {
+    expect(is({ dispatch: "unknown" })).toEqual(["needs-check", "check"]);
+    expect(is({ dispatch: "failed" })).toEqual(["failed", "retry"]);
+    expect(is({ dispatch: "withdrawn" })).toEqual(["cancelled", null]);
+    expect(is({ dispatch: "sent", provider: { status: "removed" } })).toEqual(["cancelled", null]);
+    expect(is({ dispatch: "inconsistent", postStatus: "queued" })).toEqual(["needs-check", "check"]);
+  });
+  it("shows a published post at the time it went out", () => {
+    const place = classifyPost(facts({ dispatch: "sent", postStatus: "published", provider: { status: "published", publishedAt: at(now - HOUR), dueAt: at(now - 2 * HOUR) } }));
+    expect(place).toEqual({ status: "live", at: now - HOUR, need: null });
+    expect(is({ dispatch: "inconsistent", postStatus: "published" })).toEqual(["live", null]);
+  });
+  it("believes a post published by hand over every older record, and hides what is archived", () => {
+    expect(is({ publishedAt: now - HOUR, dueAt: now - 24 * HOUR })).toEqual(["live", null]);
+    expect(is({ hidden: true, dispatch: "failed" })).toEqual(["hidden", null]);
+  });
+  it("asks about a possible duplicate before anything else, but not after it was sent", () => {
+    expect(is({ asked: true })).toEqual(["not-confirmed", "answer"]);
+    expect(is({ asked: true, dueAt: now - HOUR })).toEqual(["missed", "answer"]);
+    expect(is({ asked: true, dispatch: "sent", provider: { status: "queued", dueAt: at(later) } })).toEqual(["in-buffer", null]);
+  });
+  it("counts only what goes out by itself as covered", () => {
+    const states = (["live", "in-buffer", "not-confirmed", "needs-check", "failed", "missed", "draft", "cancelled", "hidden"] as const)
+      .map((status) => feedState({ status, at: now, need: null }));
+    expect(states).toEqual(["covered", "covered", "needs-you", "needs-you", "needs-you", "past", null, null, null]);
+  });
+});
+
+describe("the sentence at the top", () => {
+  const cadence = { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: "UTC" };
+  const item = (id: string, over: Partial<AnswerItem>): AnswerItem => ({ id, title: id, status: "in-buffer", need: null, at: later, ...over });
+  const answer = (items: AnswerItem[], covered: string[] = []) =>
+    feedAnswer({ now, items, weeks: feedWeeks({ cadence, now, weeks: 4, items: covered.map((day) => ({ id: day, at: Date.parse(`${day}T09:00:00Z`), state: "covered" })) }) });
+  const full = ["02-03", "02-04", "02-05", "02-10", "02-11", "02-12", "02-17"].map((d) => `2026-${d}`);
+
+  it("puts a failed send before everything", () => {
+    expect(answer([item("bad", { status: "failed", need: "retry" }), item("m", { status: "missed", need: "answer" })]).action)
+      .toEqual({ code: "retry", id: "bad" });
+  });
+  it("then a possible duplicate, then posts waiting for a yes, soonest first", () => {
+    const waiting = [item("b", { status: "not-confirmed", need: "send", at: later + HOUR }), item("a", { status: "not-confirmed", need: "send" })];
+    expect(answer([...waiting, item("dup", { status: "missed", need: "answer" })]).action).toEqual({ code: "answer", id: "dup" });
+    expect(answer(waiting).action).toEqual({ code: "confirm", ids: ["a", "b"] });
+  });
+  it("offers missed posts for open days, otherwise the first open day", () => {
+    expect(answer([item("m", { status: "missed", need: "new-date", at: now - HOUR })]).action).toEqual({ code: "review-missed", count: 1 });
+    expect(answer([]).action).toEqual({ code: "fill", day: "2026-02-03" });
+  });
+  it("says how far the feed is covered, stopping at the first gap", () => {
+    const result = answer([], full);
+    expect(result.action).toEqual({ code: "none", through: "2026-02-17" });
+    expect(result.counts.open).toBe(0);
+  });
+  it("does not nag about missed posts when every day is covered", () => {
+    expect(answer([item("m", { status: "missed", need: "new-date", at: now - HOUR })], full).action.code).toBe("none");
+  });
+  it("counts an unconfirmed post as not confirmed, never as in Buffer", () => {
+    expect(answer([item("x", { status: "not-confirmed", need: "send" })]).counts).toMatchObject({ inBuffer: 0, notConfirmed: 1 });
+  });
+});

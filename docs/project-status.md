@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 00:55:50 PST
+Last updated: 12/24/2026 01:03:21 PST
 
 ## State
 
@@ -16,21 +16,36 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3d50fed fix: never read Buffer without a known request balance
+- 84ae971 fix: spend at most two Buffer requests while the balance is unknown
 
 ## Recent Commits
 
+- 84ae971 fix: spend at most two Buffer requests while the balance is unknown
 - 3d50fed fix: never read Buffer without a known request balance
 - 9166f9d fix: count every Buffer request against the monthly reserve
 - f079a53 fix: harden the LinkedIn import after review
 - 6e183b1 feat: import published LinkedIn posts through Buffer
-- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
 
 ## Local Working Tree
 
-- M  convex/__tests__/linkedInHistory.test.ts
-- M  convex/bufferDelivery.ts
-- M  convex/linkedInImport.ts
+- A  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/feed.ts
+- A  convex/feedModel.ts
+- A  convex/feedTables.ts
+- M  convex/postDispatchEvidence.ts
+- A  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  convex/schema.ts
+- A  lib/feed/__tests__/classify.test.ts
+- A  lib/feed/__tests__/schedule.test.ts
+- A  lib/feed/__tests__/suggest.test.ts
+- A  lib/feed/alreadyPosted.ts
+- A  lib/feed/answer.ts
+- A  lib/feed/classify.ts
+- A  lib/feed/schedule.ts
+- A  lib/feed/suggest.ts
 
 ## Next Agent Pickup
 
@@ -39,4 +54,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/linkedin-history
+- feat/queue-feed

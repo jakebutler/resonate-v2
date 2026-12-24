@@ -8,7 +8,7 @@ export async function loadDispatchEvidence(
   post: Doc<"v2Posts">,
 ) {
   const postId = post._id;
-  const [intents, providerStates, attempts, reservations, claims] =
+  const [intents, providerStates, attempts, reservations, claims, manualReceipt] =
     await Promise.all([
       ctx.db
         .query("v2PublishingIntents")
@@ -32,6 +32,10 @@ export async function loadDispatchEvidence(
         .query("queueDispatchClaims")
         .withIndex("by_post", (q) => q.eq("postId", postId))
         .collect(),
+      ctx.db
+        .query("manualPublications")
+        .withIndex("by_post", (q) => q.eq("postId", postId))
+        .first(),
     ]);
   return {
     post,
@@ -41,5 +45,6 @@ export async function loadDispatchEvidence(
     attempts,
     reservations,
     claims,
+    manualReceipt,
   } satisfies DispatchEvidence;
 }

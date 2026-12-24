@@ -1,0 +1,56 @@
+import type { FeedNeed, FeedStatus } from "./classify";
+import type { FeedWeek } from "./schedule";
+
+export type AnswerItem = { id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null };
+export type FeedAnswer = {
+  /** What the first button should do. */
+  action:
+    | { code: "check" | "retry" | "answer"; id: string }
+    | { code: "review-missed"; count: number }
+    | { code: "confirm"; ids: string[] }
+    | { code: "fill"; day: string }
+    | { code: "none"; through: string | null };
+  counts: { inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number };
+};
+
+const DAY = 86_400_000;
+
+/**
+ * Answers "is my feed covered?" for the next two weeks. A post in trouble
+ * comes before anything about empty days, and only posts that will go out by
+ * themselves count as covered.
+ */
+export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; weeks: readonly FeedWeek[] }): FeedAnswer {
+  const { now, items, weeks } = input;
+  const until = now + 14 * DAY;
+  const soon = (item: AnswerItem) => item.at !== null && item.at > now && item.at <= until;
+  const byDate = (a: AnswerItem, b: AnswerItem) => (a.at ?? 0) - (b.at ?? 0);
+  const problems = items.filter((i) => i.status === "failed" || i.status === "needs-check").sort(byDate);
+  const missed = items.filter((i) => i.status === "missed");
+  const unconfirmed = items.filter((i) => i.status === "not-confirmed" && soon(i)).sort(byDate);
+  const days = weeks.flatMap((week) => week.days);
+  const open = days.filter((day) => day.state === "open" && day.at !== null && day.at <= until);
+  const counts = {
+    inBuffer: items.filter((i) => i.status === "in-buffer" && soon(i)).length,
+    live: items.filter((i) => i.status === "live" && i.at !== null && i.at > now - 7 * DAY).length,
+    notConfirmed: unconfirmed.length,
+    open: open.length,
+    problems: problems.length,
+    missed: missed.length,
+  };
+  if (problems.length)
+    return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
+  const asked = items.filter((i) => i.need === "answer").sort(byDate);
+  if (asked.length) return { counts, action: { code: "answer", id: asked[0].id } };
+  // Missed posts are material for open days, so they come first only when
+  // there is an open day for them or nothing else to do.
+  if (unconfirmed.length) return { counts, action: { code: "confirm", ids: unconfirmed.map((i) => i.id) } };
+  if (open.length)
+    return { counts, action: missed.length ? { code: "review-missed", count: missed.length } : { code: "fill", day: open[0].day } };
+  const covered = days.filter((day) => day.state === "covered").map((day) => day.day);
+  const firstOpen = days.find((day) => day.state === "open")?.day;
+  return {
+    counts,
+    action: { code: "none", through: covered.filter((day) => !firstOpen || day < firstOpen).at(-1) ?? null },
+  };
+}
