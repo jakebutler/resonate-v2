@@ -146,3 +146,23 @@ it("keeps the day of a post without a time, asks for the time, and does not offe
   ] });
   expect(await within(panel).findByText("Set for Thursday, Feb 8. It will not go out until you confirm it.")).toBeVisible();
 });
+
+it("reads again every few minutes, but not in a tab nobody looks at", () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  render(<FeedPage />);
+  const key = () => fx.asked.at(-1)!.refreshKey as number;
+  const first = key();
+  act(() => { vi.advanceTimersByTime(5 * 60_000); });
+  expect(key()).toBe(first + 1);
+  hidden.mockReturnValue(true);
+  act(() => { vi.advanceTimersByTime(60 * 60_000); });
+  expect(key()).toBe(first + 1);
+  hidden.mockReturnValue(false);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(key()).toBe(first + 2);
+  // Looking away and back does not read again at once.
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(key()).toBe(first + 2);
+  hidden.mockRestore();
+});

@@ -57,9 +57,17 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
   const [refreshKey, setRefreshKey] = useState(0);
   const messageRef = useRef<HTMLDivElement>(null);
+  // Time alone makes the page old. A tab nobody looks at waits until it is opened again.
   useEffect(() => {
-    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), REFRESH_MS);
-    return () => window.clearInterval(timer);
+    let read = Date.now();
+    const refresh = () => {
+      if (document.hidden || Date.now() - read < REFRESH_MS) return;
+      read = Date.now();
+      setRefreshKey((key) => key + 1);
+    };
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
 
   const page = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
