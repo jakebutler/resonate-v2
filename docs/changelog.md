@@ -7594,3 +7594,23 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/article-posts-screen
+
+## 12/24/2026 15:28:58 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/prepareForPublish.test.ts
+- M	convex/prepareForPublish.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/prepareForPublish.ts
+
+### Branch
+
+- fix/check-article-in-review
