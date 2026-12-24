@@ -207,3 +207,8 @@ it.each([
 ])("takes only a proven refusal for one: %s", async (_, body, status, outcome) => {
   expect((await submit({}, receipt, 4, undefined, Response.json(body, { status }))).result).toMatchObject({ ok: false, status: outcome });
 });
+it.each([400, 401, 429, 200])("takes nothing from an answer it cannot read: %i", async (status) => {
+  const cut = '{"data":{"createPost":null},"errors":[{"message":"time';
+  for (const body of [cut, "", "{}", "<html>"])
+    expect((await submit({}, receipt, 4, undefined, new Response(body, { status }))).result).toMatchObject({ ok: false, status: "ambiguous" });
+});
