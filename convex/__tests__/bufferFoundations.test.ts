@@ -257,3 +257,33 @@ it.each(["mock", "buffer"] as const)(
     }
   },
 );
+it("counts from the send, not from the draft, and asks about posts that are due before the daily looks", async () => {
+  const { t, postId, intentId } = await fixture();
+  const HOUR = 3_600_000;
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  try {
+    const now = Date.now() + 100 * HOUR;
+    const add = (providerPostId: string, status: "queued" | "needs-review", sentAt: number, over: { dueAt?: string; lastCheckedAt?: number }, planned?: number) => t.run(async (ctx) => {
+      const lastAttemptId = await ctx.db.insert("v2PublishAttempts", {
+        postId, intentId, userId: "editor", providerId: "buffer", status: "success", idempotencyKey: providerPostId, retryCount: 0, sanitizedResponse: {}, createdAt: sentAt, updatedAt: now,
+        submissionSnapshot: { postId: String(postId), brandId: "corvo", channelId: "linkedin", title: "Fixture", content: "Words", timezone: "UTC",
+          ...(planned === undefined ? {} : { scheduledDate: new Date(planned).toISOString().slice(0, 10), scheduledTime: new Date(planned).toISOString().slice(11, 16) }) },
+      });
+      await ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status, providerPostId, lastAttemptId, createdAt: 1, updatedAt: now, ...over });
+    });
+    // All of these rows are 100 hours old, like the drafts they belong to.
+    await add("daily", "queued", now - 90 * HOUR, { dueAt: new Date(now + 50 * HOUR).toISOString(), lastCheckedAt: now - 30 * HOUR });
+    await add("waits", "queued", now - 90 * HOUR, { dueAt: new Date(now + 50 * HOUR).toISOString(), lastCheckedAt: now - HOUR });
+    await add("just-sent", "needs-review", now - HOUR, { dueAt: new Date(now + 48 * HOUR).toISOString(), lastCheckedAt: now - HOUR });
+    await add("sent-long-ago", "needs-review", now - 90 * HOUR, { dueAt: new Date(now + 48 * HOUR).toISOString(), lastCheckedAt: now - HOUR });
+    await add("due", "queued", now - 90 * HOUR, { dueAt: new Date(now - HOUR).toISOString(), lastCheckedAt: now - 2 * HOUR });
+    // Buffer never said when this one goes out.
+    await add("no-time", "queued", now - 90 * HOUR, { lastCheckedAt: now - 90 * 60_000 }, now - HOUR);
+    vi.setSystemTime(now);
+    const asked = async (limit: number) => (await t.query(internal.bufferDelivery.oldestActive, { limit })).map((row: { providerPostId: string }) => row.providerPostId);
+    expect(await asked(50)).toEqual(["due", "no-time", "just-sent", "daily"]);
+    expect(await asked(1)).toEqual(["due"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
