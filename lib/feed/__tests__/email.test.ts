@@ -58,6 +58,14 @@ it("tells the week: what went out, what is coming and which days are open", () =
   });
 });
 
+it("mentions missed posts once, and calls only those theirs to publish on an account without sending", () => {
+  const view = page([["Waiting", "missed", "2026-02-10", "new-date"]]);
+  expect(weekPart(view, "Page")!.text).toEqual(["6 days in the next two weeks are open.", "1 post missed its date and can fill them."]);
+  const [missed, repeat] = problemsOf(page([["A", "missed", "2026-02-24", "new-date"], ["B", "missed", "2026-02-25", "answer"]], { sendable: false }));
+  expect(missed.line).toContain("It is yours to publish.");
+  expect(repeat.line).toContain("This looks like a post that is already out");
+});
+
 it("leaves out an account without posts, plans or a rhythm", () => {
   expect(weekPart(page([], { sendable: false, perWeek: 0 }), "Me")).toBeNull();
   expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me")).not.toBeNull();

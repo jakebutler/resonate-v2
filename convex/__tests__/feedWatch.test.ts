@@ -132,6 +132,10 @@ describe("emails about problems", () => {
     await f.run();
     await f.run(la("2026-03-04", "09:25"));
     expect(f.sent[0].text).toMatch(/Me[\s\S]*yours to publish/);
+    // A later post there is not waiting for anything yet.
+    await f.add("Next one", "2026-03-06", { brandId: "personal" });
+    await f.run(la("2026-03-05", "10:25"));
+    expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([{ brandId: "corvo", waiting: 0 }, { brandId: "personal", waiting: 1 }]);
   });
 
   it("sends nothing while emails are off, and does not catch up afterwards", async () => {
@@ -143,6 +147,26 @@ describe("emails about problems", () => {
     await f.settle();
     await f.run(la("2026-03-04", "10:25"));
     expect(f.sent.map((mail) => mail.subject)).toEqual(["Emails from your queue are on"]);
+  });
+
+  it("sends nothing after emails were turned off, not even what was already waiting", async () => {
+    const f = await setup();
+    await f.add("Today", "2026-03-04");
+    await f.run();
+    f.answer.next = () => Response.json({}, { status: 500 });
+    await f.run(la("2026-03-04", "09:25"));
+    expect(f.sent).toHaveLength(1);
+    const unsent = () => f.t.run((ctx) => ctx.db.query("feedEmails").collect());
+    expect(await unsent()).toHaveLength(1);
+    // Also when the two happen at the same moment.
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("feedAlerts").first())!._id, { on: false }));
+    await f.run(la("2026-03-04", "10:25"));
+    expect(f.sent).toHaveLength(1);
+    await f.save({ on: false });
+    expect(await unsent()).toEqual([]);
+    await f.run(la("2026-03-10"));
+    expect(await unsent()).toEqual([]);
+    expect(f.sent).toHaveLength(1);
   });
 
   it("still tells about a problem that the page counted first", async () => {
@@ -299,6 +323,9 @@ describe("settings", () => {
     for (const address of ["", "me", "me@example", "me@example.com, you@example.com", "Me <me@example.com>", `${"a".repeat(250)}@example.com`])
       await expect(f.save({ address })).rejects.toEqual(refusal(/valid email/));
     await expect(f.save({ timezone: "Nowhere/Else" })).rejects.toEqual(refusal(/time zone/));
+    await f.save();
+    await expect(f.save({ timezone: "Nowhere/Else" })).rejects.toEqual(refusal(/time zone/));
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query("feedAlerts").first())!._id));
     vi.stubEnv("APP_URL", "");
     await expect(f.save()).rejects.toEqual(refusal(/not set up/));
     expect(await f.t.run((ctx) => ctx.db.query("feedAlerts").collect())).toEqual([]);
@@ -325,6 +352,9 @@ describe("settings", () => {
       await ctx.db.insert("v2BrandMemberships", rest);
     });
     await f.run(la("2026-03-04", "09:25"));
+    // Not even when the link lapsed after the account was picked.
+    await f.t.mutation(internal.feedWatch.look, { accountId: await f.t.run(async (ctx) => (await ctx.db.query("linkedInAccounts").first())!._id) });
+    await f.run(la("2026-03-04", "10:25"));
     expect(f.sent).toEqual([]);
     expect(await f.user.query(api.feedWatch.waiting, {})).toEqual([]);
   });

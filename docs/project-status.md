@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:36:16 PST
+Last updated: 12/24/2026 06:46:05 PST
 
 ## State
 
@@ -16,21 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- d3a2919 Merge branch 'feat/queue-screen' into feat/queue-alerts
+- a9f9659 Keep the Monday email quiet where no rhythm is set
 
 ## Recent Commits
 
+- a9f9659 Keep the Monday email quiet where no rhythm is set
 - d3a2919 Merge branch 'feat/queue-screen' into feat/queue-alerts
 - 23617f1 Email the owner about posts that went wrong, and about the week on Monday
 - 517f35f Merge branch 'feat/queue-feed' into feat/queue-screen
 - 0252a0f Answer the eighth review of the feed backend
-- e411258 Match the fixture to posts with several articles
 
 ## Local Working Tree
 
-- M  convex/feedModel.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/feedWatch.test.ts
 - M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/email.ts
 
 ## Next Agent Pickup
 
