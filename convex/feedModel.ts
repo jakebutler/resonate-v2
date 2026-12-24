@@ -117,7 +117,7 @@ export async function loadFeed(
     keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
-  const { known, claimed } = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
+  const { known } = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
@@ -147,15 +147,16 @@ export async function loadFeed(
         place: classifyPost({
           now,
           // A repeat of a post that is listed anyway has nothing left to do.
-          hidden: ["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced" ||
-            archive.hidden.has(post._id) || Boolean(marked?.repeat),
+          hidden: Boolean(marked?.repeat) || archive.hidden.has(post._id) ||
+            (!marked && (["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced")),
           approved: post.approvalState === "approved",
           postStatus: post.status,
           dispatch,
           provider,
           dueAt: dueAt(post),
           dayAt: dayAt(post),
-          publishedAt: marked?.at ?? (dispatch === "sent" ? (published?.sentAt ?? null) : null),
+          // An imported post is joined by Buffer's own id, so it proves this one is out.
+          publishedAt: marked?.at ?? published?.sentAt ?? null,
           asked: question !== null,
           held,
           sendingSince: running.length ? Math.max(...running) : null,
@@ -163,10 +164,11 @@ export async function loadFeed(
       };
     }),
   );
-  // Posts that went out from Resonate, or were marked here, are already in the list above.
-  const history = recent.filter((row) => !claimed.has(row._id) && (!row.postId || !entries.some((e) => e.post._id === row.postId)));
+  // Posts that the list above already shows. One that is hidden there still went out, so it stays in the history.
+  const listed = new Set(entries.flatMap(({ place, published }) => (place.status === "live" && published ? [published._id] : [])));
+  const history = recent.filter((row) => !listed.has(row._id));
   return {
-    now, membership, account, lapsed, foreign, destination,
+    now, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
     cadenceSaved: saved !== null, articles, live, articleFor, entries, history, recent, complete,
   };

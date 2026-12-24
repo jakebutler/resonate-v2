@@ -6,7 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { brandTarget, readPublishRoute } from "./bufferDestinations";
 import { historyRows } from "./linkedInHistory";
-import { linkedElsewhere, linkedInLink } from "./linkedInLink";
+import { linkedInLink, OTHER_ACCOUNT } from "./linkedInLink";
 import { manualPublication, resolveReceipt, type Receipt } from "./markedByHand";
 import { sha256 } from "./queueDispatch";
 import { provenStop } from "./sendRecovery";
@@ -165,16 +165,13 @@ export async function unansweredMatch(ctx: Reader, post: Post, copies: Comparabl
  * it published is not theirs to see.
  */
 export async function feedAccount(ctx: Reader, userId: string, brandId: Post["brandId"]) {
-  const [{ route, row }, link] = await Promise.all([
+  const [{ route, row, foreign }, link] = await Promise.all([
     readPublishRoute(ctx, brandTarget(userId, brandId)), linkedInLink(ctx, userId, brandId),
   ]);
   const { destination } = row ?? {};
   const same = !destination || !link.account ||
     (destination.channelId === link.account.channelId && destination.organizationId === link.account.organizationId);
-  return {
-    route, destination, account: same ? link.account : null, lapsed: link.lapsed || !same,
-    foreign: await linkedElsewhere(ctx, userId, brandId, destination),
-  };
+  return { route, destination, foreign, account: same ? link.account : null, lapsed: link.lapsed || !same };
 }
 
 /** What a draft of this brand is compared with. Read once when several posts are checked in one request. */
@@ -204,7 +201,7 @@ const messages = {
   published: "This post is marked as already published on LinkedIn.",
   asked: "This looks like a post that is already out or on its way. Open its schedule review and say whether it is the same one.",
   "too-many": "There are too many recent posts on this account to check this one for repeats, so it cannot be sent.",
-  "other-account": "This LinkedIn account belongs to another workspace, so nothing can be sent to it from here.",
+  "other-account": OTHER_ACCOUNT,
   "link-again": "The LinkedIn account behind this brand changed. It has to be linked again before anything can be sent.",
 };
 export const publicationHoldMessage = (hold: Pick<PublicationHold, "code">) => messages[hold.code];

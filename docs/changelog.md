@@ -6665,7 +6665,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 06:01:23 PST
+## 12/24/2026 06:12:23 PST
 
 ### Summary
 
@@ -6673,42 +6673,32 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/FeedWeeks.tsx
-- M	components/feed/PostPanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/publishing/useCalendarState.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	lib/feed/__tests__/words.test.ts
-- M	lib/feed/words.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/bufferDestinations.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInLink.ts
+- M	convex/publicationHold.ts
+- M	convex/queuePlanning.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/answer.ts
+- M	lib/providerAdapters.ts
 
 ### Working Tree Snapshot
 
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/publishing/useCalendarState.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/__tests__/words.test.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferDestinations.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInLink.ts
+- M  convex/publicationHold.ts
+- M  convex/queuePlanning.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/answer.ts
+- M  lib/providerAdapters.ts
 
 ### Branch
 
-- feat/queue-screen
-
-## 12/24/2026 06:02:22 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/PostPanel.tsx
-
-### Working Tree Snapshot
-
-- M  components/feed/PostPanel.tsx
-
-### Branch
-
-- feat/queue-screen
+- feat/queue-feed

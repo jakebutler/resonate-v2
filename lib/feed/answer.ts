@@ -42,7 +42,8 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
   const byDate = (a: AnswerItem, b: AnswerItem) => (a.at ?? 0) - (b.at ?? 0);
   const problems = items.filter((i) => i.status === "failed" || i.status === "needs-check").sort(byDate);
   const missed = items.filter((i) => i.status === "missed");
-  const unconfirmed = items.filter((i) => i.status === "not-confirmed" && soon(i)).sort(byDate);
+  // Of a post without a time only the day is known, and `at` can lie behind us on that day.
+  const unconfirmed = items.filter((i) => i.status === "not-confirmed" && near.has(i.id)).sort(byDate);
   const open = fortnight.filter((day) => day.state === "open");
   // The promise ends at the first day that is empty, or that still needs something.
   const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));

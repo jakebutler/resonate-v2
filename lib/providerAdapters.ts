@@ -1233,12 +1233,14 @@ export const bufferProviderAdapter: ProviderAdapter = {
       };
     }
 
+    // An error inside the answer means Buffer ran the request. The post can exist without its id.
+    const answered = Boolean(payload?.post) || errors.some(({ path }) => Array.isArray(path) && path.length > 1);
     if (!createResult.response.ok || errors.length || mutationError || !providerPostId || !post) {
       const reason = mutationError ?? errors[0]?.message ?? "Buffer createPost failed.";
       const capacityHold = !providerPostId && createResult.response.status < 500 && Boolean(mutationError) && /queue|scheduled.{0,20}posts|post.{0,20}limit/i.test(String(reason)) && /full|capacity|limit|maximum|exceed/i.test(String(reason));
       return {
         ok: false,
-        status: createResult.response.status>=500 || (!mutationError && !errors.length && !providerPostId) || Boolean(providerPostId) ? "ambiguous" : capacityHold ? "retryable-failure" : classifyProviderError({status:createResult.response.status,message:String(reason)}),
+        status: createResult.response.status>=500 || (!mutationError && !errors.length && !providerPostId) || answered ? "ambiguous" : capacityHold ? "retryable-failure" : classifyProviderError({status:createResult.response.status,message:String(reason)}),
         providerPostId,
         providerStateStatus: "failed",
         reason: String(reason),
