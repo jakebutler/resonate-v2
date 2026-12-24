@@ -49,7 +49,7 @@ it("tells the week: what went out, what is coming and which days are open", () =
   const thursday = view.weeks[0].days.find((day) => day.state === "open")!.at!;
   expect(weekPart({ ...view, suggestions: [{ candidateId: "Waiting", at: thursday }] }, "Page")).toEqual({
     title: "Page",
-    text: ["1 post will not go out until you confirm it", "4 days in the next two weeks are still open.", "1 post missed its date and can still fill open days."],
+    text: ["1 post will not go out until you confirm it.", "4 days in the next two weeks are still open.", "1 post missed its date and can still fill open days."],
     lists: [
       { title: "Last week", lines: ["“Out”, Thu, Feb 26, 1 view"] },
       { title: "This week", lines: ["Tuesday, Mar 3, 9:00 AM: “Planned”. In Buffer.", "Wednesday, Mar 4, 9:00 AM: “Unsure”. Not confirmed."] },
@@ -80,6 +80,7 @@ it("shows a title as text, never as markup, and links to the right page", () => 
   expect(html).toContain('href="https://app.example.com/queue?brandId=corvo"');
   expect(text).toContain("- “<img src=x> & “Q””");
   const week = renderMail(weekMail([weekPart(page([["Planned", "in-buffer", "2026-03-03"]]), "Page")!]), "https://app.example.com");
-  expect(week.subject).toMatch(/^Your week: /);
+  expect(week.subject).toBe("Your week: 5 days in the next two weeks are open");
+  expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me")!.text).toEqual(["Nothing is planned for the next two weeks."]);
   expect(renderMail(helloMail(), "https://app.example.com").text).toContain("Every Monday at 7 AM");
 });

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 06:35:05 PST
+Last updated: 12/24/2026 06:36:16 PST
 
 ## State
 
@@ -16,24 +16,21 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 0995cb4 Answer the seventh review of the feed backend
+- d3a2919 Merge branch 'feat/queue-screen' into feat/queue-alerts
 
 ## Recent Commits
 
-- 0995cb4 Answer the seventh review of the feed backend
-- bb09f53 Close the gaps the sixth review found
-- 2529377 Answer the fifth review of the feed backend
-- c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
-- 016b0a2 Merge pull request #385 from jakebutler/codex/series-archive
+- d3a2919 Merge branch 'feat/queue-screen' into feat/queue-alerts
+- 23617f1 Email the owner about posts that went wrong, and about the week on Monday
+- 517f35f Merge branch 'feat/queue-feed' into feat/queue-screen
+- 0252a0f Answer the eighth review of the feed backend
+- e411258 Match the fixture to posts with several articles
 
 ## Local Working Tree
 
-- M  convex/__tests__/feed.test.ts
-- M  convex/_generated/api.d.ts
 - M  convex/feedModel.ts
-- M  convex/publishReadiness.ts
-- M  lib/__tests__/bufferReceipt.test.ts
-- M  lib/providerAdapters.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/email.ts
 
 ## Next Agent Pickup
 
@@ -42,4 +39,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-feed
+- feat/queue-alerts

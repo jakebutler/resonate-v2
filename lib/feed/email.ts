@@ -19,6 +19,7 @@ type Page = {
 export type Problem = { key: string; title: string; status: "failed" | "needs-check" | "missed"; line: string };
 
 const quoted = (title: string) => `“${title}”`;
+const ended = (words: string) => (/[.?!…”]$/.test(words) ? words : `${words}.`);
 
 /** Everything that went wrong with a post, each with a key that changes when it goes wrong again. */
 export function problemsOf({ items, cadence, sendable }: Page): Problem[] {
@@ -75,7 +76,7 @@ export function weekPart(page: Page, name: string): MailPart | null {
   if (!lists.length && !missed && !cadence.perWeek) return null;
   return {
     title: name,
-    text: [...(quiet ? ["Nothing is planned for the next two weeks"] : [sentence, ...(detail ? [detail] : [])]),
+    text: [...(quiet ? ["Nothing is planned for the next two weeks."] : [ended(sentence), ...(detail ? [detail] : [])]),
       ...(missed && answer.action.code !== "review-missed" ? [`${posts(missed)} missed ${missed === 1 ? "its" : "their"} date and can still fill open days.`] : [])],
     lists,
   };
@@ -84,7 +85,7 @@ export function weekPart(page: Page, name: string): MailPart | null {
 export const unreadPart = (title: string): MailPart =>
   ({ title, text: ["Resonate could not read this account’s queue just now. Open the queue to see your week."], lists: [] });
 export const weekMail = (parts: MailPart[]): Mail => ({
-  subject: `Your week: ${parts[0].text[0]}`, parts, button: "Open the queue", path: "/queue",
+  subject: `Your week: ${parts[0].text[0].replace(/\.$/, "")}`, parts, button: "Open the queue", path: "/queue",
 });
 export const helloMail = (): Mail => ({
   subject: "Emails from your queue are on",

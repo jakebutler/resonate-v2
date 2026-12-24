@@ -26,6 +26,8 @@ type SeriesPlace = { id: Id<"postSeries">; title: string; kind: "article" | "seq
 /** One request can read this many posts with all their records. The newest ones come first. */
 const MOST_POSTS = 300;
 const MOST_SERIES = 20;
+/** How often to post until the owner saves a rhythm. The page asks for one on every other account. */
+const FIRST_RHYTHM: Partial<Record<BrandId, number>> = { corvo: defaultCadence.perWeek };
 
 export type FeedEntry = {
   post: Post;
@@ -103,7 +105,7 @@ export async function loadFeed(
   ]);
   const sendable = route.kind === "brand-route" && route.routable && !foreign;
   const cadence: FeedCadence = saved?.cadence ?? {
-    ...defaultCadence, perWeek: sendable ? defaultCadence.perWeek : 0, timezone: timezone ?? "UTC",
+    ...defaultCadence, perWeek: sendable ? FIRST_RHYTHM[brandId] ?? 0 : 0, timezone: timezone ?? "UTC",
   };
   const mine = all.filter((post) => post.brandId === brandId);
   const articles = new Map(mine.filter((post) => post.channelId === "corvo-blog").map((post) => [post._id, post]));
