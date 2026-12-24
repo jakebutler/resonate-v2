@@ -41,6 +41,8 @@ export const feedTables = {
     problem: v.optional(v.string()),
     postId: v.optional(v.id("v2Posts")),
     dated: v.optional(v.boolean()),
+    /** The owner has seen what came of it. */
+    closed: v.optional(v.boolean()),
   }).index("by_user_and_start", ["userId", "startedAt"]).index("by_user_and_request", ["userId", "requestId"]),
 
   /** How often one LinkedIn account should post. */
