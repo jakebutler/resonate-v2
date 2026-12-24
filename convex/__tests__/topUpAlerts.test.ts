@@ -50,6 +50,7 @@ const due = (n: number) => Date.parse(`${day(n)}T17:00:00Z`);
 describe("hearing about a confirmed post that is not in Buffer", () => {
   it("happens once, the day before, when it only waits for a place", async () => {
     const f = await setup([4]);
+    expect(f.buffer.mail[0].text).toContain("The day before, when a post you confirmed is still not in Buffer.");
     await f.until(due(4) - DAY - HOUR);
     expect(f.news()).toEqual([]);
     await f.until(due(4) - DAY + HOUR);
@@ -76,7 +77,7 @@ describe("hearing about a confirmed post that is not in Buffer", () => {
     expect(f.news()).toHaveLength(1);
   });
 
-  it("happens two days before when it cannot go at all, and again only for another reason", async () => {
+  it("happens two days before when it cannot go at all, on the last day, and for another reason", async () => {
     const f = await setup([5]);
     f.buffer.posts.splice(0, 2);
     const other = f.buffer.byHand("Something about a lighthouse", `${day(5)}T20:00:00Z`);
@@ -85,26 +86,29 @@ describe("hearing about a confirmed post that is not in Buffer", () => {
     expect(f.news()).toEqual([]);
     await f.until(due(3) + HOUR);
     expect(f.news()).toEqual([{ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(/Buffer already has another post for that day/) }]);
-    await f.until(due(4) - 2 * HOUR);
+    await f.until(due(4) - HOUR);
     expect(f.news()).toHaveLength(1);
+    await f.until(due(4) + HOUR);
+    expect(f.news()).toHaveLength(2);
+    expect(f.news()[1]).toEqual(f.news()[0]);
     // Now it is one that looks the same, on another day.
     f.buffer.posts = f.buffer.posts.filter(({ id }) => id !== other);
     f.buffer.byHand(`${await f.textOf(f.posts[0])} Really.`, `${day(20)}T20:00:00Z`);
     await f.until(due(5) - HOUR);
-    expect(f.news()).toHaveLength(2);
-    expect(f.news()[1].line).toMatch(/looks like this one/);
+    expect(f.news()).toHaveLength(3);
+    expect(f.news()[2].line).toMatch(/looks like this one/);
   });
 
-  it.each<[string, () => unknown, { sends?: boolean }, RegExp]>([
-    ["when automatic sending was switched off", () => vi.stubEnv("BUFFER_TOP_UPS", ""), {}, /Resonate does not send by itself at the moment\./],
-    ["when nothing runs any more", () => {}, { sends: false }, /It is|You confirmed it, and it is not in Buffer yet\. Open it/],
-  ])("happens %s", async (_, act, options, words) => {
+  it.each<[string, () => unknown, { sends?: boolean }, RegExp, number]>([
+    ["when automatic sending was switched off", () => vi.stubEnv("BUFFER_TOP_UPS", ""), {}, /Resonate does not send by itself at the moment\./, 2],
+    ["when nothing runs any more", () => {}, { sends: false }, /You confirmed it, and it is not in Buffer yet\. Open it/, 1],
+  ])("happens %s", async (_, act, options, words, times) => {
     const f = await setup([5]);
     f.buffer.posts.splice(0, 2);
     act();
     await f.until(due(4) + HOUR, options);
     expect(f.buffer.created).toEqual([]);
-    expect(f.news()).toEqual([{ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(words) }]);
+    expect(f.news()).toEqual(Array(times).fill({ subject: expect.stringMatching(/is not in Buffer yet/), line: expect.stringMatching(words) }));
   });
 
   it("does not happen for one that was taken back, or changed", async () => {

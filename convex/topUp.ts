@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { localDay } from "../lib/cadence";
 import { samePost, textPrint } from "../lib/feed/alreadyPosted";
-import { CAPACITY_MAX_AGE_MS, likelyFree, type QueueObservation } from "../lib/queueCapacity";
+import { likelyFree, type QueueObservation } from "../lib/queueCapacity";
 import { dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -25,8 +25,8 @@ const DAY_MS = 24 * HOUR_MS;
 export const LOOK_AGAIN_MS = 23 * HOUR_MS;
 /** How long to leave Buffer alone after a run that could send nothing. */
 export const PAUSE_MS = 6 * HOUR_MS;
-/** What is on LinkedIn does not have to be read twice within this time. */
-const IMPORT_MS = HOUR_MS;
+/** A count of the queue is good for five minutes. Nothing is begun after this time, so that no send fails on it. */
+const COUNT_MS = 3 * 60_000;
 
 /** Problems of the account, not of a post. They stop everything, and no post is blamed for them. */
 const ACCOUNT_CHECKS: ReadonlySet<string> = new Set([
@@ -34,6 +34,23 @@ const ACCOUNT_CHECKS: ReadonlySet<string> = new Set([
 ]);
 /** Only Buffer can say that these are over. Until it is asked again they stay. */
 const FROM_BUFFER: ReadonlySet<string> = new Set(["same-day", "in-buffer", "capacity", "image"]);
+
+/**
+ * What waits in Buffer on this account, as it reads there now. `ours` came from
+ * Resonate. One that was not changed in Buffer is compared with the other posts
+ * already, with what the owner said about it, so that is not done again here.
+ */
+async function queuedNow(ctx: Reader, row: QueueObservation["providerPosts"][number]) {
+  const state = await ctx.db.query("v2ProviderStates").withIndex("by_provider_post", (q) =>
+    q.eq("providerId", "buffer").eq("providerPostId", row.id)).first();
+  const attempt = state?.lastAttemptId ? await ctx.db.get(state.lastAttemptId) : null;
+  const print = row.text === undefined ? null : textPrint(row.text);
+  const as = attempt && textPrint(attempt.submissionSnapshot.content);
+  return {
+    dueAt: row.dueAt, ours: state !== null, print,
+    compared: print !== null && as !== null && (print.text === as.text || (print.words.length > 0 && print.words.join(" ") === as.words.join(" "))),
+  };
+}
 
 /** Everything that is the same for all posts of one account. Read once, because the comparison is large. */
 async function accountNow(ctx: Reader, account: Doc<"linkedInAccounts">) {
@@ -47,34 +64,28 @@ async function accountNow(ctx: Reader, account: Doc<"linkedInAccounts">) {
     readPublishRoute(ctx, brandTarget(userId, brandId)),
   ]);
   const count = counts.find(({ identity, observation }) => observation.complete && identity === capacity.snapshot?.identity)?.observation;
-  /** What waits on this account and did not come from Resonate. */
-  const foreign: QueueObservation["providerPosts"] = [];
-  for (const post of count?.providerPosts ?? []) {
-    if (post.channelId !== account.channelId) continue;
-    const ours = await ctx.db.query("v2ProviderStates").withIndex("by_provider_post", (q) =>
-      q.eq("providerId", "buffer").eq("providerPostId", post.id)).first();
-    if (!ours) foreign.push(post);
-  }
+  const queued = await Promise.all((count?.providerPosts ?? [])
+    .filter(({ channelId }) => channelId === account.channelId).map((row) => queuedNow(ctx, row)));
   return {
-    capacity, comparison, count, foreign, destination,
+    capacity, comparison, count, queued, destination,
     open: rows.filter((row) => row.attemptId === undefined && row.takenBackAt === undefined),
     usable: !comparison.foreign && !comparison.lapsed && comparison.complete,
   };
 }
 type AccountNow = Awaited<ReturnType<typeof accountNow>>;
 
-/** What was scheduled in Buffer by hand is compared like a post that is out. The owner may have replaced this one. */
-function inBuffer(post: Post, { count, foreign }: AccountNow, before: Held | null): Held | null {
+/** What was scheduled or changed in Buffer by hand is compared like a post that is out. The owner may have replaced this one. */
+function inBuffer(post: Post, { count, queued }: AccountNow, before: Held | null): Held | null {
   const still = (check: string) => (before?.check === check ? before : null);
   if (!count) return still("same-day") ?? still("in-buffer");
   const day = localDay(dueAt(post)!, post.timezone);
-  if (foreign.some((row) => row.dueAt && localDay(Date.parse(row.dueAt), post.timezone) === day))
+  if (queued.some((row) => !row.ours && row.dueAt && localDay(Date.parse(row.dueAt), post.timezone) === day))
     return { check: "same-day", sentence: "Buffer already has another post for that day, which did not come from Resonate." };
   // A count that somebody asked for on the page does not say what the posts are about.
-  if (foreign.some(({ text }) => text === undefined)) return still("in-buffer");
+  if (queued.some(({ print }) => !print)) return still("in-buffer");
   const print = textPrint(sentText(post));
-  return foreign.some(({ text }) => samePost(print, textPrint(text!)))
-    ? { check: "in-buffer", sentence: "Buffer already has a post that looks like this one, which did not come from Resonate." } : null;
+  const twin = queued.find((row) => !row.compared && samePost(print, row.print!));
+  return twin ? { check: "in-buffer", sentence: `Buffer already has a post that looks like this one, which ${twin.ours ? "was changed there" : "did not come from Resonate"}.` } : null;
 }
 
 type Judgement =
@@ -131,10 +142,10 @@ async function judge(
  * Whether a look at the database can end this hold. What Buffer said holds
  * until Buffer says something else, and an article until it was checked again.
  */
-const settled = ({ count, foreign }: AccountNow, held: Held, articleKnown: boolean) =>
+const settled = ({ count, queued }: AccountNow, held: Held, articleKnown: boolean) =>
   held.check === "article" ? articleKnown
     : held.check === "same-day" ? count !== undefined
-      : held.check === "in-buffer" ? count !== undefined && foreign.every(({ text }) => text !== undefined)
+      : held.check === "in-buffer" ? count !== undefined && queued.every(({ print }) => print)
         : !FROM_BUFFER.has(held.check);
 
 /** Keeps why a post is held. `updatedAt` only moves when the owner should see something else. */
@@ -177,16 +188,16 @@ const step = { accountId: v.id("linkedInAccounts"), refreshed: v.array(v.id("v2P
  */
 export const look = internalMutation({
   args: step,
-  returns: v.object({ ask: v.boolean(), articles: v.array(v.id("v2Posts")), imported: v.boolean() }),
+  returns: v.object({ ask: v.boolean(), articles: v.array(v.id("v2Posts")) }),
   handler: async (ctx, { accountId, refreshed }) => {
-    const nothing = { ask: false, articles: [], imported: false };
+    const nothing = { ask: false, articles: [] };
     const account = await ctx.db.get(accountId);
     if (!topUpsOn() || !account || !(await stillLinked(ctx, account, true))) return nothing;
     const read = await accountNow(ctx, account);
     if (!read.usable) return nothing;
     const at = Date.now();
     const old = !read.count || at - read.count.checkedAt >= LOOK_AGAIN_MS;
-    const now = old ? { ...read, count: undefined, foreign: [] } : read;
+    const now = old ? { ...read, count: undefined, queued: [] } : read;
     const { constraint, projection, claims } = read.capacity;
     const places = old ? Infinity : likelyFree(read.count!, constraint?.channelLimit, projection, claims, at);
     const failed = account.topUpFailedAt;
@@ -209,10 +220,7 @@ export const look = internalMutation({
       ready++;
     }
     const worth = !paused && places > 0;
-    return {
-      ask: worth && ready > 0, articles: worth ? [...articles] : [],
-      imported: account.completeAt !== undefined && !account.problem && at - account.completeAt < IMPORT_MS,
-    };
+    return { ask: worth && ready > 0, articles: worth ? [...articles] : [] };
   },
 });
 
@@ -233,7 +241,10 @@ export const next = internalMutation({
     const now = await accountNow(ctx, account);
     const { snapshot, projection } = now.capacity;
     if (!now.usable || !snapshot?.observation.complete || !(projection.availableForBacklog! > 0) ||
-        Date.now() - snapshot.checkedAt > CAPACITY_MAX_AGE_MS || now.foreign.some(({ text }) => text === undefined)) return stop;
+        Date.now() - snapshot.checkedAt > COUNT_MS || now.queued.some(({ print }) => !print)) return stop;
+    // What is out has to be read after what waits. A post that went out in between would be in neither.
+    const { startedAt = 0, completeAt = 0, problem } = account;
+    if (startedAt < snapshot.checkedAt || completeAt < startedAt || problem) return stop;
     for (const row of now.open) {
       if (done.includes(row._id)) continue;
       const judged = await judge(ctx, row, now, refreshed, true);

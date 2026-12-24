@@ -933,6 +933,8 @@ describe("settings", () => {
     await f.save({ timezone: "Europe/Amsterdam" });
     await f.settle();
     expect(f.sent.map((mail) => [mail.to, mail.subject])).toEqual([[["me@example.com"], "Emails from your queue are on"]]);
+    // Nothing can be confirmed ahead while automatic sending is off.
+    expect(f.sent[0].text).not.toContain("The day before");
     await f.save({ address: "new@example.com" });
     await f.settle();
     expect(f.sent.map((mail) => mail.to[0])).toEqual(["me@example.com", "new@example.com"]);

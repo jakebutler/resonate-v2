@@ -48,9 +48,11 @@ it("tells about a confirmed post while there is time to do something, once for e
   const [held] = told(48, "held", "The day is taken.");
   expect(waiting.line).toBe("“A”: Friday, Mar 6 at 9:00 AM. You confirmed it, and it is not in Buffer yet. Open it to see what you can do.");
   expect(held.line).toBe("“A”: Friday, Mar 6 at 9:00 AM. You confirmed it, and it is not in Buffer yet. The day is taken. Open it to see what you can do.");
-  // Time that passes is not another problem. Another reason is.
-  expect([told(3, null)[0].key, told(3, "held", "The day is taken.")[0].key]).toEqual([waiting.key, held.key]);
-  expect(new Set([waiting.key, held.key, told(3, "held", "It looks like another one.")[0].key, told(3, "answer")[0].key]).size).toBe(4);
+  // One that cannot go is told again on the last day. Apart from that only another reason is another problem.
+  expect([told(3, null)[0].key, told(24.1, "held", "The day is taken.")[0].key]).toEqual([waiting.key, held.key]);
+  const last = told(24, "held", "The day is taken.")[0].key;
+  expect(told(3, "held", "The day is taken.")[0].key).toBe(last);
+  expect(new Set([waiting.key, held.key, last, told(3, "held", "It looks like another one.")[0].key, told(3, "answer")[0].key]).size).toBe(5);
   expect(problemsMail([{ name: "Page", brandId: "corvo", problems: [waiting] }]).subject).toBe("“A” is not in Buffer yet");
 });
 
@@ -131,7 +133,9 @@ it("shows a title as text, never as markup, and links to the right page", () => 
   const week = renderMail(weekMail([weekPart(page([["Planned", "in-buffer", "2026-03-03"]]), "Page", monday)!]), "https://app.example.com");
   expect(week.subject).toBe("Your week: 5 days in the next two weeks are open");
   expect(weekPart(page([["Out", "live", "2026-02-26"]], { sendable: false, perWeek: 0 }), "Me", monday)!.text).toEqual(["Nothing is planned for the next two weeks."]);
-  expect(renderMail(helloMail(), "https://app.example.com").text).toContain("Every Monday morning");
+  expect(renderMail(helloMail(false), "https://app.example.com").text).toContain("Every Monday morning");
+  // It only promises what is switched on.
+  expect([false, true].map((topUps) => helloMail(topUps).parts[0].text.some((line) => line.includes("a post you confirmed")))).toEqual([false, true]);
 });
 
 it("never says more than is true of every post", () => {
@@ -153,5 +157,5 @@ it("keeps a subject on one line and short", () => {
   const mail = renderMail(told(problems), "https://app.example.com");
   expect(mail.subject).toBe("“First line Bcc: someone@example.com” could not be sent");
   expect(mail.text).toContain("- “First line Bcc: someone@example.com”: Wednesday");
-  expect(renderMail({ ...helloMail(), subject: "word ".repeat(100) }, "https://app.example.com").subject).toMatch(/^.{100,149}…$/);
+  expect(renderMail({ ...helloMail(true), subject: "word ".repeat(100) }, "https://app.example.com").subject).toMatch(/^.{100,149}…$/);
 });

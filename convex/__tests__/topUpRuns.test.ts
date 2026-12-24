@@ -75,6 +75,46 @@ describe("a post that cannot go", () => {
     expect(f.buffer.created).toHaveLength(1);
   });
 
+  it("is compared with what a post from Resonate says in Buffer now", async () => {
+    const f = await topUpFixture();
+    f.fill(8);
+    await f.check();
+    const words = "what the tide table told us when we finally read it from the first page to the last";
+    const [first, alike, second] = [await f.add(day(5), { content: `One: ${words}.` }), await f.add(day(6), { content: `Two: ${words}.` }), await f.add(day(7))];
+    for (const postId of [first, second]) {
+      await f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed: (await f.read(postId)).reviewed! });
+      await f.check();
+    }
+    // The owner said that these two are not the same.
+    const asked = (await f.user.query(api.feed.detail, { id: alike }))!.question!;
+    await f.user.mutation(api.feed.keepSeparate, { postId: alike, publishedId: asked.id as never, seen: asked.seen });
+    const last = await f.add(day(8));
+    for (const postId of [alike, last]) await f.confirm(postId);
+    await f.settle();
+    // In Buffer, one that came from Resonate now says what the last one says, which still waits.
+    f.buffer.posts.at(-1)!.text = await f.textOf(last);
+    // Another sign in the first one is no change of its words.
+    f.buffer.posts.at(-2)!.text = `One – ${words}`;
+    f.buffer.posts.splice(0, 3);
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toHaveLength(3);
+    expect(f.buffer.created.at(-1)).toBe(await f.textOf(alike));
+    expect(await f.shown(last)).toMatchObject({ status: "confirmed", hold: "Buffer already has a post that looks like this one, which was changed there." });
+  });
+
+  it("goes beside another post from Resonate on its day, because the owner planned both", async () => {
+    const f = await topUpFixture();
+    f.fill(9);
+    await f.check();
+    const [first, second] = [await f.add(day(5)), await f.add(day(5), { time: "15:00" })];
+    await f.user.action(api.bufferLive.confirmAndSchedule, { postId: first, reviewed: (await f.read(first)).reviewed! });
+    await f.check();
+    await f.confirm(second);
+    f.buffer.posts.splice(0, 1);
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([await f.textOf(first), await f.textOf(second)]);
+  });
+
   it("goes after all once what held it is over", async () => {
     const f = await line([9, 10, 11], (f, posts) => f.promote(posts[0]));
     let there = "unverified";
@@ -92,6 +132,9 @@ describe("a post that cannot go", () => {
     for (const hours of [1, 2, 3]) await f.run(NOW + DAY + hours * HOUR);
     expect(await f.holds()).toMatchObject({ 9: expect.any(String), 10: HAND, 11: ALIKE });
     expect(await Promise.all(f.posts.map(async (id) => (await f.rowOf(id))!.updatedAt))).toEqual(told);
+    // A count from the page does not say what the posts are about, so it ends nothing.
+    vi.setSystemTime(NOW + 2 * DAY);
+    await f.check();
     // A day later Buffer is asked, and says the same. That is no news either.
     await f.run(NOW + 2 * DAY + HOUR);
     expect(await f.holds()).toMatchObject({ 9: expect.any(String), 10: HAND, 11: ALIKE });
@@ -202,6 +245,15 @@ describe("a problem of the account", () => {
     expect(asked(f)).toBe(before);
   });
 
+  it("does not blame an image for a break that Buffer asks for", async () => {
+    const f = await line([9, 10], (f, posts) => f.addImage(posts[0]));
+    f.free(2);
+    f.buffer.upload = () => new Response("", { status: 429, headers: { "retry-after": "7200" } });
+    await f.run(NOW + DAY);
+    expect(f.buffer.uploads).toBe(1);
+    await nothing(f);
+  });
+
   it("keeps the last requests of the month for the owner", async () => {
     const f = await line([9, 10]);
     f.free(2);
@@ -237,6 +289,48 @@ describe("a problem of the account", () => {
     expect(await f.t.mutation(internal.linkedInHistory.beginLinking, { runId: "next" })).toMatchObject({ requests: expect.any(Number) });
   });
 
+  it.each([["counted", "BufferQueue"], ["read what is out", "BufferHistory"]])("stops without a word when somebody else takes Buffer after it %s", async (_, request) => {
+    const f = await line([9, 10]);
+    f.free(2);
+    const hold = (claimedUntil?: number) => f.t.run(async (ctx) =>
+      ctx.db.patch((await ctx.db.query("bufferPollControl").first())!._id, { claimToken: claimedUntil ? "somebody" : undefined, claimedUntil }));
+    f.buffer.during[request] = () => hold(NOW + DAY + 30 * 60_000);
+    await f.run(NOW + DAY);
+    await nothing(f);
+    expect((await f.account()).topUpFailedAt).toBeUndefined();
+    f.buffer.during = {};
+    await f.run(NOW + DAY + HOUR);
+    expect(f.buffer.created).toHaveLength(2);
+  });
+
+  it("does not know how many requests are left, asks two, and keeps the reserve all the same", async () => {
+    for (const [left, sent] of [[60, 1], [2, 0]]) {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const f = await line([9]);
+      f.free(1);
+      f.buffer.monthly = MONTHLY_RESERVE + left;
+      expect(await f.t.run(async (ctx) => (await ctx.db.query("bufferPollControl").first())?.monthly ?? null)).toBeNull();
+      await f.run(NOW + DAY);
+      expect(f.buffer.created).toHaveLength(sent);
+      expect(f.buffer.monthly).toBeGreaterThanOrEqual(MONTHLY_RESERVE);
+    }
+  });
+
+  it("keeps the reserve when Buffer has fewer requests left than it remembered", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let left = 0; left <= 16; left++) {
+      const f = await line([9]);
+      f.free(1);
+      vi.setSystemTime(NOW + DAY - 20 * 60_000);
+      await f.user.action(api.linkedInImport.importNow, { brandId: "corvo" });
+      f.buffer.monthly = MONTHLY_RESERVE + left;
+      await f.run(NOW + DAY);
+      // It takes one request to find out.
+      expect(f.buffer.monthly, `${left} left`).toBeGreaterThanOrEqual(MONTHLY_RESERVE - (left ? 0 : 1));
+      expect((await f.attempts()).length, `${left} left`).toBe(f.buffer.created.length);
+    }
+  });
+
   it("never uses up a confirmation when the requests run out on the way", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const came = new Set<string>();
@@ -265,6 +359,80 @@ describe("a problem of the account", () => {
     }
     expect(came.size).toBe(4);
   }, 20_000);
+});
+
+describe("what goes out while it looks", () => {
+  /** The same words are in Buffer already, put there by hand. They go out at noon. */
+  const NOON = Date.parse(`${day(1)}T20:00:00Z`);
+  const twin = async () => {
+    const f = await topUpFixture();
+    const postId = await f.add(day(6));
+    f.fill(9);
+    f.buffer.byHand(await f.textOf(postId), new Date(NOON).toISOString());
+    await f.check();
+    await f.confirm(postId);
+    await f.settle();
+    return { ...f, postId };
+  };
+  const once = async (f: Awaited<ReturnType<typeof twin>>) => {
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.attempts()).toEqual([]);
+  };
+
+  it("counts, when it was read shortly before that", async () => {
+    const f = await twin();
+    vi.setSystemTime(NOON - 20 * 60_000);
+    await f.t.action(internal.linkedInImport.runDaily, {});
+    await f.hour(NOON + 15 * 60_000);
+    await once(f);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "answer" });
+  });
+
+  it.each(["BufferQueue", "BufferHistory", "BufferCreatePost"])("counts, when that is during %s", async (request) => {
+    const f = await twin();
+    f.buffer.posts.shift();
+    // Another one that can go, so that the run goes on to the end.
+    const other = await f.add(day(5));
+    await f.confirm(other);
+    f.buffer.during[request] = () => { vi.setSystemTime(NOON + 1000); };
+    await f.run(NOON - 1000);
+    expect(f.buffer.created).toEqual([await f.textOf(other)]);
+    expect((await f.shown(f.postId))!.need).not.toBeNull();
+  });
+
+  it("is why nothing is sent on an answer that is older than the count", async () => {
+    const f = await line([9]);
+    f.free(1);
+    const next = () => f.t.mutation(internal.topUp.next, { accountId: f.accountId, refreshed: [], done: [] });
+    const count = (at: number) => f.t.run(async (ctx) => {
+      const [row] = await ctx.db.query("queueObservations").order("desc").take(1);
+      await ctx.db.patch(row._id, { checkedAt: at, observation: {
+        ...row.observation, checkedAt: at, providerPosts: f.buffer.posts.map(({ id, channelId, status, dueAt, text }) => ({ id, channelId, status, dueAt, text })),
+      } });
+    });
+    vi.setSystemTime(NOW + HOUR);
+    await f.check();
+    await count(NOW + HOUR);
+    expect(await next()).toEqual({ step: "stop" });
+    vi.setSystemTime(NOW + HOUR + 1000);
+    await f.user.action(api.linkedInImport.importNow, { brandId: "corvo" });
+    expect(await next()).toMatchObject({ step: "send" });
+    // One that is still running, or that failed, has not said everything.
+    const account = await f.account();
+    await f.t.run((ctx) => ctx.db.patch(f.accountId, { startedAt: account.completeAt! + 1 }));
+    expect(await next()).toEqual({ step: "stop" });
+    await f.t.run((ctx) => ctx.db.patch(f.accountId, { startedAt: account.startedAt, problem: "provider" }));
+    expect(await next()).toEqual({ step: "stop" });
+    await f.t.run((ctx) => ctx.db.patch(f.accountId, { problem: undefined }));
+    expect(await next()).toMatchObject({ step: "send" });
+    await count(NOW + HOUR + 1001);
+    vi.setSystemTime(NOW + HOUR + 1001);
+    expect(await next()).toEqual({ step: "stop" });
+    // Nor after a few minutes.
+    await count(NOW + HOUR);
+    vi.setSystemTime(NOW + HOUR + 3 * 60_000 + 1);
+    expect(await next()).toEqual({ step: "stop" });
+  });
 });
 
 describe("whether there is a place", () => {
@@ -349,6 +517,28 @@ describe("whether there is a place", () => {
     await f.run(NOW + DAY);
     expect(f.buffer.created).toEqual([]);
     expect(await f.attempts()).toEqual([]);
+  });
+
+  it("sends beside a post in Buffer that has only an image", async () => {
+    const f = await line([9]);
+    f.free(2);
+    f.buffer.byHand(null as never, `${day(25)}T20:00:00Z`);
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toHaveLength(1);
+  });
+
+  it("shows nobody what the posts in Buffer say", async () => {
+    const f = await line([9]);
+    f.free(2);
+    f.buffer.byHand("Private words nobody has published", `${day(25)}T20:00:00Z`);
+    await f.run(NOW + DAY);
+    // They are kept to compare them.
+    expect(JSON.stringify(await f.t.run((ctx) => ctx.db.query("queueObservations").collect()))).toContain("Private words");
+    const told = async () => JSON.stringify([
+      await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }), await f.overview(), await f.read(f.posts[0]),
+    ]);
+    expect(await told()).toContain(`"providerPosts":[{"channelId"`);
+    expect(await told()).not.toContain("Private words");
   });
 
   it("keeps what posts say only for the account itself", async () => {
