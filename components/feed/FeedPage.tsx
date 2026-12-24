@@ -9,6 +9,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { api } from "@/convex/_generated/api";
 import { BRANDS } from "@/lib/domain";
+import { timeWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
 import { FeedAccount, type AccountForm } from "./FeedAccount";
 import { FeedAnswer } from "./FeedAnswer";
@@ -23,9 +24,9 @@ const REFRESH_MS = 5 * 60_000;
 const FILL_WEEKS = 9;
 /** The pages first. The personal profile is copied and posted by hand. */
 const accounts = [...BRANDS].sort((a, b) => Number(a.id === "personal") - Number(b.id === "personal"));
-type Open = { panel: "post"; id: string; then?: string[] } | { panel: "fill"; day?: string };
+type OpenPost = { id: string; then?: string[] };
 
-/** One account's feed. Errors come back as values, so the page can say what went wrong. */
+/** One account's feed, and whether the newest read of it failed. What was read before stays on the page. */
 function useOverview(args: { brandId: BrandId; weeks: number; refreshKey: number } | null) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const key = args && `${args.brandId}:${args.weeks}:${args.refreshKey}`;
@@ -36,10 +37,12 @@ function useOverview(args: { brandId: BrandId; weeks: number; refreshKey: number
     [key, timezone],
   );
   const value = useQueries(queries).page as Overview | Error | undefined;
-  // A refresh, or two more weeks, must not blank the page while it loads.
-  const [kept, setKept] = useState<{ brandId: BrandId; value: Overview | Error }>();
-  if (args && value !== undefined && kept?.value !== value) setKept({ brandId: args.brandId, value });
-  return value ?? (kept && kept.brandId === args?.brandId ? kept.value : undefined);
+  const failed = value instanceof Error;
+  const read = failed ? undefined : value;
+  // A refresh, more weeks or a failed read must not blank the page, or throw away a plan that is being made.
+  const [kept, setKept] = useState<{ brandId: BrandId; value: Overview }>();
+  if (args && read && kept?.value !== read) setKept({ brandId: args.brandId, value: read });
+  return { failed, page: read ?? (kept && kept.brandId === args?.brandId ? kept.value : undefined) };
 }
 
 export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }: {
@@ -52,11 +55,15 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const brandId = (mine.find(({ id }) => id === wanted) ?? mine[0])?.id as BrandId | undefined;
   const [seriesId, setSeriesId] = useState(initialSeriesId);
   const [weeks, setWeeks] = useState(3);
-  const [open, setOpen] = useState<Open>();
+  const [plan, setPlan] = useState<{ day?: string }>();
+  /** Opens on top of the plan, so looking at a post does not lose it. */
+  const [post, setPost] = useState<OpenPost>();
   const [message, setMessage] = useState<string>();
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
   const [refreshKey, setRefreshKey] = useState(0);
   const messageRef = useRef<HTMLDivElement>(null);
+  const answerRef = useRef<HTMLDivElement>(null);
+  const home = () => messageRef.current ?? answerRef.current;
   // Time alone makes the page old. A tab nobody looks at waits until it is opened again.
   useEffect(() => {
     let read = Date.now();
@@ -70,14 +77,18 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
 
-  const page = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
-  const far = useOverview(brandId && open?.panel === "fill" ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
+  const { page, failed } = useOverview(brandId ? { brandId, weeks, refreshKey } : null);
+  const far = useOverview(brandId && plan ? { brandId, weeks: FILL_WEEKS, refreshKey } : null);
+  const again = <Button size="sm" variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>;
 
+  const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };
+  const openPost = (id: string, then?: string[]) => { setMessage(undefined); setPost({ id, then }); };
   const switchTo = (id: string) => {
     setWanted(id);
     setSeriesId(undefined);
     setWeeks(3);
-    setOpen(undefined);
+    setPlan(undefined);
+    setPost(undefined);
     setMessage(undefined);
     setForm(undefined);
   };
@@ -87,12 +98,12 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     row?.focus({ preventScroll: true });
   };
   function act() {
-    if (!page || page instanceof Error) return;
+    if (!page) return;
     const { action } = page.answer;
-    if (action.code === "confirm") setOpen({ panel: "post", id: action.ids[0], then: action.ids.slice(1) });
-    else if ("id" in action) setOpen({ panel: "post", id: action.id });
+    if (action.code === "confirm") openPost(action.ids[0], action.ids.slice(1));
+    else if ("id" in action) openPost(action.id);
     else if (action.code === "none") setForm("rhythm");
-    else setOpen({ panel: "fill" });
+    else openPlan();
   }
 
   const header = <PageHeader title="Queue" actions={mine.length > 1 && <div role="group" aria-label="Account" className="flex flex-wrap gap-1">
@@ -102,33 +113,33 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
 
   if (brands && !mine.length)
     return <main><PageContainer>{header}<EmptyState title="No account to show" body="You are not a member of any brand yet." action={<Button asChild><Link href="/#connections">Open Connections</Link></Button>} /></PageContainer></main>;
-  if (page instanceof Error)
-    return <main><PageContainer>{header}<Notice tone="danger" title="The queue could not be loaded"
-      action={<Button variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>}>Nothing was changed. Your posts and dates are safe.</Notice></PageContainer></main>;
+  if (failed && !page)
+    return <main><PageContainer>{header}<Notice tone="danger" title="The queue could not be loaded" action={again}>Nothing was changed. Your posts and dates are safe.</Notice></PageContainer></main>;
   if (!page || !brandId)
     return <main><PageContainer>{header}<p role="status" className="text-rs-ink-muted">Reading your feed…</p></PageContainer></main>;
 
   const series = seriesId ? page.items.flatMap((item) => (item.kind === "post" ? item.series : [])).find((s) => s.id === seriesId) : undefined;
-  const openPost = (id: string) => setOpen({ panel: "post", id });
-  const next = open?.panel === "post" ? open.then?.[0] : undefined;
+  const next = post?.then?.[0];
 
   return <main><PageContainer>
     {header}
     {message && <div ref={messageRef} tabIndex={-1} className="outline-none">
-      <Notice tone="success" action={<Button size="sm" variant="secondary" onClick={() => setMessage(undefined)}>Close</Button>}>{message}</Notice>
+      <Notice tone="success">{message}</Notice>
     </div>}
+    {failed && <Notice tone="attention" action={again}>This page could not be refreshed. It shows your queue as it was at {timeWords(page.now, page.cadence.timezone)}.</Notice>}
+    {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
     {page.linkAgain && <Notice tone="danger" title="This LinkedIn account has to be linked again">
       Your access to this brand changed, or Buffer now sends to another account. Nothing is sent until the link is made again.</Notice>}
     {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Only the newest are shown, and dates have to be changed in the editor.</Notice>}
-    <FeedAnswer page={page} onAct={act} onDay={showDay} />
+    <div ref={answerRef} tabIndex={-1} className="outline-none"><FeedAnswer page={page} onAct={act} onDay={showDay} /></div>
     {series && <Notice action={<Button size="sm" variant="secondary" onClick={() => setSeriesId(undefined)}>Stop highlighting</Button>}>
       The posts of “{series.title}” are highlighted below.</Notice>}
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr]">
-      <div className="min-w-0 empty:hidden lg:col-start-2 lg:row-start-1">
-        <NeedsYou page={page} onOpen={openPost} onReview={(ids) => setOpen({ panel: "post", id: ids[0], then: ids.slice(1) })} onPlan={() => setOpen({ panel: "fill" })} />
+    <div className="grid gap-6 lg:gap-y-0 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr]">
+      <div className="min-w-0 empty:hidden lg:col-start-2 lg:row-start-1 lg:mb-6">
+        <NeedsYou page={page} onOpen={openPost} onReview={(ids) => openPost(ids[0], ids.slice(1))} onPlan={() => openPlan()} />
       </div>
       <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-        <FeedWeeks page={page} seriesId={seriesId} onOpen={openPost} onFill={(day) => setOpen({ panel: "fill", day })}
+        <FeedWeeks page={page} more={weeks > 3} seriesId={seriesId} onOpen={openPost} onFill={openPlan}
           onMore={weeks < FILL_WEEKS ? () => setWeeks(Math.min(FILL_WEEKS, weeks + 2)) : undefined} />
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
@@ -136,11 +147,10 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
       </div>
     </div>
-    {open?.panel === "fill" && <FillPanel key={open.day ?? "all"} brandId={brandId} page={far instanceof Error ? undefined : far} day={open.day}
-      failed={far instanceof Error} onClose={() => setOpen(undefined)}
-      onDone={(text) => { setOpen(undefined); setMessage(text); window.setTimeout(() => messageRef.current?.focus()); }} />}
-    {open?.panel === "post" && <PostPanel key={open.id} id={open.id} brandId={brandId} page={page}
-      onClose={() => setOpen(undefined)} onOpen={openPost} onLimits={() => { setOpen(undefined); setForm("limit"); }}
-      onNext={next ? () => setOpen({ panel: "post", id: next, then: open.then!.slice(1) }) : undefined} left={open.then?.length ?? 0} />}
+    {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} home={home}
+      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage(text); }} />}
+    {post && <PostPanel id={post.id} brandId={brandId} page={page} home={home} onClose={() => setPost(undefined)}
+      onOpen={(id) => setPost({ id })} onLimits={() => { setPost(undefined); setPlan(undefined); setForm("limit"); }}
+      onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
   </PageContainer></main>;
 }

@@ -310,8 +310,11 @@ describe("explicit reviewed queue execution", () => {
     ["with a timeout on the change itself", () => ({
       data: { createPost: null }, errors: [{ message: "upstream timeout", path: ["createPost"] }],
     })],
+    ["with a client error from inside the new post", () => ({
+      data: { createPost: null }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    }), 400],
     ["with an error that says nothing about where it happened", () => ({ errors: [{ message: "Something went wrong" }] })],
-  ] as [string, (created: object) => object][])("asks before repeating a send that Buffer answered %s", async (_, answered) => {
+  ] as [string, (created: object) => object, number?][])("asks before repeating a send that Buffer answered %s", async (_, answered, status = 200) => {
     const f = await fixture(4);
     gates();
     const p = provider();
@@ -319,7 +322,7 @@ describe("explicit reviewed queue execution", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       const response = await answer(url, init);
       return String(init.body).includes("BufferCreatePost")
-        ? Response.json(answered(await response.json())) : response;
+        ? Response.json(answered(await response.json()), { status }) : response;
     });
     const [first, second] = f.posts.slice(2);
     await f.user.action(api.bufferLive.submit, { postId: first });

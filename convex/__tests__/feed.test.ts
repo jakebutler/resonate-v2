@@ -318,6 +318,19 @@ describe("the overview", () => {
     }] })).rejects.toEqual(refusal(/more posts than/));
   });
 
+  it("does not call a check of Buffer that stopped halfway an empty queue", async () => {
+    const f = await setup();
+    await f.account("page");
+    const { identity } = (await f.overview()).buffer!;
+    const record = (complete: boolean, checkedAt: number) => f.t.run((ctx) => ctx.db.insert("queueObservations", {
+      userId: "owner", brandId: "corvo", identity: identity!, checkedAt,
+      observation: { identity: identity!, channelId: "page", organizationId: "org", checkedAt, complete, providerPosts: [], ...(complete ? { organizationLimit: 10 } : { error: "stopped" }) },
+    }));
+    await record(true, NOW - 2);
+    expect((await f.overview()).buffer).toMatchObject({ used: 0, checkedAt: NOW - 2 });
+    await record(false, NOW - 1);
+    expect((await f.overview()).buffer).toMatchObject({ used: null, checkedAt: NOW - 1 });
+  });
   it("keeps other people’s posts out, and sets no target for an account Resonate cannot post to", async () => {
     const f = await setup();
     await f.add({ day: "2026-02-10" });
@@ -1340,6 +1353,8 @@ describe("posted by hand", () => {
     expect(saved).toMatchObject({ error: expect.stringMatching(/another workspace/) });
     expect(saved!.destination).toBeUndefined();
     expect(readiness.route).toMatchObject({ kind: "brand-route", routable: false });
+    // Nothing here is worth a request to Buffer either.
+    expect(readiness.checks.find((check) => check.id === "route")).toMatchObject({ result: "fail" });
     expect(JSON.stringify([readiness.route, await f.user.action(api.bufferLive.refreshCapacity, { brandId: "corvo" })])).not.toMatch(/org|page/);
   });
 

@@ -53,7 +53,7 @@ test("missed posts get new dates in one step", async ({ page }) => {
 
   fx.refuse = { message: "Another post already goes out on that day.", postId: "draft-1" };
   await dialog(page).getByRole("button", { name: /^Set \d dates$/ }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText("Another post already goes out on that day.");
+  await expect(dialog(page).getByRole("alert")).toHaveText("“A note on borrowed boats”: Another post already goes out on that day. No date was changed.");
   await still(page);
   await page.screenshot({ path: "test-results/queue-fill-refused.png" });
   fx.refuse = undefined;
@@ -68,6 +68,45 @@ test("missed posts get new dates in one step", async ({ page }) => {
   ]);
   await expect(page.getByText(/now have a new date, starting Wednesday, Feb 7\. Nothing goes out until you confirm each one\./)).toBeVisible();
   await expect(answer(page).getByRole("heading")).toContainText("will not go out until you confirm them");
+});
+
+test("a post can be read, and marked as posted, without losing the plan", async ({ page }) => {
+  const fx = await open(page, (fx) => { fx.posts = fx.posts.filter((post) => !post.id.startsWith("part-")); });
+  const start = answer(page).getByRole("button", { name: "Plan new dates" });
+  await start.click();
+  await dialog(page).getByRole("button", { name: "Change Thursday, Feb 8" }).click();
+  await dialog(page).getByLabel("Post for Thursday, Feb 8").selectOption({ label: "Leave this day open" });
+  const title = dialog(page).getByRole("button", { name: "Three questions before you leave the dock" });
+  await title.click();
+  await expect(dialog(page).getByText("#Harbor")).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-fill-look.png" });
+  await page.keyboard.press("Escape");
+  await expect(title).toBeFocused();
+  await title.click();
+  await dialog(page).getByText("I posted this myself").click();
+  await dialog(page).getByRole("button", { name: "Mark as posted" }).click();
+  await expect(dialog(page).getByText("Marked as posted. Resonate will never send it.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page).getByText("This post does not need a date any more.")).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-fill-changed.png" });
+  await dialog(page).getByRole("button", { name: /^Set \d dates?$/ }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [{ moves }] = sent(fx, "feed:acceptDates") as { moves: { postId: string; scheduledDate: string }[] }[];
+  expect(moves.map((move) => move.postId)).not.toContain("missed-1");
+  expect(moves.map((move) => move.scheduledDate)).not.toContain("2035-02-08");
+});
+
+test("an account with nothing waiting is shown where to start", async ({ page }) => {
+  await open(page, (fx) => { fx.posts = fx.posts.filter((post) => post.status === "live"); });
+  await answer(page).getByRole("button", { name: "Fill open days" }).click();
+  await expect(dialog(page).getByRole("link", { name: "Write a post" })).toBeVisible();
+  await expect(dialog(page).getByRole("link", { name: "Look at your ideas" })).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-empty.png" });
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(answer(page).getByRole("button", { name: "Fill open days" })).toBeFocused();
 });
 
 test("one open day can be filled from its own row", async ({ page }) => {
@@ -174,8 +213,13 @@ test("the queue limit opens from its link, and a series is highlighted", async (
 
 test("a viewer can read everything and change nothing", async ({ page }) => {
   await open(page, (fx) => { fx.role = "viewer"; });
-  await expect(answer(page).getByRole("button", { name: /Review/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Fill|^Change$|Check now/ })).toHaveCount(0);
+  await expect(page.getByText("You can read this queue, but not change it.", { exact: false })).toBeVisible();
+  await expect(answer(page).getByRole("heading")).toHaveText("2 posts will not go out until an editor confirms them");
+  await expect(page.getByRole("button", { name: /^Fill|^Change$|^Check|Review/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "See the posts" }).first().click();
+  await expect(dialog(page).getByRole("button", { name: "Three questions before you leave the dock" })).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: /^Set|^Change/ })).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Close" }).first().click();
   await row(page, "Reading the tide, part 1").click();
   await expect(dialog(page).getByText("#Harbor")).toBeVisible();
   await expect(dialog(page).getByRole("button", { name: /Review|Set this date|Mark as posted/ })).toHaveCount(0);

@@ -6773,29 +6773,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 06:36:16 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	convex/feedModel.ts
-- M	lib/feed/__tests__/email.test.ts
-- M	lib/feed/email.ts
-
-### Working Tree Snapshot
-
-- M  convex/feedModel.ts
-- M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/email.ts
-
-### Branch
-
-- feat/queue-alerts
-
-## 12/24/2026 06:46:05 PST
+## 12/24/2026 06:40:53 PST
 
 ### Summary
 
@@ -6804,15 +6782,91 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Staged Changes
 
 - M	convex/__tests__/feed.test.ts
-- M	convex/__tests__/feedWatch.test.ts
-- M	lib/feed/__tests__/email.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/publishReadiness.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
 
 ### Working Tree Snapshot
 
 - M  convex/__tests__/feed.test.ts
-- M  convex/__tests__/feedWatch.test.ts
-- M  lib/feed/__tests__/email.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/publishReadiness.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
 
 ### Branch
 
-- feat/queue-alerts
+- feat/queue-feed
+
+## 12/24/2026 06:43:49 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:59:08 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedAccount.tsx
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/NeedsYou.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- A	components/feed/usePin.ts
+- A	components/feed/useReturnFocus.ts
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	convex/__tests__/feed.test.ts
+- M	convex/feed.ts
+- M	e2e/queue.spec.ts
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/NeedsYou.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- A  components/feed/usePin.ts
+- A  components/feed/useReturnFocus.ts
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/feed.test.ts
+- M  convex/feed.ts
+- M  e2e/queue.spec.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen

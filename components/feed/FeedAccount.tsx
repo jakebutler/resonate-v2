@@ -60,7 +60,7 @@ function LimitForm({ brandId, buffer, onDone }: { brandId: BrandId; buffer: NonN
     event.preventDefault();
     void save(() => confirmLimit({ brandId, identity: buffer.identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
   }}>
-    <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10."><Input type="number" autoFocus required min={1} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
+    <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10. With 0, Resonate sends nothing."><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
     <FormField label="Where you saw this number"><Input required maxLength={500} value={evidence} placeholder="Buffer’s plan page" onChange={(event) => setEvidence(event.target.value)} /></FormField>
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
     <div className="flex gap-2"><Button type="submit" loading={busy}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
@@ -110,19 +110,20 @@ export function FeedAccount({ brandId, page, form, onForm }: {
     <h2 id="this-account" className="text-rs-lg font-semibold break-words">{page.accountName ?? "This account"}</h2>
     <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
       <Row title="Posting rhythm" action={canEdit && form !== "rhythm" && <Button size="sm" variant="ghost" onClick={() => onForm("rhythm")}>Change</Button>}>
-        {form === "rhythm" ? <RhythmForm brandId={brandId} page={page} onDone={close} />
+        {form === "rhythm" && canEdit ? <RhythmForm brandId={brandId} page={page} onDone={close} />
           : <p>{cadenceWords(cadence)}{!cadence.saved && cadence.perWeek > 0 && " This is a starting point. Change it to fit."}</p>}
       </Row>
-      {buffer ? <Row title="In Buffer" action={canEdit && <Button size="sm" variant="ghost" loading={capacity.busy} onClick={() => void capacity.check()}>Check now</Button>}>
-        <p>{buffer.used === null ? "Not checked yet." : `${buffer.used}${buffer.limit === null ? "" : ` of ${buffer.limit}`} places used.`}
-          {buffer.checkedAt !== null && ` Checked ${agoWords(buffer.checkedAt, now)}.`}</p>
+      {buffer ? <Row title="In Buffer" action={canEdit && <Button size="sm" variant="ghost" aria-label="Check the space in Buffer now" loading={capacity.busy} onClick={() => void capacity.check()}>Check now</Button>}>
+        <p>{buffer.checkedAt === null ? "Not checked yet."
+          : buffer.used === null ? `The last check, ${agoWords(buffer.checkedAt, now)}, did not finish. We do not know how many places are free.`
+          : `${buffer.used}${buffer.limit === null ? "" : ` of ${buffer.limit}`} places used. Checked ${agoWords(buffer.checkedAt, now)}.`}</p>
         {capacity.answer && <p role="status">{capacity.answer}</p>}
-        {form === "limit" && buffer.identity ? <LimitForm brandId={brandId} buffer={buffer} onDone={close} />
+        {form === "limit" && canEdit && buffer.identity ? <LimitForm brandId={brandId} buffer={buffer} onDone={close} />
           : canEdit && buffer.identity && (buffer.limit === null || form === "limit"
             ? <><p>Tell Resonate how many posts Buffer can hold before you send one.</p><Button size="sm" variant="secondary" onClick={() => onForm("limit")}>Set the limit</Button></>
             : <Button size="sm" variant="link" className="px-0" onClick={() => onForm("limit")}>Change the limit</Button>)}
       </Row> : <Row title="Sending"><p>Resonate does not send to this account. Copy a post from here and publish it yourself.</p></Row>}
-      <Row title="LinkedIn history" action={history && canEdit && <Button size="sm" variant="ghost" loading={reading.busy || history.running} onClick={() => void reading.check()}>Check now</Button>}>
+      <Row title="LinkedIn history" action={history && canEdit && <Button size="sm" variant="ghost" aria-label="Check LinkedIn for new posts now" loading={reading.busy || history.running} onClick={() => void reading.check()}>Check now</Button>}>
         <p>{history === undefined ? "Reading…" : history === null ? "Not linked. Posts made outside Resonate are not counted here."
           : history.running ? "Looking for new posts…"
           : history.completeAt === null ? "No complete check yet." : `Checked ${agoWords(history.completeAt, now)}. Runs every day.`}</p>

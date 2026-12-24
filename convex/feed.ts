@@ -149,7 +149,8 @@ export async function readOverview(
     suggestions,
     buffer: capacity && {
       identity: feed.identity,
-      used: capacity.snapshot ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
+      // A check that stopped halfway leaves an empty count behind. That is not zero.
+      used: capacity.snapshot?.observation.complete ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
       limit: currentChannelLimit(capacity.constraint) ?? null,
       checkedAt: capacity.snapshot?.checkedAt ?? null,
       certain: !capacity.projection.unknown,

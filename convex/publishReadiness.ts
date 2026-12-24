@@ -292,7 +292,7 @@ export async function readPublishReadiness(
   if (await archivedSeriesId(ctx, post))
     return {ready:false, route: shown, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
   const intent = await latestIntent(ctx, postId);
-  const routable = route.kind === "brand-route" && route.routable;
+  const routable = route.kind === "brand-route" && route.routable && !foreign;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;
   const rows = access ? [] : await mediaRows(ctx, post);
   const media = !access && (rows.length || post.mediaVersion !== undefined)

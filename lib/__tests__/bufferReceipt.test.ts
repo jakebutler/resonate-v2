@@ -196,6 +196,7 @@ it.each([
   ["a request that was not valid", { errors: [{ message: "Unknown field", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }, 200, "permanent-failure"],
   ["a limit inside a normal answer", { errors: [{ message: "Slow down", extensions: { code: "RATE_LIMIT_EXCEEDED" } }] }, 200, "retryable-failure"],
   ["a limit that was hit while it ran", { data: { createPost: null }, errors: [{ message: "Slow down", path: ["createPost"], extensions: { code: "RATE_LIMIT_EXCEEDED" } }] }, 200, "ambiguous"],
+  ["a client error from inside the new post", { data: { createPost: null }, errors: [{ message: "Something went wrong", path: ["createPost", "post", "id"] }] }, 400, "ambiguous"],
   ["one refusal among other errors", { errors: [{ message: "a", extensions: { code: "FORBIDDEN" } }, { message: "b" }] }, 200, "ambiguous"],
   ["a refusal beside an answer", { ...no, errors: [{ message: "a", extensions: { code: "FORBIDDEN" } }] }, 200, "ambiguous"],
   ["a clear no beside an error", { ...no, errors: failed }, 200, "ambiguous"],
@@ -205,4 +206,9 @@ it.each([
   ["an error on the change", { data: { createPost: null }, errors: [{ message: "timeout", path: ["createPost"] }] }, 200, "ambiguous"],
 ])("takes only a proven refusal for one: %s", async (_, body, status, outcome) => {
   expect((await submit({}, receipt, 4, undefined, Response.json(body, { status }))).result).toMatchObject({ ok: false, status: outcome });
+});
+it.each([400, 401, 429, 200])("takes nothing from an answer it cannot read: %i", async (status) => {
+  const cut = '{"data":{"createPost":null},"errors":[{"message":"time';
+  for (const body of [cut, "", "{}", "<html>"])
+    expect((await submit({}, receipt, 4, undefined, new Response(body, { status }))).result).toMatchObject({ ok: false, status: "ambiguous" });
 });

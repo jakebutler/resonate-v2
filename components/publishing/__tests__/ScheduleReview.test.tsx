@@ -215,3 +215,26 @@ it('sends a failing media check through the existing fix target', async () => {
   render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={fix} />);
   fireEvent.click(await screen.findByRole('button',{name:'Edit media'})); expect(fix).toHaveBeenCalledWith('media');
 });
+it("does not call a post scheduled when its time passed without an answer, and asks Buffer again", async () => {
+  fx.readiness = { ...ready, recovery: recovery({ outcome: "scheduled", nextAction: "inspect", providerPostId: "sent-1" }) };
+  fx.query.mockResolvedValue(fx.readiness);
+  const ui = render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} plain overdue />);
+  expect(await screen.findByText(/Buffer accepted this post, but has not said that it went out/)).toBeVisible();
+  expect(screen.queryByText(/^Scheduled for/)).toBeNull(); expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ask Buffer again" }));
+  expect(await screen.findByText(/still has not said that it went out/)).toBeVisible();
+  expect(fx.refresh).toHaveBeenCalledExactlyOnceWith({ postId, attemptId: "attempt-1" }); expect(fx.confirm).not.toHaveBeenCalled();
+  // Nothing on this screen is for finding faults.
+  expect(document.body.textContent).not.toMatch(/attempt-1|original-org|original-account|reference/i);
+  ui.unmount();
+  render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+  expect(await screen.findByText(/^Scheduled for/)).toBeVisible(); expect(screen.getByText("Send details")).toBeInTheDocument();
+});
+it("does not name server settings on a plain screen", async () => {
+  fx.readiness = { ...ready, ready: false, reviewed: undefined, checks: [{ id: "gate", result: "fail", sentence: "BUFFER_API_KEY is missing.", fix: { kind: "setting", target: "BUFFER_API_KEY" } }] };
+  fx.prepare.mockResolvedValue(fx.readiness); const fix = vi.fn();
+  render(<ScheduleReview postId={postId} unsavedChanges={false} onFix={fix} onClose={vi.fn()} plain />);
+  expect(await screen.findByText("The Buffer connection needs to be set up.")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/BUFFER_API_KEY/);
+  fireEvent.click(screen.getByRole("button", { name: "Open Settings" })); expect(fix).toHaveBeenCalledWith("Settings");
+});

@@ -36,20 +36,20 @@ export function NeedsYou({ page, onOpen, onReview, onPlan }: {
         <button type="button" onClick={() => onOpen(row.id)}
           className="w-full space-y-1 px-4 py-3 text-left hover:bg-rs-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-rs-action">
           <span className="block font-medium break-words">{row.title}</span>
-          <span className="block text-rs-sm text-rs-ink-muted">{needWords(row.need, page.sendable)}</span>
+          <span className="block text-rs-sm text-rs-ink-muted">{needWords(row.need, page.sendable, page.canEdit)}</span>
           <StatusPill tone={status(row).tone}>{status(row).word}</StatusPill>
         </button>
       </li>)}
       {single.length > MOST_ROWS && <li className="px-4 py-3 text-rs-sm text-rs-ink-muted">And {posts(single.length - MOST_ROWS)} more like these.</li>}
-      {showWaiting && <Group title={`${posts(waiting.length)} ${page.sendable ? "not confirmed" : "for you to publish"}`}
-        body={!page.sendable ? "Resonate cannot send to this account." : `${waiting.length === 1 ? "It has a date, but does" : "They have a date, but do"} not go out until you confirm.`}>
-        <Button size="sm" variant="secondary" disabled={!page.canEdit} onClick={() => onReview(waiting)}>Review {waiting.length === 1 ? "it" : "them"}</Button>
+      {showWaiting && <Group title={`${posts(waiting.length)} ${page.sendable ? "not confirmed" : `for ${page.canEdit ? "you" : "an editor"} to publish`}`}
+        body={!page.sendable ? "Resonate cannot send to this account." : `${waiting.length === 1 ? "It has a date, but does" : "They have a date, but do"} not go out until ${page.canEdit ? "you confirm" : "an editor confirms"}.`}>
+        <Button size="sm" variant="secondary" onClick={() => onReview(waiting)}>{page.canEdit ? "Review" : "Read"} {waiting.length === 1 ? "it" : "them"}</Button>
       </Group>}
-      {showMissed && <Group title={`${posts(missed)} missed ${missed === 1 ? "its" : "their"} date`} body="They were never sent, and can still fill open days.">
-        <Button size="sm" variant="secondary" disabled={!page.canEdit} onClick={onPlan}>Plan new dates</Button>
+      {showMissed && <Group title={`${posts(missed)} missed ${missed === 1 ? "its" : "their"} date`} body={`${missed === 1 ? "It was" : "They were"} never sent, and can still fill open days.`}>
+        <Button size="sm" variant="secondary" onClick={onPlan}>{page.canEdit ? "Plan new dates" : "See the posts"}</Button>
       </Group>}
-      {drafts > 0 && <Group title={`${posts(drafts)} without a date`} body="Drafts you can put on an open day.">
-        <Button size="sm" variant="secondary" disabled={!page.canEdit} onClick={onPlan}>Give {drafts === 1 ? "it" : "them"} a day</Button>
+      {drafts > 0 && <Group title={`${posts(drafts)} without a date`} body={drafts === 1 ? "A draft you can put on an open day." : "Drafts you can put on open days."}>
+        <Button size="sm" variant="secondary" onClick={onPlan}>{page.canEdit ? `Give ${drafts === 1 ? "it" : "them"} a day` : "See the posts"}</Button>
       </Group>}
     </ul>
   </section>;
