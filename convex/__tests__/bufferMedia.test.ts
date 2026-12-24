@@ -371,6 +371,11 @@ it.each(["error", "timeout", "rate", "failed", "wrong asset", "processing"])(
       await f.noClaim();
       f.media.upload = async (id) =>
         Response.json({ id, status: "ready", type: "image" });
+      if (kind === "rate") {
+        expect((await f.send()).outcome).toBe("refused");
+        expect(f.media.uploads).toBe(1);
+        await vi.advanceTimersByTimeAsync(61_000);
+      }
       expect((await f.send()).outcome).toBe("scheduled");
     }
   },
@@ -413,15 +418,94 @@ it.each(["scheduled", "uncertain", "changed"])(
   },
 );
 
-it("keeps create diagnostics out of the media receipt, audit and confirmation", async () => {
+it.each([
+  ["Image dimensions are not supported", /could not use an image/],
+  ["The queue is paused for this channel", /Resume this account/],
+  ["This version is not allowed", /latest post and schedule/],
+])("gives a rejected media post the same guidance as a text post: %s", async (message, guidance) => {
   const f = await fixture(1);
-  const message = "private image diagnostics";
   f.service.create = { message };
   const result = await f.send();
   expect(result.outcome).toBe("rejected");
-  expect(JSON.stringify([result, await f.state()]).includes(message)).toBe(
-    false,
-  );
+  expect(result.sentence).toMatch(guidance);
+  expect(result.sentence).not.toContain(message);
+  const [attempt] = (await f.state()).attempts;
+  expect(attempt.stopGuidance).toBe(result.sentence);
+  expect(JSON.stringify(attempt.sanitizedResponse)).toContain(message);
+});
+
+it.each([
+  [2, "scheduled"], [undefined, "scheduled"], [1, "unknown"], [0, "unknown"],
+])("does not report scheduled when Buffer confirms %s of 2 images", async (count, outcome) => {
+  const f = await fixture(2);
+  f.service.create = { post: { ...receipt, ...(count === undefined ? {} : { assets: Array.from({ length: count }, () => ({ __typename: "ImageAsset" })) }) } };
+  expect((await f.send()).outcome).toBe(outcome);
+  expect(f.service.creates).toHaveLength(1);
+});
+
+it("does not blame the images when another check went out of date", async () => {
+  const f = await fixture(1);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 16 * 60_000);
+  const result = await f.send();
+  expect(result).toMatchObject({ outcome: "refused", sentence: "Check the blockers and review this post again." });
+  expect(f.media.uploads).toBe(0);
+  await f.noClaim();
+});
+
+it("keeps finished uploads when a later one fails", async () => {
+  const f = await fixture(7);
+  f.media.upload = async (id) => id === "image-6"
+    ? new Response(null, { status: 500 })
+    : Response.json({ id, status: "ready", type: "image" });
+  expect((await f.send()).sentence).toMatch(/image upload failed/i);
+  await f.noClaim();
+  expect(f.media.uploads).toBe(7);
+  f.media.upload = async (id) => Response.json({ id, status: "ready", type: "image" });
+  expect((await f.send()).outcome).toBe("scheduled");
+  // The first batch of five is kept. Only the unfinished batch of two goes again.
+  expect(f.media.uploads).toBe(9);
+});
+
+it("keeps finished uploads when the claim is refused", async () => {
+  const f = await fixture(1);
+  f.media.upload = async (id) => {
+    await f.t.run(({ db }) => db.patch(f.postId, { content: "A new sentence." }));
+    return Response.json({ id, status: "ready", type: "image" });
+  };
+  expect((await f.send()).outcome).toBe("stale-review");
+  await f.noClaim();
+  expect((await f.confirm((await f.read()).reviewed)).outcome).toBe("scheduled");
+  expect(f.media.uploads).toBe(1);
+});
+
+it("waits as long as Buffer asks after an upload rate limit", async () => {
+  const f = await fixture(3);
+  f.media.upload = async () => new Response(null, { status: 429, headers: { "Retry-After": "600" } });
+  expect((await f.send()).sentence).toMatch(/rate limit/);
+  const sent = f.media.uploads;
+  expect((await f.send()).outcome).toBe("refused");
+  expect(f.media.uploads).toBe(sent);
+  const control = await f.t.run(({ db }) => db.query("bufferPollControl").first());
+  expect(control!.backoffUntil! - Date.now()).toBeGreaterThan(590_000);
+});
+
+it.each([401, 403])("names the key when Buffer answers an upload with %i", async (status) => {
+  const f = await fixture(1);
+  f.media.upload = async () => new Response(null, { status });
+  expect((await f.send()).sentence).toMatch(/Buffer key/);
+  await f.noClaim();
+});
+
+it("stops alt text that contains a private link", async () => {
+  const f = await fixture(1);
+  await f.t.run(async ({ db }) => {
+    await db.patch(f.rows[0]._id, { altText: "Chart from http://localhost:3000/draft" });
+    await db.patch(f.postId, { mediaVersion: postMediaVersion([{ ...f.rows[0], altText: "Chart from http://localhost:3000/draft" }]) });
+  });
+  const check = (await f.read()).checks.find((c) => c.id === "media");
+  expect(check?.result).not.toBe("pass");
+  expect(JSON.stringify(check)).toMatch(/alt text/);
 });
 
 it("holds the current post if its media changes while create is in flight", async () => {

@@ -1,4 +1,5 @@
-import { matchesMedia, mediaRows } from "./bufferMedia";
+import { matchesMedia, mediaRows, saveAssets } from "./bufferMedia";
+import { snapshotMedia } from "./bufferValidators";
 import { earlierSend } from "./bufferAttempts";
 import { latestIntent } from "./intentPlacement";
 import { bufferAccess } from "./bufferSubmissionChecks";
@@ -123,4 +124,14 @@ export const reconcileLegacyCancellation=internalMutation({args:{providerStateId
  if(proof && state.lastAttemptId){const attempt=await ctx.db.get(state.lastAttemptId);if(attempt?.postId===post._id){const claim=await reconcileAllocation(ctx,attempt._id,"released",state.providerPostId);if(claim?.reviewRowId)await ctx.db.patch(claim.reviewRowId,{status:"held",providerPostId:state.providerPostId,deliveryStatus:next,reason:`Verified ${next}; no replay of this accepted post.`,updatedAt:Date.now()});}}
  await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.legacy_cancel_reconciled",summary:proof?"Reconciled recorded deletion proof; no provider write.":"No deletion proof; cancellation remains unverified.",metadata:{evidenceEventId:proof?._id}});return Boolean(proof);
 }});
+/** Keep finished uploads when a confirmation stops before its claim, so the next try does not start over. */
+export const saveUploads = internalMutation({
+  args: { postId: v.id("v2Posts"), userId: v.string(), organizationId: v.string(), media: snapshotMedia },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
+    if (post && !reason) await saveAssets(ctx, post, args.media, args.organizationId, true);
+    return null;
+  },
+});
 export const recordBackoff=internalMutation({args:{backoffUntil:v.number()},returns:v.null(),handler:async(ctx,args)=>{const row=await ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first();if(row)await ctx.db.patch(row._id,{backoffUntil:Math.max(row.backoffUntil??0,args.backoffUntil)});else await ctx.db.insert("bufferPollControl",{key:"buffer",backoffUntil:args.backoffUntil});return null;}});

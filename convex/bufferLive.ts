@@ -84,12 +84,13 @@ export async function executeBufferSubmit(
     });
     if (plan) {
       const result = await uploadBufferMedia(plan, process.env.BUFFER_API_KEY!.trim(), budget);
-      if ("reason" in result) {
+      uploads = { organizationId: plan.organizationId, media: result.media };
+      if (result.reason) {
+        await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
         if (budget.backoffUntil)
           await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: budget.backoffUntil });
         return { submitted: false, liveGateOff: false, outcome: "refused", safeReason: result.reason };
       }
-      uploads = { organizationId: plan.organizationId, media: result.media };
     }
   }
   const claimed = await ctx.runMutation(
@@ -106,6 +107,8 @@ export async function executeBufferSubmit(
   );
 
   if (!claimed.eligible) {
+    if (uploads)
+      await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
     if (args.reviewed === undefined && "brandId" in claimed && claimed.brandId) {
       await ctx.runMutation(internal.publishing.auditBufferSkip, {
         postId: args.postId,

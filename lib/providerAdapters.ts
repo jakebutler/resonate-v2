@@ -1,5 +1,4 @@
 import { bufferReceipt, needsReceiptLookup, reviewedDeliveryStatus, verifyBufferReceipt, type BufferReceipt, type DispatchProof } from "./bufferReceipt";
-import { stopGuidance } from "./publishRecovery";
 import { emptyBufferTextReason } from "./socialPayload";
 import { type LookupFn, BlockedUrlError, validateRemoteUrl } from "./urlGuard";
 import {scheduleToUtcIso} from "./schedules";
@@ -1170,7 +1169,7 @@ export const bufferProviderAdapter: ProviderAdapter = {
       `mutation BufferCreatePost($input: CreatePostInput!) {
         createPost(input: $input) {
           ... on PostActionSuccess {
-            post { id channelId status dueAt shareMode }
+            post { id channelId status dueAt shareMode${submission.media ? " assets { __typename }" : ""} }
           }
           ... on MutationError {
             message
@@ -1208,8 +1207,13 @@ export const bufferProviderAdapter: ProviderAdapter = {
 
     if (context.reviewed) {
       const actual = bufferReceipt(post);
-      if (createResult.response.ok && !errors.length && mutationError === undefined)
-        return readCreatedPost(actual, {...channel.destination, dueAt}, context);
+      if (createResult.response.ok && !errors.length && mutationError === undefined) {
+        const result = await readCreatedPost(actual, {...channel.destination, dueAt}, context);
+        // Buffer accepted the post. If it reports fewer images than we sent, a person must look before relying on it.
+        if (result.ok && submission.media && Array.isArray(post?.assets) && post.assets.length !== submission.media.length)
+          return { ...result, ok: false, status: "ambiguous", providerStateStatus: "needs-review", reason: "Buffer did not confirm every image on this post." };
+        return result;
+      }
 
       // Only a clean MutationError without any post evidence proves rejection.
       const rejected = createResult.response.ok && !errors.length && !post && Boolean(mutationError?.trim());
@@ -1219,10 +1223,10 @@ export const bufferProviderAdapter: ProviderAdapter = {
         providerStateStatus: rejected ? "failed" : "needs-review",
         providerPostId, bufferReceipt: post ? actual : undefined,
         dispatchProof: rejected ? "definitive-rejection" : undefined,
-        reason: submission.media ? stopGuidance(reason) : reason,
+        reason,
         sanitizedResponse: sanitizeProviderPayload({
           providerId, phase: "create", status: createResult.response.status,
-          ...(submission.media ? {} : { mutationError }),
+          mutationError,
           capacityHold: rejected && /queue|scheduled.{0,20}posts|post.{0,20}limit/i.test(reason) && /full|capacity|limit|maximum|exceed/i.test(reason),
           firstCommentUnsupported: Boolean(rejected && submission.firstComment && /first.?comment/i.test(reason) && /plan|paid|upgrade|not supported|not available/i.test(reason)),
         }),

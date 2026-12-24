@@ -8,6 +8,7 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { sha256 } from "./queueDispatch";
+import { findUnpublishable } from "../lib/publishableText";
 
 type Post = Doc<"v2Posts">;
 type Row = Doc<"postMedia">;
@@ -17,11 +18,13 @@ const tooMany = "Use at most 20 images.";
 const invalid =
   "Check that each image is still stored and within the image limits.";
 const missingAlt = "Describe each image or mark it decorative.";
+const unsafeAlt = "Check the alt text for placeholders, file paths or private links.";
 export const mediaRefusals = new Set([
   mediaChanged,
   tooMany,
   invalid,
   missingAlt,
+  unsafeAlt,
 ]);
 export type SnapshotMedia = Infer<typeof snapshotMedia>;
 
@@ -146,6 +149,8 @@ export async function inspectMedia(ctx: QueryCtx, post: Post, rows: Row[]) {
     )
   )
     return { reason: missingAlt };
+  if (rows.some((r) => !r.decorative && findUnpublishable(r.altText!).length))
+    return { reason: unsafeAlt };
   return { items: items.filter((item) => item !== null) };
 }
 
@@ -179,19 +184,32 @@ export async function cachedAsset(
     };
 }
 
+/**
+ * Save uploaded assets on rows that still hold the uploaded file. The claim saves exactly what it will send.
+ * A confirmation that did not claim may only fill gaps: it must never replace the assets of one that did.
+ */
 export async function saveAssets(
   ctx: MutationCtx,
   post: Post,
-  rows: Row[],
   media: SnapshotMedia,
   organizationId: string,
+  onlyMissing = false,
 ) {
-  const bufferAssetBindings = await Promise.all(
-    rows.map(async (row, i) => {
-      const { bufferAssetId, bufferUploadedAt } = media[i];
+  const rows = await mediaRows(ctx, post);
+  const saved: string[] = [];
+  const kept: string[] = [];
+  for (const row of rows) {
+    const item = media.find(
+      (m) => m.id === row._id && m.storageId === row.storageId && m.sha256 === row.sha256,
+    );
+    if (item && !(onlyMissing && await cachedAsset(post, row, organizationId))) {
+      const { bufferAssetId, bufferUploadedAt } = item;
       await ctx.db.patch(row._id, { bufferAssetId, bufferUploadedAt });
-      return binding(row, bufferAssetId, organizationId);
-    }),
-  );
-  await ctx.db.patch(post._id, { bufferAssetBindings });
+      saved.push(await binding(row, bufferAssetId, organizationId));
+    } else if (row.bufferAssetId) {
+      const current = await binding(row, row.bufferAssetId, organizationId);
+      if (post.bufferAssetBindings?.includes(current)) kept.push(current);
+    }
+  }
+  await ctx.db.patch(post._id, { bufferAssetBindings: [...saved, ...kept] });
 }

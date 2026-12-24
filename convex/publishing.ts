@@ -2157,7 +2157,8 @@ export async function bufferSubmissionContext(
     if (reason || !uploads || !rows.length || uploads.organizationId !== row?.destination?.organizationId ||
         !matchesMedia(post, rows, uploads.media) ||
         uploads.media.some(item => !item.bufferAssetId || !fresh(item.bufferUploadedAt)))
-      return { eligible: false as const, reason: reason ?? mediaChanged };
+      // Without uploads the review was no longer ready, for a reason the caller reports. The images did not change.
+      return { eligible: false as const, reason: reason ?? (uploads ? mediaChanged : "Review the post and account again.") };
   }
   if (route.kind === "account") return { eligible: false as const, reason: routeRefusal(route) };
   const storedIntent = await latestIntent(ctx, args.postId);
@@ -2192,8 +2193,6 @@ export async function bufferSubmissionContext(
     };
   }
 
-  if (!confirming && (intent.approvedMediaVersion !== post.mediaVersion || post.approvedMediaVersion !== post.mediaVersion))
-    return { eligible: false as const, reason: mediaChanged };
   const ineligibleReason = providerSubmissionIneligibilityReason(
     bufferSubmissionFacts(post, intent, route.routable),
   );
@@ -2206,6 +2205,8 @@ export async function bufferSubmissionContext(
       reason: ineligibleReason,
     };
   }
+  if (!confirming && (intent.approvedMediaVersion !== post.mediaVersion || post.approvedMediaVersion !== post.mediaVersion))
+    return { eligible: false as const, reason: mediaChanged };
 
   const scheduleReason = savedScheduleHold(post, intent);
   if (scheduleReason)
@@ -2535,8 +2536,7 @@ export const claimBufferSubmission = internalMutation({
       }
       await applyEditorialApproval(ctx, args.userId, post, "approved");
       await saveAccountReview(ctx, post, context.review);
-      if (args.uploads)
-        await saveAssets(ctx, post, await mediaRows(ctx, post), args.uploads.media, args.uploads.organizationId);
+      if (args.uploads) await saveAssets(ctx, post, args.uploads.media, args.uploads.organizationId);
     }
 
     await ctx.db.patch(intent._id, {
