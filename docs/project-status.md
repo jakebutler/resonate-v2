@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 05:59:06 PST
+Last updated: 12/24/2026 06:12:23 PST
 
 ## State
 
@@ -16,33 +16,29 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
+- 2529377 Answer the fifth review of the feed backend
 
 ## Recent Commits
 
+- 2529377 Answer the fifth review of the feed backend
 - c42ad6a Merge remote-tracking branch 'origin/main' into feat/queue-feed
 - 016b0a2 Merge pull request #385 from jakebutler/codex/series-archive
 - 43d310f Merge codex/series-archive: the feed respects archived series
 - 0c0b429 fix: compare every draft with each record on its own, and only for the account's owner
-- b248f5b Merge main into codex/series-archive
 
 ## Local Working Tree
 
 - M  convex/__tests__/feed.test.ts
 - M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferDestinations.ts
 - M  convex/feed.ts
 - M  convex/feedModel.ts
-- M  convex/linkedInHistory.ts
 - M  convex/linkedInLink.ts
-- M  convex/markedByHand.ts
 - M  convex/publicationHold.ts
 - M  convex/queuePlanning.ts
-- M  convex/schema.ts
 - M  lib/feed/__tests__/classify.test.ts
-- M  lib/feed/alreadyPosted.ts
-- M  lib/feed/classify.ts
-- M  lib/feed/words.ts
-- M  lib/schedules.ts
+- M  lib/feed/answer.ts
+- M  lib/providerAdapters.ts
 
 ## Next Agent Pickup
 

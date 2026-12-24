@@ -156,6 +156,8 @@ describe("the sentence at the top", () => {
     const result = answer([last("2026-02-15"), last("2026-02-16")], [], Date.parse("2026-02-02T00:30:00Z"));
     expect(result.counts.notConfirmed).toBe(1);
     expect(result.action).toEqual({ code: "confirm", ids: ["2026-02-15"] });
+    const held = (day: string) => item(day, { status: "in-buffer", need: null, at: Date.parse(`${day}T23:30:00Z`) });
+    expect(answer([held("2026-02-15"), held("2026-02-16")], []).counts.inBuffer).toBe(1);
   });
   it("counts an unconfirmed post as not confirmed, never as in Buffer", () => {
     expect(answer([item("x", { status: "not-confirmed", need: "send" })]).counts).toMatchObject({ inBuffer: 0, notConfirmed: 1 });

@@ -236,6 +236,11 @@ describe("the overview", () => {
     expect(row(today.postId)).toMatchObject({ status: "not-confirmed", need: "time" });
     expect(row(past)).toMatchObject({ status: "missed", need: "new-date", noTime: true });
     expect(page.weeks[0].days[1]).toMatchObject({ state: "needs-you", itemIds: [postId] });
+    // Later that day it still waits, although noon has passed.
+    const waiting = page.answer.counts.notConfirmed;
+    vi.setSystemTime(la("2026-03-02", "13:00"));
+    expect((await f.overview()).answer.counts.notConfirmed).toBe(waiting);
+    vi.setSystemTime(NOW);
     expect(page.suggestions.map((s) => s.at)).not.toContain(la("2026-03-03"));
     await expect(f.accept(await f.move(other, "2026-03-03"))).rejects.toEqual(refusal(/already goes out/));
     await f.accept(await f.move(postId, "2026-03-03"));
@@ -538,6 +543,41 @@ describe("posted by hand", () => {
     for (const title of ["One", "Two"]) await h.mark(await h.add({ title, content: `${intake} ${title}` }), { at: NOW - DAY + 5 });
     await h.importPosts({ providerPostId: "one", text: intake, sentAt: NOW - DAY });
     expect((await listed(h)).sort()).toEqual(["One", "Two", intake]);
+  });
+
+  it("shows a post that is out even when its draft was still hidden", async () => {
+    const f = await setup();
+    const hidden = async (title: string) => {
+      const postId = await f.add({ title, content: `${intake} ${title}` });
+      await f.t.run((ctx) => ctx.db.patch(postId, { variantReviewStatus: "pending" }));
+      return postId;
+    };
+    const [marked, joined] = [await hidden("Marked"), await hidden("Joined")];
+    expect(await listed(f)).toEqual([]);
+    await f.mark(marked, { at: NOW - DAY });
+    await f.publish({ text: `${intake} Marked`, sentAt: NOW - DAY - 60_000 });
+    expect(await listed(f)).toEqual(["Marked"]);
+    // An import that belongs to a hidden draft by Buffer’s own id is a publication too.
+    await f.publish({ text: "Something Buffer sent", sentAt: NOW - 2 * DAY, postId: joined });
+    expect(await listed(f)).toHaveLength(2);
+    expect((await f.overview()).answer.counts.live).toBe(2);
+  });
+
+  it("believes the import over a send that was never settled", async () => {
+    const f = await setup();
+    const postId = await f.add({ over: { status: "submitted" } });
+    await f.t.run(async (ctx) => {
+      const intentId = (await ctx.db.query("v2PublishingIntents").first())!._id;
+      await ctx.db.insert("v2PublishAttempts", {
+        userId: "owner", postId, intentId, providerId: "buffer", status: "ambiguous", idempotencyKey: "k", retryCount: 0, sanitizedResponse: {},
+        providerPostId: "sent", createdAt: NOW - DAY, updatedAt: NOW - DAY,
+        submissionSnapshot: { postId, brandId: "corvo", channelId: "linkedin", title: "", content: "Some words", timezone: zone },
+      });
+    });
+    expect(await f.detail(postId)).toMatchObject({ status: "needs-check" });
+    await f.publish({ postId, providerPostId: "sent", sentAt: NOW - DAY });
+    expect(await f.detail(postId)).toMatchObject({ status: "live", need: null, at: NOW - DAY });
+    expect((await f.overview()).items).toHaveLength(1);
   });
 
   it("asks about a draft with the same text as a marked post, and shows a repeat once", async () => {
@@ -1171,6 +1211,11 @@ describe("posted by hand", () => {
     expect(await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }))
       .toMatchObject({ claims: [], destination: null, snapshot: null, projection: { unknown: expect.stringMatching(/another workspace/) } });
     expect(page.items.map((item) => item.kind)).toEqual(["post"]);
+    // The other screens read the same account, and may not say which one it is either.
+    const saved = await f.user.query(api.bufferDestinations.get, { brandId: "corvo" });
+    expect(saved).toMatchObject({ error: expect.stringMatching(/another workspace/) });
+    expect(saved!.destination).toBeUndefined();
+    expect(JSON.stringify([readiness.route, await f.user.action(api.bufferLive.refreshCapacity, { brandId: "corvo" })])).not.toMatch(/org|page/);
   });
 
   it("sends nothing to an account that is linked for another brand", async () => {

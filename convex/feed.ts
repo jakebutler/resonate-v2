@@ -141,7 +141,7 @@ export const overview = query({
     const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
     return {
       now: feed.now,
-      accountName: (feed.foreign ? null : feed.destination?.displayName) ?? feed.account?.channelName ?? null,
+      accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
       linked: feed.account !== null,
       /** The link was made with an earlier membership. Nothing is sent until it is made again. */
       linkAgain: feed.lapsed,

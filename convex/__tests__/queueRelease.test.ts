@@ -299,7 +299,15 @@ describe("explicit reviewed queue execution", () => {
     await f.user.action(api.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
   });
-  it("asks before repeating a send that Buffer answered with both a post and an error", async () => {
+  it.each([
+    ["with both a post and an error", (created: object) => ({ ...created, errors: [{ message: "sanitized field error" }] })],
+    ["with a post whose id it could not return", () => ({
+      data: { createPost: { post: { id: null, status: "scheduled" } } }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    })],
+    ["with only an error from inside the new post", () => ({
+      data: { createPost: null }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    })],
+  ] as [string, (created: object) => object][])("asks before repeating a send that Buffer answered %s", async (_, answered) => {
     const f = await fixture(4);
     gates();
     const p = provider();
@@ -307,7 +315,7 @@ describe("explicit reviewed queue execution", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       const response = await answer(url, init);
       return String(init.body).includes("BufferCreatePost")
-        ? Response.json({ ...(await response.json()), errors: [{ message: "sanitized field error" }] }) : response;
+        ? Response.json(answered(await response.json())) : response;
     });
     const [first, second] = f.posts.slice(2);
     await f.user.action(api.bufferLive.submit, { postId: first });
@@ -330,6 +338,20 @@ describe("explicit reviewed queue execution", () => {
     await expect(f.user.mutation(api.queuePlanning.reserve, { postId, seriesId: f.seriesId })).rejects.toThrow(/already published/);
     const plan = await f.user.query(api.queuePlanning.plan, { brandId: "corvo" });
     expect(plan.reservations.filter((row: { postId: string; status: string }) => row.postId === postId && row.status === "reserved")).toEqual([]);
+  });
+  it("lets nobody reserve places on an account that is linked for someone else", async () => {
+    const f = await fixture(3);
+    const reserve = () => f.user.mutation(api.queuePlanning.reserve, { postId: f.posts[2], seriesId: f.seriesId });
+    const { organizationId, channelId } = f.destination;
+    const other = f.t.withIdentity({ subject: "other" });
+    await other.mutation(api.publishing.seedMvpWorkspace, {});
+    const bind = (userId: string) => f.t.mutation(internal.linkedInHistory.bind, {
+      userId, brandId: "corvo", organizationId, channelId, channelName: "fixture", kind: "page",
+    });
+    await bind("other");
+    await expect(reserve()).rejects.toThrow(/Verify the destination/);
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query("linkedInAccounts").first())!._id));
+    expect(await reserve()).toBeTruthy();
   });
   it("stops on an external queue-full race and holds untouched rows without retrying successful posts", async () => {
     const f = await fixture(5, 10);

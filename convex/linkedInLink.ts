@@ -31,6 +31,7 @@ export async function linkedInLink(ctx: Reader, userId: string, brandId: BrandId
 export const linkedInAccountFor = async (ctx: Reader, userId: string, brandId: BrandId) =>
   (await linkedInLink(ctx, userId, brandId)).account;
 
+export const OTHER_ACCOUNT = "This LinkedIn account belongs to another workspace, so nothing can be sent to it from here.";
 /**
  * True when this account is linked for someone else, or for another brand.
  * Nothing may be sent to it from here, and what it holds is not theirs to see.

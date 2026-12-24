@@ -19,7 +19,7 @@ import {
   requireBrandAccess,
   requireUserId,
 } from "./campaignAccess";
-import { linkedElsewhere } from "./linkedInLink";
+import { OTHER_ACCOUNT } from "./linkedInLink";
 import { ownedSeries, seriesPost } from "./series";
 import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
@@ -34,13 +34,12 @@ export async function queueCapacity(
   target: RoutePost & { userId: string },
 ) {
   const { userId, brandId } = target;
-  const { route, row: destinationRecord } = await readPublishRoute(ctx, target);
+  const { route, row: destinationRecord, foreign } = await readPublishRoute(ctx, target);
   const destination = destinationRecord?.destination;
-  const foreign = await linkedElsewhere(ctx, userId, brandId, destination);
-  if (!destination || foreign || route.kind !== "brand-route" || !route.destinationIdentity) {
+  if (!destination || route.kind !== "brand-route" || !route.destinationIdentity) {
     const projection = capacityProjection(null, undefined, [], []);
     if (route.kind !== "brand-route") projection.unknown = routeRefusal(route);
-    else if (foreign) projection.unknown = publicationHoldMessage({ code: "other-account" });
+    else if (foreign) projection.unknown = OTHER_ACCOUNT;
     return {
       projection,
       snapshot: null,
