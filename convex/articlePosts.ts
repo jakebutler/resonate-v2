@@ -84,6 +84,7 @@ const usable = (idea: Doc<"capturedIdeas">, userId: string, brandId: BrandId) =>
 /** The article, when a post about it can be written here. */
 function openArticle(feed: Feed, articleId: Id<"v2Posts">) {
   if (feed.membership.role === "viewer") throw refuse("Writing a post needs an editor.");
+  if (!feed.complete) throw refuse("This account has more posts than can be checked at once, so it is not known when an article was last promoted. Write this post in the editor.");
   const article = feed.articles.get(articleId);
   const url = article?.blogArtifact?.canonicalUrl;
   if (!article || !url || !feed.live.has(articleId)) throw refuse("This article is not confirmed as live, so no post can send people to it.");

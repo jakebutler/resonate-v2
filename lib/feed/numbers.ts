@@ -17,7 +17,7 @@ const SMALL = `(?:${any(TENS)}(?:[\\s-]${any(ONES, NTH)})?|${any(["zero"], ONES,
 const LARGE = `(?:${SMALL}[\\s-]+)?${any(Object.keys(SIZES))}`;
 const SPELLED = new RegExp(`\\b(?:${LARGE}(?:\\s+and\\s+|[\\s-]+))*(?:${LARGE}(?:th)?|${SMALL})\\b`, "gi");
 const AMOUNT = "\\d+(?:[.,:]\\d+)*";
-const LONG = "\\s?(?:hundred|thousand|million|billion|mn|bn)\\b";
+const LONG = "[\\s-]?(?:dozen|hundred|thousand|million|billion|mn|bn)\\b";
 /** Behind an amount of money, a small m is a million too. Anywhere else it can be a length or a time. */
 const DIGITS = new RegExp(`(?:\\p{Sc}|\\b(?:USD|EUR|GBP)) ?${AMOUNT}(?:[kKmMbB]\\b|${LONG})?|${AMOUNT}(?:[kKMB]\\b|${LONG})?`, "gu");
 const UNCLEAR = /\d+(?:[.,]\d+)*[mb]\b/g;
@@ -36,7 +36,7 @@ function spelled(words: string) {
 }
 /** The same amount always reads the same: 1,204 and 1204, 10.50 and 10.5, 04 and 4, 9:00 and 9, 12k and 12 thousand. */
 function plain(token: string) {
-  const [, digits, unit] = /([\d.,:]+)\s?(\D*)$/.exec(token)!;
+  const [, digits, unit] = /([\d.,:]+)[\s-]?(\D*)$/.exec(token)!;
   if (/^\d+(?::\d+)+$/.test(digits)) return digits.replace(/^0(?=\d)/, "").replace(/:00$/, "");
   const amount = Number(digits.replace(/,(?=\d{3}(?:\D|$))/g, ""));
   // Something like a version number. It only equals itself.
@@ -47,7 +47,8 @@ function plain(token: string) {
 
 /** Every number written in digits, in one way of writing each. */
 export const numbersIn = (text: string) => new Set((text.replace(SAYINGS, " ").match(DIGITS) ?? []).map(plain));
-const inWords = (text: string) => (text.match(SPELLED) ?? []).map((words) => ({ words, amount: spelled(words) }));
+/** The "million" of "$12 million" is no number of its own. */
+const inWords = (text: string) => (text.replace(DIGITS, " # ").match(SPELLED) ?? []).map((words) => ({ words, amount: spelled(words) }));
 /** The ones in words too: twelve weeks, the first try, two hundred and fourteen. An unclear one counts both ways. */
 export const amountsIn = (text: string) => new Set([
   ...numbersIn(text), ...inWords(text).map(({ amount }) => String(amount)), ...(text.match(UNCLEAR) ?? []).map((token) => plain(token.toUpperCase())),

@@ -35,6 +35,11 @@ describe("numbers in words", () => {
     ["two hundred and fourteen entries", "214"], ["two thousand twenty-five", "2025"], ["one thousand two hundred", "1200"], ["ninety percent", "90"],
     ["two dozen", "24"], ["a dozen", "12"], ["three million", "3000000"], ["the fortieth", "40"], ["the hundredth", "100"], ["zero", "0"],
   ])("%s", (text, amount) => expect(amounts(text)).toEqual([amount]));
+  it("are no second number behind digits", () => {
+    expect(amounts("$12 million, 3 thousand and 2 dozen")).toEqual(["12000000", "3000", "24"]);
+    expect(amounts("a 12-million budget")).toEqual(["12000000"]);
+    expect(amounts("12 of one hundred")).toEqual(["12", "100"]);
+  });
   it("stay two numbers when they are two", () => {
     expect(amounts("two and three weeks")).toEqual(["2", "3"]);
     expect(amounts("one, two")).toEqual(["1", "2"]);

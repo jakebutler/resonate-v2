@@ -103,11 +103,11 @@ export function withArticleLink(content: string, url: string) {
   return [text, url, tags].filter(Boolean).join("\n\n");
 }
 
-/** Rare words count for more, so that two texts match on their subject. */
+/** Rare words count for more, so that two texts match on their subject. One more text is counted in, or two alone would have nothing in common. */
 export function likeness(texts: readonly ReadonlySet<string>[]) {
   const seen = new Map<string, number>();
   for (const text of texts) for (const word of text) seen.set(word, (seen.get(word) ?? 0) + 1);
-  const weight = (word: string) => Math.log(texts.length / (seen.get(word) ?? 1)) ** 2;
+  const weight = (word: string) => Math.log((texts.length + 1) / (seen.get(word) ?? 1)) ** 2;
   const size = (text: ReadonlySet<string>) => Math.sqrt([...text].reduce((sum, word) => sum + weight(word), 0));
   return (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
     const both = [...a].reduce((sum, word) => sum + (b.has(word) ? weight(word) : 0), 0);

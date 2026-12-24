@@ -59,6 +59,15 @@ async function setup() {
     asked.push({ url, body: JSON.parse(String(init.body)) });
     return (answers.shift() ?? (() => new Response(null, { status: 500 })))();
   });
+  /** Links the LinkedIn account, and says when its posts were last read completely. */
+  const link = async (completeAt?: number) => {
+    const accountId = await t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
+    await t.run((ctx) => ctx.db.patch(accountId, { completeAt }));
+  };
+  const publish = (over: Record<string, unknown>) => t.run((ctx) => ctx.db.insert("linkedInPosts", {
+    userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", providerPostId: `hand-${++count}`, origin: "linkedin",
+    text: "Something by hand.", sentAt: NOW - DAY, links: [], linksPending: false, ...over,
+  } as never));
   let request = 0;
   type Start = Parameters<typeof write>[1];
   const write = (articleId: Id<"v2Posts">, start?: { kind: "section"; key: string } | { kind: "idea"; ideaId: Id<"capturedIdeas"> } | { kind: "article"; articleId: Id<"v2Posts"> },
@@ -72,7 +81,7 @@ async function setup() {
   const posts = () => t.run(async (ctx) => (await ctx.db.query("v2Posts").collect()).filter((row) => row.channelId === "linkedin"));
   const runs = () => t.run((ctx) => ctx.db.query("articlePostRuns").collect());
   const overview = () => user.query(api.feed.overview, { brandId: "corvo" });
-  return { t, user, voiceId, article, post, idea, asked, answers, say, write, options, first, posts, runs, overview };
+  return { t, user, voiceId, article, post, link, publish, idea, asked, answers, say, write, options, first, posts, runs, overview };
 }
 const refusal = (message: RegExp) => expect.objectContaining({ data: expect.objectContaining({ code: "FEED_REFUSED", message: expect.stringMatching(message) }) });
 const grant = (subject = "owner") => vi.stubEnv("RESONATE_ACCESS_GRANTS", JSON.stringify([{ subject, capability: "voice:edit", scope: "corvo" }]));
@@ -408,11 +417,8 @@ describe("what is offered", () => {
   it("knows what was told in posts written on LinkedIn itself", async () => {
     const f = await setup();
     const tide = await f.article("tide", { content: `Intro.\n\n## Keel\nBallast and keel. ${part("harbor")}\n\n## Sail\nCanvas and rigging. ${part("harbor")}` });
-    await f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
-    await f.t.run((ctx) => ctx.db.insert("linkedInPosts", {
-      userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", providerPostId: "hand", origin: "linkedin",
-      text: "The keel holds the ballast. https://example.com/tide", sentAt: NOW - 90 * DAY, links: [], linksPending: false,
-    } as never));
+    await f.link();
+    await f.publish({ text: "The keel holds the ballast. https://example.com/tide", sentAt: NOW - 90 * DAY });
     expect((await f.options(tide)).sections.map(({ heading, told }) => [heading, told])).toEqual([["Sail", false], ["Keel", true]]);
   });
   it("lists newer articles about the same thing, and ideas that are still free", async () => {
@@ -431,24 +437,66 @@ describe("what is offered", () => {
     expect(newer).toEqual([{ id: gauge, title: "About the gauge" }]);
     expect(ideas).toEqual([{ id: shared, title: "A page about gulls" }, { id: free, title: "The gulls knew it 9 days before we did." }]);
   });
+  it("calls an article never promoted only when everything that went out is known", async () => {
+    const f = await setup();
+    const old = await f.article("old", { day: "2025-07-01" });
+    const tide = await f.article("tide");
+    const said = async () => {
+      const { writing, articles } = await f.overview();
+      return [writing.map(({ candidateId, reason }) => [candidateId, reason.code]), Object.fromEntries(articles.map(({ id, never }) => [id, never]))];
+    };
+    const unknown = [[[old, "not-lately"], [tide, "not-lately"]], { [old]: false, [tide]: false }];
+    const known = [[[tide, "never-promoted"], [old, "not-lately"]], { [old]: false, [tide]: true }];
+    expect(await said()).toEqual(unknown);
+    // Linked, but its posts were never read to the end, or not for days.
+    await f.link();
+    expect(await said()).toEqual(unknown);
+    await f.link(NOW - 3 * DAY);
+    expect(await said()).toEqual(unknown);
+    // The certain ones come before one that is older than anyone looked back.
+    await f.link(NOW - DAY);
+    expect(await said()).toEqual(known);
+    // A plan for May says nothing about what came before.
+    const planned = await f.post(old, "Planned for May.", "2026-05-05");
+    expect(await said()).toEqual(known);
+    await f.t.run((ctx) => ctx.db.delete(planned));
+    // A short address that was not followed yet could lead to any article that was live by then.
+    const url = "https://lnkd.in/x";
+    await f.publish({ sentAt: NOW - 40 * DAY, linksPending: true, links: [{ url, tries: 1 }] });
+    expect(await said()).toEqual(known);
+    const later = await f.publish({ sentAt: NOW - 7 * DAY, linksPending: true, links: [{ url, tries: 1 }] });
+    expect(await said()).toEqual(unknown);
+    await f.t.run((ctx) => ctx.db.patch(later, { linksPending: false, links: [{ url, tries: 3 }] }));
+    expect(await said()).toEqual(unknown);
+    await f.t.run((ctx) => ctx.db.patch(later, { links: [{ url, tries: 2, target: "https://example.com/tide" }] }));
+    expect(await said()).toEqual([[[old, "not-lately"]], { [old]: false, [tide]: false }]);
+  });
+  it("offers and writes nothing for an account that cannot be read as a whole", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    const start = await f.first(tide);
+    await f.t.run(async (ctx) => {
+      const [post] = await ctx.db.query("v2Posts").collect();
+      const { _id, _creationTime, blogArtifact, ...rest } = post;
+      void [_id, _creationTime, blogArtifact];
+      for (let i = 0; i < 301; i++) await ctx.db.insert("v2Posts", { ...rest, channelId: "linkedin", status: "draft", title: `Draft ${i}`, content: `Subject ${i}` });
+    });
+    const page = await f.overview();
+    expect([page.complete, page.writing, page.articles]).toEqual([false, [], []]);
+    expect((await f.options(tide)).refusal).toMatch(/more posts than can be checked/);
+    await expect(f.write(tide, start)).rejects.toEqual(refusal(/not known when an article was last promoted/));
+    expect(f.asked).toEqual([]);
+  });
   it("suggests an article only where no waiting post fits", async () => {
     const f = await setup();
     const [tide, lamp] = [await f.article("tide"), await f.article("lamp", { day: "2026-01-20" })];
     await f.article("dark", { live: false });
-    const link = () => f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "page", channelName: "fixture", kind: "page" });
     let page = await f.overview();
     expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "not-lately"], [lamp, "not-lately"]]);
     expect(page.suggestions).toEqual([]);
     expect(page.articles.map(({ id, waiting, lastAt, days }) => [id, waiting, lastAt, days.length > 5])).toEqual([[tide, 0, null, true], [lamp, 0, null, true]]);
     // Without a linked account, nobody knows what went out on LinkedIn itself.
     expect(page.articles.map(({ never }) => never)).toEqual([false, false]);
-    await link();
-    const old = await f.article("old", { day: "2025-07-01" });
-    expect(Object.fromEntries((await f.overview()).articles.map(({ id, never }) => [id, never]))).toEqual({ [tide]: true, [lamp]: true, [old]: false });
-    // Older than anyone looked back, so it may well have been promoted. The certain ones come first.
-    expect((await f.overview()).writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[tide, "never-promoted"], [lamp, "never-promoted"], [old, "not-lately"]]);
-    await f.t.run((ctx) => ctx.db.patch(old, { status: "draft", blogArtifact: undefined }));
-    for (const row of await f.t.run((ctx) => ctx.db.query("articlePublications").collect())) if (row.postId === old) await f.t.run((ctx) => ctx.db.delete(row._id));
     // A missed post about it is used first.
     const missed = await f.post(tide, "Words about it.", "2026-01-13");
     page = await f.overview();

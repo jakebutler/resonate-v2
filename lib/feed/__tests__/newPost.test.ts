@@ -60,9 +60,13 @@ describe("the parts of an article", () => {
 it("finds texts about the same subject by their rare words", () => {
   const [tide, tides, lamp, other] = ["harbor tide tables moon", "harbor tide moon charts", "harbor lamp glass", "harbor wind"].map(topicWords);
   const alike = likeness([tide, tides, lamp, other]);
-  expect(alike(tide, tides)).toBeCloseTo(1 / 3);
+  expect(alike(tide, tides)).toBeGreaterThan(0.35);
   // Only a word that every text has.
-  expect(alike(tide, lamp)).toBe(0);
+  expect(alike(tide, lamp)).toBeLessThan(0.02);
+  // With two texts, all that they share is in every one of them.
+  const [one, two, three] = ["harbor tide tables moon salt", "harbor tide tables moon silt", "harbor lamp glass wick"].map(topicWords);
+  expect(likeness([one, two])(one, two)).toBeGreaterThan(0.2);
+  expect(likeness([one, three])(one, three)).toBeLessThan(0.1);
   expect(alike(tide, tide)).toBeCloseTo(1);
   expect(alike(new Set(), tide)).toBe(0);
 });
@@ -70,7 +74,7 @@ it("finds texts about the same subject by their rare words", () => {
 const material = {
   article: { title: "What 80 tides taught us", text: "We logged 1,204 tides and missed 17% of them. It took 10.50 minutes." },
   start: { kind: "section" as const, title: "The log", text: "Each entry had 3 fields." },
-  note: "Since then we did 42 more.",
+  note: "Since then we did 42 more, for $12 million.",
 };
 const body = "We kept a tide log for a whole winter, and the empty lines taught us more than the full ones did. Nobody had planned to read those, but they showed us exactly where the plan was wrong and who had stopped looking at it.";
 
@@ -92,6 +96,7 @@ describe("what came back", () => {
     ["a number that was only close", `${body} That was 1,205 tides.`, "number", "1205"],
     ["an address", `${body} Read https://example.com/log`, "link"],
     ["an address without its start", `${body} See example.org/harbor for more.`, "link"],
+    ["another amount in millions", `${body} It cost $1 million.`, "number", "1000000"],
     ["a large number in words", `${body} It took seventy-five weeks.`, "number", "75"],
     ["a short address", `${body} Read lnkd.in/abc`, "link"],
     ["a gap to fill", `${body} [LINK: article]`, "unfinished"],

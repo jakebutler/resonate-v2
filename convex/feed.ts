@@ -29,6 +29,7 @@ import {
 import { writeSchedule } from "./publishing";
 import { queueCapacity } from "./queuePlanning";
 
+const DAY = 86_400_000;
 const refuse = (message: string, postId?: Id<"v2Posts">) =>
   new ConvexError({ code: "FEED_REFUSED", message, ...(postId ? { postId } : {}) });
 
@@ -113,20 +114,32 @@ function candidatesFor(feed: Feed) {
   };
 }
 
+/**
+ * Whether everything that went out about an article is known. Posts from
+ * LinkedIn itself come from a daily import that reads half a year, and a
+ * shortened address says nothing until it was followed.
+ */
+function allSeen({ account, now, recent }: Feed, since: number) {
+  return account?.completeAt !== undefined && account.completeAt > now - 2 * DAY && since > now - MATCH_MS &&
+    !recent.some((row) => row.sentAt > since - DAY && (row.linksPending || row.links.some(({ target }) => !target)));
+}
+
 /** Live articles that a new post could be written about, and the open days on which that is not too soon. */
 function articlesToWriteAbout(feed: Feed, openAt: readonly number[], waiting: readonly Candidate[], before: readonly Promotion[]) {
+  // Something that is not in this picture may have gone out last week.
+  if (feed.membership.role === "viewer" || !feed.complete) return [];
   return [...feed.articles.values()].filter(({ _id }) => feed.live.has(_id)).map((article) => {
     const promoted = before.filter(({ articleId }) => articleId === article._id).map(({ at }) => at);
     const at = dueAt(article) ?? dayAt(article) ?? article.createdAt;
-    // Posts from LinkedIn itself are only read for half a year, and only for a linked account.
-    const unsure = !promoted.length && (feed.account === null || at <= feed.now - MATCH_MS);
+    const past = promoted.some((day) => day <= feed.now);
+    const unsure = !past && !allSeen(feed, at);
     const candidate: Candidate = { id: article._id, kind: "promote", articleIds: [article._id], approved: true, at, unsure };
     return {
       candidate, id: article._id, title: article.title,
       /** The last time it was promoted, or will be. */
       lastAt: promoted.length ? Math.max(...promoted) : null,
-      /** Known for certain. */
-      never: !promoted.length && !unsure,
+      /** Known for certain. One that is planned does not count yet. */
+      never: !past && !unsure,
       /** Posts about it that have no day yet. Using those costs nothing. */
       waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
       days: openAt.filter((at) => restHold(candidate, at, before) === null),
@@ -148,7 +161,7 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   const { ordered, before } = candidatesFor(feed);
   const openAt = weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES);
-  const articles = feed.membership.role === "viewer" ? [] : articlesToWriteAbout(feed, openAt, ordered, before);
+  const articles = articlesToWriteAbout(feed, openAt, ordered, before);
   // A post that exists is always used first. An article only gets a new one when none is left.
   const all = suggestForDays({
     openAt,
