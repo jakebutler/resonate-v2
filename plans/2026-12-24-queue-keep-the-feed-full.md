@@ -84,7 +84,7 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 - `postId` is set from the provider post id, or when the owner says "this is that post" (§S2 `markPosted`).
 - **Links.** LinkedIn rewrites every link in a published post to `lnkd.in`, and Buffer returns that text; all links in the real history look like this. Each short link is resolved once from LinkedIn's public notice page, never followed, and stored with the post. Addresses are compared without `www`, query or trailing slash. A post promotes an article when its links match, or when its local post has a companion link to it, so a link placed in the first comment still counts.
 - **Already posted?** Compares the text as it would be sent, with links and hashtags removed. A match is equal text, or 60% of the shorter text's 4-word runs. Posts under 12 words match when at most one word differs. It is a question, never a silent join. The answer is kept for that pair and both text versions. An unanswered match blocks confirmation and automatic sending.
-- Import runs on click, daily, and at the start of a top-up when the last complete import is over 12 hours old. If it cannot run, the top-up waits and the owner is told. A post made by hand inside that window can still be missed; the page says when it last looked.
+- Import runs on click, daily, and in every top-up before anything is sent (S4). If it cannot run, the top-up waits, and the page shows what is wrong with the account.
 - Proven on the real accounts, read-only, before building: posts written on LinkedIn are returned for the page and the profile, with origin and numbers.
 - Calendar: imported posts with no Resonate post appear as "Posted on LinkedIn", read-only.
 
@@ -162,12 +162,14 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 **Built a little differently.** What the code does where it is not what stands above:
 - A full day (the daily ceiling) is judged apart from a full queue, so that a post never waits for a place that would not help it.
 - The requests a send needs are set aside before the claim, after any images are there. A confirmation is never used up by a run that cannot finish.
-- Reading what is on LinkedIn takes the shared lock by itself, before the sending takes it. When something else is using Buffer the run ends without a pause, and the next one is within the hour.
-- The queue is counted again only when the last count is older than three minutes. In between, the claim adds what was just sent.
+- A run asks in this order: what waits in Buffer, then what is out on LinkedIn, then it sends. Nothing is sent unless the reading of LinkedIn began after the count. In the other order, a post that goes out between the two answers would be in neither. Each of the three takes the shared lock by itself. When something else is using Buffer the run ends without a pause, and the next one is within the hour.
+- The queue is counted once per run, and the count is good for three minutes. The claim adds what was just sent. What is left waits for the next run.
+- A post from Resonate that was changed in Buffer itself is compared by what it says there now. One that still says what was sent is not compared again, because the owner may have said already that the two are different.
 - What the waiting posts say is only read in these runs, and only kept for the account itself.
 - A reservation takes a place from others, but does not count as a free one for its own post any more when the queue is full.
 - An image that Buffer refused is tried again once a day, because the refusal can be about Buffer and not about the image.
-- Measured with the fake Buffer: 369 requests for forty days in which sixteen posts go out one by one, and about seven a day while nothing that waits can go.
+- An email about a confirmed post that cannot go comes two days before, and once more on its last day.
+- Measured with the fake Buffer: 481 requests for forty days in which sixteen posts go out, six of them one by one, with the daily reading of LinkedIn. About five a day while nothing that waits can go.
 
 **Not in this slice.** Moving a post to another day by itself (rule 7). Confirming several posts with one click: each one is read first. The profile: it stays by hand.
 

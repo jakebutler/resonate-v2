@@ -99,7 +99,8 @@ export async function readBufferQueue(
           channelId: node.channelId,
           status: String(node.status),
           ...(typeof node.dueAt === "string" ? { dueAt: node.dueAt } : {}),
-          ...(withTexts && node.channelId === destination.channelId && typeof node.text === "string" ? { text: node.text } : {}),
+          // One with only an image has no text, and that is known too.
+          ...(withTexts && node.channelId === destination.channelId && (typeof node.text === "string" || node.text === null) ? { text: node.text ?? "" } : {}),
         });
       }
       if (!posts.pageInfo.hasNextPage) {

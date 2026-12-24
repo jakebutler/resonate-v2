@@ -28,6 +28,8 @@ export function fakeBuffer() {
     /** Every request, by name, also the ones that fail. */
     asked: [] as string[],
     created: [] as string[],
+    /** All that Buffer was given with each of them. */
+    inputs: [] as { text: string; metadata?: { linkedin?: { firstComment?: string } }; assets?: unknown[] }[],
     account: { isDisconnected: false, isLocked: false, isQueuePaused: false },
     /** Answers that go wrong, by the name of the request. */
     broken: {} as Record<string, (() => Response | Promise<Response>) | undefined>,
@@ -91,6 +93,7 @@ export function fakeBuffer() {
     const post: Row = { id: `sent-${++made}`, channelId, status: "scheduled", dueAt, text, via: "api" };
     buffer.posts.push(post);
     buffer.created.push(text);
+    buffer.inputs.push(variables.input);
     return say({ createPost: { post: { ...post, shareMode: "customScheduled", ...(assets ? { assets: assets.map(() => ({ __typename: "ImageAsset" })) } : {}) } } });
   });
   return buffer;
@@ -183,17 +186,17 @@ export async function topUpFixture({ on = true } = {}) {
       availability: "verified", ...over,
     } } as never);
   });
-  const addImage = (postId: Id<"v2Posts">) => t.run(async (ctx) => {
-    const bytes = `image of ${postId}`;
+  const addImage = (postId: Id<"v2Posts">, order = 0) => t.run(async (ctx) => {
+    const bytes = `image ${order} of ${postId}`;
     const now = Date.now();
     await ctx.db.insert("postMedia", {
-      userId: "owner", brandId: "corvo", postId, order: 0, storageId: await ctx.storage.store(new Blob([bytes])), kind: "image",
+      userId: "owner", brandId: "corvo", postId, order, storageId: await ctx.storage.store(new Blob([bytes])), kind: "image",
       sha256: await sha256(bytes), bytes: bytes.length, contentType: "image/png", fileName: "a.png", width: 20, height: 10,
       decorative: false, altText: "A harbor", createdAt: now, updatedAt: now,
     });
     const images = await ctx.db.query("postMedia").withIndex("by_post", (q) => q.eq("postId", postId)).collect();
     await ctx.db.patch(postId, { mediaVersion: postMediaVersion(images) });
-    return images[0]._id;
+    return images.find((image) => image.order === order)!._id;
   });
   const overview = () => user.query(api.feed.overview, { brandId: "corvo" });
   /** The post as the page shows it. */

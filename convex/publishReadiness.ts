@@ -26,7 +26,7 @@ import {
 } from "./bufferSubmissionChecks";
 import { requireUserId } from "./campaignAccess";
 import { latestIntent, UNPLACED_MESSAGE } from "./intentPlacement";
-import { waitProblem } from "./confirmationModel";
+import { confirmationFor, confirmationState, confirmedVersion, waitProblem } from "./confirmationModel";
 import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { buildReviewed } from "./publishReview";
 import { dispatchCapacity } from "./queueDispatch";
@@ -71,6 +71,8 @@ export type PublishReadiness = {
   ready: boolean;
   /** A full queue is the only thing in the way, and the post can wait for a free place. */
   waits?: boolean;
+  /** The owner confirmed exactly this already, and it waits. */
+  confirmed?: boolean;
   route: ShownRoute;
   checks: ReadinessCheck[];
   preview?: {
@@ -422,9 +424,12 @@ export async function readPublishReadiness(
   const waits = !retry && open.length === 1 && open[0].id === "capacity" && allocation.full && !allocation.besides &&
     (await waitProblem(ctx, person, post)) === null;
   if (open.length && !waits) return { ready: false, route: shown, checks, recovery };
+  const inputs = { intent, route, row, capacity, attempt: earlier.attempt };
+  const given = waits ? await confirmationFor(ctx, postId) : null;
+  const confirmed = given !== null && confirmationState(given, await confirmedVersion(ctx, post, inputs), Date.now()).code === "waiting";
   return {
     ready: !waits,
-    ...(waits ? { waits } : {}),
+    ...(waits ? { waits, confirmed } : {}),
     recovery,
     route: shown,
     checks,
@@ -437,7 +442,7 @@ export async function readPublishReadiness(
       time: post.scheduledTime!,
       timezone: post.timezone,
     },
-    reviewed: await buildReviewed(ctx, post, { intent, route, row, capacity, attempt: earlier.attempt }),
+    reviewed: await buildReviewed(ctx, post, inputs),
   };
 }
 

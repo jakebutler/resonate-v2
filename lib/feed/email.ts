@@ -35,7 +35,8 @@ const ended = (words: string) => (/[.?!…”]$/.test(words) ? words : `${words}
  * goes wrong again: at another time, or in another try. `sends` holds the last
  * try of each post, and whether Buffer gave up on it. That can be long after it
  * took the post, and says more than that it is late. A confirmed post that is
- * not in Buffer is told once for each reason, while there is time to do something.
+ * not in Buffer is told while there is time to do something: two days before,
+ * when it cannot go, and on the last day. Another reason is told as well.
  */
 export function problemsOf(
   { now, items, cadence, sendable }: Pick<Page, "now" | "items" | "cadence" | "sendable">, sends: ReadonlyMap<string, { id?: string; ended?: Ended }> = new Map(),
@@ -45,7 +46,7 @@ export function problemsOf(
       const left = at! - now;
       // In its last minutes it can only miss its date, and that is told then.
       if (left <= LEAST_LEAD_MS || left > (need ? HELD_MS : WAITING_MS)) return [];
-      return [{ id, key: [id, status, at, need ?? "waiting", ...(need === "held" ? [hold] : [])].join(":"), title: plain(title), status,
+      return [{ id, key: [id, status, at, left > WAITING_MS ? "early" : "late", need ?? "waiting", ...(need === "held" ? [hold] : [])].join(":"), title: plain(title), status,
         line: `${quoted(title)}: ${whenWords({ at: at! }, cadence.timezone)}. You confirmed it, and it is not in Buffer yet.${
           need === "held" && hold ? ` ${hold}` : need ? ` ${needWords(need)}` : ""} Open it to see what you can do.` }];
     }
@@ -120,12 +121,12 @@ export const unreadPart = (title: string): MailPart =>
 export const weekMail = (parts: MailPart[]): Mail => ({
   subject: `Your week: ${parts[0].text[0].replace(/\.$/, "")}`, parts, button: "Open the queue", path: "/queue",
 });
-export const helloMail = (): Mail => ({
+export const helloMail = (topUps: boolean): Mail => ({
   subject: "Emails from your queue are on",
   parts: [{ title: "You will hear from Resonate", text: [
     "Every Monday morning: what went out, what is coming, and which days are open.",
     "Within about an hour when a post fails, may not have gone out, or misses its date.",
-    "The day before, when a post you confirmed is still not in Buffer.",
+    ...(topUps ? ["The day before, when a post you confirmed is still not in Buffer."] : []),
   ], lists: [] }],
   button: "Open the queue", path: "/queue",
 });

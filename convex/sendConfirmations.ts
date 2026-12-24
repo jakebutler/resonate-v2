@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { destinationIdentity } from "../lib/bufferContracts";
+import { allowedTransition } from "../lib/postDispatchState";
 import { dueAt } from "../lib/schedules";
 import { internal } from "./_generated/api";
 import { mutation } from "./_generated/server";
@@ -8,6 +9,7 @@ import { bufferAccess } from "./bufferSubmissionChecks";
 import { audit, requireUserId } from "./campaignAccess";
 import { confirmationFor, confirmedVersion, waitProblem } from "./confirmationModel";
 import { linkedInAccountFor } from "./linkedInLink";
+import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { applyEditorialApproval, assertPostPublishable } from "./publishing";
 import { changedReviewFields, reviewAgainWords } from "./publishReview";
 import { readPublishReadiness } from "./publishReadiness";
@@ -68,16 +70,19 @@ export const confirm = mutation({
 /** Until Buffer has it, the owner can change their mind. The approval of the text stays. */
 export const takeBack = mutation({
   args: { postId: v.id("v2Posts") },
-  returns: v.object({ sentence: v.string() }),
+  returns: v.object({ sentence: v.string(), sending: v.optional(v.literal(true)) }),
   handler: async (ctx, { postId }) => {
     const userId = await requireUserId(ctx);
     const { post } = await bufferAccess(ctx, userId, postId);
     const row = post && (await confirmationFor(ctx, postId));
     if (!row || row.takenBackAt !== undefined) return { sentence: "This post was not confirmed." };
     const now = Date.now();
+    // It can also be on its way because the owner sent it from another tab. Nothing here stops that.
+    const sending = !allowedTransition("change-date", await loadDispatchEvidence(ctx, post)).allowed;
     // Also while it is being sent. The last check before Buffer gets it can still stop it.
     await ctx.db.patch(row._id, { takenBackAt: now, held: undefined, updatedAt: now });
     await audit(ctx, { userId, brandId: post.brandId, postId, action: "send.taken_back", summary: "Took the confirmation back before the post was in Buffer." });
-    return { sentence: row.attemptId ? "Resonate was already sending this post. Check what came of it." : "Taken back. It will not go out until you confirm it again." };
+    return sending ? { sentence: "Resonate was already sending this post. Check what came of it.", sending: true as const }
+      : { sentence: "Taken back. It will not go out until you confirm it again." };
   },
 });

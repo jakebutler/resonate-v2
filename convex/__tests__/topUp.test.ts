@@ -39,8 +39,10 @@ describe("confirming while Buffer is full", () => {
     const asked = f.buffer.asked.length;
     const { ready, waits, preview } = await f.read(postId);
     expect({ ready, waits, text: preview?.text }).toEqual({ ready: false, waits: true, text: await f.textOf(postId) });
+    expect((await f.read(postId)).confirmed).toBe(false);
     await f.confirm(postId);
     await f.settle();
+    expect(await f.read(postId)).toMatchObject({ ready: false, waits: true, confirmed: true });
     expect(await f.shown(postId)).toEqual({ status: "confirmed", need: null, hold: null, changed: null });
     const { answer, weeks, buffer } = await f.overview();
     expect(answer.counts).toMatchObject({ confirmed: 1, held: 0, notConfirmed: 0 });
@@ -58,9 +60,10 @@ describe("confirming while Buffer is full", () => {
     expect(f.buffer.created).toEqual([await f.textOf(f.postId)]);
     expect(await f.shown(f.postId)).toEqual({ status: "in-buffer", need: null, hold: null, changed: null });
     expect((await f.rowOf(f.postId))!.attemptId).toBe((await f.attempts())[0]._id);
-    // Account, history, account, count, account, create.
-    expect(f.buffer.asked.slice(-10)).toEqual(["BufferAccount", "BufferChannels", "BufferHistory", "BufferAccount", "BufferChannels",
-      "BufferQueueLimits", "BufferQueue", "BufferAccount", "BufferChannels", "BufferCreatePost"]);
+    expect(f.buffer.inputs[0].metadata).toEqual({ linkedin: { firstComment: "The numbers are here." } });
+    // Account, count, account, history, account, create.
+    expect(f.buffer.asked.slice(-10)).toEqual(["BufferAccount", "BufferChannels", "BufferQueueLimits", "BufferQueue",
+      "BufferAccount", "BufferChannels", "BufferHistory", "BufferAccount", "BufferChannels", "BufferCreatePost"]);
     expect((await f.account()).topUpFailedAt).toBeUndefined();
     await f.run(NOW + 2 * DAY);
     expect(f.buffer.created).toHaveLength(1);
@@ -153,7 +156,6 @@ describe("what ends a confirmation", () => {
     f.user.mutation(api.publishing.setApproval, { postId, approvalState });
   const settings = (platformSettings: { hashtags?: string[] }) => async (f: Fixture, postId: PostId) =>
     f.user.mutation(api.publishing.updatePlatformSettings, { postId, platformSettings, expectedSaveVersion: await f.saveVersion(postId), acknowledgeApprovalReset: true });
-  const imageOf = (f: Fixture) => f.t.run(async (ctx) => (await ctx.db.query("postMedia").first())!._id);
 
   const before = "Number 1: what the harbor taught us, told by harbor people who keep a harbor themselves.";
   /** Each is changed and then changed back, with approval as it was. The word is what the owner reads about it. */
@@ -199,16 +201,29 @@ describe("what ends a confirmation", () => {
     expect(f.buffer.created).toHaveLength(1);
   });
 
-  it("a change of its image, its description or its order", async () => {
-    const f = await waiting((f, postId) => f.addImage(postId));
-    const mediaId = await imageOf(f);
-    const setAltText = async (altText: string) => f.user.mutation(api.postMedia.setAltText, {
-      postId: f.postId, mediaId, altText, expectedSaveVersion: await f.saveVersion(f.postId), acknowledgeApprovalReset: true,
-    });
+  type Images = { ids: Id<"postMedia">[]; save: () => Promise<{ postId: PostId; expectedSaveVersion: string; acknowledgeApprovalReset: true }>; f: Fixture };
+  it.each<[string, (images: Images) => Promise<unknown>, ((images: Images) => Promise<unknown>) | null]>([
+    ["description", async ({ f, ids, save }) => f.user.mutation(api.postMedia.setAltText, { ...(await save()), mediaId: ids[0], altText: "A quay" }),
+      async ({ f, ids, save }) => f.user.mutation(api.postMedia.setAltText, { ...(await save()), mediaId: ids[0], altText: "A harbor" })],
+    ["order", async ({ f, ids, save }) => f.user.mutation(api.postMedia.reorder, { ...(await save()), mediaIds: [ids[1], ids[0]] }),
+      async ({ f, ids, save }) => f.user.mutation(api.postMedia.reorder, { ...(await save()), mediaIds: ids })],
+    ["number", async ({ f, ids, save }) => f.user.mutation(api.postMedia.remove, { ...(await save()), mediaId: ids[1] }), null],
+    // Without a trace on the post itself.
+    ["content", ({ f, ids }) => f.t.run((ctx) => ctx.db.patch(ids[0], { sha256: "0".repeat(64) })), null],
+  ])("a change of the %s of its images, also once it is undone", async (_, change, undo) => {
+    const ids: Id<"postMedia">[] = [];
+    const f = await waiting(async (f, postId) => { for (const order of [0, 1]) ids.push(await f.addImage(postId, order)); });
+    const images: Images = { f, ids, save: async () => ({ postId: f.postId, expectedSaveVersion: await f.saveVersion(f.postId), acknowledgeApprovalReset: true }) };
     vi.setSystemTime(NOW + HOUR);
-    await setAltText("A quay");
-    await setAltText("A harbor");
-    await approval("approved")(f, f.postId);
+    await change(images);
+    expect((await f.shown(f.postId))!).toMatchObject({ status: "not-confirmed", changed: expect.arrayContaining(["media"]) });
+    if (undo) {
+      await undo(images);
+      await approval("approved")(f, f.postId);
+      // The button is there again.
+      await f.check();
+      expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmed: false });
+    }
     await f.room();
     expect(f.buffer.created).toEqual([]);
     expect(f.buffer.uploads).toBe(0);
@@ -279,6 +294,7 @@ describe("what ends a confirmation", () => {
     const f = await waiting();
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "Taken back. It will not go out until you confirm it again." });
     expect(await f.shown(f.postId)).toEqual({ status: "not-confirmed", need: "send", hold: null, changed: null });
+    expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmed: false });
     await f.room();
     expect(f.buffer.created).toEqual([]);
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "This post was not confirmed." });
@@ -325,12 +341,29 @@ describe("while it is being sent", () => {
 
   it("says that it may be too late to take it back", async () => {
     const f = await waiting();
-    let said = "";
-    f.buffer.during.BufferCreatePost = async () => { said = (await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).sentence; };
+    let said;
+    f.buffer.during.BufferCreatePost = async () => { said = await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId }); };
     await f.room();
-    expect(said).toBe("Resonate was already sending this post. Check what came of it.");
+    expect(said).toEqual({ sentence: "Resonate was already sending this post. Check what came of it.", sending: true });
     expect(f.buffer.created).toHaveLength(1);
     expect((await f.shown(f.postId))!.status).toBe("in-buffer");
+  });
+
+  it("does not promise to stop what the owner sends from another tab", async () => {
+    const f = await waiting();
+    f.buffer.posts.pop();
+    await f.check();
+    const { reviewed } = await f.read(f.postId);
+    let said = "";
+    f.buffer.during.BufferChannels = async () => {
+      if (!(await f.attempts()).length) return;
+      said = (await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).sentence;
+    };
+    expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId: f.postId, reviewed: reviewed! })).toMatchObject({ outcome: "scheduled" });
+    expect(said).toBe("Resonate was already sending this post. Check what came of it.");
+    // Nor when Buffer has it already.
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("sendConfirmations").first())!._id, { takenBackAt: undefined }));
+    expect((await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).sentence).toBe("Resonate was already sending this post. Check what came of it.");
   });
 
   it("stops when the post changes while its images are uploaded, before a place is taken", async () => {
@@ -456,15 +489,15 @@ describe("while it is being sent", () => {
     const second = await f.add(day(12));
     f.buffer.posts.splice(0, 5);
     await f.check();
-    const { reviewed } = await f.read(second);
-    await f.user.mutation(api.sendConfirmations.confirm, { postId: second, reviewed: reviewed! });
+    await f.user.mutation(api.sendConfirmations.confirm, { postId: second, reviewed: (await f.read(second)).reviewed! });
     const claimed = await f.t.mutation(internal.publishing.claimBufferSubmission, {
-      postId: second, userId: "owner", reviewed: reviewed!, confirmationId: (await f.rowOf(second))!._id,
+      postId: second, userId: "owner", reviewed: (await f.read(second)).reviewed!, confirmationId: (await f.rowOf(second))!._id,
     });
-    // What confirming approved is new, so what was on the screen before it does not count any more.
-    expect(claimed).toMatchObject({ eligible: expect.any(Boolean) });
+    expect(claimed).toMatchObject({ eligible: true });
     await f.run(NOW + 2 * DAY);
     await f.run(NOW + 3 * DAY);
     expect((await f.attempts()).filter(({ postId }) => postId === second).length).toBe(1);
+    expect(f.buffer.created).toHaveLength(1);
+    expect((await f.shown(second))!.status).toBe("needs-check");
   });
 });

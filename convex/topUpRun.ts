@@ -1,19 +1,15 @@
 "use node";
 import { v } from "convex/values";
-import { pollResult, type BufferRequestBudget } from "../lib/bufferContracts";
+import type { BufferRequestBudget } from "../lib/bufferContracts";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { refreshArticle } from "./articlePublication";
 import { executeBufferSubmit, refreshCapacityFor, refreshDestinationFor } from "./bufferLive";
-import { importFor } from "./linkedInImport";
+import { importFor, withBuffer } from "./linkedInImport";
 
 type Account = Pick<Doc<"linkedInAccounts">, "userId" | "brandId"> & { accountId: Id<"linkedInAccounts"> };
 
-/** A count of the queue is good for five minutes. Ask again before that, so that no send fails on it. */
-const COUNT_MS = 3 * 60_000;
-/** The lock on Buffer lasts ten minutes, and the last post needs time as well. */
-const RUN_MS = 6 * 60_000;
 /** Creating the post, and one request to spare. */
 const SEND_REQUESTS = 2;
 
@@ -26,22 +22,29 @@ async function checkArticles(ctx: ActionCtx, userId: string, articles: Id<"v2Pos
   }
 }
 
-/** Sends in the order of their times, for as long as there is a place. True once one is on its way. */
-async function sendWaiting(ctx: ActionCtx, { accountId, userId, brandId }: Account, refreshed: Id<"v2Posts">[], budget: BufferRequestBudget) {
-  const started = Date.now();
-  const before = budget.requests ?? 0;
-  if (!(await refreshDestinationFor(ctx, { brandId }, userId, budget)).verified) return false;
+/** Has Buffer for one piece of work. Null when something else is using it. The next run is within the hour. */
+async function alone<T>(ctx: ActionCtx, work: (budget: BufferRequestBudget, learn: () => void) => Promise<T>): Promise<T | null> {
+  const token = crypto.randomUUID();
+  const claim = await ctx.runMutation(internal.linkedInHistory.beginLinking, { runId: token });
+  if (!("refused" in claim)) return withBuffer(ctx, token, claim, work);
+  if (claim.refused === "busy") return null;
+  throw new Error("Few requests are left this month.");
+}
+
+/** Asks Buffer about the account and what waits there. Says how many requests one send needs, or 0 when nothing can be sent now. */
+async function count(ctx: ActionCtx, { userId, brandId }: Account, budget: BufferRequestBudget, learn: () => void) {
+  if (!(await refreshDestinationFor(ctx, { brandId }, userId, budget)).verified) return 0;
   // Sending looks the account up once more.
-  const leastRequests = (budget.requests ?? 0) - before + SEND_REQUESTS;
+  const leastRequests = budget.requests! + SEND_REQUESTS;
+  learn();
+  return (await refreshCapacityFor(ctx, { brandId }, userId, budget, true)).complete ? leastRequests : 0;
+}
+
+/** Sends in the order of their times, for as long as there is a place. True once one is on its way. */
+async function send(ctx: ActionCtx, { accountId, userId }: Account, refreshed: Id<"v2Posts">[], leastRequests: number, budget: BufferRequestBudget) {
   const done: Id<"sendConfirmations">[] = [];
   let sent = false;
-  let countedAt = 0;
-  while (Date.now() - started < RUN_MS) {
-    if (Date.now() - countedAt > COUNT_MS) {
-      countedAt = Date.now();
-      if (!(await refreshCapacityFor(ctx, { brandId }, userId, budget, true)).complete) break;
-    }
-    if (budget.remaining < leastRequests || (budget.backoffUntil ?? 0) > Date.now()) break;
+  while (budget.remaining >= leastRequests && (budget.backoffUntil ?? 0) <= Date.now()) {
     const next = await ctx.runMutation(internal.topUp.next, { accountId, refreshed, done });
     if (next.step === "stop") break;
     if (next.step === "article") {
@@ -63,33 +66,29 @@ async function sendWaiting(ctx: ActionCtx, { accountId, userId, brandId }: Accou
 async function topUp(ctx: ActionCtx, account: Account) {
   const { accountId, userId, brandId } = account;
   const refreshed: Id<"v2Posts">[] = [];
-  let look = await ctx.runMutation(internal.topUp.look, { accountId, refreshed });
+  const look = () => ctx.runMutation(internal.topUp.look, { accountId, refreshed });
+  let found = await look();
   // Every round checks at least one article that was not checked yet.
-  while (look.articles.length) {
-    await checkArticles(ctx, userId, look.articles, refreshed);
-    look = await ctx.runMutation(internal.topUp.look, { accountId, refreshed });
+  while (found.articles.length) {
+    await checkArticles(ctx, userId, found.articles, refreshed);
+    found = await look();
   }
-  if (!look.ask) return;
+  if (!found.ask) return;
 
   let sent = false;
   try {
-    if (!look.imported) {
+    // First what waits in Buffer, then what is out. A post that goes out in between is in the second answer.
+    const leastRequests = await alone(ctx, (budget, learn) => count(ctx, account, budget, learn));
+    if (leastRequests === null) return;
+    if (leastRequests) {
+      // There may be no place after all. This count says when it is worth asking again.
+      if (!(await look()).ask) return;
       const imported = await importFor(ctx, userId, brandId);
-      // Something else is using Buffer. The next run is within the hour.
       if (imported.refused === "busy" || imported.refused === "running") return;
-      if (!imported.ok) throw new Error("The import did not finish.");
-    }
-    const token = crypto.randomUUID();
-    const claim = await ctx.runMutation(internal.linkedInHistory.beginLinking, { runId: token });
-    if ("refused" in claim) {
-      if (claim.refused === "busy") return;
-      throw new Error("Few requests are left this month.");
-    }
-    const budget: BufferRequestBudget = { remaining: claim.requests };
-    try {
-      if (claim.known) sent = await sendWaiting(ctx, account, refreshed, budget);
-    } finally {
-      await ctx.runMutation(internal.bufferDelivery.finishPoll, pollResult(token, budget));
+      // Without a complete answer about what is out, `next` finds nothing to send.
+      const result = await alone(ctx, (budget) => send(ctx, account, refreshed, leastRequests, budget));
+      if (result === null) return;
+      sent = result;
     }
   } catch (error) {
     // The account's own state says what is wrong with it. No post is blamed.

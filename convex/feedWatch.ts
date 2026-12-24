@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { localDay } from "../lib/cadence";
 import { HELD_MS, nextTurn, WAITING_MS } from "../lib/feed/answer";
 import { LATE_MS, SENDING_MS } from "../lib/feed/classify";
+import { topUpsOn } from "./bufferLiveChecks";
 import { helloMail, problemsMail, problemsOf, renderMail, unreadPart, weekMail, weekPart, type Mail } from "../lib/feed/email";
 import { addDays, weekdayOf } from "../lib/feed/schedule";
 import { dayAt, dueAt } from "../lib/schedules";
@@ -218,7 +219,7 @@ export const next = internalQuery({
     const to = alerts.address;
     switch (kind) {
       case "hello":
-        return alerts.greeted === to ? null : { to, mail: helloMail(), told: [helloKey(alerts)] };
+        return alerts.greeted === to ? null : { to, mail: helloMail(topUpsOn()), told: [helloKey(alerts)] };
       case "problems": {
         const parts = accounts.flatMap(({ account, last }) => {
           const problems = last?.problems.filter(({ told }) => !told) ?? [];
