@@ -1,3 +1,5 @@
+import { matchesMedia, mediaRows, saveAssets } from "./bufferMedia";
+import { snapshotMedia } from "./bufferValidators";
 import { earlierSend } from "./bufferAttempts";
 import { latestIntent } from "./intentPlacement";
 import { bufferAccess } from "./bufferSubmissionChecks";
@@ -40,7 +42,11 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
  if(!mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt});return {updated:false};}
  const publishedUrl=typeof receipt.publishedUrl==="string"&&/^https:\/\/(www\.)?linkedin\.com\//.test(receipt.publishedUrl)?receipt.publishedUrl:undefined;
  await ctx.db.patch(state._id,{status:args.providerStateStatus,lastCheckedAt:checkedAt,providerUpdatedAt:updated&&Number.isFinite(updated)?updated:state.providerUpdatedAt,dueAt:typeof receipt.dueAt==="string"?receipt.dueAt:state.dueAt,publishedAt:typeof receipt.publishedAt==="string"?receipt.publishedAt:state.publishedAt,publishedUrl:publishedUrl??state.publishedUrl,lastReceipt:receipt,lastReadError:undefined,lastResponseSummary:args.reason??`Verified Buffer ${args.providerStateStatus}`,updatedAt:Date.now()});
- const currentVersionMatches=!attempt || attempt.submissionSnapshot.title===post.title&&attempt.submissionSnapshot.content===linkedInPayload(post.content,post.platformSettings)&&(attempt.submissionSnapshot.firstComment??"")===(post.linkedinFirstComment?.trim()??"");
+ const snapshot = attempt?.submissionSnapshot;
+ const currentVersionMatches = matchesMedia(post, await mediaRows(ctx, post), snapshot?.media) &&
+   (!snapshot || (snapshot.title === post.title &&
+     snapshot.content === linkedInPayload(post.content, post.platformSettings) &&
+     (snapshot.firstComment ?? "") === (post.linkedinFirstComment?.trim() ?? "")));
  if(attempt?.reviewed && args.bufferReceipt) {
    const draft = args.providerStateStatus==="provider-draft";
    const failed = args.providerStateStatus==="failed";
@@ -118,4 +124,14 @@ export const reconcileLegacyCancellation=internalMutation({args:{providerStateId
  if(proof && state.lastAttemptId){const attempt=await ctx.db.get(state.lastAttemptId);if(attempt?.postId===post._id){const claim=await reconcileAllocation(ctx,attempt._id,"released",state.providerPostId);if(claim?.reviewRowId)await ctx.db.patch(claim.reviewRowId,{status:"held",providerPostId:state.providerPostId,deliveryStatus:next,reason:`Verified ${next}; no replay of this accepted post.`,updatedAt:Date.now()});}}
  await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.legacy_cancel_reconciled",summary:proof?"Reconciled recorded deletion proof; no provider write.":"No deletion proof; cancellation remains unverified.",metadata:{evidenceEventId:proof?._id}});return Boolean(proof);
 }});
+/** Keep finished uploads when a confirmation stops before its claim, so the next try does not start over. */
+export const saveUploads = internalMutation({
+  args: { postId: v.id("v2Posts"), userId: v.string(), organizationId: v.string(), media: snapshotMedia },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
+    if (post && !reason) await saveAssets(ctx, post, args.media, args.organizationId, true);
+    return null;
+  },
+});
 export const recordBackoff=internalMutation({args:{backoffUntil:v.number()},returns:v.null(),handler:async(ctx,args)=>{const row=await ctx.db.query("bufferPollControl").withIndex("by_key",q=>q.eq("key","buffer")).first();if(row)await ctx.db.patch(row._id,{backoffUntil:Math.max(row.backoffUntil??0,args.backoffUntil)});else await ctx.db.insert("bufferPollControl",{key:"buffer",backoffUntil:args.backoffUntil});return null;}});

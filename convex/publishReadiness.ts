@@ -1,4 +1,5 @@
 import { archivedSeriesId, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { cachedAsset, inspectMedia, mediaIdentity, mediaRows, scheduleMedia } from "./bufferMedia";
 import { corvoWritingIssue } from "../lib/corvoWriting";
 import type { PublishRecovery } from "../lib/publishRecovery";
 import { v } from "convex/values";
@@ -10,7 +11,7 @@ import { routeRefusal, type PublishRoute } from "../lib/publishRoute";
 import { channelLimitHold, currentChannelLimit } from "../lib/queueCapacity";
 import { linkedInPayload } from "../lib/socialPayload";
 import type { Id } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
+import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import { companionArticleHold } from "./articleDependencies";
 import { earlierSend } from "./bufferAttempts";
 import { readBufferControl } from "./bufferDelivery";
@@ -37,6 +38,7 @@ type CheckId =
   | "route"
   | "saved-version"
   | "time"
+  | "media"
   | "text"
   | "account"
   | "first-comment"
@@ -67,6 +69,15 @@ export type PublishReadiness = {
   checks: ReadinessCheck[];
   preview?: {
     text: string;
+    media?: Array<{
+      id: Id<"postMedia">;
+      fileName: string;
+      altText?: string;
+      decorative: boolean;
+      width: number;
+      height: number;
+      thumbnailUrl: string;
+    }>;
     firstComment?: string;
     accountLabel: string;
     date: string;
@@ -275,9 +286,12 @@ export async function readPublishReadiness(
   const intent = await latestIntent(ctx, postId);
   const routable = route.kind === "brand-route" && route.routable;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;
-  const approvalCurrent = gate && !gate.approval && !gate.version && post.approvalState === "approved";
-  // Buffer only sends the assembled body and comment. A new editorial approval
-  // also checks the title. Existing approvals retain the normal send rules.
+  const rows = access ? [] : await mediaRows(ctx, post);
+  const media = !access && (rows.length || post.mediaVersion !== undefined)
+    ? await inspectMedia(ctx, post, rows) : undefined;
+  const approvalCurrent = intent?.approvedMediaVersion === post.mediaVersion &&
+    post.approvedMediaVersion === post.mediaVersion && gate && !gate.approval && !gate.version && post.approvalState === "approved";
+  // The title is checked for editorial approval but is never sent to Buffer.
   const titleIssue = corvoWritingIssue(post.brandId, post.title);
   const titleBlocked = !approvalCurrent && (findUnpublishable(post.title).length > 0 || titleIssue?.blocks);
   const schedule = savedScheduleHold(post, intent);
@@ -347,6 +361,9 @@ export async function readPublishReadiness(
             field("title"),
           )
         : pass("text", "The text is ready."),
+    ...(media ? [media.reason || retry
+      ? fail("media", retry ? scheduleMedia : media.reason!, field("media"))
+      : pass("media", "The images are ready.")] : []),
     account,
     ...(firstComment ? [commentCheck(row?.destination)] : []),
     capacityCheck(allocation, account, time),
@@ -398,6 +415,7 @@ export async function readPublishReadiness(
     checks,
     preview: {
       text,
+      ...(media?.items ? { media: media.items } : {}),
       ...(firstComment ? { firstComment } : {}),
       accountLabel: row!.destination!.displayName,
       date: post.scheduledDate!,
@@ -414,3 +432,26 @@ export const getPublishReadiness = query({
 });
 
 export { prepareForPublish } from "./prepareForPublish";
+
+// Only return storage URLs to the authorized action. An old or blocked review cannot
+// initiate uploads. The claim independently repeats the review in its transaction.
+export const reviewedUploads = internalQuery({
+  args: { postId: v.id("v2Posts"), userId: v.string(), reviewed: v.string() },
+  handler: async (ctx, { postId, userId, reviewed }) => {
+    const { post, reason } = await bufferAccess(ctx, userId, postId);
+    if (!post || reason || post.mediaVersion === undefined) return null;
+    const ready = await readPublishReadiness(ctx, postId, false, userId);
+    if (!ready.ready || ready.reviewed !== reviewed || !ready.preview?.media) return null;
+    const { row } = await readPublishRoute(ctx, post);
+    const organizationId = row?.destination?.organizationId;
+    if (!organizationId) return null;
+    const rows = await mediaRows(ctx, post);
+    const files = await Promise.all(rows.map(async (r, i) => ({
+      identity: mediaIdentity(r),
+      url: ready.preview!.media![i].thumbnailUrl,
+      contentType: r.contentType,
+      cached: await cachedAsset(post, r, organizationId),
+    })));
+    return { organizationId, files };
+  },
+});

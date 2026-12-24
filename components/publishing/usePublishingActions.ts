@@ -18,7 +18,10 @@ import {
 import { hasSubmissionRoute, type PersistedCalendarItem } from "./calendarItem";
 import type { CalendarState } from "./useCalendarState";
 
+export type MediaEdit = (args: { expectedSaveVersion: string; acknowledgeApprovalReset?: boolean }) => Promise<{ changed: boolean; saveVersion: string }>;
+
 export type ComposerValues = {
+  mediaEdits?: MediaEdit[];
   title: string;
   content: string;
   linkedinFirstComment?: string;
@@ -396,6 +399,11 @@ export function useComposerSave(setMessage: (message: string) => void) {
         expectedSaveVersion = result.saveVersion;
         values.advanceVersion(expectedSaveVersion);
       }
+      return true;
+    }
+    // An image edit saves at once. Unsaved text and dates stay unsaved until the person saves them.
+    if (values.mediaEdits) {
+      for (const mediaEdit of values.mediaEdits) if (!await edit(mediaEdit)) return false;
       return true;
     }
     const titleChanged = values.title.trim() !== item.post.title;

@@ -6,6 +6,22 @@ import { readPublishingCopy } from "./test-support/publishingWords";
 const outcomes = ["scheduled", "stale-review", "refused", "cancelled-before-send", "rejected", "held-as-draft", "unknown"] as const;
 const states = ["unsaved", "checking", "blocked", "viewer", "review", "confirming", "empty", "error", "pending", "unknown-with-id", "settled-hold", ...outcomes] as const;
 for (const width of [1360, 390]) {
+  test(`LM-03 upload timeout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.clock.install({ time: new Date("2035-01-22T18:00:00Z") });
+    const fx = await mockSyncFixture<ScheduleReviewFixture>(page, "schedule-review");
+    fx.mode = "upload-error";
+    await page.goto("/?postId=schedule-post");
+    const editor = page.getByRole("complementary", { name: "Publishing item detail" });
+    await editor.getByRole("button", { name: "Schedule…" }).click();
+    const review = editor.getByLabel("Schedule review", { exact: true });
+    const confirm = review.getByRole("button", { name: "Confirm and schedule" });
+    await confirm.click();
+    await expect(review.getByText("Image upload timed out. Nothing was scheduled. Try again.")).toBeVisible();
+    await expect(confirm).toBeEnabled();
+    expect(fx.calls.filter(call => call.path === "bufferLive:confirmAndSchedule")).toHaveLength(1);
+    await page.screenshot({ path: `test-results/lm-03-upload-error-${width}.png`, fullPage: true });
+  });
   for (const state of states) {
     test(`UX-19b ${state} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });

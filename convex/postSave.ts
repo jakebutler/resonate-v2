@@ -50,15 +50,22 @@ export async function assertCurrentSave(
 ) {
   const sync = await assertPostTransition(ctx, post, change, change === "change-date");
   if (args.expectedSaveVersion !== postSaveVersion({ post, intent }))
-    throw new ConvexError({ code: "SAVE_REFUSED_STALE" });
+    throw new ConvexError({ code: "SAVE_REFUSED_STALE", message: "This post has changed. Refresh it before editing." });
+  if (change === "edit-text") assertApprovalReset(post, intent, args);
+  return sync;
+}
+
+export function assertApprovalReset(
+  post: Doc<"v2Posts">,
+  intent: Doc<"v2PublishingIntents"> | null,
+  args: { acknowledgeApprovalReset?: boolean },
+) {
   if (
-    change === "edit-text" &&
     (post.approvalState === "approved" ||
       intent?.approvalState === "approved") &&
     !args.acknowledgeApprovalReset
   )
-    throw new ConvexError({ code: "SAVE_NEEDS_ACKNOWLEDGEMENT" });
-  return sync;
+    throw new ConvexError({ code: "SAVE_NEEDS_ACKNOWLEDGEMENT", message: "Confirm that this edit will clear approval." });
 }
 
 export function unchanged(
