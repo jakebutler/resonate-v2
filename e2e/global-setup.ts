@@ -11,6 +11,7 @@ import {
   mintClerkSignInToken,
   type AuthSessionStatus,
 } from "../lib/e2eClerkSession";
+import { isE2eAuthBypassRequested } from "../lib/e2eAuthBypass";
 
 /**
  * V4 global setup: mint a Clerk dev-instance sign-in token, consume it in a
@@ -42,6 +43,14 @@ function writeAuthStatus(status: AuthSessionStatus): void {
 }
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
+  // A bypass build never loads Clerk JS, so a real sign-in would only time out.
+  if (isE2eAuthBypassRequested()) {
+    const reason = "the E2E auth bypass is enabled, so no Clerk session was minted";
+    console.warn(`[e2e-auth] Skipping authenticated session: ${reason}`);
+    writeAuthStatus({ status: "unavailable", reason });
+    return;
+  }
+
   const loaded = loadClerkE2eSessionConfig(process.env);
   if (loaded.status === "unavailable") {
     console.warn(`[e2e-auth] Skipping authenticated session: ${loaded.reason}`);
@@ -54,7 +63,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   console.log(`[e2e-auth] Minted Clerk sign-in token ${minted.id || "(no id)"} for ${clerkConfig.userId}`);
 
   const baseURL =
-    config.projects?.[0]?.use?.baseURL ?? "http://127.0.0.1:3000";
+    config.projects?.[0]?.use?.baseURL ?? "http://localhost:3000";
 
   const browser = await chromium.launch();
   try {

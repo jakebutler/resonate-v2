@@ -5894,6 +5894,34 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - codex/humanizer-li-port
 
+## 12/23/2026 15:50:20 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	docs/e2e-authenticated-sessions.md
+- M	e2e/global-setup.ts
+- M	package.json
+- M	playwright.config.ts
+- A	scripts/__tests__/e2e-bypass.test.ts
+- A	scripts/e2e-bypass.mjs
+
+### Working Tree Snapshot
+
+- M  docs/e2e-authenticated-sessions.md
+- M  e2e/global-setup.ts
+- M  package.json
+- M  playwright.config.ts
+- A  scripts/__tests__/e2e-bypass.test.ts
+- A  scripts/e2e-bypass.mjs
+
+### Branch
+
+- fix/e2e-cloud-bypass
+
 ## 12/23/2026 16:01:59 PST
 
 ### Summary
