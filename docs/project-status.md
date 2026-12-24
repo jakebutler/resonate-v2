@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 14:31:59 PST
+Last updated: 12/24/2026 15:28:58 PST
 
 ## State
 
@@ -16,19 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 368bec6 Show a typed note in full before it is thrown away
+- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
 
 ## Recent Commits
 
+- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
+- 634b2e9 Run the queue's browser tests in one time zone on every machine
 - 368bec6 Show a typed note in full before it is thrown away
 - b6fb890 Keep a retried order in its place, and tell orders apart by their note
 - 3b76511 Merge main into feat/article-posts-screen
-- e06f925 Keep each kept note in its place, and show how it starts
-- efb0b93 Merge pull request #397 from jakebutler/feat/confirm-ahead
 
 ## Local Working Tree
 
-- M  e2e/queue.spec.ts
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/prepareForPublish.ts
 
 ## Next Agent Pickup
 
@@ -37,4 +38,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-posts-screen
+- fix/check-article-in-review
