@@ -555,6 +555,8 @@ describe("PersistedPublishingPanel", () => {
         case "posts:generateUploadUrl":
         case "v2Storage:generateUploadUrl":
           return generateUploadUrlMock;
+        case "postArchive:restore":
+          return vi.fn();
         default:
           throw new Error(`Unexpected mutation reference: ${String(reference)}`);
       }
