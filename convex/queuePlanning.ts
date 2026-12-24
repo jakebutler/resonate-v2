@@ -19,6 +19,7 @@ import {
   requireBrandAccess,
   requireUserId,
 } from "./campaignAccess";
+import { linkedElsewhere } from "./linkedInLink";
 import { ownedSeries, seriesPost } from "./series";
 import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
@@ -35,9 +36,11 @@ export async function queueCapacity(
   const { userId, brandId } = target;
   const { route, row: destinationRecord } = await readPublishRoute(ctx, target);
   const destination = destinationRecord?.destination;
-  if (!destination || route.kind !== "brand-route" || !route.destinationIdentity) {
+  const foreign = await linkedElsewhere(ctx, userId, brandId, destination);
+  if (!destination || foreign || route.kind !== "brand-route" || !route.destinationIdentity) {
     const projection = capacityProjection(null, undefined, [], []);
     if (route.kind !== "brand-route") projection.unknown = routeRefusal(route);
+    else if (foreign) projection.unknown = publicationHoldMessage({ code: "other-account" });
     return {
       projection,
       snapshot: null,
@@ -308,6 +311,7 @@ export const reserve = mutation({
         .first())
     )
       throw new Error("Reserve a linked LinkedIn post.");
+    if (await manualPublication(ctx, post._id)) throw new Error(publicationHoldMessage({ code: "published" }));
     const { route, row: saved } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
     const d = saved?.destination;

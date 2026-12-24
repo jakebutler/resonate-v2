@@ -9,7 +9,7 @@ const HOUR = 3_600_000;
 const later = now + 48 * HOUR;
 const facts = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   now, hidden: false, approved: true, postStatus: "scheduled", dispatch: "unsent",
-  provider: null, dueAt: later, publishedAt: null, asked: false, held: false, sendingSince: null, ...over,
+  provider: null, dueAt: later, dayAt: null, publishedAt: null, asked: false, held: false, sendingSince: null, ...over,
 });
 const at = (ms: number) => new Date(ms).toISOString();
 const is = (over: Partial<FeedFacts>) => { const p = classifyPost(facts(over)); return [p.status, p.need]; };
@@ -21,6 +21,15 @@ describe("one status and one next step per post", () => {
     expect(is({ dueAt: null })).toEqual(["draft", "date"]);
     expect(is({ dueAt: now })).toEqual(["missed", "new-date"]);
     expect(is({ dueAt: now - HOUR, approved: false })).toEqual(["missed", "new-date"]);
+  });
+  it("keeps the day of a post without a time, and calls it missed once that day is over", () => {
+    const day = (dayAt: number) => classifyPost(facts({ dueAt: null, dayAt }));
+    expect(day(later)).toMatchObject({ status: "not-confirmed", need: "time", at: later, noTime: true });
+    // `dayAt` is noon, so the day has twelve more hours.
+    expect(day(now - 11 * HOUR)).toMatchObject({ status: "not-confirmed", need: "time" });
+    expect(day(now - 12 * HOUR)).toMatchObject({ status: "missed", need: "new-date", noTime: true });
+    // With a time, the day adds nothing.
+    expect(classifyPost(facts({ dayAt: now - 12 * HOUR })).noTime).toBeFalsy();
   });
   it("says In Buffer only while Buffer will still send it", () => {
     const queued = (dueAt: number, status = "queued") => is({ dispatch: "sent", provider: { status, dueAt: at(dueAt) } });

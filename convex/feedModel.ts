@@ -6,7 +6,7 @@ import { historyLinkKeys, linkKey, plainLinks } from "../lib/linkedInLinks";
 import { publicationEvidenceHold } from "../lib/articleContracts";
 import { allowedTransition, dispatchClass } from "../lib/postDispatchState";
 import { postSaveVersion } from "../lib/postVersion";
-import { dueAt } from "../lib/schedules";
+import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { latestPublication } from "./articleDependencies";
@@ -117,7 +117,7 @@ export async function loadFeed(
     keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
-  const { known, claimed } = await matchMarked(ctx, receipts, recent, account);
+  const { known, claimed } = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
@@ -154,6 +154,7 @@ export async function loadFeed(
           dispatch,
           provider,
           dueAt: dueAt(post),
+          dayAt: dayAt(post),
           publishedAt: marked?.at ?? (dispatch === "sent" ? (published?.sentAt ?? null) : null),
           asked: question !== null,
           held,
@@ -165,16 +166,17 @@ export async function loadFeed(
   // Posts that went out from Resonate, or were marked here, are already in the list above.
   const history = recent.filter((row) => !claimed.has(row._id) && (!row.postId || !entries.some((e) => e.post._id === row.postId)));
   return {
-    now, membership, account, lapsed, destination,
+    now, membership, account, lapsed, foreign, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
     cadenceSaved: saved !== null, articles, live, articleFor, entries, history, recent, complete,
   };
 }
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;
 
+export const ARCHIVED_POST = "This post belongs to an archived series. Restore the series first.";
 /** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
 export function moveHold({ place, intent, evidence, question, held, crowded, archived }: FeedEntry): string | null {
-  if (archived) return "This post belongs to an archived series. Restore the series first.";
+  if (archived) return ARCHIVED_POST;
   if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
   if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
   if (question) return "First say whether this post repeats another one.";
@@ -204,18 +206,9 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
 }
 
 /**
- * Days that already have a post. Imported posts all count, also those that the
- * lists show as one with a marked post: that pairing can be a guess.
- */
-export const takenDays = (feed: Feed, skip: ReadonlySet<string> = new Set()) =>
-  new Set([
-    ...feedItems(feed, skip).flatMap(({ at, state }) => (state === "past" ? [] : [feedDay(feed, at)])),
-    ...feed.recent.map((row) => feedDay(feed, row.sentAt)),
-  ]);
-
-/**
  * Every time an article was promoted here, or is about to be. Missed and
- * undated posts never were. Every imported post counts, as for the days.
+ * undated posts never were. Every imported post counts, also one that the list
+ * shows as the same as a marked post: only its own text may name the article.
  */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [

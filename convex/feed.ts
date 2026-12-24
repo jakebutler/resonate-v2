@@ -13,14 +13,15 @@ import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence, takenDays,
+  ARCHIVED_POST, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
 import { linkedInAccountFor } from "./linkedInLink";
 import { getOwnedPost } from "./ownedPost";
+import { archivedSeriesId } from "./seriesArchive";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { manualPublication, publicationOf, receiptVersion } from "./markedByHand";
+import { manualPublication, receiptVersion } from "./markedByHand";
 import {
   importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy,
 } from "./publicationHold";
@@ -56,6 +57,8 @@ function postRow(feed: Feed, entry: FeedEntry) {
     series: entry.series,
     url: marked?.url ?? published?.url ?? null,
     impressions: published?.metrics?.impressions ?? null,
+    /** It has a day but no time, so `at` only says which day. */
+    noTime: place.noTime ?? false,
     question: question?.id ?? null,
     canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
   };
@@ -129,9 +132,8 @@ export const overview = query({
     const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
       .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
     const { ordered, before } = candidatesFor(feed);
-    const taken = takenDays(feed);
     const suggestions = suggestForDays({
-      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null || taken.has(day.day) ? [] : [day.at]))).slice(0, MOST_DATES),
+      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
       candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
       promotions: before,
       now: feed.now,
@@ -139,7 +141,7 @@ export const overview = query({
     const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
     return {
       now: feed.now,
-      accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
+      accountName: (feed.foreign ? null : feed.destination?.displayName) ?? feed.account?.channelName ?? null,
       linked: feed.account !== null,
       /** The link was made with an earlier membership. Nothing is sent until it is made again. */
       linkAgain: feed.lapsed,
@@ -273,7 +275,7 @@ export const acceptDates = mutation({
       planned.push({ entry, intent: entry.intent, at, schedule: { scheduledDate, scheduledTime, timezone } });
     }
 
-    const taken = takenDays(feed, moving);
+    const taken = new Set(feedItems(feed, moving).filter((i) => i.state !== "past").map((i) => feedDay(feed, i.at)));
     const rested = promotions(feed, moving);
     for (const row of planned) {
       const { post, articleId, series } = row.entry;
@@ -307,6 +309,13 @@ export const acceptDates = mutation({
     return { moved: planned.length };
   },
 });
+
+/** A post this person may answer about, with a sentence the page can show when its series is archived. */
+async function answerable(ctx: QueryCtx, userId: string, postId: Id<"v2Posts">) {
+  const post = await getOwnedPost(ctx, userId, postId, "editor-read");
+  if (await archivedSeriesId(ctx, post)) throw refuse(ARCHIVED_POST, postId);
+  return post;
+}
 
 /** The published post an answer is about, if it is this person's, on this account and still what it was. */
 async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedCopy["id"]) {
@@ -369,7 +378,7 @@ export const markPosted = mutation({
   returns: v.null(),
   handler: async (ctx: MutationCtx, args) => {
     const userId = await requireUserId(ctx);
-    const post = await getOwnedPost(ctx, userId, args.postId, true);
+    const post = await answerable(ctx, userId, args.postId);
     if (post.channelId !== "linkedin") throw refuse("Only LinkedIn posts can be marked as posted.", post._id);
     if (await manualPublication(ctx, post._id)) return null;
     const url = args.url?.trim() ? safeLinkedInUrl(args.url.trim()) : undefined;
@@ -393,7 +402,7 @@ export const markPosted = mutation({
     const now = Date.now();
     await ctx.db.insert("manualPublications", {
       userId, brandId: post.brandId, postId: post._id, text: sentText(post), at, url: copy?.url ?? url,
-      publishedId: copy ? await publicationOf(ctx, copy.id) : undefined, previousStatus: post.status,
+      publishedId: copy?.id, previousStatus: post.status,
     });
     // Nothing will be sent for this post, so it must not keep a place in Buffer.
     for (const slot of evidence.reservations)
@@ -407,17 +416,22 @@ export const markPosted = mutation({
   },
 });
 
-/** Undo "I posted this myself", for the record that was on the screen. Nothing else changes. */
+/** Undo "I posted this myself", for the record that was on the screen. No other post changes its state. */
 export const undoPosted = mutation({
   args: { postId: v.id("v2Posts"), receipt: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const post = await getOwnedPost(ctx, userId, args.postId, true);
+    const post = await answerable(ctx, userId, args.postId);
     const receipt = await manualPublication(ctx, post._id);
     if (!receipt) return null;
     if (args.receipt !== (await receiptVersion(receipt)))
       throw refuse("This record changed since you opened it. Look at it again.", post._id);
+    // Posts marked as the same one point at this record. The first of them takes its place. It has
+    // the same address, so an import can still find the publication.
+    const [heir, ...others] = await ctx.db.query("manualPublications").withIndex("by_published", (q) => q.eq("publishedId", receipt._id)).collect();
+    if (heir) await ctx.db.patch(heir._id, { publishedId: receipt.publishedId });
+    for (const other of others) await ctx.db.patch(other._id, { publishedId: receipt.publishedId ?? heir._id });
     await ctx.db.delete(receipt._id);
     // Only take back what marking changed. A record that arrived meanwhile stays.
     const before = receipt.previousStatus as Doc<"v2Posts">["status"];
@@ -438,7 +452,7 @@ export const keepSeparate = mutation({
   returns: v.null(),
   handler: async (ctx, { postId, publishedId, seen }) => {
     const userId = await requireUserId(ctx);
-    const post = await getOwnedPost(ctx, userId, postId, true);
+    const post = await answerable(ctx, userId, postId);
     const copy = await publishedCopy(ctx, post, publishedId);
     await assertSeen(post, copy, seen);
     const old = (await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())

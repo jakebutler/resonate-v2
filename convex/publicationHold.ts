@@ -6,7 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { brandTarget, readPublishRoute } from "./bufferDestinations";
 import { historyRows } from "./linkedInHistory";
-import { linkedInLink } from "./linkedInLink";
+import { linkedElsewhere, linkedInLink } from "./linkedInLink";
 import { manualPublication, resolveReceipt, type Receipt } from "./markedByHand";
 import { sha256 } from "./queueDispatch";
 import { provenStop } from "./sendRecovery";
@@ -32,7 +32,7 @@ type Comparable = { print: TextPrint; postId?: Id<"v2Posts">; read: (ctx: Reader
 export const MATCH_MS = 180 * 86_400_000;
 /** More than this in half a year cannot be compared in one request, so nothing is sent then. */
 const MATCH_ROWS = 1000;
-const TYPED_MS = 365 * 86_400_000;
+const YEAR_MS = 365 * 86_400_000;
 
 export type PublicationHold =
   | { code: "published"; at: number; url?: string }
@@ -65,14 +65,18 @@ const maybeSent = (attempt: Attempt) =>
   attempt.providerId === "buffer" &&
   (["pending", "success", "ambiguous"].includes(attempt.status) || Boolean(attempt.providerPostId) ||
     Boolean(attempt.reviewed && !provenStop(attempt)));
-/** What Buffer was asked to send, unless Buffer said it will not go out. */
+/**
+ * What Buffer was asked to send, unless Buffer said it will not go out. An
+ * attempt that was never settled still counts, whatever its last status says:
+ * Buffer can return a scheduled post and an error in one answer.
+ */
 export async function sentCopy(ctx: Reader, attempt: Attempt): Promise<PublishedCopy | null> {
   if (!maybeSent(attempt)) return null;
   const states = await ctx.db.query("v2ProviderStates").withIndex("by_post", (q) => q.eq("postId", attempt.postId)).order("desc").take(20);
   const state = states.find((row) => !row.simulated && (row.lastAttemptId === attempt._id ||
     (attempt.providerPostId !== undefined && row.providerPostId === attempt.providerPostId)));
-  if (state && ["cancelled", "removed", "failed"].includes(state.status) &&
-      (attempt.status === "success" || (state.providerPostId && state.providerPostId === attempt.providerPostId))) return null;
+  if (state && ["cancelled", "removed", "failed"].includes(state.status) && (attempt.status === "success" ||
+      (attempt.status === "permanent-failure" && state.providerPostId && state.providerPostId === attempt.providerPostId))) return null;
   return {
     id: attempt._id, postId: attempt.postId, text: attempt.submissionSnapshot.content,
     sentAt: moment(state?.publishedAt) ?? moment(state?.dueAt) ?? dueAt(attempt.submissionSnapshot) ?? attempt.createdAt,
@@ -81,31 +85,25 @@ export async function sentCopy(ctx: Reader, attempt: Attempt): Promise<Published
 }
 
 /**
- * Sends made longer ago that can still go out, or went out since. Found by
- * their delivery state, because a post can wait in Buffer for a long time.
+ * This person's sends for one brand. Older ones only while they can still go
+ * out, because a post can wait in Buffer for a long time, or if they went out
+ * since. A send made more than a year before that is found by the import.
  */
-async function olderSends(ctx: Reader, userId: string, from: number, known: ReadonlySet<string>) {
-  const states = (status: Doc<"v2ProviderStates">["status"], since = 0) => ctx.db.query("v2ProviderStates")
-    .withIndex("by_provider_status_and_last_checked", (q) => {
-      const rows = q.eq("providerId", "buffer").eq("status", status);
-      return since ? rows.gte("lastCheckedAt", since) : rows;
-    }).take(MATCH_ROWS + 1);
-  const unsettled = (status: Attempt["status"]) => ctx.db.query("v2PublishAttempts")
-    .withIndex("by_provider_and_status", (q) => q.eq("providerId", "buffer").eq("status", status)).take(MATCH_ROWS + 1);
-  const lists: { postId: Id<"v2Posts"> }[][] = await Promise.all([
-    ...ACTIVE_BUFFER_STATES.map((status) => states(status)), states("published", from), unsettled("pending"), unsettled("ambiguous"),
+async function sends(ctx: Reader, userId: string, brandId: Post["brandId"], from: number) {
+  const lists = await Promise.all([
+    ctx.db.query("v2PublishAttempts").withIndex("by_owner_and_time", (q) =>
+      q.eq("userId", userId).eq("providerId", "buffer").eq("submissionSnapshot.brandId", brandId).gte("createdAt", from),
+    ).order("desc").take(MATCH_ROWS + 1),
+    ...([undefined, "failed", "published", ...ACTIVE_BUFFER_STATES] as const).map((status) =>
+      ctx.db.query("v2PublishAttempts").withIndex("by_owner_and_delivery", (q) =>
+        q.eq("userId", userId).eq("providerId", "buffer").eq("submissionSnapshot.brandId", brandId)
+          .eq("observedDeliveryStatus", status).gte("createdAt", status === "published" ? from - YEAR_MS : 0).lt("createdAt", from),
+      ).order("desc").take(MATCH_ROWS + 1)),
   ]);
-  const found = [];
-  for (const postId of new Set(lists.flat().map((row) => row.postId))) {
-    if (known.has(postId)) continue;
-    // One at a time: an attempt can be large, and the newest one is nearly always it.
-    for await (const attempt of ctx.db.query("v2PublishAttempts").withIndex("by_post", (q) => q.eq("postId", postId)).order("desc")) {
-      if (attempt.userId === userId && !maybeSent(attempt)) continue;
-      if (attempt.userId === userId) found.push(attempt);
-      break;
-    }
-  }
-  return { found, complete: lists.every((list) => list.length <= MATCH_ROWS) };
+  const newest = new Map<string, Attempt>();
+  for (const attempt of lists.flat().sort((a, b) => b.createdAt - a.createdAt))
+    if (maybeSent(attempt) && !newest.has(attempt.postId)) newest.set(attempt.postId, attempt);
+  return { sent: [...newest.values()], complete: lists.every((list) => list.length <= MATCH_ROWS) };
 }
 
 /**
@@ -117,20 +115,14 @@ export async function recentCopies(
   ctx: Reader, userId: string, brandId: Post["brandId"], account: Doc<"linkedInAccounts"> | null,
 ) {
   const from = Date.now() - MATCH_MS;
-  const [rows, receipts, attempts] = await Promise.all([
+  const [rows, receipts, { sent, complete }] = await Promise.all([
     account ? historyRows(ctx, account, from).take(MATCH_ROWS + 1) : [],
     // The day the owner typed can be wrong. What is known now decides whether it is recent.
     ctx.db.query("manualPublications")
-      .withIndex("by_user_brand_and_time", (q) => q.eq("userId", userId).eq("brandId", brandId).gte("at", from - TYPED_MS))
+      .withIndex("by_user_brand_and_time", (q) => q.eq("userId", userId).eq("brandId", brandId).gte("at", from - YEAR_MS))
       .order("desc").take(MATCH_ROWS + 1),
-    ctx.db.query("v2PublishAttempts")
-      .withIndex("by_user_and_time", (q) => q.eq("userId", userId).gte("createdAt", from))
-      .order("desc").take(MATCH_ROWS + 1),
+    sends(ctx, userId, brandId, from),
   ]);
-  const newest = new Map<string, Attempt>();
-  for (const attempt of attempts) if (maybeSent(attempt) && !newest.has(attempt.postId)) newest.set(attempt.postId, attempt);
-  const older = await olderSends(ctx, userId, from, new Set(newest.keys()));
-  const sent = [...newest.values(), ...older.found].filter((attempt) => attempt.submissionSnapshot.brandId === brandId);
   const recent = (copy: PublishedCopy | null) => (copy && (copy.coming || copy.sentAt >= from) ? copy : null);
   const copies: Comparable[] = [
     ...sent.map((attempt) => ({
@@ -143,7 +135,7 @@ export async function recentCopies(
     ...rows.map((row) => ({ print: textPrint(row.text, row.links), postId: row.postId, read: async () => importedCopy(row) })),
   ];
   return {
-    rows, receipts, copies, complete: older.complete && [rows, receipts, attempts].every((list) => list.length <= MATCH_ROWS),
+    rows, receipts, copies, complete: complete && rows.length <= MATCH_ROWS && receipts.length <= MATCH_ROWS,
   };
 }
 
@@ -179,11 +171,9 @@ export async function feedAccount(ctx: Reader, userId: string, brandId: Post["br
   const { destination } = row ?? {};
   const same = !destination || !link.account ||
     (destination.channelId === link.account.channelId && destination.organizationId === link.account.organizationId);
-  const owner = destination && await ctx.db.query("linkedInAccounts").withIndex("by_channel", (q) =>
-    q.eq("organizationId", destination.organizationId).eq("channelId", destination.channelId)).first();
   return {
     route, destination, account: same ? link.account : null, lapsed: link.lapsed || !same,
-    foreign: Boolean(owner && (owner.userId !== userId || owner.brandId !== brandId)),
+    foreign: await linkedElsewhere(ctx, userId, brandId, destination),
   };
 }
 

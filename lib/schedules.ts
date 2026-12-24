@@ -72,6 +72,8 @@ export function dueAt(post: { scheduledDate?: string; scheduledTime?: string; ti
     return null;
   }
 }
+/** The middle of the saved day, for a post that has a date but no usable time. */
+export const dayAt = (post: { scheduledDate?: string; timezone: string }) => dueAt({ ...post, scheduledTime: "12:00" });
 export function calendarDayOffset(
   date: string,
   days: number,

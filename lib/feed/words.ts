@@ -33,6 +33,7 @@ export function needWords(need: FeedNeed | null, sendable = true): string | null
     case "send": return sendable ? "It has a date, but it will not go out until you confirm it."
       : "Resonate cannot send to this account. Copy the text, publish it on LinkedIn, then mark it as posted.";
     case "date": return "It has no date yet.";
+    case "time": return "It has a day but no time, so it cannot go out yet.";
     default: return null;
   }
 }

@@ -1,4 +1,5 @@
-import { probablePairs, textPrint, TYPED_DAY_MS } from "../lib/feed/alreadyPosted";
+import { localDay } from "../lib/cadence";
+import { probablePairs, textPrint } from "../lib/feed/alreadyPosted";
 import { sameLinkedInPost } from "../lib/linkedInLinks";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -11,7 +12,6 @@ type Row = Doc<"linkedInPosts">;
 type Account = Doc<"linkedInAccounts"> | null;
 /** When and where it went out, the imported post it is, and whether another Resonate post stands for it. */
 export type Known = { at: number; url?: string; row: Row | null; repeat: boolean };
-export const MATCH_DAYS_MS = TYPED_DAY_MS;
 
 export function manualPublication(ctx: Reader, postId: Id<"v2Posts">) {
   return ctx.db.query("manualPublications").withIndex("by_post", (q) => q.eq("postId", postId)).first();
@@ -46,13 +46,6 @@ export async function resolveReceipt(ctx: Reader, receipt: Receipt, account: Acc
     ? { at: row.sentAt, url: row.url ?? receipt.url, row, repeat } : { ...own, repeat };
 }
 
-/** The publication itself, so that a record in between can be taken back later. */
-export async function publicationOf(ctx: Reader, id: NonNullable<Receipt["publishedId"]>): Promise<typeof id> {
-  const marked = ctx.db.normalizeId("manualPublications", id);
-  const next = marked && (await ctx.db.get(marked))?.publishedId;
-  return next && (await ctx.db.get(next as Id<"manualPublications">)) ? publicationOf(ctx, next) : id;
-}
-
 /**
  * The same for several at once, beside what was imported. A record that was
  * never tied to an imported post is paired by its words, so a list does not
@@ -60,7 +53,7 @@ export async function publicationOf(ctx: Reader, id: NonNullable<Receipt["publis
  * that decides about sending reads it. `claimed` are the imported posts that a
  * marked one already stands for.
  */
-export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], rows: readonly Row[], account: Account) {
+export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], rows: readonly Row[], account: Account, timezone: string) {
   const known = new Map<Id<"manualPublications">, Known>();
   for (const receipt of receipts) known.set(receipt._id, await resolveReceipt(ctx, receipt, account));
   const claimed = new Set([...known.values()].flatMap(({ row }) => (row ? [row._id] : [])));
@@ -70,10 +63,10 @@ export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], row
     for (const { publishedId } of await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())
       apart.add(`${_id} ${publishedId}`);
   const pairs = loose.length ? probablePairs(
-    loose.map(({ _id, text, at, url }) => ({ id: _id as string, print: textPrint(text), at, url })),
+    loose.map(({ _id, text, at, url }) => ({ id: _id as string, print: textPrint(text), day: localDay(at, timezone), url })),
     rows.filter((row) => !row.postId && !claimed.has(row._id))
-      .map((row) => ({ id: row._id as string, print: textPrint(row.text, row.links), at: row.sentAt, url: row.url, row })),
-    (receiptId, rowId) => apart.has(`${receiptId} ${rowId}`),
+      .map((row) => ({ id: row._id as string, print: textPrint(row.text, row.links), day: localDay(row.sentAt, timezone), url: row.url, row })),
+    (mark, row) => apart.has(`${mark.id} ${row.id}`),
   ) : null;
   for (const { _id } of loose) {
     const row = pairs?.get(_id)?.row;
@@ -114,8 +107,5 @@ export async function linkAddresses(
     const answers = await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", receipt.postId)).collect();
     if (answers.some((answer) => answer.publishedId === found[0]._id)) continue;
     await ctx.db.patch(receipt._id, { publishedId: found[0]._id, at: found[0].sentAt });
-    // Posts marked as the same one point at the publication too, not at this record, which can be taken back.
-    for (const same of await ctx.db.query("manualPublications").withIndex("by_published", (q) => q.eq("publishedId", receipt._id)).collect())
-      await ctx.db.patch(same._id, { publishedId: found[0]._id });
   }
 }
