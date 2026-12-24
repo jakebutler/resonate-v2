@@ -971,13 +971,13 @@ it("includes revision schema and findings in the input ceiling before charging",
 
 it("cleans hidden marks before deciding on edits and keeps specificity advisory", async () => {
   const f = await accepted();
-  const copy = "“We’ll try again”—that was the only answer we got when we asked the crew how they planned to get the boat back before dark.";
+  const copy = "“We’ll try again,” and that was the only answer we got when we asked the crew how they planned to get the boat back before dark.";
   network.mockImplementation(async () => draftResponse(copy.replace("again", "ag\u200bain").replace("the boat", "the\u202fboat")));
   expect(await f.draft()).toMatchObject({ ok: true });
   expect(network).toHaveBeenCalledTimes(5);
   for (const post of (await f.output()).posts) {
     expect(post).toMatchObject({ content: copy, humanizer: {
-      applied: false, rulesVersion: "3", before: { bySeverity: { revise: 0 }, byFamily: { specificity: 1 } },
+      applied: false, rulesVersion: "4", before: { bySeverity: { revise: 0 }, byFamily: { specificity: 1 } },
     } });
   }
 });

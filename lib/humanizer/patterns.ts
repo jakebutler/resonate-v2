@@ -8,7 +8,7 @@ import { linkOrTag } from "./protected";
 import { rule, type Finding } from "./rule";
 export type { Finding } from "./rule";
 
-export const HUMANIZER_RULES_VERSION = "3";
+export const HUMANIZER_RULES_VERSION = "4";
 const genericHype = rule("hype", "promotion", "revise", "Describe the result instead of praising it.", hype);
 
 function rhythm(units: RegExp, uniform: (cv: number) => boolean) {
@@ -93,7 +93,9 @@ function corvoOverlay(text: string, f: Finding): Finding {
 }
 
 export function detect(text: string, { brand, dashesPerHundred = brand === "corvo" ? 0.5 : 1 }: { brand?: string; dashesPerHundred?: number } = {}) {
-  const allowance = Math.ceil((text.match(/\S+/g)?.length ?? 0) / 100 * dashesPerHundred);
+  // Corvo treats a dash as a last resort, so a short post gets no free one.
+  const round = brand === "corvo" ? Math.floor : Math.ceil;
+  const allowance = round((text.match(/\S+/g)?.length ?? 0) / 100 * dashesPerHundred);
   const dashes = rule("dash-density", "punctuation", "revise", "Try a sentence break here.",
     s => Array.from(s.matchAll(/—/g)).slice(allowance));
   // Keep existing brand policy even inside links. General rules should never
