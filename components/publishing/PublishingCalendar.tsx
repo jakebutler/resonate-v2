@@ -84,6 +84,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               <Metric label="Not submitted" value={providerSummary.notSubmitted} />
               <Metric label="Queued / publishing" value={providerSummary.queued} /><Metric label="Published" value={providerSummary.published} /><Metric label="Legacy unverified" value={providerSummary.submitted} /><Metric label="Simulated" value={providerSummary.simulated} />
               <Metric label="Needs review" value={providerSummary.needsReview} />
+              {Object.keys(outsideByDate).length > 0 && <p className="text-xs text-gray-600 sm:col-span-3">These count posts made in Resonate. Posts you made on LinkedIn itself have a dashed border below.</p>}
             </div>
 
             <div className="border-b border-black/10 px-4 py-3">
@@ -158,7 +159,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               <p className="p-4 text-sm text-gray-600">Loading your publishing calendar...</p>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && !Object.keys(outsideByDate).length && (
               <div className="p-4 text-center">
                 <p>No posts match your filters.</p>
                 <button type="button" className="mt-2 rounded-md border px-3 py-2 text-sm" onClick={resetFilters}>

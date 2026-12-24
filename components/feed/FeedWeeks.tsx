@@ -1,7 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
-import { clockWords, dayWords, excerptWords, posts, reasonWords, statusFor, weekWords } from "@/lib/feed/words";
+import { nextFortnight } from "@/lib/feed/answer";
+import { clockWords, dayWords, excerptWords, reasonWords, statusFor, weekLine, weekWords } from "@/lib/feed/words";
 import type { FeedRow, Overview } from "./types";
 
 function DateBlock({ day }: { day: string }) {
@@ -49,25 +50,25 @@ function OpenLine({ day, suggestion, title, timezone, canEdit, onFill }: {
 export const dayId = (day: string) => `day-${day}`;
 
 /** Every day that holds something or could, week by week. */
-export function FeedWeeks({ page, seriesId, onOpen, onFill, onMore }: {
+export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
+  /** Every week that was read. Otherwise only the ones the answer above is about. */
+  more: boolean;
   page: Overview; seriesId?: string; onOpen: (id: string) => void; onFill: (day: string) => void; onMore?: () => void;
 }) {
   const rows = new Map(page.items.map((item) => [item.id, item]));
   const { timezone, perWeek } = page.cadence;
+  const soon = new Set(nextFortnight(page.weeks).map((day) => day.day));
   return <div className="space-y-6">
-    {page.weeks.map((week, index) => {
+    {page.weeks.filter((week) => more || week.days.some((day) => soon.has(day.day))).map((week, index) => {
       const days = week.days.filter((day) => day.itemIds.length || day.state === "open");
       const label = weekWords(week, index);
       return <section key={week.start} aria-label={label} className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 className="text-rs-lg font-semibold">{label}</h2>
-          <p className="text-rs-sm text-rs-ink-muted">
-            {perWeek ? `${week.covered} of ${posts(perWeek)} going out` : `${posts(week.covered)} going out`}
-            {week.needsYou > 0 && ` · ${week.needsYou} not confirmed`}
-          </p>
+          <p className="text-rs-sm text-rs-ink-muted">{weekLine(week, perWeek, page.sendable)}</p>
         </div>
         {days.length === 0
-          ? <p className="rounded-panel border border-rs-line px-4 py-3 text-rs-ink-muted">Nothing planned{week.short ? ", and no good days are left" : ""}.</p>
+          ? <p className="rounded-panel border border-rs-line px-4 py-3 text-rs-ink-muted">Nothing planned.</p>
           : <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
             {days.map((day) => {
               const suggestion = page.suggestions.find((s) => s.at === day.at);
@@ -82,6 +83,6 @@ export function FeedWeeks({ page, seriesId, onOpen, onFill, onMore }: {
           </ul>}
       </section>;
     })}
-    {onMore && <Button variant="secondary" onClick={onMore}>Show two more weeks</Button>}
+    {onMore && <Button variant="secondary" onClick={onMore}>Show more weeks</Button>}
   </div>;
 }

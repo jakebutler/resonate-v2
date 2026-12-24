@@ -23,23 +23,30 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
 export const statusFor = (status: keyof typeof statusWords, sendable: boolean) =>
   sendable || status !== "not-confirmed" ? statusWords[status] : { word: "You post this", tone: "yours" as const };
 
+/** Who reads the words: can Resonate send to this account, and may this person change anything. */
+export type Reader = { sendable: boolean; canEdit?: boolean };
+
 /** What the next step does for the owner, or null when nothing is needed. */
-export function needWords(need: FeedNeed | null, sendable = true): string | null {
+export function needWords(need: FeedNeed | null, sendable = true, canEdit = true): string | null {
   switch (need) {
-    case "check": return "We could not confirm this went out. Check it before doing anything else.";
+    case "check": return `We could not confirm this went out. ${canEdit ? "Check it before doing anything else." : "An editor has to check it."}`;
     case "retry": return "Sending failed. Nothing was published.";
     case "answer": return "This looks like a post that is already out or on its way.";
     case "new-date": return "Its date passed and it was never sent.";
     case "approve":
     case "send":
     case "time":
-      return !sendable ? "Resonate cannot send to this account. Copy the text, publish it on LinkedIn, then mark it as posted."
+      return !sendable ? `Resonate cannot send to this account. ${canEdit ? "Copy the text, publish it on LinkedIn, then mark it as posted." : "An editor publishes it by hand."}`
         : need === "time" ? "It has a day but no time, so it cannot go out yet."
-          : "It has a date, but it will not go out until you confirm it.";
+          : `It has a date, but it will not go out until ${canEdit ? "you confirm" : "an editor confirms"} it.`;
     case "date": return "It has no date yet.";
     default: return null;
   }
 }
+/** What still has to happen after posts got a date. */
+export const afterDateWords = (count: number, sendable: boolean) =>
+  sendable ? `Nothing goes out until you confirm ${count === 1 ? "it" : "each one"}.`
+    : `On ${count === 1 ? "that day" : "each day"}, copy the text, post it on LinkedIn and mark it as posted.`;
 
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 export const dayWords = (day: string, style: "short" | "long" = "short") =>
@@ -89,25 +96,41 @@ export function reasonWords(reason: Suggestion["reason"], timezone: string) {
 
 const weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const weekdayName = (weekday: number) => weekdayNames[weekday - 1];
+export const placeWords = (timezone: string) => `${timezone.split("/").at(-1)!.replaceAll("_", " ")} time`;
+/** The time of day new dates get, with the place it counts for. */
+export function usualTime({ time, timezone }: Pick<FeedCadence, "time" | "timezone">) {
+  const at = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(new Date(`2020-01-01T${time}:00Z`));
+  return `${at} (${placeWords(timezone)})`;
+}
 export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence) {
   if (!perWeek) return "No posting rhythm is set.";
   const list = new Intl.ListFormat("en").format([...weekdays].sort().map((day) => weekdayName(day)));
-  const at = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" })
-    .format(new Date(`2020-01-01T${time}:00Z`));
-  return `${posts(perWeek)} a week, on ${list} at ${at} (${timezone.split("/").at(-1)!.replaceAll("_", " ")} time).`;
+  return `${posts(perWeek)} a week, on ${list} at ${usualTime({ time, timezone })}.`;
+}
+
+/** One week in a line. It never leaves out what the week can no longer reach. */
+export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, sendable: boolean) {
+  return [
+    sendable ? `${perWeek ? `${covered} of ${posts(perWeek)}` : posts(covered)} going out` : `${covered}${perWeek ? ` of ${perWeek}` : ""} posted`,
+    needsYou && `${needsYou} ${sendable ? "not confirmed" : "for you to post"}`,
+    open && `${open} open`,
+    short && `no good day left for ${short}`,
+  ].filter(Boolean).join(" · ");
 }
 
 /** The one sentence at the top of the page, and what its button does. */
-export function answerWords(answer: FeedAnswer, title: (id: string) => string | undefined, account = { sendable: true, perWeek: 3 }): {
+export function answerWords(answer: FeedAnswer, title: (id: string) => string | undefined, account: Reader & { perWeek: number } = { sendable: true, perWeek: 3 }): {
   sentence: string;
   detail: string | null;
   button: string | null;
 } {
   const { action, counts } = answer;
+  const { sendable, perWeek, canEdit = true } = account;
   const sending = counts.sending
     ? `${posts(counts.sending)} ${counts.sending === 1 ? "is" : "are"} still being sent to Buffer.` : null;
   const short = counts.short
     ? `${posts(counts.short)} short of your rhythm, with no good days left for ${counts.short === 1 ? "it" : "them"}.` : null;
+  const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ") || null;
   const named = (id: string) => (title(id) ? `“${title(id)}”` : null);
   switch (action.code) {
     case "check":
@@ -116,30 +139,36 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
       return { sentence: `${posts(counts.problems)} could not be sent`, detail: named(action.id), button: "See what happened" };
     case "answer":
       return { sentence: "Does this repeat another post?", detail: named(action.id), button: "Compare the two" };
-    case "confirm":
-      if (!account.sendable)
-        return { sentence: `${posts(counts.notConfirmed)} for you to publish in the next two weeks`, detail: named(action.ids[0]), button: "Open the first one" };
+    case "confirm": {
+      const one = counts.notConfirmed === 1;
+      const open = counts.open ? `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} still open.` : null;
+      if (!sendable)
+        return {
+          sentence: `${posts(counts.notConfirmed)} for ${canEdit ? "you" : "an editor"} to publish in the next two weeks`,
+          detail: join(named(action.ids[0]) && `First: ${named(action.ids[0])}.`, open, short), button: one ? "Open it" : "Open the first one",
+        };
       return {
-        sentence: `${posts(counts.notConfirmed)} will not go out until you confirm ${counts.notConfirmed === 1 ? "it" : "them"}`,
-        detail: counts.open ? `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} still open.` : null,
-        button: counts.notConfirmed === 1 ? "Review it" : "Review the first one",
+        sentence: `${posts(counts.notConfirmed)} will not go out until ${canEdit ? "you confirm" : "an editor confirms"} ${one ? "it" : "them"}`,
+        detail: join(open, short),
+        button: canEdit ? (one ? "Review it" : "Review the first one") : one ? "Open it" : "Open the first one",
       };
+    }
     case "review-missed":
       return {
         sentence: `${days(counts.open)} in the next two weeks ${counts.open === 1 ? "is" : "are"} open`,
-        detail: `${posts(action.count)} missed ${action.count === 1 ? "its" : "their"} date and can fill ${counts.open === 1 ? "it" : "them"}.`,
-        button: "Plan new dates",
+        detail: join(`${posts(action.count)} missed ${action.count === 1 ? "its" : "their"} date and can fill ${counts.open === 1 ? "it" : "them"}.`, short),
+        button: canEdit ? "Plan new dates" : "See the posts",
       };
     case "fill":
       return counts.open === 1
-        ? { sentence: `${dayWords(action.day, "long")} is open`, detail: sending ?? "Everything else in the next two weeks is covered.", button: "Fill it" }
-        : { sentence: `${days(counts.open)} in the next two weeks are open`, detail: `The first one is ${dayWords(action.day, "long")}.`, button: "Fill open days" };
+        ? { sentence: `${dayWords(action.day, "long")} is open`, detail: join(sending, short) ?? "Everything else in the next two weeks is covered.", button: canEdit ? "Fill it" : null }
+        : { sentence: `${days(counts.open)} in the next two weeks are open`, detail: join(`The first one is ${dayWords(action.day, "long")}.`, short), button: canEdit ? "Fill open days" : null };
     case "none":
       return action.through
-        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: [sending, short].filter(Boolean).join(" ") || null, button: null }
+        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, short), button: null }
         : sending
           ? { sentence: "Your next post is on its way to Buffer", detail: "It counts as covered once Buffer accepts it.", button: null }
-        : !account.perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: "Set a rhythm" }
-          : { sentence: "Nothing is planned for the next two weeks", detail: short, button: null };
+          : !perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: canEdit ? "Set a rhythm" : null }
+            : { sentence: "Nothing is planned for the next two weeks", detail: short, button: null };
   }
 }
