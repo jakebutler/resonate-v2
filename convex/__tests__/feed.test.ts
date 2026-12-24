@@ -1333,6 +1333,8 @@ describe("posted by hand", () => {
     expect(saved).toMatchObject({ error: expect.stringMatching(/another workspace/) });
     expect(saved!.destination).toBeUndefined();
     expect(readiness.route).toMatchObject({ kind: "brand-route", routable: false });
+    // Nothing here is worth a request to Buffer either.
+    expect(readiness.checks.find((check) => check.id === "route")).toMatchObject({ result: "fail" });
     expect(JSON.stringify([readiness.route, await f.user.action(api.bufferLive.refreshCapacity, { brandId: "corvo" })])).not.toMatch(/org|page/);
   });
 

@@ -1238,10 +1238,12 @@ export const bufferProviderAdapter: ProviderAdapter = {
       };
     }
 
-    // Only this proves that there is no post: Buffer refused the request before running it, or the change itself said no.
     const { status } = createResult.response;
-    const codes = errors.map(({ path, extensions }) => (path ? "" : String((extensions as { code?: unknown } | undefined)?.code ?? "")));
-    const refused = !payload?.post && ((status >= 400 && status < 500 && status !== 408) ||
+    const codes = errors.map(({ extensions }) => String((extensions as { code?: unknown } | undefined)?.code ?? ""));
+    // An error with a place in the answer comes from a change that was running, whatever the status says.
+    const ran = Boolean(payload?.post) || errors.some(({ path }) => Boolean(path));
+    // Only this proves that there is no post: Buffer turned the request down before running it, or the change itself said no.
+    const refused = !ran && ((status >= 400 && status < 500 && status !== 408) ||
       (errors.length ? !payload && codes.every((code) => NOT_RUN.has(code)) : Boolean(mutationError?.trim())));
     if (!createResult.response.ok || errors.length || mutationError || !providerPostId || !post) {
       const reason = mutationError ?? errors[0]?.message ?? "Buffer createPost failed.";
