@@ -7637,7 +7637,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/send-confirmations
 
-## 12/24/2026 15:40:13 PST
+## 12/24/2026 15:24:55 PST
 
 ### Summary
 
@@ -7645,40 +7645,58 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/FeedAccount.tsx
-- M	components/feed/FeedWeeks.tsx
-- M	components/feed/JobNotice.tsx
-- M	components/feed/NeedsYou.tsx
-- M	components/feed/PostPanel.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-- M	e2e/queue.spec.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	lib/feed/__tests__/words.test.ts
-- M	lib/feed/email.ts
-- M	lib/feed/words.ts
+- M	convex/__tests__/topUp.test.ts
+- M	convex/__tests__/topUpAlerts.test.ts
+- M	convex/__tests__/topUpMonth.test.ts
+- M	convex/bufferLive.ts
+- M	convex/confirmationModel.ts
+- M	convex/feedModel.ts
+- M	convex/sendConfirmations.ts
+- M	convex/topUpRun.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/classify.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Working Tree Snapshot
 
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/JobNotice.tsx
-- M  components/feed/NeedsYou.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/__tests__/words.test.ts
-- M  lib/feed/email.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/topUp.test.ts
+- M  convex/__tests__/topUpAlerts.test.ts
+- M  convex/__tests__/topUpMonth.test.ts
+- M  convex/bufferLive.ts
+- M  convex/confirmationModel.ts
+- M  convex/feedModel.ts
+- M  convex/sendConfirmations.ts
+- M  convex/topUpRun.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/classify.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Branch
 
-- feat/confirm-ahead-screen
+- feat/send-confirmations
+
+## 12/24/2026 15:39:08 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/topUp.test.ts
+- M	convex/__tests__/topUpRuns.test.ts
+- M	convex/bufferLive.ts
+- M	convex/topUpRun.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/topUp.test.ts
+- M  convex/__tests__/topUpRuns.test.ts
+- M  convex/bufferLive.ts
+- M  convex/topUpRun.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Branch
+
+- feat/send-confirmations

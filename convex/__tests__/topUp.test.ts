@@ -61,9 +61,9 @@ describe("confirming while Buffer is full", () => {
     expect(await f.shown(f.postId)).toEqual({ status: "in-buffer", need: null, hold: null, changed: null });
     expect((await f.rowOf(f.postId))!.attemptId).toBe((await f.attempts())[0]._id);
     expect(f.buffer.inputs[0].metadata).toEqual({ linkedin: { firstComment: "The numbers are here." } });
-    // Account, count, account, history, account, create.
-    expect(f.buffer.asked.slice(-10)).toEqual(["BufferAccount", "BufferChannels", "BufferQueueLimits", "BufferQueue",
-      "BufferAccount", "BufferChannels", "BufferHistory", "BufferAccount", "BufferChannels", "BufferCreatePost"]);
+    // Account, count, account, history, count once more, account, create.
+    expect(f.buffer.asked.slice(-12)).toEqual(["BufferAccount", "BufferChannels", "BufferQueueLimits", "BufferQueue", "BufferAccount", "BufferChannels",
+      "BufferHistory", "BufferQueueLimits", "BufferQueue", "BufferAccount", "BufferChannels", "BufferCreatePost"]);
     expect((await f.account()).topUpFailedAt).toBeUndefined();
     await f.run(NOW + 2 * DAY);
     expect(f.buffer.created).toHaveLength(1);
@@ -300,6 +300,24 @@ describe("what ends a confirmation", () => {
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "This post was not confirmed." });
   });
 
+  it("taking it back, also when another tab still says yes to what it showed before", async () => {
+    const f = await topUpFixture();
+    f.fill();
+    await f.check();
+    const postId = await f.add(day(9));
+    const { reviewed } = await f.read(postId);
+    await f.confirm(postId);
+    // Pressing twice is fine.
+    expect(await f.user.mutation(api.sendConfirmations.confirm, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "waiting" });
+    vi.setSystemTime(NOW + 10_000);
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId });
+    expect(await f.user.mutation(api.sendConfirmations.confirm, { postId, reviewed: reviewed! })).toMatchObject({ outcome: "stale-review" });
+    expect(await f.shown(postId)).toMatchObject({ status: "not-confirmed" });
+    // Read again, it can be confirmed again. A newer count of Buffer does not stand in the way of that later on.
+    await f.confirm(postId);
+    expect(await f.shown(postId)).toMatchObject({ status: "confirmed", need: null });
+  });
+
   it("deleting the post, without a trace", async () => {
     const f = await waiting();
     await f.user.mutation(api.publishing.deletePost, { postId: f.postId });
@@ -397,6 +415,79 @@ describe("while it is being sent", () => {
     expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "held" });
   });
 
+  it("reads Buffer again as well when the images could not be uploaded", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    const second = await f.add(day(10));
+    await f.confirm(second);
+    await f.settle();
+    f.buffer.posts.splice(-3);
+    f.buffer.upload = () => new Response("no", { status: 400 });
+    // Meanwhile the owner schedules the next one in Buffer.
+    f.buffer.during.upload = async () => {
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      f.buffer.byHand(await f.textOf(second), `${day(10)}T17:00:00Z`);
+    };
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.shown(second)).toMatchObject({ status: "confirmed", need: "held" });
+  });
+
+  it("ends when Buffer does not keep the images it was given", async () => {
+    const f = await waiting((f, postId) => f.addImage(postId));
+    f.buffer.posts.splice(-3);
+    // They count as too old by the time they are needed.
+    f.buffer.during.BufferQueue = () => f.t.run((ctx) => ctx.db.patch(f.postId, { bufferAssetBindings: undefined }));
+    await f.run(NOW + DAY);
+    expect(f.buffer.uploads).toBe(2);
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: null });
+  });
+
+  it.each([["while LinkedIn is read", "BufferHistory"], ["while the one before it is created", "BufferCreatePost"]])(
+    "sees what the owner schedules in Buffer %s", async (_, request) => {
+      const f = await topUpFixture();
+      f.fill();
+      await f.check();
+      const [first, second, third] = [await f.add(day(8)), await f.add(day(9)), await f.add(day(10))];
+      for (const postId of [first, second, third]) await f.confirm(postId);
+      await f.settle();
+      f.buffer.posts.splice(-5);
+      f.buffer.during[request] = async () => {
+        f.buffer.during = {};
+        f.buffer.byHand(await f.textOf(second), `${day(9)}T17:00:00Z`);
+      };
+      await f.run(NOW + DAY);
+      expect(f.buffer.created).toEqual([await f.textOf(first), await f.textOf(third)]);
+      expect(await f.shown(second)).toMatchObject({ status: "confirmed", need: "held" });
+      expect((await f.rowOf(second))!.attemptId).toBeUndefined();
+    });
+
+  it("leaves it to the next run when Buffer changes all the time, or does not answer", async () => {
+    const f = await waiting();
+    await f.confirm(await f.add(day(10)));
+    await f.settle();
+    f.buffer.posts.splice(-5);
+    let changes = 0;
+    f.buffer.asked.length = 0;
+    f.buffer.during.BufferHistory = () => { f.buffer.byHand(`Another thing, number ${++changes}`, `2035-08-${10 + changes}T17:00:00Z`); };
+    await f.run(NOW + DAY);
+    expect(f.buffer.asked.filter((name) => name === "BufferHistory")).toHaveLength(2);
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: null });
+
+    f.buffer.during = { BufferHistory: () => { f.buffer.broken.BufferQueue = () => new Response("", { status: 500 }); } };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    f.buffer.asked.length = 0;
+    await f.run(NOW + DAY + 7 * HOUR);
+    expect(f.buffer.created).toEqual([]);
+    // The count, and one look. The post after it does not ask again.
+    expect(f.buffer.asked.filter((name) => name === "BufferQueue")).toHaveLength(2);
+    expect((await f.rowOf(f.postId))!.attemptId).toBeUndefined();
+    f.buffer.during = f.buffer.broken = {};
+    await f.run(NOW + DAY + 14 * HOUR);
+    expect(f.buffer.created).toHaveLength(2);
+  });
+
   it("asks Buffer again only for a post whose images it does not have yet", async () => {
     const f = await waiting((f, postId) => f.addImage(postId));
     await f.confirm(await f.add(day(10)));
@@ -406,9 +497,9 @@ describe("while it is being sent", () => {
     await f.run(NOW + DAY);
     expect(f.buffer.created).toHaveLength(2);
     expect(f.buffer.uploads).toBe(1);
-    // Once before the image was there, and once after. The post without one needs no look of its own.
-    expect(f.buffer.asked.filter((name) => name === "BufferQueue")).toHaveLength(2);
+    // Once before the image was there, and once after. The post without one needs no round of its own, only the look before it goes.
     expect(f.buffer.asked.filter((name) => name === "BufferHistory")).toHaveLength(2);
+    expect(f.buffer.asked.filter((name) => name === "BufferQueue")).toHaveLength(2 + 2);
   });
 
   it("stops when the post changes while its images are uploaded, before a place is taken", async () => {

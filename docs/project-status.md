@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:40:13 PST
+Last updated: 12/24/2026 15:39:08 PST
 
 ## State
 
@@ -16,33 +16,23 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 752ea6b Merge feat/send-confirmations into feat/confirm-ahead-screen
+- 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
 
 ## Recent Commits
 
-- 752ea6b Merge feat/send-confirmations into feat/confirm-ahead-screen
+- 088e0f5 fix(queue): look at Buffer again after a failed upload, and three late cases
 - 2bbc204 fix(queue): read Buffer again after images, and compare changed posts exactly
-- 9b57e80 Merge feat/send-confirmations into feat/confirm-ahead-screen
 - a81e238 Merge main into feat/send-confirmations
 - ac8e6fe Count Buffer's queue before reading what is out, and compare what it says now
+- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
 
 ## Local Working Tree
 
-- M  components/feed/FeedAccount.tsx
-- M  components/feed/FeedWeeks.tsx
-- M  components/feed/JobNotice.tsx
-- M  components/feed/NeedsYou.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/__tests__/words.test.ts
-- M  lib/feed/email.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/topUp.test.ts
+- M  convex/__tests__/topUpRuns.test.ts
+- M  convex/bufferLive.ts
+- M  convex/topUpRun.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ## Next Agent Pickup
 
@@ -51,4 +41,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/confirm-ahead-screen
+- feat/send-confirmations

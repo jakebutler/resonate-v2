@@ -76,6 +76,12 @@ export async function confirmedVersion(ctx: Reader, post: Post, inputs?: Paramet
 export const confirmationFor = (ctx: Reader, postId: Id<"v2Posts">): Promise<Confirmation | null> =>
   ctx.db.query("sendConfirmations").withIndex("by_post", (q) => q.eq("postId", postId)).unique();
 
+/** Whether the owner confirmed it after the last try to send it, and that led to no other try. */
+export async function confirmedSince(ctx: Reader, post: Post, attempts: readonly Pick<Doc<"v2PublishAttempts">, "createdAt">[]) {
+  const row = await confirmationFor(ctx, post._id);
+  return row !== null && row.takenBackAt === undefined && attempts.every(({ createdAt }) => createdAt < row.confirmedAt);
+}
+
 /** True while this person is linked to exactly the account the post would go to, and may send to it. */
 async function linkedForSending(ctx: Reader, userId: string, post: Post) {
   const [{ route, row, foreign }, { account }] = await Promise.all([readPublishRoute(ctx, post), linkedInLink(ctx, userId, post.brandId)]);

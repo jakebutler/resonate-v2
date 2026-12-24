@@ -8,7 +8,7 @@ import { stopGuidance } from "../lib/publishRecovery";
 import type { ReviewedOutcome } from "../lib/bufferReceipt";
 import type {Id} from "./_generated/dataModel";
 import { v } from "convex/values";
-import { type BufferRequestBudget, BufferRequestBudgetError, pollResult } from "../lib/bufferContracts";
+import { type BufferDestination, type BufferRequestBudget, BufferRequestBudgetError, pollResult } from "../lib/bufferContracts";
 import { brandIdValidator } from "./campaignAccess";
 import {readBufferQueue} from "../lib/readBufferQueue";
 import { destinationHold, destinationIdentity } from "../lib/bufferContracts";
@@ -59,10 +59,8 @@ export async function executeBufferSubmit(
     runId?: string;
     /** Set when Resonate sends by itself what the owner confirmed earlier. */
     confirmationId?: Id<"sendConfirmations">;
-    /** The requests that have to be left once the images are there. With fewer, nothing is claimed. */
-    leastRequests?: number;
-    /** Images that Buffer does not have yet are all that is sent this time. */
-    imagesFirst?: boolean;
+    /** Asked once the images are there. Without a yes, nothing is claimed. */
+    beforeClaim?: () => Promise<boolean>;
   },
   userId: string,
   budget: BufferRequestBudget = { remaining: 20 },
@@ -95,14 +93,14 @@ export async function executeBufferSubmit(
           await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: budget.backoffUntil });
         return { submitted: false, liveGateOff: false, outcome: "refused", safeReason: result.reason };
       }
-      if (args.imagesFirst && plan.files.some(({ cached }) => !cached)) {
+      // That can take minutes. What the owner confirmed ahead only goes on what is known about Buffer right now.
+      if (args.confirmationId && plan.files.some(({ cached }) => !cached)) {
         await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
         return { submitted: false, liveGateOff: false, outcome: "refused", uploaded: true };
       }
     }
   }
-  // The claim uses the confirmation up, so what follows must not fail for want of requests.
-  if (args.leastRequests !== undefined && (budget.remaining < args.leastRequests || (budget.backoffUntil ?? 0) > Date.now())) {
+  if (args.beforeClaim && !(await args.beforeClaim())) {
     if (uploads) await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
     return { submitted: false, liveGateOff: false, outcome: "refused" };
   }
@@ -411,7 +409,11 @@ export const refreshStatus = action({args:{postId:v.id("v2Posts"),attemptId:v.op
 }});
 type RefreshTarget = { brandId: BrandId } | { postId: Id<"v2Posts"> };
 type DestinationResult = { verified: boolean; reason?: string };
-type CapacityResult = { complete: boolean; reason?: string };
+type CapacityResult = {
+  complete: boolean; reason?: string;
+  /** For a run that goes on with what was counted. */
+  counted?: { destination: BufferDestination; ids: string[] };
+};
 
 export async function refreshDestinationFor(
   ctx: ActionCtx, target: RefreshTarget, userId: string, budget: BufferRequestBudget = { remaining: 22 },
@@ -497,7 +499,7 @@ export async function refreshCapacityFor(
       return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
     }
     await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
-    return { complete: true };
+    return { complete: true, ...(topUp && { counted: { destination: row.destination, ids: observation.providerPosts.map(({ id }) => id) } }) };
   } catch {
     return { complete: false, reason: failure };
   } finally {

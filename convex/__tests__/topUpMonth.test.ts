@@ -57,7 +57,7 @@ describe("a month in which more is confirmed than Buffer holds", () => {
     expect(await f.attempts()).toEqual([]);
     expect([await f.shown(article), await f.shown(sameDay), await f.shown(out)].map((row) => [row!.status, row!.need]))
       .toEqual([["confirmed", "held"], ["confirmed", "held"], ["confirmed", "answer"]]);
-    // Every day is like the last one, so a month is under 400.
+    // Every day is like the last one. Tried once with 28 days, which takes a minute.
     expect(f.buffer.asked.length - before).toBeLessThan(10 * days);
 
     // The account is not connected either, for two days more.

@@ -35,8 +35,9 @@ export const confirm = mutation({
     const post = (await ctx.db.get(postId))!;
     // A place that came free in the meantime is no reason to ask again.
     if (!ready.reviewed) return refused("Check the blockers and review this post again.");
-    // Nor is a newer count of the queue. Only what the owner read has to be the same.
-    const changed = changedReviewFields(reviewed, ready.reviewed).filter((field) => field !== "evidence");
+    const old = await confirmationFor(ctx, postId);
+    // Nor is a newer count of the queue. Only what the owner read has to be the same, and read after they last took it back.
+    const changed = changedReviewFields(reviewed, ready.reviewed).filter((field) => field !== "evidence" || old?.takenBackAt !== undefined);
     if (changed.length) return { outcome: "stale-review" as const, changed, sentence: reviewAgainWords(changed) };
     const problem = await waitProblem(ctx, userId, post);
     if (problem) return refused(problem);
@@ -54,7 +55,6 @@ export const confirm = mutation({
     // Last, so that it includes what was just approved.
     const version = await confirmedVersion(ctx, (await ctx.db.get(postId))!);
     const next = { userId, brandId: post.brandId, postId, ...version, dueAt: dueAt(post)!, confirmedAt: now, updatedAt: now };
-    const old = await confirmationFor(ctx, postId);
     if (old) await ctx.db.replace(old._id, next);
     else await ctx.db.insert("sendConfirmations", next);
     await audit(ctx, {
