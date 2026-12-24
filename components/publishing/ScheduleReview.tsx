@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useAction, useConvex, useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -52,6 +53,7 @@ const fixNames: Record<string, string> = {
   media: "Edit media",
   "seriesPlacement.placeSequence": "Open series",
 };
+const limitFix = "queuePlanning.confirmConstraint";
 function checkSentence(check: ReadinessCheck) {
   if (check.id === "plan-limit" && check.result === "unknown") return "Tell Resonate how many posts Buffer can hold for this account.";
   if (check.result === "unknown") return `We could not check ${unknownChecks[check.id] ?? "this requirement"}. Check it before scheduling.`;
@@ -104,10 +106,12 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [read, setRead] = useState<{ base: typeof live; result: Readiness }>();
   const current = live === undefined || live instanceof Error ? live : read && read.base === live ? read.result : live;
   const [prepared, setPrepared] = useState<Readiness>();
+  const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [result, setResult] = useState<Confirmation>();
-  const [asked, setAsked] = useState(false);
+  /** Whether the last check brought an answer from Buffer. */
+  const [asked, setAsked] = useState<"answered" | "no-answer">();
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const preparing = useRef(false);
@@ -153,7 +157,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       preparing.current = false; if (mounted.current) setBusy(false);
     });
     // Preparation is once per open/fresh review. Reactive checks never send.
-  }, [current, postId, prepare, unsavedChanges]);
+  }, [current, postId, prepare, unsavedChanges, round]);
 
   const originalRecovery = current && !(current instanceof Error) ? current.recovery : undefined;
   const late = overdue && originalRecovery?.outcome === "scheduled";
@@ -195,11 +199,15 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   }
   async function checkStatus() {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(false); setSettlement(undefined);
+    inFlight.current = true; setBusy(true); setError(false); setSettlement(undefined); setAsked(undefined);
     try {
-      if (recovery?.providerPostId && (recovery.nextAction === "refresh" || late)) await refresh({ postId, attemptId: recovery.attemptId });
+      let answered = true;
+      if (recovery?.providerPostId && (recovery.nextAction === "refresh" || late))
+        answered = Boolean((await refresh({ postId, attemptId: recovery.attemptId }) as { updated?: boolean } | null)?.updated);
       await readStatus();
-      if (mounted.current) setAsked(true);
+      if (mounted.current) setAsked(answered ? "answered" : "no-answer");
+      // The first check may be what failed. Now that the post can be read again, it gets another chance.
+      if (mounted.current && !prepared) { preparedOnce.current = false; setRound(count => count + 1); }
     } catch { setError(true); }
     finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   }
@@ -230,8 +238,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     body = <ReviewText preview={prepared.preview} />;
     controls = <><Button disabled>Confirm and schedule</Button>{cancel}</>;
   } else if (recovery) {
-    const sentence = late ? `Buffer accepted this post, but ${asked ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" && !late ? "success" : "attention"}>{sentence}</Notice>
+      {asked === "no-answer" && <p role="alert" className="text-rs-danger">Buffer gave no new answer just now. Try again in a few minutes.</p>}
       {published && <AlreadyPosted postId={postId} sentence={published.sentence} />}
       <ReviewAccount preview={{ ...recovery, text: "" }} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">{plain ? "Open it in Buffer" : "Open original account"}</a>
@@ -256,7 +265,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       {result.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
     </>;
   } else if (prepared && (!prepared.ready || !reviewCurrent)) {
-    const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter(check => check.result === "fail" || check.result === "unknown");
+    const checks = (currentAvailable && !current.ready ? current.checks : prepared.checks).filter((check, _, all) => (check.result === "fail" || check.result === "unknown") &&
+      // Without a known limit the space is unknown too. That is one thing to do, not two.
+      !(check.id === "capacity" && check.fix?.target === limitFix && all.some(other => other.id === "plan-limit" && other.result === "unknown")));
     body = checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
     controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
   } else if (prepared && reviewCurrent) {
@@ -324,7 +335,23 @@ export function focusScheduleFix(root: ParentNode | null, target: string, brandI
   control.scrollIntoView?.({ block: "center" }); control.focus();
 }
 
-export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
+/** Everything in the panel under the review cannot be reached until it closes, also what appears there meanwhile. */
+function cover(review: HTMLElement) {
+  const panel = review.closest('[role="dialog"], aside');
+  if (!panel) return;
+  const covered = new Set<HTMLElement>();
+  const apply = () => {
+    for (let layer = review; layer !== panel && layer.parentElement; layer = layer.parentElement)
+      for (const other of layer.parentElement.children)
+        if (other !== layer && other instanceof HTMLElement && !other.inert) { other.inert = true; covered.add(other); }
+  };
+  apply();
+  const watch = new MutationObserver(apply);
+  watch.observe(panel, { childList: true, subtree: true });
+  return () => { watch.disconnect(); covered.forEach((other) => { other.inert = false; }); };
+}
+
+export function ScheduleReviewTrigger({ postId, editor, embedded = false, disabled, onFix, onOutcome, plain, overdue, label = "Schedule…" }: { label?: string; disabled?: boolean; plain?: boolean; overdue?: boolean; postId: Id<"v2Posts">; editor?: ScheduleEditorState | null; embedded?: boolean; onFix?: (target: string) => void; onOutcome?: (sentence: string) => void }) {
   const [open, setOpen] = useState(false);
   const [waitingForSave, setWaitingForSave] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -333,7 +360,9 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
   if (waitingForSave && editor?.postId === postId && !editor.unsavedChanges) {
     setWaitingForSave(false); setOpen(true);
   }
-  function close() { setOpen(false); trigger.current?.focus(); }
+  useLayoutEffect(() => (embedded && open && dialog.current ? cover(dialog.current) : undefined), [embedded, open]);
+  // What it covered has to be back before it can take the focus.
+  function close() { flushSync(() => setOpen(false)); trigger.current?.focus(); }
   function saveThenReview() {
     // The editor owns approval acknowledgement, stale-save errors and refusals.
     // Reveal it during saving so those controls remain reachable, then reopen
@@ -341,7 +370,7 @@ export function ScheduleReviewTrigger({ postId, editor, embedded = false, onFix,
     setWaitingForSave(true); close(); editor?.save();
   }
   return <div className={embedded && open ? "w-full" : undefined}>
-    <Button ref={trigger} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
+    <Button ref={trigger} disabled={disabled && !open} onClick={() => { setWaitingForSave(false); setOpen(true); }} aria-expanded={open}>{label}</Button>
     {open && <div ref={dialog} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "Schedule post"}
       data-schedule-open="true" className={embedded ? "absolute inset-0 z-20 flex items-center bg-rs-surface" : "fixed inset-0 z-50 flex items-center justify-center bg-rs-ink/30 p-0 sm:p-6"}
       onKeyDown={event => {

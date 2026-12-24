@@ -10,11 +10,11 @@ function DateBlock({ day }: { day: string }) {
   return <span className="w-14 shrink-0"><span className="block font-medium">{weekday}</span><span className="block text-rs-sm text-rs-ink-muted">{date}</span></span>;
 }
 
-function PostLine({ row, day, timezone, sendable, marked, onOpen }: {
-  row: FeedRow; day: string; timezone: string; sendable: boolean; marked: boolean; onOpen: () => void;
+function PostLine({ row, day, timezone, sendable, canEdit, marked, onOpen }: {
+  row: FeedRow; day: string; timezone: string; sendable: boolean; canEdit: boolean; marked: boolean; onOpen: () => void;
 }) {
   // Cancelled and archived posts never reach this list.
-  const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable);
+  const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable, canEdit);
   const where = row.kind === "linkedin" ? "Posted on LinkedIn"
     : row.series.length ? row.series.map((s) => (s.kind === "sequence" ? `Part ${s.order} of ${s.title}` : s.title)).join(" · ") : null;
   const excerpt = excerptWords(row.title, row.excerpt);
@@ -65,7 +65,7 @@ export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
       return <section key={week.start} aria-label={label} className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 className="text-rs-lg font-semibold">{label}</h2>
-          <p className="text-rs-sm text-rs-ink-muted">{weekLine(week, perWeek, page.sendable)}</p>
+          <p className="text-rs-sm text-rs-ink-muted">{weekLine(week, perWeek, page)}</p>
         </div>
         {days.length === 0
           ? <p className="rounded-panel border border-rs-line px-4 py-3 text-rs-ink-muted">Nothing planned.</p>
@@ -74,7 +74,7 @@ export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onMore }: {
               const suggestion = page.suggestions.find((s) => s.at === day.at);
               return <li key={day.day} id={dayId(day.day)} tabIndex={-1} className="scroll-mt-4 divide-y divide-rs-line outline-none focus:bg-rs-action-soft">
                 {day.itemIds.map((id) => rows.get(id)).filter((row) => row !== undefined).map((row) =>
-                  <PostLine key={row.id} row={row} day={day.day} timezone={timezone} sendable={page.sendable} onOpen={() => onOpen(row.id)}
+                  <PostLine key={row.id} row={row} day={day.day} timezone={timezone} sendable={page.sendable} canEdit={page.canEdit} onOpen={() => onOpen(row.id)}
                     marked={Boolean(seriesId && row.kind === "post" && row.series.some((s) => s.id === seriesId))} />)}
                 {day.state === "open" && <OpenLine day={day.day} suggestion={suggestion} timezone={timezone} canEdit={page.canEdit}
                   title={suggestion && rows.get(suggestion.candidateId)?.title} onFill={() => onFill(day.day)} />}

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useConvexAuth, useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import { useWaiting } from "@/components/shell/QueueCount";
@@ -43,6 +43,8 @@ function useOverview(args: { brandId: BrandId; weeks: number; refreshKey: number
   // A refresh, more weeks or a failed read must not blank the page, or throw away a plan that is being made.
   const [kept, setKept] = useState<{ brandId: BrandId; value: Overview }>();
   if (args && read && kept?.value !== read) setKept({ brandId: args.brandId, value: read });
+  // The next plan starts from what is true then.
+  if (!args && kept) setKept(undefined);
   return { failed, page: read ?? (kept && kept.brandId === args?.brandId ? kept.value : undefined) };
 }
 
@@ -64,7 +66,11 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const [refreshKey, setRefreshKey] = useState(0);
   const messageRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
+  const planRef = useRef<HTMLHeadingElement>(null);
   const home = () => messageRef.current ?? answerRef.current;
+  /** Which version of a post the owner last had in front of them. */
+  const [shown, setShown] = useState<Record<string, string>>({});
+  const onRead = useCallback((id: string, version: string) => setShown((old) => (old[id] === version ? old : { ...old, [id]: version })), []);
   // Time alone makes the page old. A tab nobody looks at waits until it is opened again.
   useEffect(() => {
     let read = Date.now();
@@ -155,10 +161,10 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />
       </div>
     </div>
-    {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} home={home}
+    {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}
       onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage(text); }} />}
-    {post && <PostPanel id={post.id} brandId={brandId} page={page} home={home} onClose={() => setPost(undefined)}
-      onOpen={(id) => setPost({ id })} onLimits={() => { setPost(undefined); setPlan(undefined); setForm("limit"); }}
+    {post && <PostPanel id={post.id} brandId={brandId} page={page} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
+      onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
   </PageContainer></main>;
 }

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 07:05:42 PST
+Last updated: 12/24/2026 07:31:11 PST
 
 ## State
 
@@ -16,22 +16,33 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 8dde85c Show the count beside Queue, and let the owner turn emails on
+- b4002fb Restore the pictures that a local test run had drawn again
 
 ## Recent Commits
 
-- 8dde85c Show the count beside Queue, and let the owner turn emails on
-- 44ce53b Merge branch 'feat/queue-screen' into feat/queue-alerts
+- b4002fb Restore the pictures that a local test run had drawn again
+- b202881 Keep a changed post out of a plan until that version was read
+- b7a2bb1 Merge remote-tracking branch 'origin/main' into feat/queue-screen
 - 970ed9c Tie every decision on the Queue page to what was on the screen
-- 138132f Merge branch 'feat/queue-feed' into feat/queue-screen
-- 6ea975d Test what the emails leave out
+- bd18e1c Merge pull request #388 from jakebutler/feat/queue-feed
 
 ## Local Working Tree
 
-- M  components/shell/QueueCount.tsx
-- M  components/shell/Shell.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/NeedsYou.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/useSave.ts
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
 - M  e2e/queue.spec.ts
 - M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/words.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +51,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/queue-alerts-screen
+- feat/queue-screen

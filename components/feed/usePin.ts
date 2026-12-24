@@ -7,6 +7,7 @@ import { useState } from "react";
  */
 export function usePin(live: string | null) {
   const [pinned, setPinned] = useState(live);
-  if (pinned !== live && (pinned === null || live === null)) setPinned(live);
-  return { value: pinned, changed: pinned !== null && live !== null && pinned !== live, release: () => setPinned(null) };
+  // What was shown stays the measure, also while there is nothing to decide for a moment.
+  if (pinned === null && live !== null) setPinned(live);
+  return { value: live === null ? null : (pinned ?? live), changed: pinned !== null && live !== null && pinned !== live, release: () => setPinned(live) };
 }

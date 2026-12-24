@@ -209,6 +209,8 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
     visibleDates,
     itemsByDate,
     outsideByDate,
+    /** Nothing was posted here, as far as we know. False while the posts from LinkedIn are still being read. */
+    noOutside: !showOutside || outside?.posts.length === 0,
     unscheduledItems,
     rangeItems,
     providerSummary,

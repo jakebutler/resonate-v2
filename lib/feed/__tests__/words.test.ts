@@ -49,11 +49,14 @@ describe("words for the queue", () => {
     expect(say(fill, { open: 1, short: 3 }).detail).toBe("3 posts short of your rhythm, with no good days left for them.");
     for (const [action, over] of [
       [fill, { open: 2 }], [{ code: "review-missed", count: 2 }, { open: 2 }], [{ code: "confirm", ids: ["a"] }, { notConfirmed: 2 }],
+      [{ code: "check", id: "a" }, { problems: 1 }], [{ code: "retry", id: "a" }, { problems: 1 }], [{ code: "answer", id: "a" }, {}],
+      [{ code: "none", through: null }, { sending: 1 }],
     ] as const) for (const sendable of [true, false])
       expect(say(action as typeof fill, { ...over, short: 1 }, { sendable, perWeek: 3 }).detail).toMatch(/1 post short of your rhythm/);
-    expect(weekLine({ covered: 1, needsYou: 1, open: 0, short: 1 }, 3, true)).toBe("1 of 3 posts going out · 1 not confirmed · no good day left for 1");
-    expect(weekLine({ covered: 0, needsYou: 0, open: 3, short: 0 }, 3, true)).toBe("0 of 3 posts going out · 3 open");
-    expect(weekLine({ covered: 1, needsYou: 2, open: 0, short: 0 }, 0, false)).toBe("1 posted · 2 for you to post");
+    expect(weekLine({ covered: 1, needsYou: 1, open: 0, short: 1 }, 3, { sendable: true })).toBe("1 of 3 posts going out · 1 not confirmed · no good day left for 1");
+    expect(weekLine({ covered: 0, needsYou: 0, open: 3, short: 0 }, 3, { sendable: true })).toBe("0 of 3 posts going out · 3 open");
+    expect(weekLine({ covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false })).toBe("1 posted · 2 for you to post");
+    expect(weekLine({ covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false, canEdit: false })).toBe("1 posted · 2 for an editor to post");
   });
   it("does not ask a reader to do what only an editor can", () => {
     const reader = { sendable: true, perWeek: 3, canEdit: false };
