@@ -139,9 +139,12 @@ describe("importing what was published", () => {
     world({ pages: { "page-1": [[node("a", { text: `Read ${short}` })]] }, links: { [short]: "https://example.com/a" } });
     await owner.action(api.linkedInImport.importNow, { brandId: "corvo" });
     const before = (await rows())[0];
-    world({ pages: { "page-1": [[node("a", { text: null })]] } });
-    expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).ok).toBe(false);
-    expect((await rows())[0]).toEqual(before);
+    // Not returned at all, or none, as for a post with only an image.
+    for (const [text, ok] of [[undefined, false], [null, true]] as const) {
+      world({ pages: { "page-1": [[node("a", { text })]] } });
+      expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).ok).toBe(ok);
+      expect((await rows())[0]).toEqual(before);
+    }
     world({ pages: { "page-1": [[node("a", { text: "" })]] } });
     expect((await owner.action(api.linkedInImport.importNow, { brandId: "corvo" })).ok).toBe(true);
     expect((await rows())[0]).toMatchObject({ text: "", links: [] });

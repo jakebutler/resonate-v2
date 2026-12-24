@@ -66,6 +66,7 @@ export async function buildReviewed(
 ): Promise<string> {
   const { intent, route, row, capacity, attempt } = inputs ?? (await reviewInputs(ctx, post));
   const { facts, version, payloadHash } = await releasePin(ctx, post, capacity);
+  const confirmation = await ctx.db.query("sendConfirmations").withIndex("by_post", (q) => q.eq("postId", post._id)).unique();
   const { hashtags, ...settings } = (post.platformSettings ?? {}) as { hashtags?: string[] };
   const parts: Record<ReviewField, unknown> = {
     post: [
@@ -95,6 +96,8 @@ export async function buildReviewed(
       facts.articleReceipt,
       facts.reservation,
       Boolean(row?.error),
+      // Taking a confirmation back also stops a send that was started before that and has no place yet.
+      confirmation?.takenBackAt,
     ],
     attempt: [attempt, facts.priorFailure],
   };

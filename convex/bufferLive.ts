@@ -40,6 +40,8 @@ type SubmitResult = {
   outcome?: ConfirmationOutcome;
   safeReason?: string;
   changed?: string[];
+  /** Nothing was sent yet, only its images were. */
+  uploaded?: true;
   submitted: boolean;
   liveGateOff: boolean;
   reason?: string;
@@ -59,6 +61,8 @@ export async function executeBufferSubmit(
     confirmationId?: Id<"sendConfirmations">;
     /** The requests that have to be left once the images are there. With fewer, nothing is claimed. */
     leastRequests?: number;
+    /** Images that Buffer does not have yet are all that is sent this time. */
+    imagesFirst?: boolean;
   },
   userId: string,
   budget: BufferRequestBudget = { remaining: 20 },
@@ -90,6 +94,10 @@ export async function executeBufferSubmit(
         if (budget.backoffUntil)
           await ctx.runMutation(internal.bufferDelivery.recordBackoff, { backoffUntil: budget.backoffUntil });
         return { submitted: false, liveGateOff: false, outcome: "refused", safeReason: result.reason };
+      }
+      if (args.imagesFirst && plan.files.some(({ cached }) => !cached)) {
+        await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
+        return { submitted: false, liveGateOff: false, outcome: "refused", uploaded: true };
       }
     }
   }

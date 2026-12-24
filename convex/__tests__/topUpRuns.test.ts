@@ -93,13 +93,32 @@ describe("a post that cannot go", () => {
     await f.settle();
     // In Buffer, one that came from Resonate now says what the last one says, which still waits.
     f.buffer.posts.at(-1)!.text = await f.textOf(last);
-    // Another sign in the first one is no change of its words.
-    f.buffer.posts.at(-2)!.text = `One – ${words}`;
+    // Another line break in the first one is no change.
+    f.buffer.posts.at(-2)!.text = `One:\n${words}. `;
     f.buffer.posts.splice(0, 3);
     await f.run(NOW + DAY);
     expect(f.buffer.created).toHaveLength(3);
     expect(f.buffer.created.at(-1)).toBe(await f.textOf(alike));
     expect(await f.shown(last)).toMatchObject({ status: "confirmed", hold: "Buffer already has a post that looks like this one, which was changed there." });
+  });
+
+  it("is held when only the link of another one was changed in Buffer to the same link", async () => {
+    const f = await topUpFixture();
+    f.fill(9);
+    await f.check();
+    const words = "This week's news from the harbor is in the new edition, and it is a long one:";
+    const [first, second] = [await f.add(day(5), { content: `${words} https://example.com/one` }), await f.add(day(6), { content: `${words} https://example.com/two` })];
+    await f.user.action(api.bufferLive.confirmAndSchedule, { postId: first, reviewed: (await f.read(first)).reviewed! });
+    await f.check();
+    const asked = (await f.user.query(api.feed.detail, { id: second }))!.question!;
+    await f.user.mutation(api.feed.keepSeparate, { postId: second, publishedId: asked.id as never, seen: asked.seen });
+    await f.confirm(second);
+    await f.settle();
+    f.buffer.posts.at(-1)!.text = await f.textOf(second);
+    f.buffer.posts.shift();
+    await f.run(NOW + DAY);
+    expect(f.buffer.created).toEqual([await f.textOf(first)]);
+    expect(await f.shown(second)).toMatchObject({ need: "held", hold: expect.stringContaining("which was changed there") });
   });
 
   it("goes beside another post from Resonate on its day, because the owner planned both", async () => {
@@ -519,12 +538,18 @@ describe("whether there is a place", () => {
     expect(await f.attempts()).toEqual([]);
   });
 
-  it("sends beside a post in Buffer that has only an image", async () => {
-    const f = await line([9]);
-    f.free(2);
-    f.buffer.byHand(null as never, `${day(25)}T20:00:00Z`);
+  it("sends beside a post that has only an image, while it waits in Buffer and after it went out", async () => {
+    const f = await line([9, 10], async (f) => {
+      f.buffer.posts.shift();
+      f.buffer.byHand(null as never, new Date(NOW + 30 * HOUR).toISOString());
+      await f.check();
+    });
+    f.free(1);
     await f.run(NOW + DAY);
-    expect(f.buffer.created).toHaveLength(1);
+    expect(f.buffer.created).toEqual([await f.textOf(f.posts[0])]);
+    for (let hour = 25; hour < 34; hour++) await f.hour(NOW + hour * HOUR);
+    expect(f.buffer.created).toEqual([await f.textOf(f.posts[0]), await f.textOf(f.posts[1])]);
+    expect((await f.account()).problem).toBeUndefined();
   });
 
   it("shows nobody what the posts in Buffer say", async () => {

@@ -39,16 +39,16 @@ const FROM_BUFFER: ReadonlySet<string> = new Set(["same-day", "in-buffer", "capa
  * What waits in Buffer on this account, as it reads there now. `ours` came from
  * Resonate. One that was not changed in Buffer is compared with the other posts
  * already, with what the owner said about it, so that is not done again here.
+ * Another link or hashtag is a change too: two posts can differ in nothing else.
  */
 async function queuedNow(ctx: Reader, row: QueueObservation["providerPosts"][number]) {
   const state = await ctx.db.query("v2ProviderStates").withIndex("by_provider_post", (q) =>
     q.eq("providerId", "buffer").eq("providerPostId", row.id)).first();
   const attempt = state?.lastAttemptId ? await ctx.db.get(state.lastAttemptId) : null;
-  const print = row.text === undefined ? null : textPrint(row.text);
-  const as = attempt && textPrint(attempt.submissionSnapshot.content);
+  const squeezed = (text?: string) => text?.replace(/\s+/g, " ").trim();
   return {
-    dueAt: row.dueAt, ours: state !== null, print,
-    compared: print !== null && as !== null && (print.text === as.text || (print.words.length > 0 && print.words.join(" ") === as.words.join(" "))),
+    dueAt: row.dueAt, ours: state !== null, print: row.text === undefined ? null : textPrint(row.text),
+    compared: attempt !== null && squeezed(row.text) === squeezed(attempt.submissionSnapshot.content),
   };
 }
 
