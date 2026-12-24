@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/23/2026 15:50:20 PST
+Last updated: 12/23/2026 16:01:59 PST
 
 ## State
 
@@ -28,12 +28,10 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Local Working Tree
 
-- M  docs/e2e-authenticated-sessions.md
-- M  e2e/global-setup.ts
-- M  package.json
-- M  playwright.config.ts
-- A  scripts/__tests__/e2e-bypass.test.ts
-- A  scripts/e2e-bypass.mjs
+- M  convex/__tests__/seriesDrafting.test.ts
+- M  lib/humanizer/__tests__/corvoOverlay.test.ts
+- M  lib/humanizer/patterns.ts
+- M  lib/humanizer/upstream.json
 
 ## Next Agent Pickup
 
@@ -42,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- fix/e2e-cloud-bypass
+- codex/humanizer-upstream-5-0-2

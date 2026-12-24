@@ -5921,3 +5921,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - fix/e2e-cloud-bypass
+
+## 12/23/2026 16:01:59 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/seriesDrafting.test.ts
+- M	lib/humanizer/__tests__/corvoOverlay.test.ts
+- M	lib/humanizer/patterns.ts
+- M	lib/humanizer/upstream.json
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/seriesDrafting.test.ts
+- M  lib/humanizer/__tests__/corvoOverlay.test.ts
+- M  lib/humanizer/patterns.ts
+- M  lib/humanizer/upstream.json
+
+### Branch
+
+- codex/humanizer-upstream-5-0-2
