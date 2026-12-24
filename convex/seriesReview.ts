@@ -1,4 +1,5 @@
 import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
+import { postedByHand } from "./markedByHand";
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
 import { ConvexError, v } from "convex/values";
 import {
@@ -217,6 +218,7 @@ export async function reviewRow(
     approvalError,
     ...source,
     providerState: state,
+    ...(await postedByHand(ctx, post)),
   };
   const reviewVersion = JSON.stringify([
     postScheduleVersion(post),

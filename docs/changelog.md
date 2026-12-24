@@ -6401,7 +6401,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 01:37:11 PST
+## 12/24/2026 01:36:44 PST
 
 ### Summary
 
@@ -6409,34 +6409,66 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	app/queue/page.tsx
-- A	components/feed/FeedAccount.tsx
-- A	components/feed/FeedAnswer.tsx
-- A	components/feed/FeedPage.tsx
-- A	components/feed/FeedWeeks.tsx
-- A	components/feed/FillPanel.tsx
-- A	components/feed/NeedsYou.tsx
-- A	components/feed/PostPanel.tsx
-- A	components/feed/PublishedList.tsx
-- A	components/feed/types.ts
-- A	components/feed/useSave.ts
+- M	components/SeriesReviewPanel.tsx
+- M	components/SeriesWorkspace.tsx
+- M	components/__tests__/calendarView.test.ts
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/calendarItem.ts
+- M	components/publishing/calendarView.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- A	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queuePlanning.ts
+- M	convex/series.ts
+- M	convex/seriesReview.ts
+- M	lib/__tests__/linkedInLinks.test.ts
+- M	lib/deliverySummary.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/answer.ts
 - M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
 
 ### Working Tree Snapshot
 
-- M  app/queue/page.tsx
-- A  components/feed/FeedAccount.tsx
-- A  components/feed/FeedAnswer.tsx
-- A  components/feed/FeedPage.tsx
-- A  components/feed/FeedWeeks.tsx
-- A  components/feed/FillPanel.tsx
-- A  components/feed/NeedsYou.tsx
-- A  components/feed/PostPanel.tsx
-- A  components/feed/PublishedList.tsx
-- A  components/feed/types.ts
-- A  components/feed/useSave.ts
+- M  components/SeriesReviewPanel.tsx
+- M  components/SeriesWorkspace.tsx
+- M  components/__tests__/calendarView.test.ts
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- A  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queuePlanning.ts
+- M  convex/series.ts
+- M  convex/seriesReview.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/deliverySummary.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/answer.ts
 - M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
 
 ### Branch
 
-- feat/queue-screen
+- feat/queue-feed

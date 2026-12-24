@@ -1,7 +1,5 @@
 import { v } from "convex/values";
-import { samePost, textPrint, type TextPrint } from "../lib/feed/alreadyPosted";
 import { linkKey, plainLinks, shortLinks } from "../lib/linkedInLinks";
-import { linkedInPayload } from "../lib/socialPayload";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -13,6 +11,7 @@ import {
 import { claimPollLock, readBufferControl } from "./bufferDelivery";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
+import { joinMarked } from "./markedByHand";
 
 type Reader = QueryCtx | MutationCtx;
 const RUN_MS = 10 * 60_000;
@@ -21,6 +20,7 @@ const LINK_TRIES = 3;
 export const MONTHLY_RESERVE = 300;
 const REQUESTS_PER_RUN = 60;
 const CALENDAR_ROWS = 300;
+const JOIN_ROWS = 1000;
 
 /**
  * True while the person still holds the membership the account was linked with.
@@ -236,40 +236,6 @@ async function sentPost(
   return known && !states.length && (await ours(known)) ? known : undefined;
 }
 
-/** How far the day the owner typed can be from the real one. */
-const TYPED_DAY_MS = 7 * 86_400_000;
-
-/**
- * Posts the owner marked as published by hand before the import had seen them.
- * The owner already said this post is out, so its address, or its own words
- * close to that day, are enough to join the two. Two possible matches join nothing.
- */
-async function markedByHand(ctx: MutationCtx, account: Doc<"linkedInAccounts">) {
-  const rows = await ctx.db
-    .query("manualPublications")
-    .withIndex("by_user_and_import", (q) => q.eq("userId", account.userId).eq("linkedInPostId", undefined))
-    .order("desc")
-    .take(200);
-  const open: { manual: Doc<"manualPublications">; key: string | null; print: TextPrint }[] = [];
-  for (const manual of rows) {
-    const post = await ctx.db.get(manual.postId);
-    if (post?.brandId !== account.brandId || post.userId !== account.userId || post.channelId !== "linkedin") continue;
-    open.push({ manual, key: linkKey(manual.url), print: textPrint(linkedInPayload(post.content, post.platformSettings)) });
-  }
-  return {
-    find(row: { url?: string; text: string; sentAt: number }) {
-      if (!open.length) return null;
-      const key = linkKey(row.url);
-      const print = textPrint(row.text);
-      const exact = open.filter((o) => key && o.key === key);
-      const found = exact.length ? exact
-        : open.filter((o) => Math.abs(o.manual.at - row.sentAt) < TYPED_DAY_MS && samePost(o.print, print));
-      return found.length === 1 ? found[0].manual : null;
-    },
-    taken: (id: Id<"manualPublications">) => void open.splice(open.findIndex((o) => o.manual._id === id), 1),
-  };
-}
-
 export const save = internalMutation({
   args: {
     accountId: v.id("linkedInAccounts"),
@@ -289,7 +255,6 @@ export const save = internalMutation({
   returns: v.object({ added: v.number() }),
   handler: async (ctx, { accountId, runId, posts }) => {
     const account = await runAccount(ctx, accountId, runId);
-    const marked = await markedByHand(ctx, account);
     let added = 0;
     for (const post of posts) {
       if (post.channelId !== account.channelId) throw new Error("The post belongs to another account.");
@@ -306,8 +271,6 @@ export const save = internalMutation({
       const text = post.text ?? old?.text ?? "";
       const links = shortLinks(text).map((url) => known.get(url) ?? { url, tries: 0 });
       const url = post.url ?? old?.url;
-      const sent = await sentPost(ctx, account, post.providerPostId, old?.postId);
-      const manual = sent ? null : marked.find({ url, text, sentAt: post.sentAt });
       const next = {
         text,
         sentAt: post.sentAt,
@@ -315,12 +278,11 @@ export const save = internalMutation({
         metrics: post.metrics || old?.metrics ? { ...old?.metrics, ...post.metrics } : undefined,
         links,
         linksPending: links.some(unresolved),
-        postId: sent ?? manual?.postId,
+        postId: await sentPost(ctx, account, post.providerPostId, old?.postId),
       };
-      let rowId = old?._id;
       if (!old) {
         added++;
-        rowId = await ctx.db.insert("linkedInPosts", {
+        await ctx.db.insert("linkedInPosts", {
           userId: account.userId,
           brandId: account.brandId,
           organizationId: account.organizationId,
@@ -334,11 +296,6 @@ export const save = internalMutation({
         linksPending: old.linksPending, postId: old.postId,
       }))
         await ctx.db.patch(old._id, next);
-      if (manual) {
-        // From now on the imported record says when and where it went out.
-        await ctx.db.patch(manual._id, { linkedInPostId: rowId, at: next.sentAt, url: next.url ?? manual.url });
-        marked.taken(manual._id);
-      }
     }
     return { added };
   },
@@ -351,6 +308,8 @@ export const finish = internalMutation({
     const account = await ctx.db.get(accountId);
     if (!account || account.runId !== runId) return null;
     const now = Date.now();
+    if (await stillLinked(ctx, account, true))
+      await joinMarked(ctx, account, await historyRows(ctx, account).take(JOIN_ROWS), !problem);
     await ctx.db.patch(accountId, {
       runId: undefined,
       finishedAt: now,

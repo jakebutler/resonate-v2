@@ -17,8 +17,8 @@ vi.mock("convex/react", () => ({
 
 const postId = "post" as Id<"v2Posts">;
 const post = {
-  text: "My draft", timezone: "UTC", canEdit: true, markedByHand: false,
-  question: { id: "found", text: "What went out", at: Date.parse("2026-02-11T12:00:00Z"), url: "https://www.linkedin.com/feed/update/1", seen: "pair" },
+  text: "My draft", timezone: "UTC", canEdit: true, receipt: null as string | null,
+  question: { id: "found", text: "What went out", at: Date.parse("2026-02-11T12:00:00Z"), url: "https://www.linkedin.com/feed/update/1", seen: "pair", from: null as string | null },
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -33,7 +33,7 @@ it("shows both texts and sends each answer with what was on the screen", async (
   expect(screen.getByText("What went out")).toBeVisible();
   expect(screen.getByText(/On LinkedIn, Feb 11/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Open it" })).toHaveAttribute("href", post.question.url);
-  const args = { postId, linkedInPostId: "found", seen: "pair" };
+  const args = { postId, publishedId: "found", seen: "pair" };
   fireEvent.click(screen.getByRole("button", { name: "Yes, it is already out" }));
   await waitFor(() => expect(answered).toHaveBeenCalledTimes(1));
   expect(fx.mark).toHaveBeenCalledExactlyOnceWith(args);
@@ -57,10 +57,10 @@ it("shows the server’s reason, but never the text of an unexpected error", asy
 });
 
 it("lets a post marked by mistake come back, and gives a viewer no buttons", async () => {
-  fx.detail = { ...post, question: null, markedByHand: true };
+  fx.detail = { ...post, question: null, receipt: "shown" };
   const ui = render(<AlreadyPosted postId={postId} />);
   fireEvent.click(screen.getByRole("button", { name: "It is not on LinkedIn" }));
-  await waitFor(() => expect(fx.undo).toHaveBeenCalledExactlyOnceWith({ postId }));
+  await waitFor(() => expect(fx.undo).toHaveBeenCalledExactlyOnceWith({ postId, receipt: "shown" }));
   fx.detail = { ...post, canEdit: false };
   ui.rerender(<AlreadyPosted postId={postId} />);
   expect(screen.queryByRole("button")).toBeNull();
@@ -79,4 +79,22 @@ it("answers inside the schedule review, then checks the post again", async () =>
   fx.keep.mockImplementation(async () => { fx.readiness = ready; fx.prepare.mockResolvedValue(ready); return null; });
   fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
   expect(await screen.findByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
+});
+
+it("still offers the way back when an earlier send is on record", async () => {
+  fx.detail = { ...post, question: null, receipt: "shown" };
+  fx.readiness = {
+    ready: false, route: { kind: "brand-route" },
+    checks: [{ id: "already-published", result: "fail", sentence: "This post is marked as already published on LinkedIn." }],
+    recovery: { attemptId: "a", outcome: "unknown", nextAction: "hold", sentence: "Sending again is blocked.", serverTime: 0,
+      accountLabel: "Page", organizationId: "o", channelId: "c", date: "2035-01-01", time: "09:00", timezone: "UTC" },
+  };
+  const ui = render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+  expect(await screen.findByText("This post is marked as already published on LinkedIn.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "It is not on LinkedIn" }));
+  await waitFor(() => expect(fx.undo).toHaveBeenCalledExactlyOnceWith({ postId, receipt: "shown" }));
+  // A send on record with nothing to answer adds nothing.
+  fx.detail = { ...post, question: null };
+  ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+  expect(screen.queryByText("This post is marked as already published on LinkedIn.")).toBeNull();
 });

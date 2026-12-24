@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ScheduleReviewTrigger } from "@/components/publishing/ScheduleReview";
@@ -97,7 +98,8 @@ function PostBody({ post, brandId, page, onOpen, onSaved }: {
   const need = post.kind === "post" ? needWords(post.need, page.sendable) : null;
   return <>
     {need && <Notice tone={post.need === "check" || post.need === "retry" ? "danger" : "attention"}>{need}</Notice>}
-    {post.kind === "post" && (post.question || post.markedByHand) && <AlreadyPosted postId={post.id as Id<"v2Posts">} />}
+    {post.kind === "post" && (post.question || post.receipt) && <AlreadyPosted postId={post.id as Id<"v2Posts">}
+      sentence={post.receipt ? "You marked this as posted, so Resonate never sends it." : undefined} />}
     {dateForm && ["missed", "draft"].includes(post.status) && dateForm}
     <Section title="Text"><p className="rounded-control border border-rs-line p-3 break-words whitespace-pre-wrap">{post.text}</p></Section>
     {post.firstComment && <Section title="First comment"><p className="break-words whitespace-pre-wrap">{post.firstComment}</p></Section>}
@@ -107,7 +109,7 @@ function PostBody({ post, brandId, page, onOpen, onSaved }: {
         {!post.article.live && <span className="text-rs-ink-muted"> · Not live yet</span>}</p>
     </Section>}
     {post.kind === "post" && post.series.length > 0 && <Section title="Series">
-      {post.series.map((series) => <p key={series.id}><a className="text-rs-action underline" href={`/series/${series.id}`}>{series.title}</a>{series.kind === "sequence" && `, part ${series.order}`}</p>)}
+      {post.series.map((series) => <p key={series.id}><Link className="text-rs-action underline" href={`/series?seriesId=${encodeURIComponent(series.id)}`}>{series.title}</Link>{series.kind === "sequence" && `, part ${series.order}`}</p>)}
     </Section>}
     {post.others.length > 0 && <Section title="Other posts about this article">
       <ul className="space-y-1">{post.others.map((other) => <li key={other.id}>
@@ -173,7 +175,7 @@ export function PostPanel({ id, brandId, page, left, onClose, onOpen, onNext, on
           {found?.kind === "post" && !page.sendable && ["not-confirmed", "missed", "draft"].includes(found.status) && <CopyButton primary text={found.text} />}
           {onNext && <Button variant={canReview && found.status === "not-confirmed" ? "secondary" : "primary"} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
           {found?.url && <Button asChild variant="secondary"><a href={found.url} target="_blank" rel="noreferrer">Open on LinkedIn</a></Button>}
-          {found?.kind === "post" && <Button asChild variant="ghost"><a href={editor}>Open in the editor</a></Button>}
+          {found?.kind === "post" && <Button asChild variant="ghost"><Link href={editor}>Open in the editor</Link></Button>}
           {found && page.sendable && <CopyButton primary={false} text={found.text} />}
         </div>
       </SheetFooter>

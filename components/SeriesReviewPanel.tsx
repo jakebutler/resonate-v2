@@ -230,7 +230,7 @@ export function SeriesReviewPanel({
                     {p.approvalState} ·{" "}
                     {s.providerState?.simulated
                       ? "Simulated receipt"
-                      : (s.providerState?.status ?? p.status)}
+                      : s.postedAt ? "posted by hand" : (s.providerState?.status ?? p.status)}
                   </p>
                   <pre className="whitespace-pre-wrap break-words font-sans">
                     {s.finalContent}

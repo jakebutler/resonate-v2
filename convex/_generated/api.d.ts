@@ -51,6 +51,7 @@ import type * as keywordResearch from "../keywordResearch.js";
 import type * as linkedInHistory from "../linkedInHistory.js";
 import type * as linkedInHistoryTables from "../linkedInHistoryTables.js";
 import type * as linkedInImport from "../linkedInImport.js";
+import type * as markedByHand from "../markedByHand.js";
 import type * as mockAck from "../mockAck.js";
 import type * as opsAudit from "../opsAudit.js";
 import type * as postMedia from "../postMedia.js";
@@ -158,6 +159,7 @@ declare const fullApi: ApiFromModules<{
   linkedInHistory: typeof linkedInHistory;
   linkedInHistoryTables: typeof linkedInHistoryTables;
   linkedInImport: typeof linkedInImport;
+  markedByHand: typeof markedByHand;
   mockAck: typeof mockAck;
   opsAudit: typeof opsAudit;
   postMedia: typeof postMedia;

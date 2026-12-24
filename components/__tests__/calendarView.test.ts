@@ -60,6 +60,7 @@ describe("publishing calendar date helpers", () => {
       expect(itemWhen(item)).toEqual({ date: "2026-02-11", time: "22:30", timezone: "America/Los_Angeles" });
       expect(itemDelivery(item)).toBe("posted by hand");
     }
+    expect(itemWhen({ ...post, post: { ...post.post, timezone: "PSTX" } }).date).toMatch(/^2026-02-1[12]$/);
     expect(itemWhen({ ...planned, postedAt: null })).toMatchObject({ date: "2026-02-20", time: "09:00" });
     expect(itemDelivery({ ...planned, postedAt: null })).toBe("not-submitted");
   });

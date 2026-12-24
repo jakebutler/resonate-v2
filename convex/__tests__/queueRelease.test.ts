@@ -456,7 +456,7 @@ describe("explicit reviewed queue execution", () => {
     // Still stopped until somebody answers.
     await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
     expect(p.creates()).toBe(0);
-    await f.user.mutation(api.feed.keepSeparate, { postId, linkedInPostId: question!.id, seen: question!.seen });
+    await f.user.mutation(api.feed.keepSeparate, { postId, publishedId: question!.id, seen: question!.seen });
     await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
     expect(p.creates()).toBe(1);
     expect(await f.user.query(api.feed.detail, { id: postId })).toMatchObject({ status: "in-buffer" });

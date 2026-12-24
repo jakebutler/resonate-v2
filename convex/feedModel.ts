@@ -13,7 +13,7 @@ import { scheduleHold } from "./bufferAttempts";
 import { requireBrandAccess, type BrandId } from "./campaignAccess";
 import { historyLinkKeys } from "./linkedInHistory";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { feedAccount, MATCH_ROWS, recentPrints, unansweredMatch } from "./publicationHold";
+import { feedAccount, MATCH_ROWS, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
 import { sha256 } from "./queueDispatch";
 import { readEntry } from "./series";
 
@@ -39,7 +39,7 @@ export type FeedEntry = {
   /** The imported copy of this post, once it is out. */
   published: Published | null;
   /** A published post the owner has to compare this one with. */
-  question: Published | null;
+  question: PublishedCopy | null;
 };
 
 export function dueAt(post: Pick<Post, "scheduledDate" | "scheduledTime" | "timezone">) {
@@ -113,8 +113,8 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
   const articleFor = (keys: (string | null)[]) =>
     keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
 
-  const recent = account ? await recentPrints(ctx, account) : [];
-  const joined = new Map(recent.flatMap(({ row }) => (row.postId ? [[row.postId, row] as const] : [])));
+  const { rows: recent, copies } = await recentCopies(ctx, userId, brandId, account);
+  const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && recent.length < MATCH_ROWS;
   const entries = await Promise.all(
@@ -127,7 +127,7 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
       const intent = evidence.latestIntent;
       const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
       const open = ["unsent", "failed", "simulated", "reserved", "withdrawn"].includes(dispatch);
-      const question = open && post.content.trim() ? await unansweredMatch(ctx, post, recent) : null;
+      const question = open && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
       const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
@@ -137,7 +137,9 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
           articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
         place: classifyPost({
           now,
-          hidden: ["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced",
+          // A repeat of a post that is listed anyway has nothing left to do.
+          hidden: ["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced" ||
+            Boolean(evidence.manualReceipt?.copyOf),
           approved: post.approvalState === "approved",
           postStatus: post.status,
           dispatch,
@@ -152,7 +154,7 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
     }),
   );
   // Joined posts are already in the list above.
-  const history = recent.map(({ row }) => row).filter((row) => !row.postId || !entries.some((e) => e.post._id === row.postId));
+  const history = recent.filter((row) => !row.postId || !entries.some((e) => e.post._id === row.postId));
   return {
     now, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,

@@ -52,10 +52,17 @@ export function itemScheduledDate(item: PersistedCalendarItem) {
 /** The day and time to show: the saved ones, or the real ones of a post that went out by hand. */
 export function itemWhen({ intent, post, postedAt }: PersistedCalendarItem) {
   if (!postedAt) return { date: intent?.scheduledDate, time: intent?.scheduledTime, timezone: intent?.timezone };
-  const timezone = intent?.timezone ?? post.timezone ?? fallbackDisplayTimezone();
-  const [date, time] = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short", timeStyle: "short" })
-    .format(postedAt).split(" ");
-  return { date, time, timezone };
+  const show = (timezone: string) => {
+    const [date, time] = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short", timeStyle: "short" })
+      .format(postedAt).split(" ");
+    return { date, time, timezone };
+  };
+  try {
+    return show(intent?.timezone ?? post.timezone ?? fallbackDisplayTimezone());
+  } catch {
+    // Older posts can hold a timezone that does not exist.
+    return show(fallbackDisplayTimezone());
+  }
 }
 
 export const itemDelivery = (item: PersistedCalendarItem) =>

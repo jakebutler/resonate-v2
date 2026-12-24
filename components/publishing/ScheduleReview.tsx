@@ -207,6 +207,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
   let body: ReactNode;
   let controls: ReactNode;
+  // An earlier send must not hide the way to answer, or to take a wrong answer back.
+  const published = recovery && currentAvailable
+    ? current.checks?.find(check => check.id === "already-published" && check.result === "fail") : undefined;
   const cancel = <Button variant="secondary" onClick={onClose} disabled={inFlight.current}>Cancel</Button>;
   if (unsavedChanges) {
     body = <Notice>Save your changes before scheduling.</Notice>;
@@ -222,6 +225,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   } else if (recovery) {
     const sentence = recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" ? "success" : "attention"}>{sentence}</Notice>
+      {published && <AlreadyPosted postId={postId} sentence={published.sentence} />}
       <ReviewAccount preview={{ ...recovery, text: "" }} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">Open original account</a>
       <details><summary>Send details</summary><dl className="space-y-2"><dt>Send reference</dt><dd>{recovery.attemptId}</dd><dt>Account reference</dt><dd>{recovery.channelId}</dd><dt>Organization reference</dt><dd>{recovery.organizationId}</dd>{recovery.checkedAt && <><dt>Last checked</dt><dd>{new Date(recovery.checkedAt).toLocaleString()}</dd></>}</dl></details>
