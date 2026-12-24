@@ -60,10 +60,10 @@ export const timeWords = (at: number, timezone: string) =>
 type When = { at: number; noTime?: boolean };
 /** The last post about an article, or the one that is planned. Something posted by hand can be unknown. */
 export const lastWords = ({ lastAt }: { lastAt: number | null }, now: number, timezone: string) =>
-  lastAt === null ? "No known post yet" : `${lastAt > now ? "Next post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
-/** About a draft that was just written. Its day can be taken while it is being written. */
+  lastAt === null ? "No known post yet" : `${lastAt > now ? "Last post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
+/** About a draft that was just written. Its day can be gone by then. */
 const takenWords = (wanted?: string, dated?: boolean) =>
-  wanted && !dated ? `${dayWords(wanted, "long")} was taken while it was being written, so it has no date yet.` : null;
+  wanted && !dated ? `It could not get ${dayWords(wanted, "long")} any more, so it has no date yet.` : null;
 export const writtenWords = ({ wanted, dated }: { wanted?: string; dated: boolean }) =>
   [takenWords(wanted, dated), "Read it first. You can change it in the editor."].filter(Boolean).join(" ");
 /** The same, for someone who is looking at something else by now. */

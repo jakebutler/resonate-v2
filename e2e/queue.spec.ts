@@ -379,3 +379,38 @@ test("the plan offers new posts for the days that are left, and keeps its choice
   await expect(page.getByRole("dialog", { name: "Plan new dates" }).getByText("A note on borrowed boats")).toBeVisible();
   expect(sent(fx, "articlePosts:write")).toHaveLength(1);
 });
+
+for (const width of [1360, 390])
+  test(`a draft whose answer got lost is found again at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let lose = () => {};
+    const fx = await open(page, (fx) => {
+      fx.posts = fx.posts.filter((post) => !/^(missed|draft|part)/.test(post.id));
+      fx.writing = new Promise((_, reject) => { lose = () => reject(new Error("gone")); });
+    });
+    await page.getByRole("button", { name: /^Write a post for/ }).first().click();
+    await dialog(page).getByLabel("Something to add (optional)").fill("The crew was tired.");
+    await dialog(page).getByRole("button", { name: "Write a draft" }).click();
+    await dialog(page).getByRole("button", { name: "Continue in the background" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    const notice = page.getByRole("main").getByRole("status").filter({ hasText: "The draft about" });
+    await expect(notice).toContainText("is being written");
+    await shot(page, `writing-behind-${width}`);
+    lose();
+    await expect(notice).toContainText("The connection was lost");
+    await shot(page, `writing-lost-${width}`);
+    // Another form waits for it, on whichever account it is.
+    await page.getByRole("button", { name: /^Write a post for/ }).last().click();
+    await expect(dialog(page).getByRole("button", { name: "Write a draft" })).toBeDisabled();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-writing-waits-${width}.png` });
+    fx.writing = undefined;
+    await dialog(page).getByRole("button", { name: "Try again" }).click();
+    await expect(dialog(page).getByText(/^The draft about “.+” is written/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await notice.getByRole("button", { name: "Read it" }).click();
+    await expect(dialog(page).getByText("The draft is written")).toBeVisible();
+    const [first, second] = sent(fx, "articlePosts:write");
+    expect(second).toEqual(first);
+    expect(first).toMatchObject({ note: "The crew was tired." });
+  });

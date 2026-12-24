@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { nextFortnight } from "@/lib/feed/answer";
 import { clockWords, dayWords, excerptWords, lastWords, reasonWords, statusFor, weekLine, weekWords } from "@/lib/feed/words";
 import type { Article, FeedRow, Overview } from "./types";
-import type { WriteRequest } from "./WritePanel";
+import type { WriteRequest } from "./useWriting";
 
 function DateBlock({ day }: { day: string }) {
   const [weekday, date] = dayWords(day).split(", ");

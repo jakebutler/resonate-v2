@@ -10,7 +10,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { api } from "@/convex/_generated/api";
 import { BRANDS } from "@/lib/domain";
-import { timeWords, writtenLaterWords, writtenWords } from "@/lib/feed/words";
+import { timeWords, writtenWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
 import { ArchivedList } from "./ArchivedList";
 import { Emails } from "./Emails";
@@ -18,19 +18,21 @@ import { FeedAccount, type AccountForm } from "./FeedAccount";
 import { FeedAnswer } from "./FeedAnswer";
 import { dayId, FeedWeeks } from "./FeedWeeks";
 import { FillPanel } from "./FillPanel";
+import { JobNotice } from "./JobNotice";
 import { NeedsYou } from "./NeedsYou";
 import { PostPanel } from "./PostPanel";
 import { PromoteArticles } from "./PromoteArticles";
 import { PublishedList } from "./PublishedList";
 import type { BrandId, Overview } from "./types";
-import { WritePanel, type WriteRequest } from "./WritePanel";
+import { useWriting, type WriteRequest } from "./useWriting";
+import { WritePanel } from "./WritePanel";
 
 const REFRESH_MS = 5 * 60_000;
 const FILL_WEEKS = 9;
 /** The pages first. The personal profile is copied and posted by hand. */
 const accounts = [...BRANDS].sort((a, b) => Number(a.id === "personal") - Number(b.id === "personal"));
 type OpenPost = { id: string; then?: string[]; note?: string };
-type Message = { text: string; lost?: boolean };
+const nameOf = (id: string) => (id === "personal" ? "My profile" : accounts.find((account) => account.id === id)?.name);
 
 /** One account's feed, and whether the newest read of it failed. What was read before stays on the page. */
 function useOverview(args: { brandId: BrandId; weeks: number; refreshKey: number } | null) {
@@ -67,8 +69,18 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   /** Opens on top of the plan, so looking at a post does not lose it. */
   const [post, setPost] = useState<OpenPost>();
   /** Opens on top of both. A post that is being written goes on without it. */
-  const [writing, setWriting] = useState<WriteRequest>();
-  const [message, setMessage] = useState<Message>();
+  const [writing, showForm] = useState<WriteRequest>();
+  /** A look at a post that already waits, on top of the form, so that nothing typed there is lost. */
+  const [look, setLook] = useState<string>();
+  const setWriting = (request?: WriteRequest) => { setLook(undefined); showForm(request); };
+  const { job, start, forget } = useWriting();
+  // The form that asked for it is still open: its draft takes its place.
+  if (job?.state === "written" && job.from === writing) {
+    forget();
+    setWriting(undefined);
+    setPost({ id: job.postId, note: writtenWords({ wanted: job.args.day, dated: job.dated }) });
+  }
+  const [message, setMessage] = useState<string>();
   const [form, setForm] = useState<AccountForm | undefined>(showLimits ? "limit" : undefined);
   /** Where emails should go, while that is being typed. */
   const [address, setAddress] = useState<string>();
@@ -109,9 +121,19 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   }, [brandId, differs, read, count]);
   const again = <Button size="sm" variant="secondary" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>;
 
-  const openPlan = (day?: string) => { setMessage(undefined); setPlan({ day }); };
-  const openPost = (id: string, then?: string[]) => { setMessage(undefined); setPost({ id, then }); };
-  const openWriting = (request: WriteRequest) => { setMessage(undefined); setWriting(request); };
+  /** Whatever opens next, what was said before is old. A draft that did not work out stays until it is dealt with. */
+  const clear = () => {
+    setMessage(undefined);
+    if (job?.state === "written") forget();
+  };
+  const openPlan = (day?: string) => { clear(); setPlan({ day }); };
+  const openPost = (id: string, then?: string[]) => { clear(); setPost({ id, then }); };
+  const openWriting = (request: WriteRequest) => { clear(); setWriting(request); };
+  const closeWriting = () => {
+    // It was read in the form.
+    if (job?.state === "failed" && job.from === writing) forget();
+    setWriting(undefined);
+  };
   const switchTo = (id: string) => {
     setWanted(id);
     setSeriesId(undefined);
@@ -121,6 +143,16 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     setWriting(undefined);
     setMessage(undefined);
     setForm(undefined);
+  };
+  /** What became of a draft whose form is closed. It says whose draft it is when that is not this account. */
+  const jobNotice = (inForm: boolean) => {
+    if (!job || (inForm && job.state === "failed")) return null;
+    const { brandId: owner, day: wanted } = job.args;
+    const toOwner = () => { if (owner !== brandId) switchTo(owner); forget(); };
+    return <JobNotice job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => void start(job)} onForget={forget} {...(!inForm && {
+      onRead: () => { toOwner(); if (job.state === "written") setPost({ id: job.postId, note: writtenWords({ wanted, dated: job.dated }) }); },
+      onReopen: () => { toOwner(); setWriting(job.filled); },
+    })} />;
   };
   const showDay = (day: string) => {
     const row = document.getElementById(dayId(day));
@@ -137,8 +169,8 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   }
 
   const header = <PageHeader title="Queue" actions={mine.length > 1 && <div role="group" aria-label="Account" className="flex flex-wrap gap-1">
-    {mine.map(({ id, name }) => <Button key={id} variant="ghost" aria-pressed={id === brandId} onClick={() => switchTo(id)}
-      className={cn(id === brandId && "bg-rs-action-soft text-rs-action-hover")}>{id === "personal" ? "My profile" : name}</Button>)}
+    {mine.map(({ id }) => <Button key={id} variant="ghost" aria-pressed={id === brandId} onClick={() => switchTo(id)}
+      className={cn(id === brandId && "bg-rs-action-soft text-rs-action-hover")}>{nameOf(id)}</Button>)}
   </div>} />;
 
   if (brands && !mine.length)
@@ -154,8 +186,9 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   return <main><PageContainer>
     {header}
     {message && <div ref={messageRef} tabIndex={-1} className="outline-none">
-      <Notice tone={message.lost ? "attention" : "success"}>{message.text}</Notice>
+      <Notice tone="success">{message}</Notice>
     </div>}
+    {!writing && jobNotice(false)}
     {failed && <Notice tone="attention" action={again}>This page could not be refreshed. It shows your queue as it was at {timeWords(page.now, page.cadence.timezone)}.</Notice>}
     {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
     {page.linkAgain && <Notice tone="danger" title="This LinkedIn account has to be linked again">
@@ -181,17 +214,13 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
       </div>
     </div>
     {plan && <FillPanel key={plan.day ?? "all"} brandId={brandId} live={far.page} failed={far.failed} day={plan.day} shown={shown} title={planRef} home={home}
-      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage({ text }); }} onWrite={openWriting} />}
+      onOpen={(id) => setPost({ id })} onClose={() => setPlan(undefined)} onDone={(text) => { setPlan(undefined); setMessage(text); }} onWrite={openWriting} />}
     {post && <PostPanel id={post.id} brandId={brandId} page={page} note={post.note} onWrite={(articleId) => openWriting({ articleId })} home={() => planRef.current ?? home()} onRead={onRead} onClose={() => setPost(undefined)}
       onOpen={(id) => setPost({ id })}
       onNext={next ? () => setPost({ id: next, then: post.then!.slice(1) }) : undefined} left={post.then?.length ?? 0} />}
-    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={() => setWriting(undefined)}
-      onOpen={(id) => { setWriting(undefined); setPost({ id }); }}
-      onWritten={(written, open) => {
-        if (!open) return setMessage({ text: writtenLaterWords(written) });
-        setWriting(undefined);
-        setPost({ id: written.postId, note: writtenWords(written) });
-      }}
-      onLost={(text) => setMessage({ text, lost: true })} />}
+    {writing && <WritePanel brandId={brandId} page={far.page} failed={far.failed} request={writing} home={() => planRef.current ?? home()} onClose={closeWriting}
+      job={job} notice={jobNotice(true)} onWrite={(order) => void start(order)} onForget={forget} onOpen={setLook} />}
+    {/* The posts to look at here are all about the article of the form, so another one about it is written there. */}
+    {writing && look && <PostPanel id={look} brandId={brandId} page={page} left={0} home={home} onRead={onRead} onOpen={setLook} onWrite={() => setLook(undefined)} onClose={() => setLook(undefined)} />}
   </PageContainer></main>;
 }
