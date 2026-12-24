@@ -14,6 +14,8 @@ export type FeedAnswer = {
     inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number;
     /** On their way to Buffer, which has not said yes yet. */
     sending: number;
+    /** Posts that the weeks up to the promised day stay behind, with no good day left for them. */
+    short: number;
   };
 };
 
@@ -42,6 +44,10 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
   const missed = items.filter((i) => i.status === "missed");
   const unconfirmed = items.filter((i) => i.status === "not-confirmed" && soon(i)).sort(byDate);
   const open = fortnight.filter((day) => day.state === "open");
+  // The promise ends at the first day that is empty, or that still needs something.
+  const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));
+  const through = days.slice(0, gap < 0 ? undefined : gap).filter((day) => day.state === "covered").at(-1)?.day ?? null;
+  const until = [through ?? "", fortnight.at(-1)?.day ?? ""].sort().at(-1)!;
   const counts = {
     inBuffer: items.filter((i) => i.status === "in-buffer" && soon(i)).length,
     live: items.filter((i) => i.status === "live" && i.at !== null && i.at > now - 7 * DAY).length,
@@ -50,6 +56,7 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
     problems: problems.length,
     missed: missed.length,
     sending: items.filter((i) => i.status === "sending").length,
+    short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
@@ -60,8 +67,5 @@ export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; w
   if (unconfirmed.length) return { counts, action: { code: "confirm", ids: unconfirmed.map((i) => i.id) } };
   if (open.length)
     return { counts, action: missed.length ? { code: "review-missed", count: missed.length } : { code: "fill", day: open[0].day } };
-  // The promise ends at the first day that is empty, or that still needs something.
-  const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));
-  const safe = days.slice(0, gap < 0 ? undefined : gap).filter((day) => day.state === "covered");
-  return { counts, action: { code: "none", through: safe.at(-1)?.day ?? null } };
+  return { counts, action: { code: "none", through } };
 }

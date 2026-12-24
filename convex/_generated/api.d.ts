@@ -49,6 +49,7 @@ import type * as http from "../http.js";
 import type * as intentPlacement from "../intentPlacement.js";
 import type * as keywordResearch from "../keywordResearch.js";
 import type * as linkedInHistory from "../linkedInHistory.js";
+import type * as linkedInLink from "../linkedInLink.js";
 import type * as linkedInHistoryTables from "../linkedInHistoryTables.js";
 import type * as linkedInImport from "../linkedInImport.js";
 import type * as markedByHand from "../markedByHand.js";
@@ -157,6 +158,7 @@ declare const fullApi: ApiFromModules<{
   intentPlacement: typeof intentPlacement;
   keywordResearch: typeof keywordResearch;
   linkedInHistory: typeof linkedInHistory;
+  linkedInLink: typeof linkedInLink;
   linkedInHistoryTables: typeof linkedInHistoryTables;
   linkedInImport: typeof linkedInImport;
   markedByHand: typeof markedByHand;

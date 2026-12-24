@@ -126,6 +126,18 @@ describe("the sentence at the top", () => {
     const later = item("n", { status: "not-confirmed", need: "send", at: Date.parse("2026-02-17T09:00:00Z") });
     expect(answer([later], [...rest("2026-02-17"), "2026-02-18"]).action).toEqual({ code: "none", through: "2026-02-12" });
   });
+  it("says how many posts the promised weeks stay behind when no good day is left", () => {
+    // Friday: one post went out this week and the usual days are over.
+    const friday = Date.parse("2026-02-06T12:00:00Z");
+    const later = ["02-10", "02-11", "02-12", "02-17", "02-18", "02-19"].map((d) => `2026-${d}`);
+    const result = answer([], ["2026-02-05", ...later], friday);
+    expect(result).toMatchObject({ action: { code: "none", through: "2026-02-19" }, counts: { open: 0, short: 2 } });
+    expect(answer([], full).counts.short).toBe(0);
+    // Christmas makes the third week fall short, but nothing is promised about that week yet.
+    const before = ["12-08", "12-09", "12-10", "12-15", "12-16", "12-17"].map((d) => `2026-${d}`);
+    expect(answer([], before, Date.parse("2026-12-07T07:00:00Z")))
+      .toMatchObject({ action: { code: "none", through: "2026-12-17" }, counts: { short: 0 } });
+  });
   it("does not nag about missed posts when every day is covered", () => {
     expect(answer([item("m", { status: "missed", need: "new-date", at: now - HOUR })], full).action.code).toBe("none");
   });

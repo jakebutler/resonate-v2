@@ -85,15 +85,19 @@ export async function readCadence(ctx: Reader, userId: string, brandId: BrandId)
  * Everything one LinkedIn account has out, planned or waiting. The page and
  * every change to dates read this same picture, so they cannot disagree.
  */
-export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, timezone?: string) {
+export async function loadFeed(
+  ctx: Reader, userId: string, brandId: BrandId, timezone?: string,
+  /** Read this post too, however old it is. */
+  also?: Id<"v2Posts"> | null,
+) {
   const now = Date.now();
   const membership = await requireBrandAccess(ctx, userId, brandId);
-  const [{ account, lapsed, route, destination }, saved, all] = await Promise.all([
+  const [{ account, lapsed, foreign, route, destination }, saved, all] = await Promise.all([
     feedAccount(ctx, userId, brandId),
     readCadence(ctx, userId, brandId),
     ctx.db.query("v2Posts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
   ]);
-  const sendable = route.kind === "brand-route" && route.routable;
+  const sendable = route.kind === "brand-route" && route.routable && !foreign;
   const cadence: FeedCadence = saved?.cadence ?? {
     ...defaultCadence, perWeek: sendable ? defaultCadence.perWeek : 0, timezone: timezone ?? "UTC",
   };
@@ -110,18 +114,18 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
     keys.map((key) => (key ? articleByLink.get(key) : undefined)).find((id) => id !== undefined) ?? null;
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
-  const { known, claimed } = await matchMarked(ctx, receipts, recent);
+  const { known, claimed } = await matchMarked(ctx, receipts, recent, account);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
-    linkedIn.slice(0, MOST_POSTS).map(async (post): Promise<FeedEntry> => {
+    linkedIn.filter((post, index) => index < MOST_POSTS || post._id === also).map(async (post): Promise<FeedEntry> => {
       const [evidence, { places, articleId, crowded }] = await Promise.all([
         loadDispatchEvidence(ctx, post), seriesPlaces(ctx, post),
       ]);
       const dispatch = dispatchClass(evidence);
       const receipt = evidence.manualReceipt;
-      const marked = receipt && (known.get(receipt._id) ?? (await resolveReceipt(ctx, receipt)));
+      const marked = receipt && (known.get(receipt._id) ?? (await resolveReceipt(ctx, receipt, account)));
       const published = marked?.row ?? joined.get(post._id) ?? null;
       const intent = evidence.latestIntent;
       const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
@@ -133,7 +137,8 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
       return {
         post, evidence, intent, published, marked, question, series: places, crowded, held,
         articleId: post.companionLink?.articlePostId ?? articleId ??
-          articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
+          articleFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))) ??
+          articleFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
         place: classifyPost({
           now,
           // A repeat of a post that is listed anyway has nothing left to do.
@@ -157,7 +162,7 @@ export async function loadFeed(ctx: Reader, userId: string, brandId: BrandId, ti
   return {
     now, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
-    cadenceSaved: saved !== null, articles, live, articleFor, entries, history, complete,
+    cadenceSaved: saved !== null, articles, live, articleFor, entries, history, recent, complete,
   };
 }
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;
@@ -192,14 +197,27 @@ export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): Fe
   ];
 }
 
-/** Every time an article was promoted here, or is about to be. Missed and undated posts never were. */
+/**
+ * Days that already have a post. Imported posts all count, also those that the
+ * lists show as one with a marked post: that pairing can be a guess.
+ */
+export const takenDays = (feed: Feed, skip: ReadonlySet<string> = new Set()) =>
+  new Set([
+    ...feedItems(feed, skip).flatMap(({ at, state }) => (state === "past" ? [] : [feedDay(feed, at)])),
+    ...feed.recent.map((row) => feedDay(feed, row.sentAt)),
+  ]);
+
+/**
+ * Every time an article was promoted here, or is about to be. Missed and
+ * undated posts never were. Every imported post counts, as for the days.
+ */
 export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
   return [
     ...feed.entries.flatMap(({ post, place, articleId }) =>
       articleId && place.at !== null && !skip.has(post._id) &&
       ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(place.status)
         ? [{ articleId: articleId as string, at: place.at }] : []),
-    ...feed.history.flatMap((row) => {
+    ...feed.recent.flatMap((row) => {
       const articleId = feed.articleFor(historyLinkKeys(row));
       return articleId ? [{ articleId: articleId as string, at: row.sentAt }] : [];
     }),

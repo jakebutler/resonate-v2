@@ -6550,3 +6550,51 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 05:35:42 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/publishing/useCalendarState.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- A	convex/linkedInLink.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queueRelease.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/publishing/useCalendarState.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- A  convex/linkedInLink.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queueRelease.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
+
+### Branch
+
+- feat/queue-feed

@@ -56,7 +56,7 @@ import { publicationVisualsValidator } from "./visualWorkflowTables";
 import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
 import { manualPublication, postedByHand } from "./markedByHand";
-import { publicationHold, publicationHoldMessage } from "./publicationHold";
+import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
 import { approvalArticleSignature, publicationMetadataSignature, resolvePublicationSchedule, publicationTransitionRequired } from "../lib/publicationReview";
@@ -2152,14 +2152,14 @@ export const bufferLiveSubmissionEnabled = query({
 
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
-  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
+  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean; comparison?: Comparison },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
   confirming = false,
   uploads?: { organizationId: string; media: SnapshotMedia },
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
-  const published = await publicationHold(ctx, post);
+  const published = await publicationHold(ctx, post, args.comparison);
   if (published) return { eligible: false as const, brandId: post.brandId, reason: publicationHoldMessage(published) };
   const rows = await mediaRows(ctx, post);
   const { route, row } = await readPublishRoute(ctx, post);

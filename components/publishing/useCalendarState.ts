@@ -79,7 +79,7 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
   const bufferLiveGateResolved = bufferLiveGate !== undefined;
   const bufferLiveEnabled = bufferLiveGate?.enabled === true;
 
-  const visibleItems = useMemo(() => noMatches ? [] : items ?? [], [items, noMatches]);
+  const visibleItems = useMemo(() => noMatches ? [] : (items ?? []).filter((item) => !item.postedCopy), [items, noMatches]);
   const loading = brands === undefined || !seriesResolved || (!noMatches && items === undefined);
   const defaults = useQuery(api.publishing.getNewPostDefaults, isConvexAuthenticated ? {} : "skip");
   const newPostBrand = defaults && pickNewPostBrand({ ...defaults, selectedBrandIds: effectiveBrandFilters });
