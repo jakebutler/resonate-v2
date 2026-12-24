@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import { postMediaVersion } from "../../lib/postMedia";
 import { sha256 } from "../queueDispatch";
+import { attachSequencePart } from "../series";
+import { ARCHIVED_MESSAGE } from "../seriesArchive";
 import { confirmFixture, receipt } from "./helpers/confirm.fixture";
 
 afterEach(() => {
@@ -547,4 +549,39 @@ it("binds a variant approval to its image version on both records", async () => 
   const { post, intent } = await f.state();
   expect(post.approvedMediaVersion).toBe(postMediaVersion(f.rows));
   expect(intent.approvedMediaVersion).toBe(post.mediaVersion);
+});
+
+async function archivableSeries(f: Awaited<ReturnType<typeof fixture>>) {
+  const { t, userId, brandId, postId } = f;
+  const seriesId = await t
+    .withIdentity({ subject: userId })
+    .mutation(api.series.create, { brandId, title: "Clouds", kind: "sequence" });
+  await t.run((ctx) => attachSequencePart(ctx, userId, seriesId, "cloud", postId));
+  return () => t.run((ctx) => ctx.db.patch(seriesId, { archivedAt: Date.now() }));
+}
+
+it("refuses an archived post before uploading any image, and still lists its images", async () => {
+  const f = await fixture();
+  const archive = await archivableSeries(f);
+  const user = f.t.withIdentity({ subject: f.userId });
+  await archive();
+  expect(await f.send()).toMatchObject({ outcome: "refused", sentence: ARCHIVED_MESSAGE });
+  expect(f.media.uploads).toBe(0);
+  await f.noClaim();
+  expect(await user.query(api.postMedia.list, { postId: f.postId })).toHaveLength(2);
+  await expect(
+    f.t.withIdentity({ subject: f.userId }).mutation(internal.postMedia.authorizeUpload, { postId: f.postId }),
+  ).rejects.toThrow(/series is archived/i);
+});
+
+it("does not send when the series is archived while images upload", async () => {
+  const f = await fixture();
+  const archive = await archivableSeries(f);
+  f.media.upload = async (id) => {
+    await archive();
+    return Response.json({ id, status: "ready", type: "image" });
+  };
+  expect(await f.send()).toMatchObject({ sentence: ARCHIVED_MESSAGE });
+  expect(f.media.uploads).toBeGreaterThan(0);
+  await f.noClaim();
 });

@@ -1,3 +1,4 @@
+import { archivedPostIds, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { scheduleMedia } from "./bufferMedia";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { brandTarget, serverRoute } from "./bufferDestinations";
@@ -20,6 +21,7 @@ import {
   requireBrandAccess,
 } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
+import { loadComparison } from "./publicationHold";
 import { bufferSubmissionContext } from "./publishing";
 import {
   dispatchCapacity,
@@ -57,6 +59,7 @@ export const prepare = mutation({
       : null;
     if (series && series.brandId !== args.brandId)
       throw new Error("Series brand mismatch");
+    const comparison = await loadComparison(ctx, userId, args.brandId);
     const rows = [];
     let bytes = 0;
     let remaining: number | null = null;
@@ -91,6 +94,7 @@ export const prepare = mutation({
         {
           postId: id,
           userId,
+          comparison,
         },
         allocation.capacity,
       );
@@ -101,7 +105,7 @@ export const prepare = mutation({
       ) {
         const retryContext = await bufferSubmissionContext(
           ctx,
-          { postId: id, userId, retry: true },
+          { postId: id, userId, retry: true, comparison },
           allocation.capacity,
         );
         if (retryContext.eligible) {
@@ -188,7 +192,7 @@ export const latest = query({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
-    if (args.seriesId) await ownedSeries(ctx, userId, args.seriesId);
+    if (args.seriesId && (await ownedSeries(ctx, userId, args.seriesId)).archivedAt !== undefined) return null;
     const recent = await ctx.db
       .query("queueReleaseReviews")
       .withIndex("by_user_and_brand", (q) =>
@@ -197,7 +201,7 @@ export const latest = query({
       .order("desc")
       .take(50);
     const review = recent.find((r) => r.seriesId === args.seriesId);
-    if (!review) return null;
+    if (!review || await archivedReview(ctx, review)) return null;
     const result = await rows(ctx, review._id);
     let stale = Date.now() - review.createdAt > 300000;
     const sharedCapacity = await queueCapacity(ctx, brandTarget(userId, review.brandId));
@@ -208,6 +212,7 @@ export const latest = query({
         packetHold ??= "Series membership changed; review again.";
     }
     stale ||= Boolean(packetHold);
+    const comparison = result.some((row) => row.status === "ready") ? await loadComparison(ctx, userId, review.brandId) : undefined;
     const checked = [];
     for (const row of result) {
       let staleReason: string | null =
@@ -229,6 +234,7 @@ export const latest = query({
               postId: row.postId,
               userId,
               retry: row.retry,
+              comparison,
             },
             capacity,
           );
@@ -261,6 +267,11 @@ export const read = internalQuery({
     };
   },
 });
+async function archivedReview(ctx: Ctx, review: Awaited<ReturnType<typeof own>>["review"]) {
+  const blocked = await archivedPostIds(ctx, review.userId);
+  return review.postIds.some(id => blocked.has(id));
+}
+
 export const begin = internalMutation({
   args: {
     reviewId: v.id("queueReleaseReviews"),
@@ -272,6 +283,7 @@ export const begin = internalMutation({
     const { review, role } = await own(ctx, args.userId, args.reviewId);
     const result = await rows(ctx, review._id);
     if (role.role === "viewer") throw new Error("Editor access required");
+    if (await archivedReview(ctx, review)) return { execute: false, reason: ARCHIVED_MESSAGE };
     if (review.status === "complete" || review.status === "stopped")
       return {
         execute: false,
@@ -299,6 +311,7 @@ export const begin = internalMutation({
       if (series.revision !== review.seriesRevision)
         reason = "Series membership changed; review again.";
     }
+    const comparison = await loadComparison(ctx, args.userId, review.brandId);
     const dispatchable: Id<"queueReleaseRows">[] = [];
     for (const row of result) {
       if (row.status === "queued") continue;
@@ -351,6 +364,7 @@ export const begin = internalMutation({
           postId: row.postId,
           userId: args.userId,
           retry: row.retry,
+          comparison,
         },
         capacity,
       );

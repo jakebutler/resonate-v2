@@ -97,6 +97,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
   const { action, counts } = answer;
   const sending = counts.sending
     ? `${posts(counts.sending)} ${counts.sending === 1 ? "is" : "are"} still being sent to Buffer.` : null;
+  const short = counts.short
+    ? `${posts(counts.short)} short of your rhythm, with no good days left for ${counts.short === 1 ? "it" : "them"}.` : null;
   const named = (id: string) => (title(id) ? `“${title(id)}”` : null);
   switch (action.code) {
     case "check":
@@ -125,10 +127,10 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
         : { sentence: `${days(counts.open)} in the next two weeks are open`, detail: `The first one is ${dayWords(action.day, "long")}.`, button: "Fill open days" };
     case "none":
       return action.through
-        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: sending, button: null }
+        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: [sending, short].filter(Boolean).join(" ") || null, button: null }
         : sending
           ? { sentence: "Your next post is on its way to Buffer", detail: "It counts as covered once Buffer accepts it.", button: null }
         : !account.perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: "Set a rhythm" }
-          : { sentence: "Nothing is planned for the next two weeks", detail: null, button: null };
+          : { sentence: "Nothing is planned for the next two weeks", detail: short, button: null };
   }
 }

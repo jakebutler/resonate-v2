@@ -13,14 +13,14 @@ import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
+  feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence, takenDays,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
-import { linkedInAccountFor } from "./linkedInHistory";
+import { linkedInAccountFor } from "./linkedInLink";
 import { getOwnedPost } from "./ownedPost";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
-import { manualPublication, receiptVersion } from "./markedByHand";
+import { manualPublication, publicationOf, receiptVersion } from "./markedByHand";
 import {
   importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy,
 } from "./publicationHold";
@@ -129,8 +129,9 @@ export const overview = query({
     const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
       .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
     const { ordered, before } = candidatesFor(feed);
+    const taken = takenDays(feed);
     const suggestions = suggestForDays({
-      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
+      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null || taken.has(day.day) ? [] : [day.at]))).slice(0, MOST_DATES),
       candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
       promotions: before,
       now: feed.now,
@@ -172,7 +173,7 @@ export const detail = query({
     const historyId = ctx.db.normalizeId("linkedInPosts", id);
     const stored = postId ? await ctx.db.get(postId) : historyId ? await ctx.db.get(historyId) : null;
     if (!stored || stored.userId !== userId) return null;
-    const feed = await loadFeed(ctx, userId, stored.brandId);
+    const feed = await loadFeed(ctx, userId, stored.brandId, undefined, postId);
     const entry = feed.entries.find(({ post }) => post._id === postId);
     const published = feed.history.find((row) => row._id === historyId) ?? null;
     if (!entry && !published) return null;
@@ -272,7 +273,7 @@ export const acceptDates = mutation({
       planned.push({ entry, intent: entry.intent, at, schedule: { scheduledDate, scheduledTime, timezone } });
     }
 
-    const taken = new Set(feedItems(feed, moving).filter((i) => i.state !== "past").map((i) => feedDay(feed, i.at)));
+    const taken = takenDays(feed, moving);
     const rested = promotions(feed, moving);
     for (const row of planned) {
       const { post, articleId, series } = row.entry;
@@ -314,7 +315,7 @@ async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedC
   if (receiptId) {
     const receipt = await ctx.db.get(receiptId);
     if (!receipt || !mine(receipt)) throw refuse("That post is no longer marked as published.", post._id);
-    return markedCopy(ctx, receipt);
+    return markedCopy(ctx, receipt, await linkedInAccountFor(ctx, post.userId, post.brandId));
   }
   const attemptId = ctx.db.normalizeId("v2PublishAttempts", id);
   if (attemptId) {
@@ -342,6 +343,11 @@ async function atAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
     if (copy && sameLinkedInPost(copy.url, url)) return copy;
   }
   return null;
+}
+
+async function saidDifferent(ctx: QueryCtx, post: Doc<"v2Posts">, copy: PublishedCopy) {
+  const answers = await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", post._id)).collect();
+  return answers.some((answer) => answer.publishedId === copy.id && JSON.stringify(answer.texts) === JSON.stringify(matchTexts(post, copy)));
 }
 
 /** The answer was given for this text. Editing the draft, or a newer import, asks again. */
@@ -379,13 +385,15 @@ export const markPosted = mutation({
     // Two drafts can both be the post that went out, but only the owner can say so. An address alone does not.
     if (!chosen && copy?.postId && copy.postId !== post._id && (await ctx.db.get(copy.postId)))
       throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
+    if (!chosen && copy && (await saidDifferent(ctx, post, copy)))
+      throw refuse("You said that LinkedIn post is a different one. Check the address.", post._id);
     const at = copy?.sentAt ?? args.at;
     if (at === undefined || !Number.isFinite(at) || at > Date.now() + 5 * 60_000 || at < Date.UTC(2010, 0, 1))
       throw refuse("Choose the day it went out.", post._id);
     const now = Date.now();
     await ctx.db.insert("manualPublications", {
       userId, brandId: post.brandId, postId: post._id, text: sentText(post), at, url: copy?.url ?? url,
-      publishedId: copy?.id, previousStatus: post.status,
+      publishedId: copy ? await publicationOf(ctx, copy.id) : undefined, previousStatus: post.status,
     });
     // Nothing will be sent for this post, so it must not keep a place in Buffer.
     for (const slot of evidence.reservations)

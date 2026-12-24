@@ -301,6 +301,18 @@ describe("PersistedPublishingPanel", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("leaves out a post that another one already stands for", () => {
+    const marked = (id: string, title: string, postedCopy: boolean) => ({
+      ...unapprovedItem, post: { ...unapprovedItem.post, _id: id, title, status: "published" }, postedAt: Date.now(), postedCopy,
+    });
+    const query = vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((reference, args) =>
+      reference === "publishing:listCalendarItems" ? [marked("a", "First", false), marked("b", "Repeat", true)] : query(reference, args));
+    render(<PersistedPublishingPanel />);
+    expect(screen.getByRole("button", { name: "Details First" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Details Repeat" })).toBeNull();
+  });
+
   it("disables detail Open PR with the current non-visual export review reason", () => {
     const current = { ...blogItem, post: { ...blogItem.post, contentFingerprint: "current-article" } };
     const query = vi.mocked(useQuery).getMockImplementation()!;
@@ -1549,6 +1561,17 @@ describe("PersistedPublishingPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: `Open composer for ${item.post.title}` }));
     expect(screen.getByLabelText("Publishing item detail")).toBeInTheDocument();
     expect(screen.getByLabelText("Date")).toHaveValue("");
+  });
+
+  it("explains an archived editor link without opening the composer", () => {
+    vi.mocked(useQuery).mockImplementation(ref => {
+      if (ref === "publishing:listBrands") return [{brandId:"corvo"}];
+      if (ref === "publishing:getCalendarItem") return {...approvedItem, archivedSeriesId:"series_1"};
+      if (ref === "publishing:listCalendarItems") return [];
+    });
+    render(<PersistedPublishingPanel initialPostId="post_2" />);
+    expect(screen.getByText(/series is archived/i)).toBeVisible();
+    expect(screen.queryByLabelText("Title")).toBeNull();
   });
 
   it("opens a cancelled composer link without changing filters", () => {

@@ -1,3 +1,4 @@
+import { archivedPostIds, archiveVisibility, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
@@ -399,8 +400,10 @@ export async function buildQueuePlan(
   args: { brandId: Doc<"v2Posts">["brandId"]; seriesId?: Id<"postSeries"> },
 ) {
   await requireBrandAccess(ctx, userId, args.brandId);
+  let archived = false;
   if (args.seriesId) {
     const series = await ownedSeries(ctx, userId, args.seriesId);
+    archived = series.archivedAt !== undefined;
     if (series.brandId !== args.brandId)
       throw new Error("Series brand mismatch");
   }
@@ -410,11 +413,13 @@ export async function buildQueuePlan(
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .order("desc")
     .take(501);
+  const {hidden, blocked} = await archiveVisibility(ctx, userId, rows);
   const candidates = [];
   let remaining = capacity.projection.availableForBacklog ?? 0;
   for (const post of rows
     .slice(0, 500)
     .filter((p) => p.brandId === args.brandId && p.channelId === "linkedin")) {
+    if (archived || hidden.has(post._id)) continue;
     if (
       args.seriesId &&
       !(await ctx.db
@@ -438,7 +443,8 @@ export async function buildQueuePlan(
     ) : undefined;
     let dueAt: string | null = null;
     let reason: string | null = null;
-    if (route.kind !== "brand-route") reason = routeRefusal(route);
+    if (blocked.has(post._id)) reason = ARCHIVED_MESSAGE;
+    else if (route.kind !== "brand-route") reason = routeRefusal(route);
     else if (await manualPublication(ctx, post._id)) reason = publicationHoldMessage({ code: "published" });
     else if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;
     else if (
@@ -501,7 +507,7 @@ export async function buildQueuePlan(
   const ownReservations=capacity.destination?await ctx.db.query("queueReservations").withIndex("by_identity",q=>q.eq("identity",destinationIdentity(capacity.destination!))).order("desc").take(501):[];
   return {
     ...capacity,
-    reservations: ownReservations.slice(0,500).filter((r) => r.userId === userId),
+    reservations: ownReservations.slice(0,500).filter((r) => r.userId === userId && !hidden.has(r.postId)),
     claims: capacity.claims.map((c) => ({
       status: c.status,
       providerPostId: c.providerPostId,
@@ -560,12 +566,15 @@ export const lastPlan = query({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     await requireBrandAccess(ctx, userId, args.brandId);
-    return ctx.db
+    const plan = await ctx.db
       .query("queuePlans")
       .withIndex("by_user_and_brand", (q) =>
         q.eq("userId", userId).eq("brandId", args.brandId),
       )
       .order("desc")
       .first();
+    if (!plan) return null;
+    const blocked = await archivedPostIds(ctx, userId);
+    return { ...plan, rows: plan.rows.filter(row => !blocked.has(row.postId)) };
   },
 });

@@ -10,7 +10,7 @@ export async function assertEditorialStorageAccess(ctx: QueryCtx | MutationCtx, 
     if (media.length) {
       if (media.length !== 1) throw new ConvexError({ code: "MEDIA_ACCESS_DENIED", message: "This image is inaccessible." });
       if (!context?.allowPostMediaRead || (context.postId && context.postId !== media[0].postId)) throw new ConvexError({ code: "MEDIA_REUSE_DENIED", message: "Media cannot be reused as another attachment." });
-      await getOwnedPost(ctx,userId,media[0].postId,true);
+      await getOwnedPost(ctx,userId,media[0].postId,"editor-read");
       return;
     }
     // Existing composers retain their legacy storage path. New visual assets

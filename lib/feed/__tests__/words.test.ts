@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { answerWords, excerptWords, needWords, statusFor, viewsWords } from "../words";
 
-const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0 };
+const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0, short: 0 };
 const say = (action: Parameters<typeof answerWords>[0]["action"], over = {}, account?: { sendable: boolean; perWeek: number }) =>
   answerWords({ action, counts: { ...counts, ...over } }, () => "A title", account);
 
@@ -23,6 +23,16 @@ describe("words for the queue", () => {
     expect(needWords("approve", false)).toMatch(/publish it on LinkedIn/);
     const hand = say({ code: "confirm", ids: ["a"] }, { notConfirmed: 1 }, { sendable: false, perWeek: 0 });
     expect(hand).toMatchObject({ sentence: "1 post for you to publish in the next two weeks", button: "Open the first one" });
+  });
+  it("does not call a week covered without saying what it misses", () => {
+    const through = { code: "none" as const, through: "2026-02-19" };
+    expect(say(through, { short: 2 })).toMatchObject({
+      sentence: "Your feed is covered through Thursday, Feb 19", detail: "2 posts short of your rhythm, with no good days left for them.",
+    });
+    expect(say(through, { short: 1, sending: 1 }).detail)
+      .toBe("1 post is still being sent to Buffer. 1 post short of your rhythm, with no good days left for it.");
+    expect(say(through).detail).toBeNull();
+    expect(say({ code: "none", through: null }, { short: 1 }).detail).toMatch(/1 post short/);
   });
   it("offers a rhythm only where none is set", () => {
     expect(say({ code: "none", through: null }, {}, { sendable: false, perWeek: 0 }).button).toBe("Set a rhythm");

@@ -1,3 +1,4 @@
+import { requireActivePost, archiveVisibility } from "./seriesArchive";
 import { assertPostTransition, latestSaveVersion } from "./postSave";
 import { providerScheduleHold } from "./bufferAttempts";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../lib/articleContracts";
@@ -113,6 +114,7 @@ async function own(
   if (!post || post.userId !== userId) throw new Error("Post not found");
   const role = await requireBrandAccess(ctx, userId, post.brandId);
   if (edit && role.role === "viewer") throw new Error("Editor access required");
+  if (edit) await requireActivePost(ctx, post);
   return post;
 }
 export const context = internalQuery({
@@ -228,6 +230,7 @@ export const details = query({
               userId,
               post.brandId,
               post.companionLink.articlePostId,
+              { allowArchived: true },
             )
           : null;
     const receipt = article ? await latestPublication(ctx, article._id) : null;
@@ -268,11 +271,12 @@ export const candidates = query({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .order("desc")
       .take(501);
+    const { blocked } = await archiveVisibility(ctx, userId, rows);
     return {
       posts: rows
         .slice(0, 500)
         .filter(
-          (p) => p.brandId === post.brandId && p.channelId === "corvo-blog",
+          (p) => !blocked.has(p._id) && p.brandId === post.brandId && p.channelId === "corvo-blog",
         ),
       partial: rows.length > 500,
     };

@@ -1,3 +1,4 @@
+import { archiveVisibility, archivedSeriesId, requireActivePost, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { snapshotMedia } from "./bufferValidators";
 import {
   cachedAsset, fresh, inspectMedia, matchesMedia, mediaChanged, mediaDigest, mediaRows,
@@ -56,7 +57,7 @@ import { publicationVisualsValidator } from "./visualWorkflowTables";
 import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
 import { manualPublication, postedByHand } from "./markedByHand";
-import { publicationHold, publicationHoldMessage } from "./publicationHold";
+import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
 import { approvalArticleSignature, publicationMetadataSignature, resolvePublicationSchedule, publicationTransitionRequired } from "../lib/publicationReview";
@@ -575,7 +576,9 @@ export const listPosts = query({
       .query("v2Posts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
+    const { hidden } = await archiveVisibility(ctx, userId, posts);
     const visible = posts
+      .filter(post => !hidden.has(post._id))
       .filter((post) => accessibleBrands.has(post.brandId))
       .filter((post) => !args.brandIds?.length || args.brandIds.includes(post.brandId))
       .filter(
@@ -596,9 +599,9 @@ function isCalendarPost(post: Doc<"v2Posts">) {
   return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
 }
 
-async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2]) {
+async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2], archivedSeriesId?: Id<"postSeries">) {
   const intent = await latestIntent(ctx, post._id);
-  if (intent?.placement === "unplaced") return null;
+  if (!archivedSeriesId && intent?.placement === "unplaced") return null;
   const providerState = intent
     ? await ctx.db
         .query("v2ProviderStates")
@@ -617,6 +620,7 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Paramete
     : [];
   const { route } = await readPublishRoute(ctx, post, cache);
   return {
+    ...(archivedSeriesId && { archivedSeriesId }),
     route: {
       kind: route.kind,
       ...(route.kind === "brand-route" && route.destinationIdentity
@@ -656,7 +660,10 @@ export const getCalendarItem = query({
     const id = ctx.db.normalizeId("v2Posts", postId);
     if (!id) return null;
     const post = await getOwnedPost(ctx, userId, id).catch(() => null);
-    return post && isCalendarPost(post) ? calendarRow(ctx, post) : null;
+    if (!post) return null;
+    const archived = await archivedSeriesId(ctx, post);
+    if (archived) return calendarRow(ctx, post, undefined, archived);
+    return isCalendarPost(post) ? calendarRow(ctx, post) : null;
   },
 });
 
@@ -687,7 +694,7 @@ export const listCalendarItems = query({
     const accessibleBrands = await accessibleBrandIds(ctx, userId);
     let seriesPostIds: Set<string> | null = null;
     if (args.seriesId) {
-      await ownedSeries(ctx, userId, args.seriesId);
+      if ((await ownedSeries(ctx, userId, args.seriesId)).archivedAt !== undefined) return [];
       const links = await ctx.db.query("seriesPostLinks").withIndex("by_series", q => q.eq("seriesId", args.seriesId!)).take(5001);
       if (links.length > 5000) throw new Error("Series is too large for one calendar view; use paginated series entries.");
       seriesPostIds = new Set(links.map(link => link.postId));
@@ -711,7 +718,9 @@ export const listCalendarItems = query({
           .query("v2Posts")
           .withIndex("by_user", (q) => q.eq("userId", userId))
           .collect();
+    const { hidden, blocked } = await archiveVisibility(ctx, userId, posts);
     const filteredPosts = posts
+      .filter(post => !hidden.has(post._id))
       .filter(post => !seriesPostIds || seriesPostIds.has(post._id))
       .filter((post) => accessibleBrands.has(post.brandId))
       .filter(isCalendarPost)
@@ -721,7 +730,7 @@ export const listCalendarItems = query({
       );
 
     const cache: Parameters<typeof readPublishRoute>[2] = new Map();
-    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post, cache)));
+    const hydrated = await Promise.all(filteredPosts.map(post => calendarRow(ctx, post, cache, blocked.get(post._id))));
     return hydrated.filter(row => row !== null).sort((a, b) => b.post.updatedAt - a.post.updatedAt);
   },
 });
@@ -775,7 +784,7 @@ export const getPostById = query({
     const normalizedId = ctx.db.normalizeId("v2Posts", args.postId);
     if (!normalizedId) return null;
     const post = await getOwnedPost(ctx, userId, normalizedId).catch(() => null);
-    return post && { ...post, saveVersion: await latestSaveVersion(ctx, post) };
+    return post && { ...post, archivedSeriesId: await archivedSeriesId(ctx, post) ?? undefined, saveVersion: await latestSaveVersion(ctx, post) };
   },
 });
 
@@ -1097,6 +1106,7 @@ export async function assertPostPublishable(ctx: MutationCtx, post: Doc<"v2Posts
 export async function applyEditorialApproval(ctx: MutationCtx, userId: string, post: Doc<"v2Posts">, approvalState: Doc<"v2Posts">["approvalState"], review?: { expectedArticleSignature?: string; expectedVisualSignature?: string }) {
     const role = await requireBrandAccess(ctx,userId,post.brandId);
     if(post.userId!==userId || role.role === "viewer") throw new Error("Editor access required");
+    await requireActivePost(ctx, post);
     const intent = await latestIntent(ctx, post._id);
     if (approvalState === "approved") refuseUnplaced(intent);
     if (post.blogExportClaimKey) throw new Error("Blog export is pending; reconcile it before editing this version.");
@@ -2152,14 +2162,15 @@ export const bufferLiveSubmissionEnabled = query({
 
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
-  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
+  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean; comparison?: Comparison },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
   confirming = false,
   uploads?: { organizationId: string; media: SnapshotMedia },
 ) {
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
-  const published = await publicationHold(ctx, post);
+  if (await archivedSeriesId(ctx, post)) return { eligible: false as const, reason: ARCHIVED_MESSAGE };
+  const published = await publicationHold(ctx, post, args.comparison);
   if (published) return { eligible: false as const, brandId: post.brandId, reason: publicationHoldMessage(published) };
   const rows = await mediaRows(ctx, post);
   const { route, row } = await readPublishRoute(ctx, post);
@@ -2453,6 +2464,7 @@ export const claimBufferSubmission = internalMutation({
     if (args.reviewed !== undefined) {
       const {post: stored, reason: access} = await bufferAccess(ctx, args.userId, args.postId);
       if (!stored) return refused("Post not found");
+      if (await archivedSeriesId(ctx, stored)) return refused(ARCHIVED_MESSAGE);
       const changed = changedReviewFields(args.reviewed, await buildReviewed(ctx, stored));
       if (changed.length) {
         const labels = changed.map(field => field === "firstComment" ? "first comment" : field);
@@ -3097,6 +3109,7 @@ export const getHeroPreparationContext = internalQuery({
   args: {postId: v.id("v2Posts"), userId: v.string()}, returns: v.any(),
   handler: async (ctx, args) => {
     const post = await getOwnedPost(ctx, args.userId, args.postId);
+    await requireActivePost(ctx, post);
     if (post.channelId !== "corvo-blog" || !post.heroImageStorageId) throw new Error("Save an uploaded hero in the composer first.");
     return post;
   },
@@ -3171,6 +3184,7 @@ export const revalidateBufferClaim = internalMutation({
     if (!post || post.userId !== args.userId) return "Post access changed.";
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
+    if (await archivedSeriesId(ctx, post)) return ARCHIVED_MESSAGE;
     const published = await publicationHold(ctx, post);
     if (published) return publicationHoldMessage(published);
     const { route, row } = await readPublishRoute(ctx, post);

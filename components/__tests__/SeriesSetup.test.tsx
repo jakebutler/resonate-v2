@@ -5,7 +5,7 @@ import { useQuery, useMutation } from "convex/react";
 const mocks = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), start: vi.fn(), save: vi.fn(), step: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.push }) }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useQueries: () => ({sources: []}), useAction: vi.fn(), useQuery: vi.fn(), useMutation: vi.fn() }));
-vi.mock("@/convex/_generated/api", () => ({ api: { seriesDrafting: {draftParts: "draftParts"}, githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels", getNewPostDefaults: "defaults" }, voice: { listForBrand: "voice" } } }));
+vi.mock("@/convex/_generated/api", () => ({ api: { series: { restore: "restore" }, seriesDrafting: {draftParts: "draftParts"}, githubSources: { importIssue: "importIssue" }, seriesSources: { listSources: "listSources", attachSource: "attachSource" }, seriesSetup: { start: "start", saveBasics: "save", get: "get", setStep: "step" }, publishing: { listChannels: "channels", getNewPostDefaults: "defaults" }, voice: { listForBrand: "voice" } } }));
 const data = { series: { _id: "series_1", title: "Lantern", brandId: "corvo", setupStep: "sources" }, campaignId: "campaign_1", step: "sources", basics: { title: "Lantern", brandId: "corvo", partCount: 5, brandLocked: false, partCountLocked: false }, voice: { state: "not-set-up" }, modelActionsDisabled: true, account: null };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -193,4 +193,15 @@ it("offers the three formats and saves the selected article format", async () =>
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Lantern" } });
   fireEvent.blur(screen.getByRole("textbox", { name: "Title" }));
   await waitFor(() => expect(mocks.start).toHaveBeenCalledWith({ title: "Lantern", brandId: "corvo", partCount: 5, format: "linkedin-article" }));
+});
+
+it("offers restore instead of editing an archived setup link", async () => {
+  const restore = vi.fn();
+  vi.mocked(useMutation).mockReturnValue(restore as never);
+  vi.mocked(useQuery).mockReturnValue({ ...data, series: { ...data.series, archivedAt: 2, canEdit: true } });
+  render(<SeriesSetup initialSeriesId="series_1" />);
+  expect(screen.getByText(/series is archived/i)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Restore"}));
+  await waitFor(() => expect(restore).toHaveBeenCalledWith({seriesId:"series_1"}));
+  expect(screen.queryByLabelText(/GitHub issue link/)).toBeNull();
 });

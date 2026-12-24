@@ -19,8 +19,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-async function fixture(count = 10, limit = 10) {
-  const t = convexTest(schema, modules);
+async function fixture(count = 10, limit = 10, transactionLimits = false) {
+  const t = convexTest({ schema, modules, transactionLimits });
   const user = t.withIdentity({ subject: "editor" });
   await user.mutation(api.publishing.seedMvpWorkspace, {});
   const destination = {
@@ -273,6 +273,30 @@ describe("explicit reviewed queue execution", () => {
     });
     const changed = await review(f, [f.posts[2]]);
     await f.user.action(api.bufferLive.queueSelected, { reviewId: changed });
+    expect(p.creates()).toBe(8);
+  });
+  it("reviews and sends eight posts beside a long history without reading it again for each", async () => {
+    const f = await fixture(10, 10, true);
+    gates();
+    const p = provider();
+    // Two hundred sends of about ten kilobytes each, to be compared with every post.
+    for (let part = 0; part < 4; part++)
+      await f.t.run(async (ctx) => {
+        const [intent] = await ctx.db.query("v2PublishingIntents").take(1);
+        for (let n = 0; n < 50; n++)
+          await ctx.db.insert("v2PublishAttempts", {
+            postId: intent.postId, intentId: intent._id, userId: "editor", providerId: "buffer", status: "permanent-failure",
+            idempotencyKey: `old-${part}-${n}`, retryCount: 0, createdAt: Date.now(), updatedAt: Date.now(),
+            submissionSnapshot: {
+              postId: intent.postId, brandId: "corvo", channelId: "linkedin", title: "Old", content: `Old ${part} ${n}`, timezone: "UTC",
+            },
+            sanitizedResponse: { filler: "x".repeat(10_000) },
+          });
+      });
+    const reviewId = await review(f);
+    const read = () => f.user.query(api.queueRelease.latest, { brandId: "corvo", seriesId: f.seriesId });
+    expect((await read()).rows.every((r) => r.status === "ready" && !r.staleReason)).toBe(true);
+    await f.user.action(api.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
   });
   it("stops on an external queue-full race and holds untouched rows without retrying successful posts", async () => {

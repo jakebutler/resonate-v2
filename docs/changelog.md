@@ -5946,6 +5946,26 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - codex/humanizer-upstream-5-0-2
 
+## 12/23/2026 16:47:05 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/seriesDrafting.test.ts
+- M	convex/seriesArchive.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/seriesDrafting.test.ts
+- M  convex/seriesArchive.ts
+
+### Branch
+
+- codex/series-archive
+
 ## 12/23/2026 15:39:35 PST
 
 ### Summary
@@ -6551,7 +6571,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/queue-feed
 
-## 12/24/2026 02:02:59 PST
+## 12/24/2026 05:35:42 PST
 
 ### Summary
 
@@ -6559,36 +6579,42 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/__tests__/PersistedPublishingPanel.structure.test.tsx
 - M	components/__tests__/PersistedPublishingPanel.test.tsx
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FillPanel.tsx
-- M	components/feed/PostPanel.tsx
-- A	components/feed/PostedOutside.tsx
-- A	components/feed/__tests__/FeedPage.test.tsx
-- M	components/publishing/PublishingCalendar.tsx
 - M	components/publishing/useCalendarState.ts
-- M	e2e/queue.spec.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	e2e/test-support/fixtures/seriesUrlFilters.fixture.ts
-- A	lib/feed/__tests__/words.test.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- A	convex/linkedInLink.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queueRelease.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
 
 ### Working Tree Snapshot
 
-- M  components/__tests__/PersistedPublishingPanel.structure.test.tsx
 - M  components/__tests__/PersistedPublishingPanel.test.tsx
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/PostPanel.tsx
-- A  components/feed/PostedOutside.tsx
-- A  components/feed/__tests__/FeedPage.test.tsx
-- M  components/publishing/PublishingCalendar.tsx
 - M  components/publishing/useCalendarState.ts
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  e2e/test-support/fixtures/seriesUrlFilters.fixture.ts
-- A  lib/feed/__tests__/words.test.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- A  convex/linkedInLink.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queueRelease.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
 
 ### Branch
 
-- feat/queue-screen
+- feat/queue-feed

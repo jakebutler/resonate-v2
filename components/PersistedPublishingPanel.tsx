@@ -110,7 +110,9 @@ export function PersistedPublishingPanel({
         }
       >
         <PublishingCalendar calendar={calendar} actions={actions} devMode={devMode} scheduleEditor={scheduleEditor} />
-        {selectedItem && (
+        {selectedItem?.archivedSeriesId ? (
+          <Notice>This series is archived. <Link className="underline" href={`/series?seriesId=${selectedItem.archivedSeriesId}`}>Open series</Link></Notice>
+        ) : selectedItem && (
           <div className="order-1 min-w-0 lg:order-2">
             {!listedItem && !loading && <p role="status" className="mb-2 text-sm">This post is hidden by your filters.</p>}
             <PublishingDetailDrawer
@@ -164,6 +166,8 @@ export function SeriesPostReview({ seriesId, postId }: { seriesId?: string; post
   if (isLoading || (requested && (setup === undefined || item === undefined || (setup && !entries)))) {
     return <PageContainer width="narrow"><p role="status">Loading post…</p></PageContainer>;
   }
+  if (setup?.series.archivedAt !== undefined || item?.archivedSeriesId)
+    return <PageContainer width="narrow"><Notice>This series is archived. <Link className="underline" href={`/series?seriesId=${item?.archivedSeriesId ?? seriesId}`}>Open series</Link></Notice></PageContainer>;
   if (!setup || !entry || !item || item.post._id !== postId || item.post.channelId !== "linkedin" ||
     item.post.sourceCampaignId !== setup.campaignId || item.post.brandId !== setup.basics.brandId) {
     return <PageContainer width="narrow"><EmptyState title="This post is unavailable"

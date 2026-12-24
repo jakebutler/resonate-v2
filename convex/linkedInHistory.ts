@@ -9,8 +9,9 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { claimPollLock, readBufferControl } from "./bufferDelivery";
-import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
+import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
+import { linkedInAccountFor, stillLinked } from "./linkedInLink";
 import { linkAddresses, matchMarked, MATCH_DAYS_MS } from "./markedByHand";
 
 type Reader = QueryCtx | MutationCtx;
@@ -21,33 +22,6 @@ export const MONTHLY_RESERVE = 300;
 const REQUESTS_PER_RUN = 60;
 const CALENDAR_ROWS = 300;
 const ADDRESS_ROWS = 1000;
-
-/**
- * True while the person still holds the membership the account was linked with.
- * Anyone can join a brand again, so a new membership needs a new link.
- */
-async function stillLinked(ctx: Reader, account: Doc<"linkedInAccounts">, edit = false) {
-  const access = await requireBrandAccess(ctx, account.userId, account.brandId).catch(() => null);
-  return access?._id === account.membershipId && !(edit && access.role === "viewer");
-}
-
-/**
- * The one real account this person is linked to for a brand. Membership alone
- * never links. A link made with an earlier membership has lapsed: that is not
- * the same as never having linked one, so sending has to stop for it.
- */
-export async function linkedInLink(ctx: Reader, userId: string, brandId: BrandId) {
-  await requireBrandAccess(ctx, userId, brandId);
-  const rows = await ctx.db
-    .query("linkedInAccounts")
-    .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
-    .take(2);
-  if (rows.length > 1) throw new Error("More than one LinkedIn account is linked to this brand.");
-  if (!rows[0]) return { account: null, lapsed: false };
-  return (await stillLinked(ctx, rows[0])) ? { account: rows[0], lapsed: false } : { account: null, lapsed: true };
-}
-export const linkedInAccountFor = async (ctx: Reader, userId: string, brandId: BrandId) =>
-  (await linkedInLink(ctx, userId, brandId)).account;
 
 export function historyRows(ctx: Reader, account: Doc<"linkedInAccounts">, from = 0, to = Infinity) {
   return ctx.db
@@ -422,7 +396,7 @@ export const published = query({
         .withIndex("by_user_brand_and_time", (q) =>
           q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - MATCH_DAYS_MS).lt("at", to + MATCH_DAYS_MS))
         .take(CALENDAR_ROWS);
-      const { claimed } = await matchMarked(ctx, receipts, list);
+      const { claimed } = await matchMarked(ctx, receipts, list, account);
       rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !claimed.has(row._id)));
     }
     return {

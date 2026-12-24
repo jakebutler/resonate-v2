@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { requireUserId } from "./campaignAccess";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { ARCHIVED_MESSAGE } from "./seriesArchive";
 import type { Id } from "./_generated/dataModel";
 import { POST_MEDIA_MAX_BYTES } from "../lib/postMedia";
 
@@ -72,6 +73,7 @@ export const uploadPostMedia = httpAction(async (ctx, request) => {
       } catch { /* A failed cleanup needs operational reconciliation. */ }
     }
     const data = error instanceof ConvexError ? error.data : null;
+    if (data === ARCHIVED_MESSAGE) return json({ code: "POST_ARCHIVED", message: ARCHIVED_MESSAGE }, 409);
     if (data && typeof data === "object" && "code" in data && "message" in data && typeof data.code === "string" && typeof data.message === "string") {
       const status = data.code === "UNAUTHORIZED" ? 401 : /ACCESS|EDITOR/.test(data.code) ? 403 : data.code === "MEDIA_TOO_LARGE" ? 413 : /SAVE_|MEDIA_LIMIT/.test(data.code) ? 409 : 400;
       return json({ code: data.code, message: data.message }, status);

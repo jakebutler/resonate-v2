@@ -134,7 +134,8 @@ export const get = query({
       const campaignPost = await ctx.db.query("v2Posts").withIndex("by_user_and_campaign", q => q.eq("userId", userId).eq("sourceCampaignId", campaign._id)).first();
       if (!materialization && !linkedPost && !campaignPost) step = "outline";
     }
-    return { series, campaignId: campaign._id, step,
+    const access = await requireBrandAccess(ctx, userId, series.brandId);
+    return { series: { ...series, canEdit: access.role !== "viewer" }, campaignId: campaign._id, step,
       basics: { format: formatForSeries(parts[0]?.channel), title: series.title, brandId: series.brandId, partCount: parts.length, brandLocked: campaign.corpusIds.length > 0, partCountLocked: shape.status === "accepted" || parts.some(part => !!part.title?.trim()) },
       voice, modelActionsDisabled: voice.state !== "chosen",
       account: account ? { name: account.socialAccountLabel || account.label, channelId: account.channelId } : null };
@@ -144,11 +145,11 @@ export const listInSetup = query({
   args: {},
   handler: async ctx => {
     const userId = await requireUserId(ctx);
-    const rows = await ctx.db.query("postSeries").withIndex("by_user", q => q.eq("userId", userId)).order("desc").collect();
+    const rows = await ctx.db.query("postSeries").withIndex("by_user_archive", q => q.eq("userId", userId).eq("archivedAt", undefined)).order("desc").collect();
     const visible = [];
     for (const row of rows) {
       if (row.kind !== "sequence" || !row.setupStep || row.setupStep === "done") continue;
-      try { await requireBrandAccess(ctx, userId, row.brandId); visible.push(row); } catch { /* Revoked brands are omitted. */ }
+      try { const access = await requireBrandAccess(ctx, userId, row.brandId); visible.push({...row, canEdit: access.role !== "viewer"}); } catch { /* Revoked brands are omitted. */ }
     }
     return visible;
   },
