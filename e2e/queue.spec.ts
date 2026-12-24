@@ -447,4 +447,19 @@ test("a note that was typed for a post is still there after the form was closed"
   await shot(page, "writing-unsent");
   await page.getByRole("button", { name: "Go on writing" }).click();
   await expect(note).toHaveValue("The crew was tired.");
+  // Letting go of it asks first, with the note in full.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Throw it away" }).click();
+  const asked = page.getByRole("dialog", { name: "Throw this note away?" });
+  await expect(asked.getByText("The crew was tired.", { exact: true })).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-writing-throw-away.png" });
+  await asked.getByRole("button", { name: "Keep it" }).click();
+  await expect(asked).toHaveCount(0);
+  await page.getByRole("button", { name: "Throw it away" }).click();
+  await asked.getByRole("button", { name: "Throw it away" }).click();
+  await expect(page.getByText(/^You typed “/)).toHaveCount(0);
+  // The page can be used again.
+  await page.getByRole("button", { name: /^Write a post for/ }).first().click();
+  await expect(note).toHaveValue("");
 });

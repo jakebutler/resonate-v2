@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 14:10:52 PST
+Last updated: 12/24/2026 14:22:45 PST
 
 ## State
 
@@ -16,22 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3b76511 Merge main into feat/article-posts-screen
+- b6fb890 Keep a retried order in its place, and tell orders apart by their note
 
 ## Recent Commits
 
+- b6fb890 Keep a retried order in its place, and tell orders apart by their note
 - 3b76511 Merge main into feat/article-posts-screen
 - e06f925 Keep each kept note in its place, and show how it starts
 - efb0b93 Merge pull request #397 from jakebutler/feat/confirm-ahead
 - 6c5cd8f Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
-- 6b8a5a4 Keep what was typed for a post when its form is closed
 
 ## Local Working Tree
 
 - M  components/feed/JobNotice.tsx
 - M  components/feed/WritePanel.tsx
 - M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
+- M  e2e/queue.spec.ts
 
 ## Next Agent Pickup
 

@@ -175,7 +175,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
       </FormField>
       {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and open it again. Your note is kept.</Notice>
           : <p role="status" className="text-rs-ink-muted">Reading the article…</p>
-        : !choices.length && !locked ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas">Save an idea</Link></Button>}>
+        : !choices.length && !locked ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas" target="_blank" rel="noreferrer">Save an idea</Link></Button>}>
             There is nothing to start from. This article has no part that is long enough, and there is no newer article on its subject and no saved idea to use.</Notice>
         : <fieldset className="space-y-2">
           <legend className="font-medium">Start from</legend>
@@ -237,7 +237,11 @@ export function WritePanel({ page, failed, home, onClose, ...form }: Omit<FormPr
         {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
       </SheetHeader>
       {page ? begun ? <WriteForm {...form} page={page} onClose={close} onFill={(now) => { left.current = now; }} />
-          : <div className="p-4"><Notice>{noArticles(page)}</Notice></div>
+          : <div className="space-y-4 p-4"><Notice>{noArticles(page)}</Notice>
+              {form.request.note?.trim() && <section className="space-y-1">
+                <h3 className="font-medium">Your note is kept</h3>
+                <p className="break-words whitespace-pre-wrap">{form.request.note.trim()}</p>
+              </section>}</div>
         : <div className="p-4">{failed ? <Notice tone="danger">Your articles could not be loaded. Close this and try again.</Notice>
           : <p role="status" className="text-rs-ink-muted">Finding your articles…</p>}</div>}
     </SheetContent>

@@ -1105,6 +1105,7 @@ describe("writing a new post", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(fx.close).toHaveBeenCalledTimes(1);
     press("Leave it", within(screen.getByText(/^The draft about “About tide”, .+: Nothing was saved/).closest<HTMLElement>("[data-tone]")!));
+    await throwAway("A long thought.");
     expect(fx.close).toHaveBeenLastCalledWith({ requestId: "older" });
     const told = fx.close.mock.calls.map(([args]) => args.requestId);
     expect(new Set(told).size).toBe(told.length);
@@ -1155,6 +1156,13 @@ describe("writing a new post", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   };
   const kept = () => screen.queryByText(/^You typed “/);
+  /** Says yes to throwing away what the question shows. */
+  const throwAway = async (words: string) => {
+    const asked = within(await screen.findByRole("dialog", { name: "Throw this note away?" }));
+    expect(asked.getByText(words)).toBeVisible();
+    press("Throw it away", asked);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
 
   it("keeps a note that was typed when the form is closed without an order", async () => {
     render(<FeedPage />);
@@ -1219,7 +1227,7 @@ describe("writing a new post", () => {
   it("forgets a note that was typed once the owner throws it away or empties it", async () => {
     render(<FeedPage />);
     let panel: ReturnType<typeof within>;
-    for (const away of [() => press("Throw it away"), async () => {
+    for (const away of [async () => { press("Throw it away"); await throwAway("Half a thought."); }, async () => {
       press("Go on writing");
       const again = within(await screen.findByRole("dialog"));
       fireEvent.change(note(again), { target: { value: " " } });
@@ -1244,6 +1252,7 @@ describe("writing a new post", () => {
     expect(note(panel)).toHaveValue("One thought.");
     await close(panel);
     fireEvent.click(screen.getAllByRole("button", { name: "Throw it away" })[0]);
+    await throwAway("One thought.");
     expect(kept()).toHaveTextContent("You typed “Another thought, and this one goes on for a good while befor…” for a post");
     press("Go on writing");
     expect(note(within(await screen.findByRole("dialog")))).toHaveValue(long);
@@ -1303,6 +1312,7 @@ describe("writing a new post", () => {
       expect(words()).toEqual(before);
     }
     fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
+    await throwAway("A long thought.");
     expect(words()).toEqual([before[1]]);
   });
 
@@ -1322,8 +1332,77 @@ describe("writing a new post", () => {
     await close(panel);
     expect(words()).toEqual(before);
     fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
+    await throwAway("Note one");
     expect(words()).toEqual([before[1]]);
     expect(fx.close.mock.calls.map(([args]) => args.requestId)).not.toContain("two");
+  });
+
+  it("shows the whole note before it throws one away, because two notices can look alike", async () => {
+    const start = "The same sixty characters open both of these notes, word for word, and then";
+    const made = (requestId: string, end: string) => order({ state: "failed", problem: "Nothing was saved." }, { requestId, note: `${start} ${end}` });
+    const [one, two, again] = [made("one", "the first ends."), made("two", "the second ends."), made("again", "the first ends.")];
+    fx.orders = [one, two];
+    const ui = render(<FeedPage />);
+    const words = () => screen.getAllByText(/^The draft about/).map((notice) => notice.textContent);
+    expect(words()[0]).toBe(words()[1]);
+    const ask = async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
+      return within(await screen.findByRole("dialog", { name: "Throw this note away?" }));
+    };
+    // Read, and kept.
+    let asked = await ask();
+    expect(asked.getByText(`${start} the first ends.`)).toBeVisible();
+    press("Keep it", asked);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Another tab tries the first one again, and now the second one is on top.
+    fx.orders = [two, again];
+    ui.rerender(<FeedPage />);
+    asked = await ask();
+    expect(asked.getByText(`${start} the second ends.`)).toBeVisible();
+    expect(fx.close).not.toHaveBeenCalled();
+    // The question stays about its own note when the notices change places under it.
+    fx.orders = [made("new", "a third ends."), again, two];
+    ui.rerender(<FeedPage />);
+    await throwAway(`${start} the second ends.`);
+    expect(fx.close.mock.calls).toEqual([[{ requestId: "two" }]]);
+    // A page that was just loaded has the newest first.
+    ui.unmount();
+    fx.orders = [again, one];
+    render(<FeedPage />);
+    expect((await ask()).getByText(`${start} the first ends.`)).toBeVisible();
+  });
+
+  it("asks about the note that was changed last, and nothing when there is none", async () => {
+    fx.orders = [order({ state: "failed", problem: "Nothing was saved." })];
+    const ui = render(<FeedPage />);
+    press("Open it again");
+    const panel = within(await screen.findByRole("dialog"));
+    fireEvent.change(note(panel), { target: { value: "A longer thought." } });
+    await close(panel);
+    press("Leave it");
+    await throwAway("A longer thought.");
+    expect(fx.close.mock.calls).toEqual([[{ requestId: "kept" }]]);
+    ui.unmount();
+    fx.orders = [order({ state: "failed", problem: "Nothing was saved." }, { requestId: "bare", note: " " })];
+    render(<FeedPage />);
+    press("Leave it");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fx.close).toHaveBeenLastCalledWith({ requestId: "bare" });
+  });
+
+  it("shows a kept note when no article is left to write about", async () => {
+    fx.orders = [order({ state: "failed", problem: "Nothing was saved." })];
+    const base = withArticles();
+    fx.answer = { ...base, complete: true, articles: [] };
+    render(<FeedPage />);
+    press("Open it again");
+    const panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByText("None of this account’s articles is confirmed as live.")).toBeVisible();
+    expect(panel.getByText("A long thought.")).toBeVisible();
+    fireEvent.click(panel.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(/^The draft about “About tide”, with your note/)).toBeVisible();
+    expect(fx.close).not.toHaveBeenCalled();
   });
 
   it("keeps a note in its place when a draft that was ordered with it fails", async () => {
@@ -1604,6 +1683,8 @@ describe("writing a new post", () => {
     const panel = await start();
     expect(panel.getByText(/^There is nothing to start from\./)).toBeVisible();
     expect(panel.getByRole("link", { name: "Save an idea" })).toHaveAttribute("href", "/ideas");
+    // The note in this form stays where it is.
+    expect(panel.getByRole("link", { name: "Save an idea" })).toHaveAttribute("target", "_blank");
     expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
   });
 
