@@ -6072,3 +6072,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-media-editor
+
+## 12/23/2026 17:02:01 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	.github/workflows/feature-verification.yml
+- M	.github/workflows/test.yml
+- M	scripts/__tests__/e2e-bypass.test.ts
+- M	scripts/e2e-bypass.mjs
+
+### Working Tree Snapshot
+
+- M  .github/workflows/feature-verification.yml
+- M  .github/workflows/test.yml
+- M  scripts/__tests__/e2e-bypass.test.ts
+- M  scripts/e2e-bypass.mjs
+
+### Branch
+
+- feat/linkedin-media-editor

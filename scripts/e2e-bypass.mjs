@@ -20,6 +20,7 @@ export function e2eBypassEnv(base) {
   const env = {
     ...base,
     NEXT_PUBLIC_CONVEX_URL: "https://convex.test",
+    NEXT_PUBLIC_CONVEX_SITE_URL: "https://convex.test",
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuYWNjb3VudHMuZGV2JA==",
     CLERK_SECRET_KEY: "sk_test_ci_placeholder",
     // playwright.config.ts prefers the _DEV key, so it needs replacing too.
