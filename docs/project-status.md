@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 14:57:10 PST
+Last updated: 12/24/2026 14:31:59 PST
 
 ## State
 
@@ -16,35 +16,19 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 9b82081 Keep a yes for a full Buffer, and send it once there is a place (switched off)
+- 368bec6 Show a typed note in full before it is thrown away
 
 ## Recent Commits
 
-- 9b82081 Keep a yes for a full Buffer, and send it once there is a place (switched off)
-- 9485335 Merge remote-tracking branch 'origin/main' into feat/send-confirmations
+- 368bec6 Show a typed note in full before it is thrown away
+- b6fb890 Keep a retried order in its place, and tell orders apart by their note
+- 3b76511 Merge main into feat/article-posts-screen
+- e06f925 Keep each kept note in its place, and show how it starts
 - efb0b93 Merge pull request #397 from jakebutler/feat/confirm-ahead
-- 8e707b9 Merge remote-tracking branch 'origin/main' into feat/send-confirmations
-- 48b1880 Go by the limit Buffer reports instead of asking for it every 30 days
 
 ## Local Working Tree
 
-- M  convex/__tests__/feedWatch.test.ts
-- M  convex/__tests__/helpers/topUp.fixture.ts
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpAlerts.test.ts
-- M  convex/__tests__/topUpMonth.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
-- M  convex/feedWatch.ts
-- M  convex/linkedInImport.ts
-- M  convex/publishReadiness.ts
-- M  convex/queuePlanning.ts
-- M  convex/sendConfirmations.ts
-- M  convex/topUp.ts
-- M  convex/topUpRun.ts
-- M  lib/feed/__tests__/email.test.ts
-- M  lib/feed/email.ts
-- M  lib/readBufferQueue.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
+- M  e2e/queue.spec.ts
 
 ## Next Agent Pickup
 
@@ -53,4 +37,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/send-confirmations
+- feat/article-posts-screen

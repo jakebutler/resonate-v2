@@ -437,6 +437,12 @@ describe("what became of an order", () => {
     expect(await states()).toEqual([["two", "failed"]]);
     // Closing says it was read. The same click still gives the same draft.
     expect(await f.write(tide, start, { requestId: "one" })).toMatchObject({ postId });
+    // However many came after it.
+    await f.t.run(async (ctx) => {
+      const copy = Object.fromEntries(Object.entries((await ctx.db.get(run._id))!).filter(([key]) => !key.startsWith("_"))) as typeof run;
+      for (let n = 0; n < 60; n++) await ctx.db.insert("articlePostRuns", { ...copy, requestId: `later-${n}`, startedAt: copy.startedAt + 1, closed: true });
+    });
+    expect(await states()).toEqual([["two", "failed"]]);
     vi.setSystemTime(NOW + 8 * 86_400_000);
     expect(await states()).toEqual([]);
   });
