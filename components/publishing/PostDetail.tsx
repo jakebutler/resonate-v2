@@ -621,7 +621,7 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
           {accountOpen && <>
             <BufferDestinationPanel brandId={post.brandId} post={post} hideReview />
             <a className="inline-block text-rs-action underline"
-              href={`/queue?brandId=${encodeURIComponent(post.brandId)}`}>Review queue limits</a>
+              href={`/queue?brandId=${encodeURIComponent(post.brandId)}&section=limits`}>Change the queue limit</a>
             {attempted && <DeliveryReceiptPanel postId={post._id} />}
           </>}
         </details>

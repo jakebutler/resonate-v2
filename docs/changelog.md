@@ -6818,3 +6818,181 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 06:59:08 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedAccount.tsx
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/NeedsYou.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- A	components/feed/usePin.ts
+- A	components/feed/useReturnFocus.ts
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	convex/__tests__/feed.test.ts
+- M	convex/feed.ts
+- M	e2e/queue.spec.ts
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/NeedsYou.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- A  components/feed/usePin.ts
+- A  components/feed/useReturnFocus.ts
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/feed.test.ts
+- M  convex/feed.ts
+- M  e2e/queue.spec.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen
+
+## 12/24/2026 07:19:31 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/feed/usePin.ts
+- A	components/feed/usePostDetail.ts
+- M	components/feed/useSave.ts
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	components/publishing/useCalendarState.ts
+- M	docs/verification/reports/evidence/lm-02/empty-390.png
+- M	docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M	docs/verification/reports/evidence/lm-02/three-images-390.png
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/usePin.ts
+- A  components/feed/usePostDetail.ts
+- M  components/feed/useSave.ts
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  components/publishing/useCalendarState.ts
+- M  docs/verification/reports/evidence/lm-02/empty-390.png
+- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M  docs/verification/reports/evidence/lm-02/three-images-390.png
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen
+
+## 12/24/2026 07:19:55 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	docs/verification/reports/evidence/lm-02/empty-390.png
+- M	docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M	docs/verification/reports/evidence/lm-02/three-images-390.png
+
+### Working Tree Snapshot
+
+- M  docs/verification/reports/evidence/lm-02/empty-390.png
+- M  docs/verification/reports/evidence/lm-02/schedule-review-390.png
+- M  docs/verification/reports/evidence/lm-02/three-images-390.png
+
+### Branch
+
+- feat/queue-screen
+
+## 12/24/2026 07:31:11 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/FeedAccount.tsx
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FeedWeeks.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/NeedsYou.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/feed/useSave.ts
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/FeedAccount.tsx
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FeedWeeks.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/NeedsYou.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/useSave.ts
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/queue-screen

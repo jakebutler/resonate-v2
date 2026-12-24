@@ -28,19 +28,6 @@ registerSyncFixture<SeriesUrlFiltersFixture>("series-url-filters", () => {
         if (path === "publishing:listCalendarItems") return [];
         if (path === "publishing:bufferLiveSubmissionEnabled")
           return { enabled: false };
-        if (path === "queuePlanning:plan")
-          return {
-            projection: {
-              unknown: "Destination is unverified; refresh Connections.",
-              availableForBacklog: null,
-            },
-            destination: null,
-            snapshot: null,
-            constraint: null,
-            reservations: [],
-            candidates: [],
-            partial: false,
-          };
         return null;
       },
       onQuery: (path, args) =>

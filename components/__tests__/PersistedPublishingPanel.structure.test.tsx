@@ -91,12 +91,14 @@ beforeEach(() => {
   queryCalls.length = 0;
   vi.mocked(useQuery).mockImplementation((reference, args) => {
     const name = getFunctionName(reference);
-    queryCalls.push([name, args]);
+    // Its range is in the runner’s own timezone. e2e/queue.spec.ts covers it.
+    if (name !== "linkedInHistory:published") queryCalls.push([name, args]);
     if (args === "skip") return undefined;
     const values = args as { brandIds?: string[]; postId?: string; fileId?: string };
     switch (name) {
       case "publishing:listBrands": return [{ _id: "corvo", name: "Corvo Labs" }];
       case "series:list": return [];
+      case "linkedInHistory:published": return { posts: [], partial: false };
       case "publishing:listCalendarItems": return empty ? [] : allItems.filter(item => values.brandIds?.includes(item.post.brandId));
       case "publishing:getCalendarItem": return allItems.find(item => item.post._id === values.postId) ?? null;
       case "publishing:bufferLiveSubmissionEnabled": return { enabled: true };

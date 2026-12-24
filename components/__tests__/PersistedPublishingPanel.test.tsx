@@ -40,6 +40,7 @@ vi.mock("@/convex/_generated/api", () => ({
     postMedia: {list:"postMedia:list",setAltText:"postMedia:setAltText",setDecorative:"postMedia:setDecorative",remove:"postMedia:remove",reorder:"postMedia:reorder"},
     articlePublication:{refresh:"articlePublication:refresh"},
     series: {list:"series:list"},
+    linkedInHistory: {published:"linkedInHistory:published"},
     publishing: {
       getApprovalReview: "publishing:getApprovalReview",
       listBrands: "publishing:listBrands",
@@ -650,11 +651,17 @@ describe("PersistedPublishingPanel", () => {
   });
 
   it("keeps the grid for empty results and resets changed or fully unchecked filters", () => {
+    let outside: unknown = undefined;
     vi.mocked(useQuery).mockImplementation(ref => {
       if (ref === "publishing:listBrands") return [{brandId: "corvo"}];
       if (ref === "publishing:listCalendarItems") return [];
+      if (ref === "linkedInHistory:published") return outside;
     });
-    render(<PersistedPublishingPanel />);
+    const ui = render(<PersistedPublishingPanel />);
+    // Posts from LinkedIn may still come. Only then is it known to be empty.
+    expect(screen.queryByText("Your calendar is empty")).toBeNull();
+    outside = { posts: [], partial: false };
+    ui.rerender(<PersistedPublishingPanel />);
     expect(screen.getByText("Your calendar is empty")).toBeInTheDocument();
     expect(document.querySelector('[aria-current="date"]')).toHaveTextContent("10");
     for (const name of ["FreshProof", "Personal", "Corvo Labs", "the lower dB"]) {
@@ -674,6 +681,7 @@ describe("PersistedPublishingPanel", () => {
         return {editableBrandIds: options.editable ?? ["corvo", "freshproof"], lastCreatedBrandId:"corvo"};
       }
       if (ref === "publishing:listCalendarItems") return options.empty ? [] : [unapprovedItem];
+      if (ref === "linkedInHistory:published") return { posts: [], partial: false };
       if (ref === "publishing:getCalendarItem" && (args as {postId?:string}).postId === "post_new") return created;
     });
   }

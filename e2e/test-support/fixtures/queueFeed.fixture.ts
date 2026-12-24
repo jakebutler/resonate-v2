@@ -1,0 +1,195 @@
+import { feedAnswer } from "../../../lib/feed/answer";
+import { feedState, type FeedNeed, type FeedStatus } from "../../../lib/feed/classify";
+import { feedWeeks, MOST_DATES, type FeedCadence } from "../../../lib/feed/schedule";
+import { orderCandidates, suggestForDays, type Candidate } from "../../../lib/feed/suggest";
+import { scheduleToUtcIso } from "../../../lib/schedules";
+import { SyncMutationFailure } from "../mockConvexSync";
+import { registerSyncFixture } from "./registry";
+
+/** A Monday morning in Los Angeles. */
+export const QUEUE_NOW = Date.parse("2035-02-05T17:00:00Z");
+const DAY = 86_400_000;
+const zone = "America/Los_Angeles";
+const at = (day: string, time = "09:00") => Date.parse(scheduleToUtcIso({ scheduledDate: day, scheduledTime: time, timezone: zone }));
+
+type Post = {
+  id: string; title: string; content: string; status: FeedStatus; need: FeedNeed | null; at: number | null;
+  article?: string; approved?: boolean; series?: { id: string; title: string; kind: "article" | "sequence"; order: number }[];
+  url?: string; impressions?: number; asks?: string; receipt?: string; previous?: Pick<Post, "status" | "need" | "at">;
+};
+type Published = { id: string; text: string; at: number; url: string; impressions: number; article?: string };
+export type QueueFeedFixture = {
+  calls: { path: string; args: Record<string, unknown> }[];
+  posts: Post[];
+  history: Published[];
+  cadence: FeedCadence & { saved: boolean };
+  buffer: { used: number | null; limit: number | null };
+  role: "editor" | "viewer";
+  sendable: boolean;
+  linkAgain: boolean;
+  complete: boolean;
+  refuse?: { message: string; postId?: string };
+  push: () => void;
+};
+
+const tides = { id: "tide-series", title: "Reading the tide", kind: "sequence" as const };
+const words = (topic: string) => `${topic}.\n\nWe changed one thing at the harbor this winter and wrote down what happened, week by week.\n\nThe short version: small habits beat big plans.`;
+export const queuePosts = (): Post[] => [
+  { id: "live-1", title: "Why we log every tide", content: words("Why we log every tide"), status: "live", need: null, at: at("2035-02-01"), url: "https://www.linkedin.com/feed/update/urn:li:share:1", impressions: 1204, article: "logbook" },
+  { id: "queued-1", title: "The logbook that saved a season", content: words("The logbook that saved a season"), status: "in-buffer", need: null, at: at("2035-02-06"), article: "logbook" },
+  { id: "part-1", title: "Reading the tide, part 1: what the numbers hide", content: words("What the numbers hide"), status: "not-confirmed", need: "send", at: at("2035-02-07"), approved: true, series: [{ ...tides, order: 1 }] },
+  { id: "part-2", title: "Reading the tide, part 2: the wind changes everything", content: words("The wind changes everything"), status: "not-confirmed", need: "approve", at: at("2035-02-08"), series: [{ ...tides, order: 2 }] },
+  { id: "missed-1", title: "Three questions before you leave the dock", content: words("Three questions before you leave the dock"), status: "missed", need: "new-date", at: at("2034-11-14"), article: "dock", approved: true },
+  { id: "missed-2", title: "What a quiet harbor taught us about planning", content: words("What a quiet harbor taught us about planning"), status: "missed", need: "new-date", at: at("2034-11-21"), article: "quiet", approved: true },
+  { id: "missed-3", title: "The checklist nobody reads, and the one they do", content: words("The checklist nobody reads"), status: "missed", need: "new-date", at: at("2034-12-05"), article: "checklist", approved: true },
+  { id: "draft-1", title: "A note on borrowed boats", content: words("A note on borrowed boats"), status: "draft", need: "date", at: null },
+];
+const articles: Record<string, string> = {
+  logbook: "How we keep a harbor logbook", dock: "Before you leave the dock", quiet: "A quiet harbor", checklist: "Checklists people use",
+};
+
+/** The page's own data, worked out by the same rules the server uses, from invented posts. */
+registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
+  await page.clock.install({ time: new Date(QUEUE_NOW) });
+  const fixture: QueueFeedFixture = {
+    calls: [],
+    posts: queuePosts(),
+    history: [
+      { id: "found-1", text: "Low tide at dawn. Nobody else was out, and that was the point.", at: at("2035-01-30", "07:40"), url: "https://www.linkedin.com/feed/update/urn:li:share:11", impressions: 862 },
+      { id: "found-2", text: "We opened the new pontoon today. Come and see it.", at: at("2035-01-24", "12:05"), url: "https://www.linkedin.com/feed/update/urn:li:share:12", impressions: 2310 },
+    ],
+    cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone, saved: true },
+    buffer: { used: 1, limit: 10 },
+    role: "editor", sendable: true, linkAgain: false, complete: true,
+    push: () => {},
+  };
+  const article = (key?: string) => (key ? { id: key, title: articles[key], live: true } : null);
+  const row = (post: Post) => ({
+    kind: "post", id: post.id, title: post.title, excerpt: post.content.replace(/\s+/g, " ").slice(0, 200), status: post.status,
+    need: post.need, at: post.at, approved: Boolean(post.approved), article: article(post.article), series: post.series ?? [],
+    url: post.url ?? null, impressions: post.impressions ?? null, question: post.asks ?? null, noTime: post.need === "time", version: `${post.id}:${post.at}`,
+    canMove: fixture.role === "editor" && ["missed", "draft", "not-confirmed"].includes(post.status) && !post.asks,
+  });
+  const foundRow = (found: Published) => ({
+    kind: "linkedin", id: found.id, title: found.text.split(". ")[0], excerpt: found.text, status: "live", need: null, at: found.at,
+    article: article(found.article), url: found.url, impressions: found.impressions,
+  });
+  const shown = () => fixture.posts.filter((post) => post.status !== "hidden");
+  const overview = (args: Record<string, unknown>) => {
+    const items = [...shown().map(row), ...fixture.history.map(foundRow)].sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+    const weeks = feedWeeks({
+      cadence: fixture.cadence, now: QUEUE_NOW, weeks: Number(args.weeks ?? 3),
+      items: [
+        ...shown().flatMap((post) => { const state = feedState(post); return state ? [{ id: post.id, at: post.at!, state }] : []; }),
+        ...fixture.history.map((found) => ({ id: found.id, at: found.at, state: "covered" as const })),
+      ],
+    });
+    const promotions = shown().flatMap((post) =>
+      post.article && post.at !== null && !["missed", "draft"].includes(post.status) ? [{ articleId: post.article, at: post.at }] : []);
+    const candidates = orderCandidates(shown().filter((post) => ["missed", "draft"].includes(post.status) && !post.asks).map((post): Candidate => ({
+      id: post.id, kind: post.status === "missed" ? "missed" : "undated", articleIds: post.article ? [post.article] : [],
+      approved: Boolean(post.approved), at: post.at ?? QUEUE_NOW - DAY,
+    })), promotions, QUEUE_NOW).map((candidate) => ({ ...candidate, hold: null }));
+    return {
+      now: QUEUE_NOW, accountName: args.brandId === "personal" ? "Robin Harbor" : "Harbor team", linked: true,
+      linkAgain: fixture.linkAgain, complete: fixture.complete, sendable: fixture.sendable, canEdit: fixture.role === "editor",
+      cadence: fixture.cadence, weeks, items, candidates,
+      answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks }),
+      suggestions: suggestForDays({
+        openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
+        candidates: candidates.filter((c) => c.approved || c.kind === "missed"), promotions, now: QUEUE_NOW,
+      }),
+      buffer: fixture.sendable ? { identity: "harbor-org:harbor-page", ...fixture.buffer, checkedAt: QUEUE_NOW - 12 * 60_000, certain: true } : null,
+    };
+  };
+  const detail = (id: string) => {
+    const post = fixture.posts.find((p) => p.id === id);
+    const found = fixture.history.find((f) => f.id === id);
+    if (!post && !found) return null;
+    const other = post?.asks ? fixture.posts.find((p) => p.id === post.asks) : undefined;
+    const asked = other ? { id: other.id, text: other.content, at: other.at, url: other.url ?? null, impressions: null }
+      : fixture.history.find((f) => f.id === post?.asks);
+    const key = post?.article ?? found?.article;
+    return {
+      ...(post ? row(post) : foundRow(found!)),
+      question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,
+      seen: post ? `seen:${id}` : null, version: post ? `${post.id}:${post.at}` : null, timezone: fixture.cadence.timezone,
+      canEdit: fixture.role === "editor", text: post ? `${post.content}\n\n#Harbor` : found!.text,
+      firstComment: null, receipt: post?.receipt ?? null, articleUrl: key ? `https://example.com/${key}` : null,
+      others: key ? shown().filter((p) => p.article === key && p.id !== id).map(row) : [],
+    };
+  };
+  const find = (id: unknown) => fixture.posts.find((post) => post.id === id)!;
+  return { fixture, handlers: {
+    connect(send) { fixture.push = send; },
+    onQuery: (path, args) => { if (["feed:overview", "linkedInHistory:published"].includes(path)) fixture.calls.push({ path, args }); },
+    value(path, args) {
+      if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }, { brandId: "personal", name: "Personal" }];
+      if (path === "feed:overview") return overview(args);
+      if (path === "feed:detail") return detail(String(args.id));
+      if (["series:list", "publishing:listCalendarItems"].includes(path)) return [];
+      if (path === "linkedInHistory:published")
+        return { partial: false, posts: fixture.history.filter((f) => f.at >= Number(args.from) && f.at < Number(args.to)).map((f) => ({
+          id: f.id, brandId: "corvo", text: f.text, sentAt: f.at, url: f.url, impressions: f.impressions,
+        })) };
+      if (path === "linkedInHistory:status")
+        return { channelName: "Harbor team", kind: "page", running: false, completeAt: QUEUE_NOW - 5 * 3_600_000, problem: null };
+      if (path === "publishReadiness:getPublishReadiness")
+        return readiness(find(args.postId));
+      return null;
+    },
+    action(path, args) {
+      fixture.calls.push({ path, args });
+      if (path === "prepareForPublish:prepareForPublish")
+        return readiness(find(args.postId));
+      if (path === "bufferLive:confirmAndSchedule") {
+        Object.assign(find(args.postId), { status: "in-buffer", need: null });
+        fixture.buffer.used = (fixture.buffer.used ?? 0) + 1;
+        return { outcome: "scheduled", sentence: "Scheduled." };
+      }
+      if (path === "bufferLive:refreshCapacity") return {};
+      if (path === "linkedInImport:importNow") return { ok: true, added: 0 };
+      throw new Error(`Unexpected action: ${path}`);
+    },
+    mutation(path, args) {
+      fixture.calls.push({ path, args });
+      if (fixture.refuse) throw new SyncMutationFailure("refused", { code: "FEED_REFUSED", ...fixture.refuse } as { code: string });
+      if (path === "feed:acceptDates") {
+        const moves = args.moves as { postId: string; scheduledDate: string; scheduledTime: string }[];
+        for (const move of moves) {
+          const post = find(move.postId);
+          Object.assign(post, { status: "not-confirmed", need: post.approved ? "send" : "approve", at: at(move.scheduledDate, move.scheduledTime) });
+        }
+        return { moved: moves.length };
+      }
+      if (path === "feed:markPosted") {
+        const post = find(args.postId);
+        const found = fixture.history.find((f) => f.id === args.publishedId);
+        const previous = { status: post.status, need: post.need, at: post.at };
+        Object.assign(post, { previous, status: "live", need: null, at: found?.at ?? args.at, url: found?.url ?? args.url, asks: undefined, receipt: `mark:${post.id}` });
+        fixture.history = fixture.history.filter((f) => f !== found);
+        return null;
+      }
+      if (path === "feed:undoPosted") { const post = find(args.postId); Object.assign(post, post.previous, { receipt: undefined, url: undefined }); return null; }
+      if (path === "feed:keepSeparate") {
+        const post = find(args.postId);
+        Object.assign(post, { asks: undefined, need: post.status === "missed" ? "new-date" : post.status === "draft" ? "date" : "send" });
+        return null;
+      }
+      if (path === "feed:saveCadence") { fixture.cadence = { ...(args.cadence as FeedCadence), saved: true }; return null; }
+      if (path === "queuePlanning:confirmConstraint") { fixture.buffer.limit = Number(args.channelLimit); return null; }
+      throw new Error(`Unexpected mutation: ${path}`);
+    },
+  } };
+  /** Without a known limit nothing can be sent, as on the server. */
+  function readiness(post: Post) {
+    const base = { route: { kind: "brand-route" }, preview: reviewPreview(post) };
+    return fixture.buffer.limit !== null ? { ...base, ready: true, checks: [], reviewed: "review-1" } : { ...base, ready: false, checks: [
+      { id: "plan-limit", result: "unknown", sentence: "The plan limit is unknown.", fix: { kind: "action", target: "queuePlanning.confirmConstraint" } },
+    ] };
+  }
+  function reviewPreview(post: Post) {
+    const local = new Date(post.at! - 8 * 3_600_000).toISOString();
+    return { text: `${post.content}\n\n#Harbor`, accountLabel: "Harbor team", date: local.slice(0, 10), time: local.slice(11, 16), timezone: zone };
+  }
+});

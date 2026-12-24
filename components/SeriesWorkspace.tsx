@@ -315,7 +315,7 @@ export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSerie
           className="underline"
           href={`/queue?seriesId=${seriesId}&brandId=${series?.brandId ?? "corvo"}`}
         >
-          {sequence ? "Plan queue" : "Plan companion queue"}
+          See it in Queue
         </Link>
       </div>
       {entries.isLoading ? (

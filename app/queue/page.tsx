@@ -1,17 +1,11 @@
+import { FeedPage } from "@/components/feed/FeedPage";
 import { Shell } from "@/components/shell/Shell";
-import { QueuePlanningPanel } from "@/components/QueuePlanningPanel";
-export default async function QueuePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ seriesId?: string; brandId?: string }>;
+
+export default async function QueuePage({ searchParams }: {
+  searchParams: Promise<{ seriesId?: string; brandId?: string; section?: string }>;
 }) {
-  const params = await searchParams;
-  return (
-    <Shell activeSurface="queue">
-      <QueuePlanningPanel
-        initialSeriesId={params.seriesId}
-        initialBrandId={params.brandId}
-      />
-    </Shell>
-  );
+  const { brandId, seriesId, section } = await searchParams;
+  return <Shell activeSurface="queue">
+    <FeedPage initialBrandId={brandId} initialSeriesId={seriesId} showLimits={section === "limits"} />
+  </Shell>;
 }

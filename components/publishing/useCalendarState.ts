@@ -3,6 +3,7 @@ import { pickNewPostBrand } from "@/lib/newPostDefaults";
 
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { OutsidePost } from "@/components/feed/PostedOutside";
 import { parseScheduledDate } from "@/lib/calendarDates";
 import { approvalArticleSignature, publicationMetadataSignature } from "@/lib/publicationReview";
 import { useConvexAuth, useQuery } from "convex/react";
@@ -101,6 +102,18 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
       return acc;
     }, {});
   }, [visibleItems]);
+  // Only what the filters still allow: a published LinkedIn post that belongs to no series here.
+  const showOutside = isConvexAuthenticated && !noMatches && !seriesFilter &&
+    platformFilters.includes("linkedin") && statusFilters.includes("published");
+  const outside = useQuery(api.linkedInHistory.published, showOutside ? {
+    from: new Date(visibleDates[0]).setHours(0, 0, 0, 0), to: addDays(visibleDates.at(-1)!, 1).setHours(0, 0, 0, 0), brandIds: effectiveBrandFilters,
+    timezone: displayTimezone,
+  } : "skip");
+  const outsideByDate = useMemo(() => {
+    const days: Record<string, OutsidePost[]> = {};
+    for (const post of outside?.posts ?? []) (days[formatYMD(new Date(post.sentAt))] ??= []).push(post);
+    return days;
+  }, [outside]);
   const unscheduledItems = visibleItems.filter((item) => !itemScheduledDate(item));
   const rangeItems = useMemo(
     () =>
@@ -195,6 +208,9 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
     displayTimezone,
     visibleDates,
     itemsByDate,
+    outsideByDate,
+    /** Nothing was posted here, as far as we know. False while the posts from LinkedIn are still being read. */
+    noOutside: !showOutside || outside?.posts.length === 0,
     unscheduledItems,
     rangeItems,
     providerSummary,

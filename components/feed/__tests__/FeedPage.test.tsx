@@ -1,0 +1,645 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { getFunctionName } from "convex/server";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FeedPage } from "../FeedPage";
+import { feedAnswer } from "@/lib/feed/answer";
+import { feedWeeks } from "@/lib/feed/schedule";
+
+type Ref = Parameters<typeof getFunctionName>[0];
+type Query = { query: Ref; args: Record<string, unknown> };
+const fx = vi.hoisted(() => ({
+  brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
+  asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
+}));
+vi.mock("convex/react", () => ({
+  useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+  useQuery: (ref: Ref) => ({ "publishing:listBrands": fx.brands, "feed:detail": fx.detail })[getFunctionName(ref) as string] ?? null,
+  useQueries: (queries: Record<string, Query>) => Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => {
+    if (getFunctionName(query) === "feed:detail") return [key, fx.detail];
+    fx.asked.push(args);
+    return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
+  })),
+  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo })[getFunctionName(ref) as string] ?? fx.other,
+  useAction: () => fx.other,
+}));
+
+const now = Date.parse("2035-02-05T17:00:00Z");
+const cadence = { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: "UTC", saved: true };
+const missed = {
+  kind: "post", id: "one", title: "Three questions", excerpt: "Three questions. The rest of it.", status: "missed", need: "new-date",
+  at: now - 9 * 86_400_000, approved: true, article: null, series: [], url: null, impressions: null, question: null, canMove: true, version: "v1",
+};
+const page = (over: Record<string, unknown> = {}, items: Record<string, unknown>[] = [missed]) => {
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: [] });
+  return {
+    now, accountName: "Harbor team", linked: true, linkAgain: false, complete: true, sendable: true, canEdit: true, cadence, weeks, items,
+    candidates: items.map((item) => ({ id: item.id, kind: "missed", articleIds: [], approved: true, at: item.at, hold: null })),
+    suggestions: items.map((item) => ({ candidateId: item.id, at: weeks[0].days.find((day) => day.state === "open")!.at!, reason: { code: "missed", at: item.at } })),
+    answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, ...over,
+  };
+};
+beforeEach(() => {
+  vi.clearAllMocks();
+  fx.asked.length = 0;
+  fx.brands = [{ brandId: "corvo" }, { brandId: "personal" }];
+  fx.answer = page();
+  fx.detail = undefined;
+});
+afterEach(() => vi.useRealTimers());
+
+it("says the queue could not be loaded, and tries again when asked", async () => {
+  fx.answer = new Error("Uncaught TypeError at handler");
+  render(<FeedPage />);
+  expect(screen.getByText("The queue could not be loaded")).toBeVisible();
+  expect(screen.queryByText(/TypeError/)).toBeNull();
+  const before = fx.asked.at(-1)!.refreshKey as number;
+  fx.answer = page();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("region", { name: "Is my feed covered?" })).toBeVisible();
+  expect(fx.asked.at(-1)!.refreshKey).toBe(before + 1);
+});
+
+it("keeps the page while it refreshes, but never shows one account’s posts under another", async () => {
+  vi.useFakeTimers();
+  render(<FeedPage />);
+  expect(screen.getByRole("button", { name: "Plan new dates" })).toBeVisible();
+  fx.answer = undefined;
+  act(() => { vi.advanceTimersByTime(5 * 60_000); });
+  expect(fx.asked.at(-1)).toMatchObject({ refreshKey: 1, brandId: "corvo" });
+  expect(screen.getByRole("button", { name: "Plan new dates" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "My profile" }));
+  expect(screen.getByText("Reading your feed…")).toBeVisible();
+  expect(screen.queryByText("Three questions")).toBeNull();
+});
+
+it("opens the account in the address only when it is one of the person’s own", () => {
+  fx.brands = [{ brandId: "corvo" }];
+  const ui = render(<FeedPage initialBrandId="lower-db" />);
+  expect(fx.asked.at(-1)).toMatchObject({ brandId: "corvo" });
+  expect(screen.queryByRole("group", { name: "Account" })).toBeNull();
+  ui.unmount();
+  fx.brands = [];
+  render(<FeedPage />);
+  expect(screen.getByText("No account to show")).toBeVisible();
+});
+
+it("warns when nothing can be sent, or not everything could be read", () => {
+  fx.answer = page({ linkAgain: true, complete: false });
+  render(<FeedPage />);
+  expect(screen.getByText("This LinkedIn account has to be linked again")).toBeVisible();
+  expect(screen.getByText(/more posts than this page can check at once/)).toBeVisible();
+});
+
+it("sends exactly the dates that were shown, once, and keeps the plan open when they are refused", async () => {
+  render(<FeedPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Plan new dates" }));
+  const panel = await screen.findByRole("dialog");
+  let refuse!: (error: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+  const set = within(panel).getByRole("button", { name: "Set 1 date" });
+  fireEvent.click(set);
+  fireEvent.click(set);
+  expect(fx.accept).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", timezone: "UTC", moves: [
+    { postId: "one", expectedVersion: "v1", scheduledDate: "2035-02-06", scheduledTime: "09:00" },
+  ] });
+  await act(async () => refuse({ data: { code: "FEED_REFUSED", message: "Another post already goes out on that day.", postId: "one" } }));
+  expect(within(panel).getByRole("alert")).toHaveTextContent("Another post already goes out on that day.");
+  fx.accept.mockResolvedValueOnce({ moved: 1 });
+  fireEvent.click(set);
+  expect(await screen.findByText("1 post now has a new date, starting Tuesday, Feb 6. Nothing goes out until you confirm it.")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("says when a post is gone or cannot be loaded, and still closes", async () => {
+  fx.detail = null;
+  const ui = render(<FeedPage />);
+  const open = () => fireEvent.click(within(screen.getByRole("region", { name: "Is my feed covered?" })).getByRole("button", { name: "See what happened" }));
+  fx.answer = page({}, [{ ...missed, status: "failed", need: "retry" }]);
+  ui.rerender(<FeedPage />);
+  open();
+  expect(await screen.findByText("This post is not there any more.")).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fx.detail = new Error("secret detail");
+  open();
+  expect(await screen.findByText("This post could not be loaded. Close it and try again.")).toBeVisible();
+  expect(screen.queryByText(/secret detail/)).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("keeps the day of a post without a time, asks for the time, and does not offer to confirm it yet", async () => {
+  const row = { ...missed, status: "not-confirmed", need: "time", at: Date.parse("2035-02-08T12:00:00Z"), noTime: true };
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });
+  fx.answer = page({ weeks, answer: feedAnswer({ now, items: [row] as never, weeks }), suggestions: [], candidates: [] }, [row]);
+  fx.detail = { ...row, text: "Three questions.", seen: "s", timezone: "UTC", canEdit: true, firstComment: null, receipt: null, articleUrl: null, others: [] };
+  fx.accept.mockImplementationOnce(async () => {
+    fx.detail = { ...(fx.detail as object), at: Date.parse("2035-02-08T09:00:00Z"), noTime: false, need: "send", version: "v2" };
+    return { moved: 1 };
+  });
+  render(<FeedPage />);
+  expect(screen.getByText("No time yet")).toBeVisible();
+  expect(screen.queryByText(/12:00/)).toBeNull();
+  fireEvent.click(within(screen.getByRole("region", { name: "Is my feed covered?" })).getByRole("button", { name: "Review it" }));
+  const panel = await screen.findByRole("dialog");
+  expect(within(panel).getByText("Thursday, Feb 8, no time yet")).toBeVisible();
+  expect(within(panel).queryByRole("button", { name: "Review and confirm" })).toBeNull();
+  expect(within(panel).getByLabelText("Date")).toHaveValue("2035-02-08");
+  fireEvent.click(within(panel).getByRole("button", { name: "Set the time" }));
+  expect(fx.accept).toHaveBeenCalledExactlyOnceWith({ brandId: "corvo", timezone: "UTC", moves: [
+    { postId: "one", expectedVersion: "v1", scheduledDate: "2035-02-08", scheduledTime: "09:00" },
+  ] });
+  expect(await within(panel).findByText("Set for Thursday, Feb 8. Nothing goes out until you confirm it.")).toBeVisible();
+});
+
+it("reads again every few minutes, but not in a tab nobody looks at", () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  render(<FeedPage />);
+  const key = () => fx.asked.at(-1)!.refreshKey as number;
+  const first = key();
+  act(() => { vi.advanceTimersByTime(5 * 60_000); });
+  expect(key()).toBe(first + 1);
+  hidden.mockReturnValue(true);
+  act(() => { vi.advanceTimersByTime(60 * 60_000); });
+  expect(key()).toBe(first + 1);
+  hidden.mockReturnValue(false);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(key()).toBe(first + 2);
+  // Looking away and back does not read again at once.
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(key()).toBe(first + 2);
+  hidden.mockRestore();
+});
+
+const detail = (over: Record<string, unknown> = {}) => ({
+  ...missed, text: "Three questions. The rest of it.", seen: "s1", timezone: "UTC", canEdit: true, firstComment: null, receipt: null, articleUrl: null, others: [], ...over,
+});
+/** The page as it is after someone else changed something. */
+const change = (ui: ReturnType<typeof render>, set: () => void) => { set(); ui.rerender(<FeedPage />); };
+const top = () => screen.getByRole("region", { name: "Is my feed covered?" });
+const openPlan = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Plan new dates" }));
+  return within(await screen.findByRole("dialog"));
+};
+
+it("marks only the text that was on the screen as posted, and keeps what was typed", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const row = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-06T09:00:00Z") };
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });
+  fx.answer = page({ sendable: false, weeks }, [row]);
+  fx.detail = detail({ ...row });
+  const ui = render(<FeedPage />);
+  fireEvent.click(screen.getByRole("button", { name: /Three questions/ }));
+  const panel = within(await screen.findByRole("dialog"));
+  fireEvent.click(panel.getByRole("button", { name: "Copy the text" }));
+  expect(await panel.findByRole("button", { name: "Copied" })).toBeVisible();
+  const address = panel.getByLabelText("Its address on LinkedIn (optional)");
+  fireEvent.change(address, { target: { value: "https://www.linkedin.com/feed/update/urn:li:share:9" } });
+  change(ui, () => { fx.detail = detail({ ...row, text: "Another text.", seen: "s2" }); });
+  expect(panel.getByText("This post changed while you had it open")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Copy the text" })).toBeVisible();
+  expect(address).toHaveValue("https://www.linkedin.com/feed/update/urn:li:share:9");
+  const mark = panel.getByRole("button", { name: "Mark as posted" });
+  expect(mark).toBeDisabled();
+  // Should it be sent all the same, it still names the text that was copied, and the server refuses that.
+  fx.mark.mockRejectedValueOnce({ data: { code: "FEED_REFUSED", message: "The text changed since you opened this. Look at it again." } });
+  fireEvent.submit(mark.closest("form")!);
+  expect(fx.mark).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: "s1" }));
+  await act(async () => {});
+  fx.mark.mockClear();
+  fireEvent.click(panel.getByRole("button", { name: "I have read it" }));
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  fireEvent.click(mark);
+  expect(fx.mark).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: "s2" }));
+  await act(async () => {});
+  vi.unstubAllGlobals();
+});
+
+it("does not move a post another tab just changed, and says when it is moved", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  fireEvent.click(plan.getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  const date = panel.getByLabelText("New date");
+  fireEvent.change(date, { target: { value: "2035-02-20" } });
+  change(ui, () => { fx.detail = detail({ version: "v2" }); });
+  expect(date).toHaveValue("2035-02-20");
+  expect(panel.getByRole("button", { name: "Set this date" })).toBeDisabled();
+  fireEvent.click(panel.getByRole("button", { name: "I have read it" }));
+  // Its own change is not a surprise.
+  let done!: (value: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  expect(fx.accept).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ moves: [
+    { postId: "one", expectedVersion: "v2", scheduledDate: "2035-02-20", scheduledTime: "09:00" },
+  ] }));
+  const dated = { status: "not-confirmed", need: "send", at: Date.parse("2035-02-20T09:00:00Z"), version: "v3" };
+  change(ui, () => { fx.detail = detail(dated); });
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  await act(async () => done({ moved: 1 }));
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  const said = "Moved to Tuesday, Feb 20. Nothing goes out until you confirm it.";
+  expect(panel.getByText(said)).toBeVisible();
+  // The sentence goes when it stops being true.
+  change(ui, () => { fx.detail = detail({ ...dated, at: Date.parse("2035-02-21T09:00:00Z") }); });
+  expect(panel.queryByText(said)).toBeNull();
+});
+
+it("stops saying a post is marked as soon as that is undone", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  fireEvent.click(panel.getByRole("button", { name: "Mark as posted", hidden: true }));
+  await act(async () => {});
+  change(ui, () => { fx.detail = detail({ status: "live", need: null, canMove: false, receipt: "r1" }); });
+  expect(panel.getByText("Marked as posted. Resonate will never send it.")).toBeVisible();
+  let undone!: () => void;
+  fx.undo.mockReturnValueOnce(new Promise<void>((resolve) => { undone = resolve; }));
+  fireEvent.click(panel.getByRole("button", { name: "It is not on LinkedIn" }));
+  change(ui, () => { fx.detail = detail({ version: "v2" }); });
+  await act(async () => undone());
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  expect(panel.queryByText("Marked as posted. Resonate will never send it.")).toBeNull();
+});
+
+it("keeps what was typed when a post cannot be read for a moment", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  change(ui, () => { fx.detail = new Error("secret detail"); });
+  expect(panel.getByText(/could not be read again/)).toBeVisible();
+  expect(panel.getByLabelText("New date")).toHaveValue("2035-02-20");
+});
+
+it("keeps a changed post in a plan only after exactly that version was read", async () => {
+  const write = (version: string, title: string) => {
+    fx.answer = page({}, [{ ...missed, title, version }]);
+    fx.detail = detail({ title, version, seen: version });
+  };
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  const set = plan.getByRole("button", { name: "Set 1 date" });
+  change(ui, () => write("v2", "Three better questions"));
+  expect(set).toBeDisabled();
+  expect(plan.getByText("This post changed after the plan was made.")).toBeVisible();
+  expect(plan.queryByRole("button", { name: "Keep it" })).toBeNull();
+  const read = async (title: string) => {
+    fireEvent.click(plan.getByRole("button", { name: "Read it again" }));
+    return within(await screen.findByRole("dialog", { name: title }));
+  };
+  const close = async (title: string) => {
+    fireEvent.keyDown(screen.getByRole("dialog", { name: title }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
+  };
+  await read("Three better questions");
+  await close("Three better questions");
+  expect(plan.getByRole("button", { name: "Keep it" })).toBeVisible();
+  // Another change came after that.
+  change(ui, () => write("v3", "Three last questions"));
+  expect(plan.queryByRole("button", { name: "Keep it" })).toBeNull();
+  const panel = await read("Three last questions");
+  // One that lands while the post is open counts as read only when the owner says so.
+  change(ui, () => write("v4", "Four questions"));
+  await close("Four questions");
+  expect(plan.queryByRole("button", { name: "Keep it" })).toBeNull();
+  expect(panel).toBeTruthy();
+  const last = await read("Four questions");
+  expect(last.queryByText("This post changed while you had it open")).toBeNull();
+  await close("Four questions");
+  fireEvent.click(plan.getByRole("button", { name: "Keep it" }));
+  // The plan names what will get the date.
+  expect(plan.getByRole("button", { name: "Four questions" })).toBeVisible();
+  fx.accept.mockResolvedValueOnce({ moved: 1 });
+  fireEvent.click(set);
+  expect(fx.accept).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ moves: [expect.objectContaining({ expectedVersion: "v4" })] }));
+  await act(async () => {});
+});
+
+it("leaves a post out of the plan once it has another date, and a day once it is taken", async () => {
+  const second = { ...missed, id: "two", title: "Four answers", version: "w1" };
+  fx.answer = page({}, [missed, second]);
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  // Even when the owner chose it themselves.
+  fireEvent.click(plan.getByRole("button", { name: "Change Tuesday, Feb 6" }));
+  fireEvent.change(plan.getByLabelText("Post for Tuesday, Feb 6"), { target: { value: "two" } });
+  const dated = { ...second, status: "not-confirmed", need: "send", at: Date.parse("2035-02-22T09:00:00Z"), version: "w2" };
+  change(ui, () => { fx.answer = page({ candidates: [], suggestions: [] }, [missed, dated]); });
+  expect(plan.getAllByText("This post does not need a date any more.")).not.toHaveLength(0);
+  expect(plan.getByRole("button", { name: "Set 0 dates" })).toBeDisabled();
+  change(ui, () => {
+    const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "x", at: Date.parse("2035-02-06T09:00:00Z"), state: "covered" }] });
+    fx.answer = { ...page({}, [missed, second]), weeks };
+  });
+  expect(plan.getByText("This day is not open any more.")).toBeVisible();
+});
+
+it("says why dates were refused even when the post has left the plan", async () => {
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  let refuse!: (error: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+  fireEvent.click(plan.getByRole("button", { name: "Set 1 date" }));
+  change(ui, () => { fx.answer = page({ candidates: [], suggestions: [] }, []); });
+  await act(async () => refuse({ data: { code: "FEED_REFUSED", message: "This post was already sent, or is being sent.", postId: "one" } }));
+  expect(plan.getByRole("alert")).toHaveTextContent("“Three questions”: This post was already sent, or is being sent. No date was changed.");
+});
+
+it("keeps the plan and its choices when a refresh fails", async () => {
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  fireEvent.click(plan.getByRole("button", { name: "Change Tuesday, Feb 6" }));
+  fireEvent.change(plan.getByLabelText("Post for Tuesday, Feb 6"), { target: { value: "" } });
+  expect(plan.getByRole("button", { name: "Set 0 dates" })).toBeDisabled();
+  change(ui, () => { fx.answer = new Error("offline"); });
+  expect(screen.getByText(/could not be refreshed. It shows your queue as it was at 5:00 PM/)).toBeInTheDocument();
+  change(ui, () => { fx.answer = page(); });
+  expect(plan.getByRole("button", { name: "Set 0 dates" })).toBeDisabled();
+  expect(screen.queryByText(/could not be refreshed/)).toBeNull();
+});
+
+it("goes back to the plan after a look at a post, and to the button after that", async () => {
+  fx.detail = detail();
+  render(<FeedPage />);
+  const button = screen.getByRole("button", { name: "Plan new dates" });
+  button.focus();
+  const plan = await openPlan();
+  const title = plan.getByRole("button", { name: "Three questions" });
+  title.focus();
+  fireEvent.click(title);
+  fireEvent.keyDown(await screen.findByRole("dialog", { name: "Three questions" }), { key: "Escape" });
+  await waitFor(() => expect(title).toHaveFocus());
+  fireEvent.click(plan.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(button).toHaveFocus());
+});
+
+it("offers something to write when no post can fill the open days", async () => {
+  fx.answer = page({}, []);
+  render(<FeedPage />);
+  fireEvent.click(within(top()).getByRole("button", { name: "Fill open days" }));
+  const plan = within(await screen.findByRole("dialog"));
+  expect(plan.getByText("No post is waiting for a day")).toBeVisible();
+  expect(plan.getByRole("link", { name: "Write a post" })).toHaveAttribute("href", "/");
+  expect(plan.getByRole("link", { name: "Look at your ideas" })).toHaveAttribute("href", "/ideas");
+  expect(plan.queryByRole("button", { name: /^Set/ })).toBeNull();
+});
+
+it("lists every waiting post with the reason it is not in the plan", async () => {
+  const held = { ...missed, id: "held", title: "A page that is not live" };
+  const base = page({}, [missed, held]);
+  fx.answer = { ...base, candidates: base.candidates.map((c) => ({ ...c, hold: c.id === "held" ? "article" : null })), suggestions: base.suggestions.slice(0, 1) };
+  render(<FeedPage />);
+  const plan = await openPlan();
+  expect(plan.getByText("1 post still waits for a day")).toBeVisible();
+  expect(plan.getByText("Its article is not confirmed as live")).toBeInTheDocument();
+  expect(plan.getByRole("button", { name: "A page that is not live", hidden: true })).toBeInTheDocument();
+});
+
+it("speaks of posting by hand on an account Resonate cannot send to", async () => {
+  const row = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-06T09:00:00Z") };
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });
+  const free = weeks[0].days.find((day) => day.state === "open")!.at!;
+  fx.answer = page({
+    sendable: false, weeks, candidates: [{ id: "two", kind: "missed", articleIds: [], approved: true, at: missed.at, hold: null }],
+    suggestions: [{ candidateId: "two", at: free, reason: { code: "missed", at: missed.at } }],
+  }, [row, { ...missed, id: "two", title: "Four answers" }]);
+  const ui = render(<FeedPage />);
+  expect(screen.getByRole("button", { name: "Tuesday, Feb 6: you post this" })).toBeVisible();
+  expect(screen.getByText("0 of 3 posted · 1 for you to post · 2 open")).toBeVisible();
+  const mine = fx.answer as object;
+  change(ui, () => { fx.answer = { ...mine, canEdit: false }; });
+  expect(screen.getByRole("button", { name: "Tuesday, Feb 6: an editor posts this" })).toBeVisible();
+  expect(screen.getAllByText("An editor posts this")).not.toHaveLength(0);
+  expect(screen.queryByText("You post this")).toBeNull();
+  expect(screen.getByText("0 of 3 posted · 1 for an editor to post · 2 open")).toBeVisible();
+  expect(screen.queryByText(/for you to post/)).toBeNull();
+  change(ui, () => { fx.answer = mine; });
+  expect(screen.queryByText(/not confirmed/i)).toBeNull();
+  const plan = await openPlan();
+  fx.accept.mockResolvedValueOnce({ moved: 1 });
+  fireEvent.click(plan.getByRole("button", { name: /^Set 1 date/ }));
+  expect(await screen.findByText(/On that day, copy the text, post it on LinkedIn and mark it as posted\./)).toBeVisible();
+});
+
+it("does not turn an unfinished check into a number", () => {
+  const buffer = { identity: "a:b", used: null, limit: 10, checkedAt: now - 60_000, certain: false };
+  fx.answer = page({ buffer });
+  const ui = render(<FeedPage />);
+  expect(screen.getByText("The last check, 1 min ago, did not finish. We do not know how many places are free.")).toBeVisible();
+  change(ui, () => { fx.answer = page({ buffer: { ...buffer, used: 0 } }); });
+  expect(screen.getByText("0 of 10 places used. Checked 1 min ago.")).toBeVisible();
+});
+
+it("lets a viewer look at what went wrong without asking them to fix it", async () => {
+  const failed = { ...missed, status: "failed", need: "retry", canMove: false };
+  fx.answer = page({ canEdit: false, buffer: { identity: "a:b", used: 1, limit: 10, checkedAt: now, certain: true } }, [failed]);
+  fx.detail = detail({ ...failed, canEdit: false });
+  render(<FeedPage showLimits />);
+  expect(screen.getByText(/You can read this queue, but not change it/)).toBeVisible();
+  expect(screen.queryByLabelText("Posts Buffer can hold for this account")).toBeNull();
+  fireEvent.click(within(top()).getByRole("button", { name: "See what happened" }));
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText("Sending failed. Nothing was published.")).toBeVisible();
+  expect(panel.queryByRole("button", { name: /Review|Set|Mark/ })).toBeNull();
+});
+
+it("still asks to read a text that changed while a date was being saved", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  let done!: (value: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  const dated = { status: "not-confirmed", need: "send", at: Date.parse("2035-02-20T09:00:00Z"), version: "v3" };
+  change(ui, () => { fx.detail = detail({ ...dated, text: "Another text.", seen: "s2" }); });
+  await act(async () => done({ moved: 1 }));
+  expect(panel.getByText("This post changed while you had it open")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Mark as posted", hidden: true })).toBeDisabled();
+  fireEvent.click(panel.getByRole("button", { name: "I have read it" }));
+  expect(panel.getByRole("button", { name: "Mark as posted", hidden: true })).toBeEnabled();
+  // The same for a date that someone else set in that moment.
+  fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  change(ui, () => { fx.detail = detail({ ...dated, text: "Another text.", seen: "s2", at: Date.parse("2035-02-22T09:00:00Z"), version: "v5" }); });
+  await act(async () => done({ moved: 1 }));
+  expect(panel.getByText("This post changed while you had it open")).toBeVisible();
+});
+
+it("stays with a post until its save is settled", async () => {
+  const rows = ["one", "two"].map((id, index) => ({ ...missed, id, title: `Post ${id}`, status: "not-confirmed", need: "send", at: Date.parse(`2035-02-0${6 + index}T09:00:00Z`) }));
+  const weeks = feedWeeks({ cadence, now, weeks: 3, items: rows.map(({ id, at }) => ({ id, at, state: "needs-you" as const })) });
+  fx.answer = page({ weeks, answer: feedAnswer({ now, items: rows as never, weeks }), suggestions: [], candidates: [] }, rows);
+  fx.detail = detail({ ...rows[0], others: [{ id: "two", kind: "post", title: "Its sister", status: "live", at: now, url: null }] });
+  render(<FeedPage />);
+  fireEvent.click(within(top()).getByRole("button", { name: "Review the first one" }));
+  const panel = within(await screen.findByRole("dialog"));
+  const address = panel.getByLabelText("Its address on LinkedIn (optional)");
+  fireEvent.change(address, { target: { value: "https://www.linkedin.com/feed/update/urn:li:share:9" } });
+  let refuse!: (error: unknown) => void;
+  fx.mark.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+  fireEvent.click(panel.getByRole("button", { name: "Mark as posted", hidden: true }));
+  for (const name of [/^Next post/, "Its sister", "Set this date", "Review and confirm"]) expect(panel.getByRole("button", { name, hidden: true })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  expect(fireEvent.click(panel.getByRole("link", { name: "Open in the editor" }))).toBe(false);
+  await act(async () => refuse({ data: { code: "FEED_REFUSED", message: "That is not a LinkedIn address." } }));
+  expect(panel.getByText("That is not a LinkedIn address.")).toBeInTheDocument();
+  expect(address).toHaveValue("https://www.linkedin.com/feed/update/urn:li:share:9");
+  expect(panel.getByRole("button", { name: /^Next post/ })).toBeEnabled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("starts every plan from what is true when it opens", async () => {
+  fx.answer = page({}, []);
+  const ui = render(<FeedPage />);
+  fireEvent.click(within(top()).getByRole("button", { name: "Fill open days" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // While the far weeks are read again, the old plan must not come back.
+  const fresh = page();
+  change(ui, () => { fx.answer = ({ weeks }: { weeks: number }) => (weeks === 9 ? undefined : fresh); });
+  const plan = await openPlan();
+  expect(plan.getByText("Finding open days…")).toBeVisible();
+  change(ui, () => { fx.answer = fresh; });
+  expect(plan.getByRole("button", { name: "Set 1 date" })).toBeEnabled();
+});
+
+it("does not let a plan change while it is being saved", async () => {
+  render(<FeedPage />);
+  const plan = await openPlan();
+  fireEvent.click(plan.getByRole("button", { name: "Change Tuesday, Feb 6" }));
+  let refuse!: (error: unknown) => void;
+  fx.accept.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+  fireEvent.click(plan.getByRole("button", { name: "Set 1 date" }));
+  expect(plan.getByLabelText("Post for Tuesday, Feb 6")).toBeDisabled();
+  await act(async () => refuse({ data: { code: "FEED_REFUSED", message: "Another post already goes out on that day." } }));
+  expect(plan.getByLabelText("Post for Tuesday, Feb 6")).toBeEnabled();
+});
+
+it("stays in the plan when the post that was opened from it is gone", async () => {
+  const second = { ...missed, id: "two", title: "Four answers" };
+  const both = page({}, [missed, second]);
+  fx.answer = { ...both, suggestions: both.suggestions.slice(0, 1) };
+  fx.detail = detail({ ...second });
+  const ui = render(<FeedPage />);
+  const plan = await openPlan();
+  const title = plan.getByRole("button", { name: "Four answers", hidden: true });
+  title.focus();
+  fireEvent.click(title);
+  await screen.findByRole("dialog", { name: "Four answers" });
+  change(ui, () => { fx.answer = page({}, [missed]); fx.detail = detail({ ...second, status: "live", need: null, canMove: false }); });
+  expect(title.isConnected).toBe(false);
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Four answers" }), { key: "Escape" });
+  await waitFor(() => expect(plan.getByRole("heading", { name: "Plan new dates" })).toHaveFocus());
+});
+
+it("keeps what was typed while the owner has to compare two posts first", async () => {
+  fx.detail = detail();
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  const address = "https://www.linkedin.com/feed/update/urn:li:share:9";
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  fireEvent.change(panel.getByLabelText("Time", { exact: false }), { target: { value: "11:30" } });
+  fireEvent.change(panel.getByLabelText("Its address on LinkedIn (optional)"), { target: { value: address } });
+  // An import finds a look-alike, and it turns out to be nothing.
+  const question = { id: "found", text: "What went out", at: now, url: null, impressions: null, coming: false, seen: "pair", from: null };
+  change(ui, () => { fx.detail = detail({ canMove: false, need: "answer", question }); });
+  expect(panel.queryByLabelText("New date")).toBeNull();
+  change(ui, () => { fx.detail = detail(); });
+  expect(panel.getByLabelText("New date")).toHaveValue("2035-02-20");
+  expect(panel.getByLabelText("Time", { exact: false })).toHaveValue("11:30");
+  expect(panel.getByLabelText("Its address on LinkedIn (optional)")).toHaveValue(address);
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  // Saving one of the two leaves the other as it is.
+  fx.accept.mockImplementationOnce(async () => { fx.detail = detail({ status: "not-confirmed", need: "send", at: Date.parse("2035-02-20T11:30:00Z"), version: "v2" }); return { moved: 1 }; });
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  expect(await panel.findByText(/^Moved to Tuesday, Feb 20/)).toBeVisible();
+  expect(panel.getByLabelText("Its address on LinkedIn (optional)")).toHaveValue(address);
+});
+
+it("asks to read a first comment that changed while a date was being saved, but not a post that failed before", async () => {
+  fx.detail = detail({ status: "failed", need: "retry" });
+  const ui = render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  const save = async (over: Record<string, unknown>) => {
+    let done!: (value: unknown) => void;
+    fx.accept.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    fireEvent.click(panel.getByRole("button", { name: "Set this date", hidden: true }));
+    change(ui, () => { fx.detail = detail({ status: "failed", need: "retry", at: Date.parse("2035-02-20T09:00:00Z"), ...over }); });
+    await act(async () => done({ moved: 1 }));
+  };
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-02-20" } });
+  await save({ version: "v2" });
+  expect(panel.queryByText("This post changed while you had it open")).toBeNull();
+  await save({ version: "v3", firstComment: "Another comment" });
+  expect(panel.getByText("This post changed while you had it open")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Set this date", hidden: true })).toBeDisabled();
+});
+
+it("says so when the clocks change at the chosen time", async () => {
+  const zone = { ...cadence, timezone: "America/Los_Angeles" };
+  fx.answer = page({ cadence: zone });
+  fx.detail = detail({ timezone: zone.timezone });
+  render(<FeedPage />);
+  fireEvent.click((await openPlan()).getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  fireEvent.change(panel.getByLabelText("New date"), { target: { value: "2035-03-11" } });
+  fireEvent.change(panel.getByLabelText("Time", { exact: false }), { target: { value: "02:30" } });
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  expect(panel.getByRole("alert")).toHaveTextContent("The clocks change on that day");
+  expect(fx.accept).not.toHaveBeenCalled();
+});
+
+it("does not close another account’s form when an earlier save is done", async () => {
+  let done!: () => void;
+  fx.other.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve; }));
+  render(<FeedPage />);
+  const rhythm = () => fireEvent.click(within(screen.getByText("Posting rhythm").closest("li")!).getByRole("button", { name: "Change" }));
+  rhythm();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // What is being saved cannot change under it.
+  expect(screen.getByLabelText("Posts a week")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "My profile" }));
+  rhythm();
+  fireEvent.change(screen.getByLabelText("Posts a week"), { target: { value: "5" } });
+  await act(async () => done());
+  expect(screen.getByLabelText("Posts a week")).toHaveValue(5);
+});
+
+it("lets the owner out when a save hangs", async () => {
+  fx.detail = detail();
+  render(<FeedPage />);
+  const plan = await openPlan();
+  fireEvent.click(plan.getByRole("button", { name: "Three questions" }));
+  const panel = within(await screen.findByRole("dialog", { name: "Three questions" }));
+  vi.useFakeTimers();
+  fx.accept.mockReturnValue(new Promise(() => {}));
+  fireEvent.click(panel.getByRole("button", { name: "Set this date" }));
+  act(() => { vi.advanceTimersByTime(9_000); });
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("dialog", { name: "Three questions" })).toBeVisible();
+  act(() => { vi.advanceTimersByTime(2_000); });
+  expect(panel.getByText(/takes longer than usual/)).toBeVisible();
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(screen.queryByRole("dialog", { name: "Three questions" })).toBeNull();
+  // The plan has the same way out.
+  fireEvent.click(plan.getByRole("button", { name: "Set 1 date" }));
+  expect(plan.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  act(() => { vi.advanceTimersByTime(11_000); });
+  fireEvent.click(plan.getByRole("button", { name: "Cancel" }));
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fx.accept.mockReset();
+});

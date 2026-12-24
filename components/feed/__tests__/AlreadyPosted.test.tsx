@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -9,8 +9,7 @@ const fx = vi.hoisted(() => ({ detail: undefined as unknown, readiness: undefine
 type Ref = Parameters<typeof getFunctionName>[0];
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: async () => fx.readiness }),
-  useQuery: () => fx.detail,
-  useQueries: () => ({ readiness: fx.readiness }),
+  useQueries: () => ({ readiness: fx.readiness, post: fx.detail }),
   useAction: () => fx.prepare,
   useMutation: (ref: Ref) => ({ "feed:markPosted": fx.mark, "feed:keepSeparate": fx.keep, "feed:undoPosted": fx.undo })[getFunctionName(ref)],
 }));
@@ -107,4 +106,46 @@ it("still offers the way back when an earlier send is on record", async () => {
   fx.detail = { ...post, question: null };
   ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
   expect(screen.queryByText("This post is marked as already published on LinkedIn.")).toBeNull();
+});
+
+it("asks for a new answer when one of the texts changes under the owner’s hands", async () => {
+  const ui = render(<AlreadyPosted postId={postId} />);
+  fx.detail = { ...post, text: "Another draft", question: { ...post.question, seen: "pair 2" } };
+  ui.rerender(<AlreadyPosted postId={postId} />);
+  for (const name of ["Yes, it is already out", "No, a different post"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "I have compared them" }));
+  // The next look-alike, which this answer brings up, is not a change. The page shows it before the answer is settled.
+  let done!: () => void;
+  fx.keep.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
+  expect(fx.keep).toHaveBeenCalledExactlyOnceWith({ postId, publishedId: "found", seen: "pair 2" });
+  fx.detail = { ...post, question: { ...post.question, id: "other", text: "One more", seen: "pair 3" } };
+  ui.rerender(<AlreadyPosted postId={postId} />);
+  await act(async () => done());
+  expect(screen.getByText("One more")).toBeVisible();
+  expect(screen.queryByText(/changed while you were looking/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Yes, it is already out" })).toBeEnabled();
+});
+
+it("keeps the two texts when a read fails, and says so when there never was one", () => {
+  const ui = render(<AlreadyPosted postId={postId} />);
+  fx.detail = new Error("secret detail");
+  ui.rerender(<AlreadyPosted postId={postId} />);
+  expect(screen.getByText("What went out")).toBeVisible();
+  ui.unmount();
+  render(<AlreadyPosted postId={postId} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("The other post could not be loaded. Close this and try again.");
+  expect(document.body.textContent).not.toMatch(/secret/);
+});
+
+it("asks again when the same look-alike comes back with other words", async () => {
+  const ui = render(<AlreadyPosted postId={postId} />);
+  let done!: () => void;
+  fx.keep.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "No, a different post" }));
+  fx.detail = { ...post, question: { ...post.question, text: "Edited since", seen: "pair 2" } };
+  ui.rerender(<AlreadyPosted postId={postId} />);
+  await act(async () => done());
+  expect(screen.getByText(/changed while you were looking/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Yes, it is already out" })).toBeDisabled();
 });

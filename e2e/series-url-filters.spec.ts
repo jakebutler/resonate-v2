@@ -3,19 +3,6 @@ import { mockSyncFixture, type SeriesUrlFiltersFixture } from "./test-support/fi
 
 for (const scenario of [
   {
-    url: "/queue?brandId=corvo&seriesId=owned-lower-db",
-    path: "queuePlanning:plan",
-    args: { brandId: "lower-db", seriesId: "owned-lower-db" },
-    shot: "queue-owned-series-brand.png",
-  },
-  {
-    url: "/queue?seriesId=invalid-id",
-    path: "queuePlanning:plan",
-    args: { brandId: "corvo" },
-    shot: "queue-unavailable-series.png",
-    invalidSeries: true,
-  },
-  {
     url: "/?seriesId=owned-lower-db&seriesId=other",
     path: "publishing:listCalendarItems",
     args: { brandIds: ["lower-db"], seriesId: "owned-lower-db" },

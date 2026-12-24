@@ -1,4 +1,5 @@
 import { focusScheduleFix, ScheduleReviewTrigger, type ScheduleEditorState } from "./ScheduleReview";
+import { PostedOutside } from "@/components/feed/PostedOutside";
 import { MainCard } from "@/components/shell/MainCard";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
@@ -55,6 +56,8 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
     defaults,
     visibleDates,
     itemsByDate,
+    outsideByDate,
+    noOutside,
     today,
     setManualSelectedPostId,
     unscheduledItems,
@@ -82,6 +85,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               <Metric label="Not submitted" value={providerSummary.notSubmitted} />
               <Metric label="Queued / publishing" value={providerSummary.queued} /><Metric label="Published" value={providerSummary.published} /><Metric label="Legacy unverified" value={providerSummary.submitted} /><Metric label="Simulated" value={providerSummary.simulated} />
               <Metric label="Needs review" value={providerSummary.needsReview} />
+              {Object.keys(outsideByDate).length > 0 && <p className="text-xs text-gray-600 sm:col-span-3">These count posts made in Resonate. Posts you made on LinkedIn itself have a dashed border below.</p>}
             </div>
 
             <div className="border-b border-black/10 px-4 py-3">
@@ -156,7 +160,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               <p className="p-4 text-sm text-gray-600">Loading your publishing calendar...</p>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && filtersChanged && noOutside && (
               <div className="p-4 text-center">
                 <p>No posts match your filters.</p>
                 <button type="button" className="mt-2 rounded-md border px-3 py-2 text-sm" onClick={resetFilters}>
@@ -165,7 +169,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
               </div>
             )}
 
-            {isConvexAuthenticated && !loading && visibleItems.length === 0 && !filtersChanged && (
+            {isConvexAuthenticated && !loading && visibleItems.length === 0 && !filtersChanged && noOutside && (
               <div className="p-8 text-center">
                 <h3 className="text-lg font-semibold text-gray-900">Your calendar is empty</h3>
                 <p className="mx-auto mt-2 max-w-md text-sm text-gray-600">
@@ -212,6 +216,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
                   {visibleDates.map((date) => {
                     const dateKey = formatYMD(date);
                     const dayItems = itemsByDate[dateKey] ?? [];
+                    const dayCount = dayItems.length + (outsideByDate[dateKey]?.length ?? 0);
                     const outsideMonth =
                       calendarView === "month" && date.getMonth() !== anchorDate.getMonth();
                     return (
@@ -237,9 +242,9 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
                               +
                             </Button>
                           )}
-                          {dayItems.length > 0 && (
+                          {dayCount > 0 && (
                             <span className="rounded-full bg-[#15616d]/10 px-2 py-0.5 text-[11px] font-semibold text-[#15616d]">
-                              {dayItems.length}
+                              {dayCount}
                             </span>
                           )}
                         </div>
@@ -266,6 +271,7 @@ export function PublishingCalendar({ calendar, actions, devMode, scheduleEditor 
                             )}
                           </div>
                         )}
+                        <PostedOutside posts={outsideByDate[dateKey]} timezone={displayTimezone} small={Boolean(selectedItem)} />
                       </div>
                     );
                   })}

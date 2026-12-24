@@ -1,11 +1,21 @@
 "use client";
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { refusalText } from "@/lib/feed/refusal";
 import { dateWords } from "@/lib/feed/words";
+import { usePin } from "./usePin";
+import { usePostDetail, type Detail } from "./usePostDetail";
+import { useSave } from "./useSave";
+
+type Props = {
+  postId: Id<"v2Posts">;
+  /** Why this is shown, when nothing around it says so. */
+  sentence?: string;
+  onAnswered?: () => void;
+  onBusy?: (busy: boolean) => void;
+};
 
 function Text({ label, text, url }: { label: string; text: string; url?: string | null }) {
   return <div className="min-w-0 space-y-1">
@@ -14,36 +24,31 @@ function Text({ label, text, url }: { label: string; text: string; url?: string 
   </div>;
 }
 
-/** Is this draft the same as a post that is out, or on its way? Only the owner can say. */
-export function AlreadyPosted({ postId, sentence, onAnswered }: {
-  postId: Id<"v2Posts">;
-  /** Why this is shown, when nothing around it says so. */
-  sentence?: string;
-  onAnswered?: () => void;
+/** The two texts side by side, for a screen that already holds the post. */
+export function CompareCopies({ postId, post, sentence, onAnswered, onBusy }: Props & {
+  post: Pick<Detail, "question" | "receipt" | "text" | "timezone" | "canEdit">;
 }) {
-  const post = useQuery(api.feed.detail, { id: postId });
   const markPosted = useMutation(api.feed.markPosted);
   const keepSeparate = useMutation(api.feed.keepSeparate);
   const undoPosted = useMutation(api.feed.undoPosted);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
-  async function answer(save: () => Promise<unknown>) {
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      await save();
-      onAnswered?.();
-    } catch (error) {
-      setProblem(refusalText(error));
-    } finally {
-      setBusy(false);
-    }
+  const { busy, problem, save } = useSave(onBusy);
+  const { question, receipt } = post;
+  // An answer is about these two texts. When either changes, it has to be given again.
+  const pair = usePin(question && JSON.stringify([question.id, question.seen]));
+  // Another look-alike that the owner's own answer brings up is no surprise. The same one with other words is.
+  const [answered, setAnswered] = useState<string | null>(null);
+  if (answered !== null) {
+    setAnswered(null);
+    if (question?.id !== answered) pair.release();
   }
-  if (post === undefined) return <p role="status" className="text-rs-ink-muted">Finding the other post…</p>;
-  const question = post?.question;
-  const pair = question && { postId, publishedId: question.id, seen: question.seen };
-  const receipt = post?.receipt;
+  // The answer often takes this comparison away, so what follows from it cannot wait for the form.
+  const answer = (run: () => Promise<unknown>) => save(async () => {
+    await run();
+    setAnswered(question?.id ?? null);
+    onAnswered?.();
+  });
   if (!question && !receipt) return null;
+  const args = question && { postId, publishedId: question.id, seen: question.seen };
   return <div className="space-y-3">
     {sentence && <p>{sentence}</p>}
     {question && <div className="grid gap-3 sm:grid-cols-2">
@@ -54,12 +59,24 @@ export function AlreadyPosted({ postId, sentence, onAnswered }: {
       ? <p className="text-rs-sm text-rs-ink-muted">Resonate is already sending that one{question.from ? `, from “${question.from}”` : ""}. If this draft repeats it, change its text or delete it.</p>
       : question?.from && <p className="text-rs-sm text-rs-ink-muted">It went out from “{question.from}”.</p>}
     {problem && <p role="alert" className="text-rs-sm text-rs-danger">{problem}</p>}
-    {post?.canEdit && <div className="flex flex-wrap gap-2">
-      {pair && <>
-        {!question.coming && <Button disabled={busy} onClick={() => void answer(() => markPosted(pair))}>Yes, it is already out</Button>}
-        <Button variant="secondary" disabled={busy} onClick={() => void answer(() => keepSeparate(pair))}>No, a different post</Button>
+    {post.canEdit && pair.changed && !busy && <div className="flex flex-wrap items-center gap-2 text-rs-sm text-rs-attention">
+      <p>One of these texts changed while you were looking. Compare them again.</p>
+      <Button size="sm" variant="secondary" onClick={pair.release}>I have compared them</Button>
+    </div>}
+    {post.canEdit && <div className="flex flex-wrap gap-2">
+      {args && <>
+        {!question.coming && <Button disabled={busy || pair.changed} onClick={() => void answer(() => markPosted(args))}>Yes, it is already out</Button>}
+        <Button variant="secondary" disabled={busy || pair.changed} onClick={() => void answer(() => keepSeparate(args))}>No, a different post</Button>
       </>}
       {receipt && <Button variant="secondary" disabled={busy} onClick={() => void answer(() => undoPosted({ postId, receipt }))}>It is not on LinkedIn</Button>}
     </div>}
   </div>;
+}
+
+/** Is this draft the same as a post that is out, or on its way? Only the owner can say. */
+export function AlreadyPosted(props: Props) {
+  const { post, failed } = usePostDetail(props.postId);
+  if (post === undefined) return failed ? <p role="alert" className="text-rs-danger">The other post could not be loaded. Close this and try again.</p>
+    : <p role="status" className="text-rs-ink-muted">Finding the other post…</p>;
+  return post && <CompareCopies {...props} post={post} />;
 }
