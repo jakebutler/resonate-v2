@@ -1,4 +1,5 @@
 "use client";
+import { useState, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -17,4 +18,19 @@ export function ArchivedPost({ postId, canEdit = true, blocked = false, onBusy }
     It stays out of your queue and is not sent, until {canEdit ? "you restore it" : "an editor restores it"}.
     {problem && <span role="alert" className="block text-rs-danger">{problem}</span>}
   </Notice>;
+}
+
+/**
+ * An editor, or the notice above when its post is archived. One that was open
+ * is only hidden, so what was typed in it comes back together with the post.
+ */
+export function UnlessArchived({ postId, archived, className, children }: {
+  postId: Id<"v2Posts">; archived: boolean; className?: string; children: ReactNode;
+}) {
+  const [opened, setOpened] = useState(!archived);
+  if (!archived && !opened) setOpened(true);
+  return <>
+    {archived && <ArchivedPost postId={postId} />}
+    {opened && <div hidden={archived} className={className}>{children}</div>}
+  </>;
 }

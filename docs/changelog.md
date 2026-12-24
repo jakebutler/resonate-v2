@@ -7270,3 +7270,25 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts-screen
+
+## 12/24/2026 11:19:12 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/PersistedPublishingPanel.tsx
+- M	components/feed/ArchivedPost.tsx
+- M	components/feed/Emails.tsx
+
+### Working Tree Snapshot
+
+- M  components/PersistedPublishingPanel.tsx
+- M  components/feed/ArchivedPost.tsx
+- M  components/feed/Emails.tsx
+
+### Branch
+
+- feat/queue-alerts-screen
