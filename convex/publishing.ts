@@ -1,4 +1,4 @@
-import { archiveHold, archiveVisibility, archivedSeriesId, requireActivePost } from "./seriesArchive";
+import { archiveHold, archiveVisibility, archivedSeriesId, requireActivePost, ARCHIVED_POST_MESSAGE } from "./seriesArchive";
 import { snapshotMedia } from "./bufferValidators";
 import {
   cachedAsset, fresh, inspectMedia, matchesMedia, mediaChanged, mediaDigest, mediaRows,
@@ -2337,6 +2337,8 @@ export const getBufferCancelContext = internalQuery({
     } catch {
       return { eligible: false as const, reason: "Brand access denied" };
     }
+    // Nothing of it is in Buffer any more, and another try would change its status.
+    if (post.archivedAt !== undefined) return { eligible: false as const, reason: ARCHIVED_POST_MESSAGE };
     if (post.channelId !== "linkedin") {
       return {
         eligible: false as const,

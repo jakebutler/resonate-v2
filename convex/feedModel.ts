@@ -127,7 +127,9 @@ export async function loadFeed(
   const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
   const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const archive = await archiveVisibility(ctx, userId, mine);
-  const linkedIn = mine.filter((post) => post.channelId === "linkedin")
+  const all = mine.filter((post) => post.channelId === "linkedin");
+  // What the owner put away takes no room here. Only its own panel still reads it.
+  const linkedIn = all.filter((post) => post.archivedAt === undefined || post._id === also)
     .sort((a, b) => distance(a, now) - distance(b, now) || b._creationTime - a._creationTime);
   const complete = linkedIn.length <= MOST_POSTS && compared;
   const entries = await Promise.all(
@@ -181,6 +183,8 @@ export async function loadFeed(
     now, userId, brandId, membership, account, lapsed, destination,
     identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
     cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, recent, complete,
+    /** Put away one by one, the last one first. */
+    archived: all.filter((post) => post.archivedAt !== undefined).sort((a, b) => b.archivedAt! - a.archivedAt!),
   };
 }
 export type Feed = Awaited<ReturnType<typeof loadFeed>>;

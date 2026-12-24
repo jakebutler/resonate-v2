@@ -20,7 +20,7 @@ import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
 import { linkedInAccountFor } from "./linkedInLink";
 import { getOwnedPost } from "./ownedPost";
 import { archiveProblem } from "./postArchive";
-import { archiveHold } from "./seriesArchive";
+import { archiveHold, ARCHIVED_POST_MESSAGE } from "./seriesArchive";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
 import { manualPublication, receiptVersion } from "./markedByHand";
 import {
@@ -146,9 +146,8 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     answer: feedAnswer({ now: feed.now, items, weeks, sendable: feed.sendable }),
     weeks,
     items,
-    /** Put away one by one, the last one first. Nothing here is counted or sent. */
-    archived: feed.entries.filter(({ post }) => post.archivedAt !== undefined)
-      .sort((a, b) => b.post.archivedAt! - a.post.archivedAt!).map(({ post }) => ({ id: post._id as string, title: titleOf(post) })),
+    /** Nothing here is counted or sent. */
+    archived: feed.archived.map((post) => ({ id: post._id as string, title: titleOf(post) })),
     candidates: ordered,
     suggestions,
     buffer: capacity && {
@@ -217,7 +216,7 @@ export const detail = query({
       canEdit: feed.membership.role !== "viewer",
       /** Set when this one post was put away. */
       archivedAt: entry?.post.archivedAt ?? null,
-      canArchive: entry !== undefined && feed.membership.role !== "viewer" && !entry.archived && archiveProblem(entry.post, entry.evidence) === null,
+      canArchive: entry !== undefined && feed.membership.role !== "viewer" && !entry.archived && (await archiveProblem(ctx, entry.post, entry.evidence)) === null,
       text: entry ? sentText(entry.post) : published!.text,
       firstComment: entry?.post.linkedinFirstComment?.trim() || null,
       /** Set when the owner marked it as posted. Sent back to undo exactly that record. */
@@ -276,7 +275,7 @@ export const acceptDates = mutation({
     const planned = [];
     for (const { postId, expectedVersion, scheduledDate, scheduledTime } of moves) {
       const entry = feed.entries.find(({ post }) => post._id === postId);
-      if (!entry?.intent) throw refuse("This post cannot get a date here.", postId);
+      if (!entry?.intent) throw refuse(feed.archived.some(({ _id }) => _id === postId) ? ARCHIVED_POST_MESSAGE : "This post cannot get a date here.", postId);
       const hold = moveHold(entry);
       if (hold) throw refuse(hold, postId);
       if (expectedVersion !== (await moveVersion(feed, entry)))

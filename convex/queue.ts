@@ -1,4 +1,4 @@
-import { archiveVisibility, archivedCampaignSeries, blockedMessage, ARCHIVED_MESSAGE } from "./seriesArchive";
+import { archiveVisibility, archivedCampaignSeries, ARCHIVED_MESSAGE } from "./seriesArchive";
 import { normalizeScheduledDate } from "../lib/calendarDates";
 import { UNPLACED_MESSAGE } from "./intentPlacement";
 import { requireSourceAccess } from "./sourceAccess";
@@ -162,8 +162,7 @@ export const materializeDraftSet = mutation({
       userId
     );
     const { blocked } = await archiveVisibility(ctx, userId, drafts.map(d => d.post));
-    const archived = blockedMessage(blocked, drafts.map(d => d.post._id));
-    if (archived) throw new Error(archived);
+    if (drafts.some(d => blocked.has(d.post._id))) throw new Error(ARCHIVED_MESSAGE);
     if (drafts.length === 0) {
       throw new Error("No drafts found for this campaign.");
     }

@@ -7036,3 +7036,47 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/post-archive
+
+## 12/24/2026 08:16:40 PST
+
+### Summary
+
+- Touched the captured ideas experience.
+
+### Staged Changes
+
+- M	convex/__tests__/cadence.test.ts
+- M	convex/__tests__/cohesion.test.ts
+- M	convex/__tests__/postArchive.test.ts
+- M	convex/__tests__/queue.test.ts
+- M	convex/cohesion.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/ideas.ts
+- M	convex/postArchive.ts
+- M	convex/publishing.ts
+- M	convex/queue.ts
+- M	convex/series.ts
+- M	convex/seriesCadence.ts
+- M	convex/seriesReview.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/cadence.test.ts
+- M  convex/__tests__/cohesion.test.ts
+- M  convex/__tests__/postArchive.test.ts
+- M  convex/__tests__/queue.test.ts
+- M  convex/cohesion.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/ideas.ts
+- M  convex/postArchive.ts
+- M  convex/publishing.ts
+- M  convex/queue.ts
+- M  convex/series.ts
+- M  convex/seriesCadence.ts
+- M  convex/seriesReview.ts
+
+### Branch
+
+- feat/post-archive

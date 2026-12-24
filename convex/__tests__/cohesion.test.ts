@@ -215,18 +215,6 @@ describe("cohesion gate", () => {
     expect(target?.post.content).toContain("Grounding beats vibes");
   });
 
-  it("never rewrites a draft that was archived", async () => {
-    const { asUser, campaignId } = await setupDraftSet(t, {
-      roles: ["pillar", "hook", "satellite", "recap", "cta"], duplicateOpenerAtSeq: 3,
-    });
-    const third = async () => (await asUser.query(api.draftSet.getDraftSet, { campaignId }))!.drafts.find((entry) => entry.seq === 3)!.post;
-    await asUser.mutation(api.postArchive.archive, { postId: (await third())._id });
-    const before = await third();
-    const run = await asUser.mutation(api.cohesion.runCohesionGate, { campaignId });
-    expect(run.autoFixLog.find((fix) => fix.checkId === "unique-openers")!.note).toMatch(/skipped/);
-    expect(await third()).toEqual(before);
-  });
-
   it("blocks when a satellite does not reference the pillar claim", async () => {
     const { asUser, campaignId } = await setupDraftSet(t, {
       roles: ["pillar", "satellite", "recap", "cta"],

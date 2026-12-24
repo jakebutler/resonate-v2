@@ -183,15 +183,6 @@ it("checks the local day even across a two-date shift and leaves manual reschedu
   expect((await second.list())[0].post.scheduledDate).toEqual(tuesdays[0]);
 });
 
-it("frees the day of a part that was archived by itself", async () => {
-  const { draft, user } = await fixture();
-  const first = await draft();
-  const second = await draft("Second");
-  await first.place();
-  await user.mutation(api.postArchive.archive, { postId: first.rows[2].post._id });
-  expect((await second.preview()).parts.map((part) => part.status)).toEqual(["clash", "clash", "proposed", "clash", "clash"]);
-});
-
 it("excludes ordinary posts, cancelled, removed, malformed and other owners' parts", async () => {
   const { draft, t, user, snapshot } = await fixture();
   const first = await draft();

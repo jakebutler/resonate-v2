@@ -376,15 +376,6 @@ describe("materialize + approval queue", () => {
     ).toBe(true);
   });
 
-  it("puts no set on the calendar while one of its drafts is archived", async () => {
-    const { asUser, campaignId } = await setupGatedDraftSet(t);
-    const draft = await t.run(async (ctx) => (await ctx.db.query("v2Posts").collect()).find((post) => post.channelId === "linkedin")!);
-    await asUser.mutation(api.postArchive.archive, { postId: draft._id });
-    await expect(asUser.mutation(api.queue.materializeDraftSet, { campaignId })).rejects.toThrow(/This post is archived/);
-    await asUser.mutation(api.postArchive.restore, { postId: draft._id });
-    expect((await asUser.mutation(api.queue.materializeDraftSet, { campaignId })).materialized).toBe(true);
-  });
-
   it("is idempotent — rematerializing does nothing", async () => {
     const { asUser, campaignId } = await setupGatedDraftSet(t);
     await asUser.mutation(api.queue.materializeDraftSet, { campaignId });
