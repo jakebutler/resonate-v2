@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterDateWords, answerWords, clockWords, excerptWords, needWords, statusFor, usualTime, viewsWords, weekLine, whenWords } from "../words";
+import { afterDateWords, answerWords, changedWords, clockWords, excerptWords, needWords, statusFor, usualTime, viewsWords, weekLine, whenWords } from "../words";
 
 const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0, confirmed: 0, held: 0, short: 0 };
 const say = (action: Parameters<typeof answerWords>[0]["action"], over = {}, account?: Parameters<typeof answerWords>[2]) =>
@@ -42,6 +42,25 @@ describe("words for the queue", () => {
       .toBe("1 post is still being sent to Buffer. 1 post short of your rhythm, with no good days left for it.");
     expect(say(through).detail).toBeNull();
     expect(say({ code: "none", through: null }, { short: 1 }).detail).toMatch(/1 post short/);
+  });
+  it("tells of posts that wait for a place, and asks nothing for them", () => {
+    const through = { code: "none" as const, through: "2026-02-19" };
+    expect(say(through, { confirmed: 1 })).toEqual({
+      sentence: "Your feed is covered through Thursday, Feb 19", detail: "1 post waits for a free place in Buffer. You have nothing to do for it.", button: null,
+    });
+    expect(say(through, { confirmed: 3, sending: 1 }).detail)
+      .toBe("1 post is still being sent to Buffer. 3 posts wait for a free place in Buffer. You have nothing to do for them.");
+  });
+  it("does not call a post confirmed that will not go", () => {
+    expect([statusFor("confirmed", true).word, statusFor("confirmed", true, true, "held").word, statusFor("confirmed", true, true, "answer").word])
+      .toEqual(["Confirmed", "Cannot go out", "Confirmed"]);
+    expect(say({ code: "held", id: "a" }, { held: 1 })).toEqual({ sentence: "1 post cannot go out as it is", detail: "“A title”", button: "See why" });
+  });
+  it("says what changed after a post was confirmed", () => {
+    expect(changedWords(["text"])).toBe("It was confirmed, and then its text changed. It will not go out until you confirm it again.");
+    expect(changedWords(["media", "time", "firstComment"])).toBe("It was confirmed, and then its images, date or time, and first comment changed. It will not go out until you confirm it again.");
+    // Its article, its series or its approval.
+    expect(changedWords(["post"], false)).toBe("It was confirmed, and then something about it changed. It will not go out until an editor confirms it again.");
   });
   it("says what a week misses, whatever the next step is", () => {
     const fill = { code: "fill" as const, day: "2026-02-19" };

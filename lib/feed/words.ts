@@ -21,9 +21,13 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
   failed: { word: "Failed", tone: "danger" },
 };
 
-/** An account Resonate cannot send to has nothing to confirm: its posts are the owner's to publish. */
-export const statusFor = (status: keyof typeof statusWords, sendable: boolean, canEdit = true) =>
-  sendable || status !== "not-confirmed" ? statusWords[status] : { word: canEdit ? "You post this" : "An editor posts this", tone: "yours" as const };
+/**
+ * An account Resonate cannot send to has nothing to confirm: its posts are the
+ * owner's to publish. And a confirmed post that is held will not go by itself.
+ */
+export const statusFor = (status: keyof typeof statusWords, sendable: boolean, canEdit = true, need: FeedNeed | null = null) =>
+  need === "held" ? { word: "Cannot go out", tone: "attention" as const }
+    : sendable || status !== "not-confirmed" ? statusWords[status] : { word: canEdit ? "You post this" : "An editor posts this", tone: "yours" as const };
 
 /** Who reads the words: can Resonate send to this account, and may this person change anything. */
 export type Reader = { sendable: boolean; canEdit?: boolean };
@@ -45,6 +49,14 @@ export function needWords(need: FeedNeed | null, sendable = true, canEdit = true
     case "held": return "It is confirmed, but it cannot go to Buffer as it is.";
     default: return null;
   }
+}
+const changeNames: Record<string, string> = {
+  text: "text", media: "images", hashtags: "hashtags", firstComment: "first comment", time: "date or time", timezone: "time zone", account: "account",
+};
+/** Why something that was confirmed waits for the owner again. */
+export function changedWords(changed: readonly string[], canEdit = true) {
+  const names = changed.flatMap((part) => changeNames[part] ?? []);
+  return `It was confirmed, and then ${names.length ? `its ${new Intl.ListFormat("en").format(names)}` : "something about it"} changed. It will not go out until ${canEdit ? "you confirm" : "an editor confirms"} it again.`;
 }
 /** What still has to happen after posts got a date. */
 export const afterDateWords = (count: number, sendable: boolean) =>
@@ -151,6 +163,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
   const { sendable, perWeek, canEdit = true } = account;
   const sending = counts.sending
     ? `${posts(counts.sending)} ${counts.sending === 1 ? "is" : "are"} still being sent to Buffer.` : null;
+  const ahead = counts.confirmed
+    ? `${posts(counts.confirmed)} ${counts.confirmed === 1 ? "waits" : "wait"} for a free place in Buffer. You have nothing to do for ${counts.confirmed === 1 ? "it" : "them"}.` : null;
   const short = counts.short
     ? `${posts(counts.short)} short of your rhythm, with no good days left for ${counts.short === 1 ? "it" : "them"}.` : null;
   const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ") || null;
@@ -193,7 +207,7 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
         : { sentence: `${days(counts.open)} in the next two weeks are open`, detail: join(`The first one is ${dayWords(action.day, "long")}.`, short), button: canEdit ? "Fill open days" : null };
     case "none":
       return action.through
-        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, short), button: null }
+        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, ahead, short), button: null }
         : sending
           ? { sentence: "Your next post is on its way to Buffer", detail: join("It counts as covered once Buffer accepts it.", short), button: null }
           : !perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: canEdit ? "Set a rhythm" : null }

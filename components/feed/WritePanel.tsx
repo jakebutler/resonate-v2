@@ -237,7 +237,7 @@ export function WritePanel({ page, failed, home, onClose, ...form }: Omit<FormPr
         {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
       </SheetHeader>
       {page ? begun ? <WriteForm {...form} page={page} onClose={close} onFill={(now) => { left.current = now; }} />
-          : <div className="space-y-4 p-4"><Notice>{noArticles(page)}</Notice>
+          : <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"><Notice>{noArticles(page)}</Notice>
               {form.request.note?.trim() && <section className="space-y-1">
                 <h3 className="font-medium">Your note is kept</h3>
                 <p className="break-words whitespace-pre-wrap">{form.request.note.trim()}</p>

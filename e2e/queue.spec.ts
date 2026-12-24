@@ -10,6 +10,7 @@ const open = async (page: Page, set?: (fx: QueueFeedFixture) => void, url = "/qu
   return fx;
 };
 const sent = (fx: QueueFeedFixture, path: string) => fx.calls.filter((call) => call.path === path).map((call) => call.args);
+const limitLabel = "The most posts to have in Buffer at once";
 const answer = (page: Page) => page.getByRole("region", { name: "Is my feed covered?" });
 /** Wait for the panel to finish sliding in. */
 const still = (page: Page) => page.getByRole("dialog").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => {}));
@@ -143,6 +144,54 @@ test("a post is confirmed from the queue, and only then counts as going out", as
   await expect(answer(page).getByRole("button", { name: "Wednesday, Feb 7: going out" })).toBeVisible();
 });
 
+for (const width of [1360, 390])
+  test(`a post is confirmed ahead while Buffer is full, and taken back, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const fx = await open(page, (fx) => { fx.buffer.used = 10; });
+    await answer(page).getByRole("button", { name: "Review the first one" }).click();
+    const panel = dialog(page);
+    await panel.getByRole("button", { name: "Review and confirm" }).click();
+    await expect(panel.getByText("No place in Buffer is free now.", { exact: false })).toBeVisible();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-ahead-review-${width}.png` });
+    await panel.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(panel.getByText("Confirmed for Wednesday, February 7, 2035", { exact: false })).toBeVisible();
+    await panel.getByRole("button", { name: "Done" }).click();
+    expect(sent(fx, "sendConfirmations:confirm")).toEqual([{ postId: "part-1", reviewed: "review-1" }]);
+    expect(sent(fx, "bufferLive:confirmAndSchedule")).toEqual([]);
+    await expect(panel.getByText("This is confirmed. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
+    await page.screenshot({ path: `test-results/queue-ahead-panel-${width}.png` });
+    await page.keyboard.press("Escape");
+    // It counts as going out, and only the other one still needs the owner.
+    await expect(answer(page).getByRole("heading")).toHaveText("1 post will not go out until you confirm it");
+    await expect(answer(page).getByRole("button", { name: "Wednesday, Feb 7: going out" })).toBeVisible();
+    await expect(row(page, "Reading the tide, part 1")).toContainText("Confirmed");
+    await shot(page, `ahead-${width}`);
+
+    await row(page, "Reading the tide, part 1").click();
+    await panel.getByRole("button", { name: "Take it back" }).click();
+    await expect(panel.getByText("Taken back. It will not go out until you confirm it again.")).toBeVisible();
+    await panel.getByRole("button", { name: "Review and confirm" }).click();
+    await expect(panel.getByRole("button", { name: "Confirm", exact: true })).toBeEnabled();
+  });
+
+test("a confirmed post that cannot go says why, and another date asks for a new yes", async ({ page }) => {
+  const hold = "Buffer already has another post for that day, which did not come from Resonate.";
+  await open(page, (fx) => { Object.assign(fx.posts.find(({ id }) => id === "part-1")!, { status: "confirmed", need: "held", hold }); });
+  await expect(answer(page).getByRole("heading")).toHaveText("1 post cannot go out as it is");
+  await expect(row(page, "Reading the tide, part 1")).toContainText("Cannot go out");
+  await shot(page, "ahead-held");
+  await answer(page).getByRole("button", { name: "See why" }).click();
+  await expect(dialog(page).getByText(hold, { exact: false })).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-ahead-held-panel.png" });
+  await dialog(page).getByText("Change the date").click();
+  await dialog(page).getByLabel("New date").fill("2035-02-13");
+  await dialog(page).getByRole("button", { name: "Set this date" }).click();
+  await expect(dialog(page).getByText("Moved to Tuesday, Feb 13. Nothing goes out until you confirm it.")).toBeVisible();
+  await expect(dialog(page).getByText("It was confirmed, and then its date or time changed.", { exact: false })).toBeVisible();
+});
+
 test("a look-alike is compared, answered, and the answer can be taken back", async ({ page }) => {
   const fx = await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "missed-1")!, { asks: "found-1", need: "answer" }); });
   await expect(answer(page).getByRole("heading")).toHaveText("Does this repeat another post?");
@@ -204,14 +253,14 @@ test("the personal profile is for copying, and starts without a rhythm", async (
 });
 
 test("the queue limit opens from its link, and a series is highlighted", async ({ page }) => {
-  const fx = await open(page, (fx) => { fx.buffer.limit = null; }, "/queue?brandId=corvo&section=limits&seriesId=tide-series");
+  const fx = await open(page, undefined, "/queue?brandId=corvo&section=limits&seriesId=tide-series");
   await expect(page.getByText("The posts of “Reading the tide” are highlighted below.")).toBeVisible();
-  await page.getByLabel("Posts Buffer can hold for this account").fill("10");
-  await page.getByLabel("Where you saw this number").fill("Plan page");
+  await page.getByLabel(limitLabel).fill("4");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("1 of 10 places used.", { exact: false })).toBeVisible();
+  await expect(page.getByText("You set your own limit to 4.")).toBeVisible();
   expect(sent(fx, "queuePlanning:confirmConstraint")).toEqual([
-    { brandId: "corvo", identity: "harbor-org:harbor-page", channelLimit: 10, evidence: "Plan page" },
+    { brandId: "corvo", identity: "harbor-org:harbor-page", channelLimit: 4, evidence: "Chosen on the Queue page." },
   ]);
 });
 
@@ -261,20 +310,20 @@ test("one post is put away from its panel, and brought back from the list", asyn
   expect([...sent(fx, "postArchive:archive"), ...sent(fx, "postArchive:restore")]).toEqual([{ postId: "missed-1" }, { postId: "missed-1" }]);
 });
 
-test("the queue limit can be given in the middle of a plan", async ({ page }) => {
-  const fx = await open(page, (fx) => { fx.buffer.limit = null; });
+test("the queue limit can be changed in the middle of a plan", async ({ page }) => {
+  const fx = await open(page, (fx) => { fx.buffer.ownLimit = 0; });
+  await expect(page.getByText("You set your own limit to 0, so Resonate sends nothing.")).toBeVisible();
   await page.getByRole("button", { name: "Plan new dates" }).click();
   const title = "Three questions before you leave the dock";
   await dialog(page).getByRole("button", { name: title }).first().click();
   const post = page.getByRole("dialog", { name: title });
   await post.getByRole("button", { name: "Set this date" }).click();
   await post.getByRole("button", { name: "Review and confirm" }).click();
-  await post.getByRole("button", { name: "Check queue limits" }).click();
-  await expect(post.getByLabel("Posts Buffer can hold for this account")).toBeFocused();
-  await post.getByLabel("Posts Buffer can hold for this account").fill("10");
-  await post.getByLabel("Where you saw this number").fill("Plan page");
+  await post.getByRole("button", { name: "Change the limit" }).click();
+  await expect(post.getByLabel(limitLabel)).toBeFocused();
+  await post.getByLabel(limitLabel).fill("10");
   await post.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(post.getByLabel("Where you saw this number")).toHaveCount(0);
+  await expect(post.getByLabel(limitLabel)).toHaveCount(0);
   await post.getByRole("button", { name: "Review and confirm" }).click();
   await expect(post.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
   await page.keyboard.press("Escape");

@@ -21,13 +21,13 @@ export function NeedsYou({ page, onOpen, onReview, onPlan }: {
   const { action } = page.answer;
   const first = "id" in action ? action.id : null;
   const rows = page.items.filter((item): item is PostRow => item.kind === "post" && item.id !== first);
-  const single = rows.filter((row) => ["failed", "needs-check"].includes(row.status) || row.need === "answer");
+  const single = rows.filter((row) => ["failed", "needs-check"].includes(row.status) || row.need === "answer" || row.need === "held");
   const waiting = rows.filter((row) => row.status === "not-confirmed" && row.need !== "answer").map((row) => row.id);
   const missed = rows.filter((row) => row.status === "missed" && row.need !== "answer").length;
   const drafts = rows.filter((row) => row.status === "draft" && row.need !== "answer").length;
   const showMissed = missed > 0 && action.code !== "review-missed";
   const showWaiting = waiting.length > 0 && action.code !== "confirm";
-  const status = (row: PostRow) => statusFor(row.status as Parameters<typeof statusFor>[0], page.sendable, page.canEdit);
+  const status = (row: PostRow) => statusFor(row.status as Parameters<typeof statusFor>[0], page.sendable, page.canEdit, row.need);
   if (!single.length && !showMissed && !showWaiting && !drafts) return null;
   return <section aria-labelledby="needs-you" className="space-y-2">
     <h2 id="needs-you" className="text-rs-lg font-semibold">Also waiting for you</h2>
@@ -36,7 +36,7 @@ export function NeedsYou({ page, onOpen, onReview, onPlan }: {
         <button type="button" onClick={() => onOpen(row.id)}
           className="w-full space-y-1 px-4 py-3 text-left hover:bg-rs-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-rs-action">
           <span className="block font-medium break-words">{row.title}</span>
-          <span className="block text-rs-sm text-rs-ink-muted">{needWords(row.need, page.sendable, page.canEdit)}</span>
+          <span className="block text-rs-sm text-rs-ink-muted">{row.need === "held" && row.hold ? row.hold : needWords(row.need, page.sendable, page.canEdit)}</span>
           <StatusPill tone={status(row).tone}>{status(row).word}</StatusPill>
         </button>
       </li>)}

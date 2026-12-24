@@ -91,7 +91,7 @@ export function weekPart(page: Page, name: string, monday: string): MailPart | n
   const days = week.days.filter((day) => !day.past);
   const coming = days.flatMap((day) => day.itemIds.map((id) => byId.get(id)).flatMap((item) => (!item || item.at === null ? [] : [
     `${onDay(day.day)}, ${clockWords({ at: item.at, noTime: item.noTime }, timezone)}: ${quoted(item.title)}. ${
-      statusFor(item.status as Parameters<typeof statusFor>[0], sendable).word}.`,
+      statusFor(item.status as Parameters<typeof statusFor>[0], sendable, true, item.need).word}.`,
   ])));
   const open = days.filter((day) => day.state === "open").map((day) => {
     const idea = title(suggestions.find(({ at }) => at === day.at)?.candidateId ?? "");

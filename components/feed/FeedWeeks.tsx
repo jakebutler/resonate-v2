@@ -15,7 +15,7 @@ function PostLine({ row, day, timezone, sendable, canEdit, marked, onOpen }: {
   row: FeedRow; day: string; timezone: string; sendable: boolean; canEdit: boolean; marked: boolean; onOpen: () => void;
 }) {
   // Cancelled and archived posts never reach this list.
-  const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable, canEdit);
+  const { word, tone } = statusFor(row.status as Parameters<typeof statusFor>[0], sendable, canEdit, row.need);
   const where = row.kind === "linkedin" ? "Posted on LinkedIn"
     : row.series.length ? row.series.map((s) => (s.kind === "sequence" ? `Part ${s.order} of ${s.title}` : s.title)).join(" · ") : null;
   const excerpt = excerptWords(row.title, row.excerpt);
