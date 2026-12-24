@@ -544,3 +544,16 @@ test.each([
   const bytes = new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "#345" } }).toFormat(format).toBuffer());
   await expect(inspectPostImage(bytes)).rejects.toMatchObject({ data: { code: "MEDIA_TOO_MANY_PIXELS", message: expect.stringMatching(message) } });
 });
+
+it("reports the version each upload started from, so an editor can tell someone else changed the post", async () => {
+  const f = await fixture();
+  const shown = await f.version();
+  const first = await f.add();
+  expect(first.previousSaveVersion).toBe(shown);
+  expect(first.saveVersion).toBe(await f.version());
+  // Another tab describes the image while this editor still holds first.saveVersion.
+  await f.user.mutation(api.postMedia.setAltText, { postId: f.postId, mediaId: first.mediaId, altText: "Other tab", expectedSaveVersion: first.saveVersion });
+  const second = await f.add();
+  expect(second.previousSaveVersion).not.toBe(first.saveVersion);
+  await expect(f.user.mutation(api.postMedia.setAltText, { postId: f.postId, mediaId: first.mediaId, altText: "Mine", expectedSaveVersion: first.saveVersion })).rejects.toThrow("This post has changed");
+});

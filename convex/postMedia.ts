@@ -13,6 +13,7 @@ import {
   assertPostTransition,
   assertApprovalReset,
   editorialSaveArgs,
+  latestSaveVersion,
   saved,
   saveResult,
 } from "./postSave";
@@ -120,9 +121,12 @@ export const attach = internalMutation({
     storageId: v.id("_storage"),
     ...imageMetadata,
   },
-  returns: v.object({ mediaId: v.id("postMedia"), ...saveResult.fields }),
+  returns: v.object({ mediaId: v.id("postMedia"), previousSaveVersion: v.string(), ...saveResult.fields }),
   handler: async (ctx, args) => {
     const { userId, post, intent, rows } = await authorizeAppend(ctx, args);
+    // Adding an image is allowed at any version. Report the one it started from, so the editor can
+    // tell that someone else changed the post and not build its next save on a change it never showed.
+    const previousSaveVersion = await latestSaveVersion(ctx, post);
     const { sha256, bytes, contentType, fileName, width, height } = args,
       now = Date.now();
     const mediaId = await ctx.db.insert("postMedia", {
@@ -142,7 +146,7 @@ export const attach = internalMutation({
       createdAt: now,
       updatedAt: now,
     });
-    return { mediaId, ...(await changed(ctx, post, intent)) };
+    return { mediaId, previousSaveVersion, ...(await changed(ctx, post, intent)) };
   },
 });
 export const reorder = mutation({

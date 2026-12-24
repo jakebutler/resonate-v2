@@ -2138,9 +2138,11 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
                       </div>
                       <input
                         accept="image/jpeg,image/png,image/webp"
+                        aria-hidden="true"
                         aria-label="Add images"
                         class="sr-only"
                         multiple=""
+                        tabindex="-1"
                         type="file"
                       />
                       <p
@@ -7247,9 +7249,11 @@ exports[`publishing page structure before extraction > records an open post hidd
                       </div>
                       <input
                         accept="image/jpeg,image/png,image/webp"
+                        aria-hidden="true"
                         aria-label="Add images"
                         class="sr-only"
                         multiple=""
+                        tabindex="-1"
                         type="file"
                       />
                       <p

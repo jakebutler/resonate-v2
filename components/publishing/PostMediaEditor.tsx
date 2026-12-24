@@ -47,8 +47,10 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
   }
   /** Drop drafts that are saved, so each field follows the live post again. A field in use keeps its text unless the post changed. */
   function settleDrafts(focused = document.activeElement?.id) {
+    // Settling waits until a save in progress has finished, and for the live rows.
+    if (!rowsRef.current || flushing.current) return;
     const next: Record<string, Draft> = {};
-    for (const row of rowsRef.current ?? []) {
+    for (const row of rowsRef.current) {
       const draft = draftsRef.current[row._id];
       if (!draft) continue;
       const live = row.altText ?? "";
@@ -104,7 +106,6 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
       const result = await setAltText({ ...args, postId, mediaId: row._id, altText });
       const draft = draftsRef.current[row._id];
       if (draft) updateDrafts({ ...draftsRef.current, [row._id]: { text: draft.text, base: altText, before } });
-      if (alive.current) settleDrafts();
       return result;
     });
     if (edits.length && !await run(edits)) {
@@ -118,35 +119,52 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
   flushRef.current = async () => {
     while (flushing.current) await flushing.current;
     if (!allowed.current || unsavedText() === "[]") return;
-    flushing.current = saveDescriptions().finally(() => { flushing.current = null; });
+    flushing.current = saveDescriptions().finally(() => {
+      flushing.current = null;
+      if (!alive.current) return;
+      settleDrafts();
+      // The live rows show a save almost at once. After that the server is right, even if it holds the older text again.
+      setTimeout(() => {
+        if (!alive.current || flushing.current) return;
+        updateDrafts(Object.fromEntries(Object.entries(draftsRef.current).map(([id, { text, base }]) => [id, { text, base }])));
+        settleDrafts();
+      }, 2000);
+    });
     await flushing.current;
   };
   useEffect(() => { registerFlush(() => flushRef.current()); return () => registerFlush(null); }, [registerFlush]);
   function flush() {
     if (unsavedText() === declined.current) return;
     setError("");
-    void flushRef.current().catch(() => { if (alive.current) setError("Image descriptions could not be saved. Try saving again."); });
+    void flushRef.current().catch(() => { if (alive.current) setError("Image descriptions are not saved yet. Save to try again."); });
   }
   useEffect(() => {
     if (!dirty || !editable) return;
     const timer = setTimeout(() => latest.current.flush(), 800);
     return () => clearTimeout(timer);
   }, [drafts, dirty, editable]);
-  async function change(edit: MediaEdit, message: string, focusIds: string[]) {
-    // One image change at a time: a second click would act on an order that is about to change.
-    if (!allowed.current || changingRef.current) return;
-    changingRef.current = true; setChanging(true); setError("");
-    try {
-      try { await flushRef.current(); } catch { if (alive.current) setError("Save the image descriptions before editing images."); return; }
-      const complete = await run([async args => allowed.current ? edit(args) : { changed: false, saveVersion: args.expectedSaveVersion }]);
-      if (complete && alive.current) {
-        setAnnouncement(message);
-        requestAnimationFrame(() => {
-          const target = focusIds.map(id => document.getElementById(id)).find(element => element && !element.hasAttribute("disabled"));
-          (target ?? section.current)?.focus();
-        });
-      }
-    } finally { changingRef.current = false; if (alive.current) setChanging(false); }
+  /** Moves and removals: one at a time, because a second click would act on an order that is about to change. */
+  async function changeOrder(edit: MediaEdit, message: string, focusIds: string[]) {
+    if (changingRef.current) return;
+    changingRef.current = true; setChanging(true);
+    try { await change(edit, message, focusIds); }
+    finally { changingRef.current = false; if (alive.current) setChanging(false); }
+  }
+  async function change(edit: MediaEdit, message: string, focusIds: string[] = []) {
+    if (!allowed.current) return;
+    setError("");
+    const started = document.activeElement;
+    try { await flushRef.current(); } catch { if (alive.current) setError("The image was not changed, because the descriptions are not saved yet."); return; }
+    const complete = await run([async args => allowed.current ? edit(args) : { changed: false, saveVersion: args.expectedSaveVersion }]);
+    if (!complete || !alive.current) return;
+    setAnnouncement(message);
+    if (focusIds.length) requestAnimationFrame(() => {
+      // Restore focus that the change took away, but never pull it back from somewhere the person has gone since.
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== started) return;
+      const target = focusIds.map(id => document.getElementById(id)).find(element => element && !element.hasAttribute("disabled"));
+      (target ?? section.current)?.focus();
+    });
   }
   /** Works from the order at the moment it runs: an upload ahead of it in the queue may have added an image. */
   function move(id: Id<"postMedia">, by: -1 | 1): MediaEdit {
@@ -172,7 +190,8 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
         for (let i = 0; result.mediaId && i < 200 && alive.current && !rowsRef.current?.some(row => row._id === result.mediaId); i++)
           await new Promise(resolve => setTimeout(resolve, 50));
         updateUpload(item.key, { state: "done", progress: 100 });
-        return result;
+        // Someone else changed the post meanwhile. Keep the old version, so the next save is refused and offers Reload.
+        return result.previousSaveVersion === args.expectedSaveVersion ? result : { changed: true, saveVersion: args.expectedSaveVersion };
       } catch (caught) {
         const code = caught instanceof ConvexError ? caught.data?.code : (caught as { code?: string }).code;
         if (code === "SAVE_NEEDS_ACKNOWLEDGEMENT") {
@@ -216,14 +235,14 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
     <ol className="space-y-3">{(rows ?? []).map((row, index) => <li key={row._id} className="min-w-0 border-t border-rs-line pt-3">
       <div className="flex items-start gap-3">{row.url ? <img src={row.url} alt={row.decorative ? "" : row.altText || `Image ${index + 1}`} className="h-20 w-20 shrink-0 rounded-control object-cover" /> : <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-control bg-rs-sunken text-rs-xs text-rs-ink-muted">Image {index + 1}</div>}
         <div className="min-w-0 flex-1"><p className="break-words text-rs-sm">Image {index + 1} · {row.fileName}</p><div className="flex flex-wrap gap-1">
-          <Button id={`earlier-${row._id}`} size="sm" variant="ghost" disabled={!editable || index === 0} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Move image ${index + 1} earlier`} onClick={() => void change(move(row._id, -1), `Image ${index + 1} moved earlier.`, [`earlier-${row._id}`, `later-${row._id}`])}>Earlier</Button>
-          <Button id={`later-${row._id}`} size="sm" variant="ghost" disabled={!editable || index === rows!.length - 1} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Move image ${index + 1} later`} onClick={() => void change(move(row._id, 1), `Image ${index + 1} moved later.`, [`later-${row._id}`, `earlier-${row._id}`])}>Later</Button>
-          <Button size="sm" variant="ghost" disabled={!editable} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Remove image ${index + 1}`} onClick={() => void change(args => remove({ ...args, postId, mediaId: row._id }), `Image ${index + 1} removed.`, [`alt-${rows![index + 1]?._id ?? rows![index - 1]?._id}`])}>Remove</Button>
+          <Button id={`earlier-${row._id}`} size="sm" variant="ghost" disabled={!editable || index === 0} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Move image ${index + 1} earlier`} onClick={() => void changeOrder(move(row._id, -1), `Image ${index + 1} moved earlier.`, [`earlier-${row._id}`, `later-${row._id}`])}>Earlier</Button>
+          <Button id={`later-${row._id}`} size="sm" variant="ghost" disabled={!editable || index === rows!.length - 1} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Move image ${index + 1} later`} onClick={() => void changeOrder(move(row._id, 1), `Image ${index + 1} moved later.`, [`later-${row._id}`, `earlier-${row._id}`])}>Later</Button>
+          <Button size="sm" variant="ghost" disabled={!editable} aria-disabled={changing || undefined} className="aria-disabled:opacity-50" aria-label={`Remove image ${index + 1}`} onClick={() => void changeOrder(args => remove({ ...args, postId, mediaId: row._id }), `Image ${index + 1} removed.`, [`alt-${rows![index + 1]?._id ?? rows![index - 1]?._id}`])}>Remove</Button>
         </div></div></div>
       <div className="mt-3"><FormField label={`Alt text for image ${index + 1}`} hint="Describe what matters in this image. Up to 1000 characters." error={!row.decorative && !(drafts[row._id]?.text ?? row.altText ?? "").trim() ? "Add alt text or mark this image as decorative." : undefined}>
         <Textarea id={`alt-${row._id}`} maxLength={1000} disabled={!editable || row.decorative} value={drafts[row._id]?.text ?? row.altText ?? ""} onChange={event => { onBeginEdit?.(); updateDrafts({ ...draftsRef.current, [row._id]: { ...(draftsRef.current[row._id] ?? { base: row.altText ?? "" }), text: event.target.value } }); }} onBlur={() => { settleDrafts(""); flush(); }} />
       </FormField></div>
-      <label className="mt-2 flex min-h-11 items-center gap-2 text-rs-sm"><input type="checkbox" id={`decorative-${row._id}`} disabled={!editable} aria-disabled={changing || undefined} checked={row.decorative} aria-label={`Image ${index + 1}: Decorative, no description needed`} onChange={event => { const decorative=event.target.checked; void change(args=>setDecorative({...args,postId,mediaId:row._id,decorative}),`Image ${index+1} ${decorative ? "marked decorative" : "needs a description"}.`, [`decorative-${row._id}`]); }} />Decorative, no description needed</label>
+      <label className="mt-2 flex min-h-11 items-center gap-2 text-rs-sm"><input type="checkbox" disabled={!editable} checked={row.decorative} aria-label={`Image ${index + 1}: Decorative, no description needed`} onChange={event => { const decorative=event.target.checked; void change(args=>setDecorative({...args,postId,mediaId:row._id,decorative}),`Image ${index+1} ${decorative ? "marked decorative" : "needs a description"}.`); }} />Decorative, no description needed</label>
     </li>)}</ol>
     {uploads.filter(item => item.state !== "done").map(item => <div key={item.key} className="space-y-2 border-t border-rs-line pt-3"><p className="break-words text-rs-sm">{item.file.name}</p>{["uploading","queued"].includes(item.state) ? <><progress aria-label={`Uploading ${item.file.name}`} value={item.progress} max={100} className="w-full accent-rs-action" /><div className="flex items-center justify-between"><span className="text-rs-sm">{item.state === "queued" ? "Waiting to upload" : `${item.progress}% uploaded`}</span><Button variant="ghost" size="sm" aria-label={`Cancel ${item.file.name}`} onClick={() => { item.controller.abort(); updateUpload(item.key,{state:"cancelled",error:"Image upload cancelled."}); }}>Cancel</Button></div></> : <><p role="alert" className="text-rs-sm text-rs-danger">{item.error}</p>{editable && <Button variant="secondary" size="sm" aria-label={`Retry ${item.file.name}`} onClick={() => { const retry={...item,controller:new AbortController()}; updateUpload(item.key,{controller:retry.controller,state:"queued",error:undefined}); start([item.key], [uploadEdit(retry)]); }}>Retry</Button>}
       <Button variant="ghost" size="sm" aria-label={`Dismiss ${item.file.name}`} onClick={() => { uploadsRef.current = uploadsRef.current.filter(other => other.key !== item.key); setUploads(uploadsRef.current); section.current?.focus(); }}>Dismiss</Button></>}</div>)}

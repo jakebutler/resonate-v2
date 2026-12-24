@@ -6008,3 +6008,43 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-media-editor
+
+## 12/23/2026 16:50:46 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	components/__tests__/__snapshots__/PersistedPublishingPanel.structure.test.tsx.snap
+- M	components/publishing/PostMediaEditor.tsx
+- M	components/publishing/__tests__/PostMediaEditor.test.tsx
+- M	convex/__tests__/postMedia.test.ts
+- M	convex/postMedia.ts
+- M	docs/post-media-storage.md
+- M	docs/verification/reports/evidence/lm-02/failed-upload-1360.png
+- M	docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M	docs/verification/reports/lm-02.md
+- M	e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M	lib/uploadPostMedia.test.ts
+- M	lib/uploadPostMedia.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/__snapshots__/PersistedPublishingPanel.structure.test.tsx.snap
+- M  components/publishing/PostMediaEditor.tsx
+- M  components/publishing/__tests__/PostMediaEditor.test.tsx
+- M  convex/__tests__/postMedia.test.ts
+- M  convex/postMedia.ts
+- M  docs/post-media-storage.md
+- M  docs/verification/reports/evidence/lm-02/failed-upload-1360.png
+- M  docs/verification/reports/evidence/lm-02/failed-upload-390.png
+- M  docs/verification/reports/lm-02.md
+- M  e2e/test-support/fixtures/scheduleReview.fixture.ts
+- M  lib/uploadPostMedia.test.ts
+- M  lib/uploadPostMedia.ts
+
+### Branch
+
+- feat/linkedin-media-editor

@@ -105,3 +105,33 @@ it('keeps other images and an unsaved description when an upload fails', async (
   expect(await screen.findByText('The upload connection failed. Try again.')).toBeVisible(); expect(alt(1)).toHaveValue('typed before'); expect(screen.getByRole('button', { name: 'Remove image 1' })).toBeEnabled();
 });
 it('does not say access is missing while it is still being checked', () => { render(editor({ canEdit: undefined })); expect(screen.queryByText(/Editor access is needed/)).toBeNull(); });
+
+it.each([['v1', 'v2'], ['someone-else', 'v1']])('after an upload that started from %s, the next save uses %s', async (previousSaveVersion, next) => {
+  fx.upload.mockResolvedValue({ changed: true, saveVersion: 'v2', previousSaveVersion }); const results: any[] = [];
+  render(editor({ run: queue(async edits => { for (const edit of edits) results.push(await edit({ expectedSaveVersion: 'v1' })); return true; }) }));
+  fireEvent.change(screen.getByLabelText('Add images'), { target: { files: [new File(['x'], 'one.png', { type: 'image/png' })] } });
+  await waitFor(() => expect(results).toHaveLength(1)); expect(results[0]).toMatchObject({ changed: true, saveVersion: next });
+});
+it('keeps typed descriptions while the image list is briefly unavailable', async () => {
+  let finish!: (value: unknown) => void; fx.mutation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })); fx.rows = [row(1), row(2)]; const ui = render(editor());
+  fireEvent.change(alt(1), { target: { value: 'first' } }); fireEvent.blur(alt(1)); await waitFor(() => expect(finish).toBeDefined()); fireEvent.change(alt(2), { target: { value: 'second' } });
+  const rows = fx.rows; fx.rows = undefined as any; ui.rerender(editor()); await act(async () => { finish({ changed: true, saveVersion: 'v2' }); }); fx.rows = rows; ui.rerender(editor()); expect(alt(2)).toHaveValue('second');
+});
+it('saves an undo made while the earlier text was saving', async () => {
+  vi.useFakeTimers(); let finish!: (value: unknown) => void; fx.mutation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })); fx.rows = [{ ...row(1), altText: 'old' }]; const ui = render(editor());
+  fireEvent.change(alt(1), { target: { value: 'mine' } }); await act(async () => { await vi.advanceTimersByTimeAsync(800); }); fireEvent.change(alt(1), { target: { value: 'old' } }); fireEvent.blur(alt(1));
+  fx.rows = [{ ...row(1), altText: 'mine' }]; ui.rerender(editor()); await act(async () => { finish({ changed: true, saveVersion: 'v2' }); }); expect(alt(1)).toHaveValue('old');
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); }); expect(descriptions()).toEqual(['mine', 'old']); ui.unmount(); vi.useRealTimers();
+});
+it('shows what the server holds when another tab puts the old text straight back', async () => {
+  vi.useFakeTimers(); fx.rows = [{ ...row(1), altText: 'old' }]; const ui = render(editor()); fireEvent.change(alt(1), { target: { value: 'mine' } }); fireEvent.blur(alt(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(100); }); expect(alt(1)).toHaveValue('mine'); await act(async () => { await vi.advanceTimersByTimeAsync(2500); }); expect(alt(1)).toHaveValue('old'); ui.unmount(); vi.useRealTimers();
+});
+
+it('moves an image right after another one is marked decorative, and leaves focus where the person went', async () => {
+  let finish!: (value: unknown) => void; fx.mutation.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })); fx.rows = [row(1), row(2)]; render(editor({ run: queue() }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Image 1: Decorative, no description needed' })); fireEvent.click(screen.getByRole('button', { name: 'Move image 2 earlier' })); act(() => alt(1).focus());
+  await waitFor(() => expect(finish).toBeDefined()); await act(async () => { finish({ changed: true, saveVersion: 'v2' }); });
+  await waitFor(() => expect(fx.mutation).toHaveBeenCalledWith('postMedia:reorder', expect.objectContaining({ mediaIds: ['image-2', 'image-1'] })));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); }); expect(alt(1)).toHaveFocus();
+});

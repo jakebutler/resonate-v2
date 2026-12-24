@@ -53,7 +53,7 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
     const n = fixture.media.length + 1;
     fixture.media.push({_id:`invented-image-${n}`,order:n-1,fileName:params.get("fileName") || "harbor.png",url:"/lm02-invented-1.png",altText:"",decorative:false});
     post.updatedAt++;
-    await route.fulfill({headers:{"Access-Control-Allow-Origin":"*"},json:{mediaId:`invented-image-${n}`,changed:true,saveVersion:`version-${post.updatedAt}`}});
+    await route.fulfill({headers:{"Access-Control-Allow-Origin":"*"},json:{mediaId:`invented-image-${n}`,changed:true,previousSaveVersion:`version-${post.updatedAt-1}`,saveVersion:`version-${post.updatedAt}`}});
     // Like Convex, the reply can arrive before the live queries show the new image.
     await new Promise(resolve => setTimeout(resolve, 200));
     push();

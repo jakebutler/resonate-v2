@@ -27,9 +27,12 @@ The HTTP API is `POST /post-media?postId=...&fileName=...&acknowledgeApprovalRes
 Encode parameters with URLSearchParams; send the raw file body, its image
 Content-Type, and `Authorization: Bearer <Clerk convex-template JWT>`.
 OPTIONS preflight and all handler responses carry CORS headers. Success is
-`{ mediaId, changed, saveVersion }`; failure is `{ code, message }` with
+`{ mediaId, changed, saveVersion, previousSaveVersion }`; failure is `{ code, message }` with
 401/403 for access, 413 for size, 409 for state/approval/cap, 400 for invalid
 images, and 500 for unexpected failures. Internal errors are never exposed.
+`previousSaveVersion` is the version just before the image was added. When it is
+not the version the editor holds, someone else changed the post: keep the held
+version, so the next save is refused instead of overwriting that change.
 
 The client never supplies a storage ID. The HTTP action checks identity,
 author plus owner/editor membership, LinkedIn channel, the text edit transition,

@@ -9,7 +9,7 @@ it("derives cloud and local endpoints and honors the site override", () => {
   expect(postMediaEndpoint("https://invented.convex.cloud", "https://upload.invalid")).toBe("https://upload.invalid/post-media");
 });
 function fixture() {
-  const xhr = { open: vi.fn(), setRequestHeader: vi.fn(), send: vi.fn(), abort: vi.fn(), upload: { onprogress: null as ((event: unknown) => void) | null }, onload: null as (() => void) | null, onerror: null as (() => void) | null, onabort: null as (() => void) | null, status: 200, responseText: JSON.stringify({ mediaId: "invented", changed: true, saveVersion: "version" }) };
+  const xhr = { open: vi.fn(), setRequestHeader: vi.fn(), send: vi.fn(), abort: vi.fn(), upload: { onprogress: null as ((event: unknown) => void) | null }, onload: null as (() => void) | null, onerror: null as (() => void) | null, onabort: null as (() => void) | null, status: 200, responseText: JSON.stringify({ mediaId: "invented", changed: true, saveVersion: "version", previousSaveVersion: "before" }) };
   vi.stubGlobal("XMLHttpRequest", class { constructor() { return xhr; } });
   vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "https://invented.convex.cloud");
   vi.stubEnv("NEXT_PUBLIC_CONVEX_SITE_URL", "");
@@ -27,7 +27,7 @@ it("sends the Clerk token and safely encoded name, reports progress and returns 
   xhr.upload.onprogress!({ loaded: 4, total: 8, lengthComputable: true });
   expect(onProgress).toHaveBeenCalledWith({ loaded: 4, total: 8 });
   xhr.onload!();
-  await expect(pending).resolves.toEqual({ mediaId: "invented", changed: true, saveVersion: "version" });
+  await expect(pending).resolves.toEqual({ mediaId: "invented", changed: true, saveVersion: "version", previousSaveVersion: "before" });
 });
 it.each(["json", "network", "abort", "malformed"])("handles %s upload failure", async kind => {
   const { xhr, options } = fixture();

@@ -1,6 +1,6 @@
 import type { Id } from "../convex/_generated/dataModel";
 
-export type MediaUploadResult = { mediaId: Id<"postMedia">; changed: boolean; saveVersion: string };
+export type MediaUploadResult = { mediaId: Id<"postMedia">; changed: boolean; saveVersion: string; previousSaveVersion: string };
 export class MediaUploadError extends Error {
   constructor(public code: string, message: string) { super(message); this.name = "MediaUploadError"; }
 }
@@ -51,7 +51,7 @@ export async function uploadPostMedia({ file, postId, getToken, acknowledgeAppro
       cleanup();
       try {
         const data = JSON.parse(xhr.responseText);
-        if (xhr.status >= 200 && xhr.status < 300 && typeof data.mediaId === "string" && typeof data.changed === "boolean" && typeof data.saveVersion === "string") resolve(data);
+        if (xhr.status >= 200 && xhr.status < 300 && typeof data.mediaId === "string" && typeof data.changed === "boolean" && typeof data.saveVersion === "string" && typeof data.previousSaveVersion === "string") resolve(data);
         else fail(typeof data.code === "string" ? data.code : "MEDIA_UPLOAD_FAILED", typeof data.message === "string" ? data.message : "The image could not be uploaded.");
       } catch { fail("MEDIA_UPLOAD_FAILED", "The image could not be uploaded."); }
     };
