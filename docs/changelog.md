@@ -7495,7 +7495,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/article-post-orders
 
-## 12/24/2026 13:09:54 PST
+## 12/24/2026 13:38:04 PST
 
 ### Summary
 
@@ -7503,114 +7503,28 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FillPanel.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
-- M	e2e/queue.spec.ts
-- M	e2e/test-support/fixtures/queueFeed.fixture.ts
-- M	lib/feed/refusal.ts
-- M	lib/feed/words.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/prepareForPublish.test.ts
+- M	convex/__tests__/publishReadiness.test.ts
+- M	convex/feed.ts
+- M	convex/publishReadiness.ts
+- M	convex/queuePlanning.ts
+- M	lib/__tests__/queueCapacity.test.ts
+- M	lib/queueCapacity.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Working Tree Snapshot
 
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
-- M  lib/feed/refusal.ts
-- M  lib/feed/words.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/__tests__/publishReadiness.test.ts
+- M  convex/feed.ts
+- M  convex/publishReadiness.ts
+- M  convex/queuePlanning.ts
+- M  lib/__tests__/queueCapacity.test.ts
+- M  lib/queueCapacity.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Branch
 
-- feat/article-posts-screen
-
-## 12/24/2026 13:26:45 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/FeedPage.tsx
-- M	components/feed/FillPanel.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
-- M	convex/__tests__/articlePosts.test.ts
-- M	convex/articlePosts.ts
-- M	e2e/queue.spec.ts
-
-### Working Tree Snapshot
-
-- M  components/feed/FeedPage.tsx
-- M  components/feed/FillPanel.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  convex/__tests__/articlePosts.test.ts
-- M  convex/articlePosts.ts
-- M  e2e/queue.spec.ts
-
-### Branch
-
-- feat/article-posts-screen
-
-## 12/24/2026 13:48:03 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/FeedPage.tsx
-- M	components/feed/JobNotice.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
-- M	e2e/queue.spec.ts
-
-### Working Tree Snapshot
-
-- M  components/feed/FeedPage.tsx
-- M  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
-
-### Branch
-
-- feat/article-posts-screen
-
-## 12/24/2026 14:03:38 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/JobNotice.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
-- M	e2e/queue.spec.ts
-
-### Working Tree Snapshot
-
-- M  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
-
-### Branch
-
-- feat/article-posts-screen
+- feat/confirm-ahead

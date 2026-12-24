@@ -5,7 +5,7 @@ import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
-import { currentChannelLimit } from "../lib/queueCapacity";
+import { effectiveLimit } from "../lib/queueCapacity";
 import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -186,7 +186,11 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
       identity: feed.identity,
       // A check that stopped halfway leaves an empty count behind. That is not zero.
       used: capacity.snapshot?.observation.complete ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
-      limit: currentChannelLimit(capacity.constraint) ?? null,
+      // As last seen. A count that is too old to send by still says how many Buffer allows.
+      limit: effectiveLimit(capacity.snapshot?.observation.organizationLimit, capacity.constraint?.channelLimit) ?? capacity.constraint?.channelLimit ?? null,
+      /** Where the limit comes from: what Buffer allows, and the most the owner wants. */
+      allowed: capacity.snapshot?.observation.organizationLimit ?? null,
+      ownLimit: capacity.constraint?.channelLimit ?? null,
       checkedAt: capacity.snapshot?.checkedAt ?? null,
       certain: !capacity.projection.unknown,
     },

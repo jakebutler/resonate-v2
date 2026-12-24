@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 14:03:38 PST
+Last updated: 12/24/2026 13:38:04 PST
 
 ## State
 
@@ -16,23 +16,27 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 6c5cd8f Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
+- 316b529 Merge remote-tracking branch 'origin/main' into fix/buffer-checks-when-due
 
 ## Recent Commits
 
-- 6c5cd8f Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
-- 6b8a5a4 Keep what was typed for a post when its form is closed
-- 98fa4a7 Merge pull request #395 from jakebutler/fix/buffer-checks-when-due
-- 3b69798 Merge remote-tracking branch 'origin/main' into feat/article-posts-screen
-- fcbc4e9 Keep a failed order until it is let go of or replaced
+- 316b529 Merge remote-tracking branch 'origin/main' into fix/buffer-checks-when-due
+- b9fba16 Merge pull request #396 from jakebutler/feat/article-post-orders
+- 7d96038 Count the first six hours from the send, and ask about due posts first
+- e4eaaf4 Tell what became of an ordered draft until it is dealt with
+- 86e5eaa Merge main
 
 ## Local Working Tree
 
-- M  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
-- M  e2e/queue.spec.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/__tests__/publishReadiness.test.ts
+- M  convex/feed.ts
+- M  convex/publishReadiness.ts
+- M  convex/queuePlanning.ts
+- M  lib/__tests__/queueCapacity.test.ts
+- M  lib/queueCapacity.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ## Next Agent Pickup
 
@@ -41,4 +45,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/article-posts-screen
+- feat/confirm-ahead

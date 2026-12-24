@@ -326,10 +326,17 @@ describe("the overview", () => {
       userId: "owner", brandId: "corvo", identity: identity!, checkedAt,
       observation: { identity: identity!, channelId: "page", organizationId: "org", checkedAt, complete, providerPosts: [], ...(complete ? { organizationLimit: 10 } : { error: "stopped" }) },
     }));
+    const own = (channelLimit: number) => f.user.mutation(api.queuePlanning.confirmConstraint, { brandId: "corvo", identity: identity!, channelLimit, evidence: "Set by hand" });
+    const buffer = async () => (await f.overview()).buffer;
+    expect(await buffer()).toMatchObject({ used: null, limit: null, allowed: null, ownLimit: null });
     await record(true, NOW - 2);
-    expect((await f.overview()).buffer).toMatchObject({ used: 0, checkedAt: NOW - 2 });
+    expect(await buffer()).toMatchObject({ used: 0, limit: 10, allowed: 10, ownLimit: null, checkedAt: NOW - 2 });
+    await own(4);
+    expect(await buffer()).toMatchObject({ limit: 4, allowed: 10, ownLimit: 4 });
+    await own(40);
+    expect(await buffer()).toMatchObject({ limit: 10, allowed: 10, ownLimit: 40 });
     await record(false, NOW - 1);
-    expect((await f.overview()).buffer).toMatchObject({ used: null, checkedAt: NOW - 1 });
+    expect(await buffer()).toMatchObject({ used: null, limit: 40, allowed: null, checkedAt: NOW - 1 });
   });
   it("keeps other people’s posts out, and sets no target for an account Resonate cannot post to", async () => {
     const f = await setup();

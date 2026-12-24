@@ -221,19 +221,26 @@ it("does not expose credentials or raw service errors in results, logs or audit"
   expect(JSON.stringify([error, thrown, await f.evidence(), logs.map(log => log.mock.calls)])).not.toContain(secret);
 });
 
-it("keeps a stale channel limit blocked until a new limit and note are saved", async () => {
+it("goes by the limit Buffer reports, however old the owner's own is, and by zero until that is taken back", async () => {
   const f = await fixture();
-  await f.t.run(async ({ db }) => {
+  const own = (patch: { checkedAt: number } | null) => f.t.run(async ({ db }) => {
     const row = (await db.query("queueConstraints").first())!;
-    await db.patch(row._id, { checkedAt: Date.now() - 31 * 86400000 });
+    return patch ? db.patch(row._id, patch) : db.delete(row._id);
   });
+  const set = (channelLimit: number) => f.user.mutation(api.queuePlanning.confirmConstraint, { brandId, identity: f.identity, channelLimit, evidence: "Set on the Queue page" });
+  await own({ checkedAt: Date.now() - 400 * 86400000 });
   f.serve(...success);
-  const before = check(await f.prepare(), "plan-limit");
-  expect(before).toMatchObject({ result: "unknown", fix: { target: "queuePlanning.confirmConstraint" } });
-  await f.user.mutation(api.queuePlanning.confirmConstraint, {
-    brandId, identity: f.identity, channelLimit: 8, evidence: "Read on plan page",
-  });
-  expect(check(await f.read(), "plan-limit")).toMatchObject({ result: "pass" });
+  expect(await f.prepare()).toMatchObject({ ready: true });
+  await set(0);
+  const paused = await f.read();
+  expect(paused.ready).toBe(false);
+  expect(paused.checks.filter(({ result }) => result === "fail")).toEqual([
+    expect.objectContaining({ id: "plan-limit", sentence: expect.stringMatching(/set to 0/), fix: expect.objectContaining({ target: "queuePlanning.confirmConstraint" }) }),
+  ]);
+  await set(8);
+  expect(await f.read()).toMatchObject({ ready: true });
+  await own(null);
+  expect(await f.read()).toMatchObject({ ready: true });
 });
 
 it("keeps both first-comment repairs available if the service does not report support", async () => {
