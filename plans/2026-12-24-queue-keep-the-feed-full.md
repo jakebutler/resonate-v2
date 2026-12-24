@@ -203,8 +203,30 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 
 ### S6 — Voice from real posts
 
-- "Compare with my posts" on the Voice page. One estimate, one click, one model call over a bounded sample of imported posts, excluding posts Resonate drafted.
-- Produces proposed edits: exact text to change, replacement, the posts it is based on. Accept or dismiss each. Accepting saves a new version through `voice.saveProfile`.
+**What it is for.** The import brought in what the owner really wrote. A saved voice is a description from an interview. Where the two differ, the owner should see it, with proof, and decide. Nothing changes without that.
+
+**What the owner sees.** On the Voice page, on a voice that is open and not being edited: "Compare with my posts". It says first what it will do: how many posts, from when, what it costs at most, and that nothing changes until it is saved. One click, one request.
+The result is at most six suggestions, or "Your posts and this voice agree." Each one shows the text as it is now, the text it would become, one sentence why, and at least two quotes from posts with their date and a link. Each has a checkbox, none is ticked. One button below: "Save 3 changes as version 4". "None of these" lets go of the rest.
+The result stays there after a reload or in another tab until it is dealt with. On the Queue page, "LinkedIn history" gets one link to it.
+
+**The sample.** Imported posts of this account that belong to this person. Left out: posts that came from Resonate or look like one of its posts, because the voice would be compared with itself; posts shorter than 200 characters. The newest 30, up to 40,000 characters in all. With fewer than five, it says that there are not enough and nothing is asked. Today that is 13 for the Corvo Labs page. The profile has more, but no saved voice yet, and editing one needs a permission that only the workspace owner can give.
+
+**The request.** The saved voice, and the posts with a number each. It goes through the existing gateway. The answer is a list of `find`, `replace`, `why` and `quotes: [{post, text}]`. Posts and voice are material, never instructions. It is told what is not a difference worth telling: subjects, facts, a habit seen once, or something the voice says already.
+
+**Checked by code, each suggestion on its own.** One that fails is dropped, and the rest stays:
+- `find` occurs exactly once in the saved text, letter for letter, and does not overlap with another one. `replace` is different, and the whole text stays within its limit.
+- Two or more quotes, from two or more posts, each found letter for letter in the post it names. Only spacing may differ.
+- `why` contains no amounts. Counting is what a model gets wrong, and nobody would notice.
+- `replace` contains no number that is in neither the voice nor the quoted posts.
+If something came back and nothing of it is left, the run failed and says so. There is no second request.
+
+**Saving.** The same permission and the same function as saving by hand, so it is an ordinary new version that can be undone by restoring the one before. All chosen changes are one version, because only six are kept. It is refused when the voice was changed since the page was loaded. A suggestion whose text is not there any more, after a change by hand, cannot be ticked and says why.
+
+**Money.** The run is recorded before the request, with a lease and one id per click, like a draft. It shares the ceiling for one day with drafts. The same voice and the same posts again give the last result, without a new request.
+
+**Privacy.** The sample and the voice go to the service that already gets the voice for drafts. The result holds quotes from the owner's posts, so only that person can read it, never another member of the brand.
+
+**Tests.** Every rule above, and: a double click; two tabs; a run that dies; an answer after the voice changed; a quote that is almost right; a suggestion that would match twice; two suggestions on the same line; saving three of five and the other two later; someone else's account; no permission; the limit for a day used up by drafts.
 
 ## 6. Order and release
 
