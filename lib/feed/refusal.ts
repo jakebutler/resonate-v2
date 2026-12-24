@@ -14,7 +14,7 @@ export const refusalText = (error: unknown) =>
 export function writingFailure(error: unknown): { state: "unclear" | "failed"; problem: string } {
   const known = refusal(error);
   return known?.message ? { state: known.running ? "unclear" : "failed", problem: known.message }
-    : { state: "unclear", problem: "The connection was lost, so it is not clear whether the draft was saved. Try again: if it was, you get that one." };
+    : { state: "unclear", problem: "No answer came back, so it is not clear whether the draft was saved. Try again: if it was, you get that one." };
 }
 /** The one post in a batch that caused the refusal. */
 export const refusalPost = (error: unknown) => refusal(error)?.postId;

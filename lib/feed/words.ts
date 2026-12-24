@@ -63,12 +63,12 @@ export const lastWords = ({ lastAt }: { lastAt: number | null }, now: number, ti
   lastAt === null ? "No known post yet" : `${lastAt > now ? "Last post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
 /** About a draft that was just written. Its day can be gone by then. */
 const takenWords = (wanted?: string, dated?: boolean) =>
-  wanted && !dated ? `It could not get ${dayWords(wanted, "long")} any more, so it has no date yet.` : null;
+  wanted && !dated ? `It could not get ${dayWords(wanted, "long")} any more.` : null;
 export const writtenWords = ({ wanted, dated }: { wanted?: string; dated: boolean }) =>
   [takenWords(wanted, dated), "Read it first. You can change it in the editor."].filter(Boolean).join(" ");
-/** The same, for someone who is looking at something else by now. */
+/** The same, for someone who is looking at something else by now. The post can have another day since, so this only says what happened. */
 export const writtenLaterWords = ({ title, wanted, dated }: { title: string; wanted?: string; dated: boolean }) =>
-  `The draft about “${title}” is written. ${takenWords(wanted, dated) ?? (wanted ? `It is planned for ${dayWords(wanted, "long")}.` : "It has no date yet.")}`;
+  [`The draft about “${title}” is written.`, takenWords(wanted, dated) ?? (wanted && `It was put on ${dayWords(wanted, "long")}.`)].filter(Boolean).join(" ");
 export const dollarWords = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 export const clockWords = ({ at, noTime }: When, timezone: string) => (noTime ? "No time yet" : timeWords(at, timezone));
 export const whenWords = ({ at, noTime }: When, timezone: string) =>

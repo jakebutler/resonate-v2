@@ -397,7 +397,7 @@ for (const width of [1360, 390])
     await expect(notice).toContainText("is being written");
     await shot(page, `writing-behind-${width}`);
     lose();
-    await expect(notice).toContainText("The connection was lost");
+    await expect(notice).toContainText("No answer came back");
     await shot(page, `writing-lost-${width}`);
     // Another form waits for it, on whichever account it is.
     await page.getByRole("button", { name: /^Write a post for/ }).last().click();
@@ -414,3 +414,22 @@ for (const width of [1360, 390])
     expect(second).toEqual(first);
     expect(first).toMatchObject({ note: "The crew was tired." });
   });
+
+test("a draft that failed while the page was closed is still there, with its note", async ({ page }) => {
+  const fx = await open(page, (fx) => {
+    fx.orders = [{
+      title: "Before you leave the dock", state: "failed", problem: "The writing service is busy. Nothing was saved. Try again in a minute.",
+      args: { brandId: "corvo", articleId: "dock", start: { kind: "idea", ideaId: "idea-2" }, note: "The crew was tired.", timezone: "America/Los_Angeles", requestId: "kept" },
+    }];
+  });
+  await shot(page, "writing-failed");
+  await page.getByRole("button", { name: "Open it again" }).click();
+  await expect(dialog(page).getByLabel("Article")).toHaveValue("dock");
+  await expect(dialog(page).getByLabel("Idea", { exact: true })).toHaveValue("idea-2");
+  await expect(dialog(page).getByLabel("Something to add (optional)")).toHaveValue("The crew was tired.");
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-writing-again.png" });
+  await dialog(page).getByRole("button", { name: "Write a draft" }).click();
+  await expect(dialog(page).getByText("The draft is written")).toBeVisible();
+  expect(sent(fx, "articlePosts:close")).toEqual([{ requestId: "kept" }, { requestId: expect.any(String) }]);
+});

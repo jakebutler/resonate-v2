@@ -161,7 +161,7 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
                   <div className="grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 sm:grid-cols-[6rem_1fr_auto]">
                     <p className="font-medium">{dayWords(d.day)}</p>
                     <div className="col-span-2 row-start-2 min-w-0 space-y-0.5 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-                      {d.post ? <Title post={d.post} lost={Boolean(d.lost)} onOpen={onOpen} /> : <p className="text-rs-ink-muted">{d.gone ? "Another post goes out on this day now." : "Left open"}</p>}
+                      {d.post ? <Title post={d.post} lost={Boolean(d.lost)} onOpen={onOpen} /> : <p className="text-rs-ink-muted">{d.gone ? "This day is not open any more." : "Left open"}</p>}
                       {d.post && !d.lost && <p className="line-clamp-2 text-rs-sm break-words text-rs-ink-muted">{excerptWords(d.post.title, d.post.excerpt)}</p>}
                       {d.lost ? <p className="text-rs-sm text-rs-ink-muted">{d.lost}</p>
                         : d.reason && <p className="text-rs-sm text-rs-ink-subtle">{reasonWords(d.reason, page.cadence.timezone)}</p>}

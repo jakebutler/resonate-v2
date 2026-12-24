@@ -7494,3 +7494,37 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/article-post-orders
+
+## 12/24/2026 13:09:54 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedPage.tsx
+- M	components/feed/FillPanel.tsx
+- M	components/feed/WritePanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/feed/useWriting.ts
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/feed/refusal.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedPage.tsx
+- M  components/feed/FillPanel.tsx
+- M  components/feed/WritePanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/useWriting.ts
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/refusal.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/article-posts-screen

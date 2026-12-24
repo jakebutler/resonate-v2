@@ -67,19 +67,19 @@ function Choice({ name, value, checked, disabled, onPick, title, tag, children }
 
 type FormProps = {
   brandId: BrandId; page: Overview; request: WriteRequest;
-  /** The last draft that was ordered, here or in a form that is closed by now. */
-  job?: Job;
-  /** What became of an order from another form. */
-  notice?: ReactNode;
+  /** What was ordered in this form. */
+  own?: Job;
+  /** What became of orders from other forms, and whether one of them has to be settled first. */
+  notices: ReactNode; wait: boolean;
   onWrite: (order: Order) => void;
-  /** Forgets an order that failed. */
-  onForget: () => void;
+  /** Something else is chosen now. */
+  onChange: () => void;
   /** Opens a post on top of this form. */
   onOpen: (id: string) => void;
   onClose: () => void;
 };
 
-function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onOpen, onClose }: FormProps) {
+function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onChange, onOpen, onClose }: FormProps) {
   const articles = byRest(page.articles);
   const find = (id: string) => page.articles.find((article) => article.id === id);
   const [articleId, setArticleId] = useState(() =>
@@ -87,17 +87,14 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
   const [day, setDay] = useState(() => request.day ?? firstDay(page, find(articleId)));
   const [picked, setPicked] = useState(request.picked);
   const [ideaId, setIdeaId] = useState(request.ideaId ?? "");
+  const [ideaTitle, setIdeaTitle] = useState("");
   const [note, setNote] = useState(request.note ?? "");
   const [all, setAll] = useState(false);
   const { failed, options } = useOptions(brandId, articleId || undefined);
-  const own = job?.from === request ? job : undefined;
   const busy = own?.state === "writing";
   const unclear = own?.state === "unclear";
   /** Until it is known what came of the order, the form shows what was ordered. */
   const locked = busy || unclear;
-  /** An order from another form comes first. */
-  const wait = !own && (job?.state === "writing" || job?.state === "unclear");
-  const changed = () => { if (own?.state === "failed") onForget(); };
 
   const article = find(articleId);
   const open = openDays(page);
@@ -119,7 +116,7 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
     setArticleId(id);
     setPicked(undefined);
     setAll(false);
-    changed();
+    onChange();
     if (day && !(at !== undefined && next?.days.includes(at))) setDay(firstDay(page, next));
   };
 
@@ -135,14 +132,14 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
         brandId, articleId: article.id, start: from, note, requestId: crypto.randomUUID(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}),
       },
-      title: article.title, from: request, filled: { articleId, day, picked: start, ideaId, note },
+      title: article.title, from: request,
     });
   }
 
   const cost = options?.cost;
   return <>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-      {!own && notice}
+      {notices}
       <FormField label="Article">
         <select className={select} disabled={locked} value={article ? articleId : ""} onChange={(event) => choose(event.target.value)}>
           {!article && <option value="">Choose an article</option>}
@@ -154,7 +151,7 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
         {posts(waiting.length)} about this article {waiting.length === 1 ? "is" : "are"} already waiting for a day. Using {waiting.length === 1 ? "it" : "one of them"} costs nothing.</Notice>}
       <FormField label="Day" error={dayProblem} hint={article && !article.days.length && open.length > 0 && article.lastAt !== null
         ? `${lastWords(article, page.now, page.cadence.timezone)}. No open day is 60 days away from that, so the draft waits without a date.` : undefined}>
-        <select className={select} disabled={locked} value={day} onChange={(event) => { setDay(event.target.value); changed(); }}>
+        <select className={select} disabled={locked} value={day} onChange={(event) => { setDay(event.target.value); onChange(); }}>
           <option value="">No date yet</option>
           {day && at === undefined && <option value={day}>{dayWords(day, "long")}</option>}
           {[...new Set(open.map(({ week }) => week))].map((week) => <optgroup key={week} label={week}>
@@ -167,8 +164,8 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
       </FormField>
       {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and try again.</Notice>
           : <p role="status" className="text-rs-ink-muted">Reading the article…</p>
-        : !choices.length ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas">Save an idea</Link></Button>}>
-            There is nothing to start from. This article has no part that is long enough, nothing newer was published on its subject, and no idea is saved.</Notice>
+        : !choices.length && !locked ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas">Save an idea</Link></Button>}>
+            There is nothing to start from. This article has no part that is long enough, and there is no newer article on its subject and no saved idea to use.</Notice>
         : <fieldset className="space-y-2">
           <legend className="font-medium">Start from</legend>
           {sections.length > 0 && <p className="text-rs-sm text-rs-ink-muted">A part of the article. Parts that no post has told yet come first.</p>}
@@ -178,12 +175,14 @@ function WriteForm({ brandId, page, request, job, notice, onWrite, onForget, onO
           {!all && shown.length < sections.length && <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {sections.length} parts</Button>}
           {options.newer.length > 0 && <p className="pt-1 text-rs-sm text-rs-ink-muted">Something newer you published on the same subject.</p>}
           {options.newer.map(({ id, title }) => <Choice key={id} name="start" value={`article:${id}`} checked={start === `article:${id}`} disabled={locked} onPick={setPicked} title={title} />)}
-          {options.ideas.length > 0 && <>
+          {(options.ideas.length > 0 || (locked && start === "idea")) && <>
             <p className="pt-1 text-rs-sm text-rs-ink-muted">Something you saved.</p>
             <Choice name="start" value="idea" checked={start === "idea"} disabled={locked} onPick={setPicked} title="One of your ideas" />
             {start === "idea" && <FormField label="Idea" hint="Once the draft is saved, the idea is marked as used.">
-              <select className={select} disabled={locked} value={idea ? ideaId : ""} onChange={(event) => setIdeaId(event.target.value)}>
+              <select className={select} disabled={locked} value={idea || locked ? ideaId : ""} onChange={(event) => { setIdeaId(event.target.value); setIdeaTitle(event.target.selectedOptions[0].text); }}>
                 <option value="">Choose an idea</option>
+                {/* It is used as soon as the draft exists. */}
+                {locked && !idea && <option value={ideaId}>{ideaTitle}</option>}
                 {options.ideas.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
               </select>
             </FormField>}

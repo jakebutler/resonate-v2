@@ -34,6 +34,8 @@ export type QueueFeedFixture = {
   emails: { ready: boolean; on: boolean; address: string | null; sentAt: number | null; problem: string | null };
   /** Holds back the answer to a draft that is being written. */
   writing?: Promise<void>;
+  /** What the server remembers of the drafts that were ordered. */
+  orders: Record<string, unknown>[];
   /** Why nothing can be written now. */
   noWriting: string | null;
   refuse?: { message: string; postId?: string };
@@ -71,6 +73,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     buffer: { used: 1, limit: 10 },
     role: "editor", sendable: true, linkAgain: false, complete: true, counted: 9, countOld: false,
     noWriting: null,
+    orders: [],
     emails: { ready: true, on: false, address: null, sentAt: null, problem: null },
     push: () => {},
   };
@@ -154,6 +157,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       if (path === "feedWatch:waiting") return [{ brandId: "corvo", waiting: fixture.counted, old: fixture.countOld }];
       if (path === "feedWatch:settings") return fixture.emails;
       if (path === "feed:detail") return detail(String(args.id));
+      if (path === "articlePosts:orders") return fixture.orders;
       if (path === "articlePosts:options") return {
         refusal: fixture.noWriting,
         sections: [["The first storm", false], ["What the log missed", false], ["A quiet week", false], ["Who read it", false], ["The new pier", false], ["Why we log at all", true]].map(([heading, told], index) => ({
@@ -225,6 +229,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
         Object.assign(post, { asks: undefined, need: post.status === "missed" ? "new-date" : post.status === "draft" ? "date" : "send" });
         return null;
       }
+      if (path === "articlePosts:close") { fixture.orders = fixture.orders.filter((order) => (order.args as { requestId: string }).requestId !== args.requestId); return null; }
       if (path === "feedWatch:count") { Object.assign(fixture, { counted: overview(args).answer.counts.waiting, countOld: false }); return null; }
       if (path === "postArchive:archive" || path === "postArchive:restore") {
         Object.assign(find(args.postId), { archivedAt: path === "postArchive:archive" ? QUEUE_NOW : undefined });
