@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { afterDateWords, answerWords, clockWords, excerptWords, needWords, statusFor, usualTime, viewsWords, weekLine, whenWords } from "../words";
 
-const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0, short: 0 };
+const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0, confirmed: 0, held: 0, short: 0 };
 const say = (action: Parameters<typeof answerWords>[0]["action"], over = {}, account?: Parameters<typeof answerWords>[2]) =>
   answerWords({ action, counts: { ...counts, ...over } }, () => "A title", account);
 

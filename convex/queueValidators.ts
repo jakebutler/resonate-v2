@@ -11,6 +11,7 @@ export const queueObservationValidator = v.object({
       channelId: v.string(),
       status: v.string(),
       dueAt: v.optional(v.string()),
+      text: v.optional(v.string()),
     }),
   ),
   organizationLimit: v.optional(v.number()),

@@ -24,7 +24,7 @@ import {
 import { requireUserId as requireActionUserId } from "./campaignAccess";
 
 import { bufferAdapterContext } from "./bufferContext";
-import { bufferLiveChecks, bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
+import { bufferLiveChecks, bufferLiveRefusal, bufferWaitUntil, topUpsOn } from "./bufferLiveChecks";
 
 function isBufferLiveGateOn() {
   return bufferLiveChecks().live;
@@ -55,12 +55,17 @@ export async function executeBufferSubmit(
     retry?: boolean;
     reviewRowId?: Id<"queueReleaseRows">;
     runId?: string;
+    /** Set when Resonate sends by itself what the owner confirmed earlier. */
+    confirmationId?: Id<"sendConfirmations">;
+    /** The requests that have to be left once the images are there. With fewer, nothing is claimed. */
+    leastRequests?: number;
   },
   userId: string,
   budget: BufferRequestBudget = { remaining: 20 },
 ): Promise<SubmitResult> {
   const reason = bufferLiveRefusal();
   const waiting = !reason && bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {}));
+  if ((reason || waiting) && args.confirmationId) return { submitted: false, liveGateOff: Boolean(reason), outcome: "refused" };
   if (reason || waiting) {
     // Even when the live gate prevents a claim, explain why this post cannot
     // be sent. The claim itself checks membership atomically when enabled.
@@ -88,12 +93,18 @@ export async function executeBufferSubmit(
       }
     }
   }
+  // The claim uses the confirmation up, so what follows must not fail for want of requests.
+  if (args.leastRequests !== undefined && (budget.remaining < args.leastRequests || (budget.backoffUntil ?? 0) > Date.now())) {
+    if (uploads) await ctx.runMutation(internal.bufferDelivery.saveUploads, { postId: args.postId, userId, ...uploads });
+    return { submitted: false, liveGateOff: false, outcome: "refused" };
+  }
   const claimed = await ctx.runMutation(
     internal.publishing.claimBufferSubmission,
     {
       postId: args.postId,
       userId,
       reviewed: args.reviewed,
+      confirmationId: args.confirmationId,
       uploads,
       retry: args.retry,
       reviewRowId: args.reviewRowId,
@@ -372,7 +383,11 @@ export const refreshSubmittedStatuses = internalAction({
         try{result=await bufferProviderAdapter.refreshStatus(state.providerPostId!,context);}catch(error){if(error instanceof BufferRequestBudgetError)break;result=providerFailureFromError(error);}
         const applied = await ctx.runMutation(internal.publishing.recordBufferStatusRefresh,{poll:true,bufferReceipt:result.bufferReceipt,providerStateId:state._id,postId:state.postId,providerStateStatus:result.providerStateStatus,providerPostId:state.providerPostId,expectedAttemptId:state.lastAttemptId,checkedAt,ok:result.ok,sanitizedResponse:result.sanitizedResponse});if(applied.updated)refreshed++;
       }
-    }finally{await ctx.runMutation(internal.bufferDelivery.finishPoll,pollResult(token,budget));}
+    }finally{
+      await ctx.runMutation(internal.bufferDelivery.finishPoll,pollResult(token,budget));
+      // A post that went out may have left a place.
+      if(topUpsOn())await ctx.scheduler.runAfter(0,internal.topUpRun.run,{});
+    }
     return {refreshed};
   },
 });
@@ -390,15 +405,16 @@ type RefreshTarget = { brandId: BrandId } | { postId: Id<"v2Posts"> };
 type DestinationResult = { verified: boolean; reason?: string };
 type CapacityResult = { complete: boolean; reason?: string };
 
-async function refreshDestinationFor(ctx: ActionCtx, target: RefreshTarget): Promise<DestinationResult> {
-  const userId = await requireActionUserId(ctx);
+export async function refreshDestinationFor(
+  ctx: ActionCtx, target: RefreshTarget, userId: string, budget: BufferRequestBudget = { remaining: 22 },
+): Promise<DestinationResult> {
   const { route } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
   if (route.kind !== "brand-route") return { verified: false, reason: routeRefusal(route) };
   if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
     return { verified: false, reason: "Buffer asked us to wait before checking again." };
   const args = { ...target, brandId: route.brandId, userId, refreshId: crypto.randomUUID() };
   await ctx.runMutation(internal.bufferDestinations.record, { ...args, starting: true });
-  const context = bufferAdapterContext({ remaining: 22 });
+  const context = bufferAdapterContext(budget);
   const failure = "The LinkedIn account could not be verified. Check the connection.";
   try {
     if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim()) {
@@ -422,15 +438,18 @@ async function refreshDestinationFor(ctx: ActionCtx, target: RefreshTarget): Pro
 }
 
 /** Read-only capacity observation. The same provider budget/backoff applies. */
-async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promise<CapacityResult> {
-  const userId = await requireActionUserId(ctx);
+export async function refreshCapacityFor(
+  ctx: ActionCtx, target: RefreshTarget, userId: string, budget: BufferRequestBudget = { remaining: 22 },
+  /** For a run that has just checked the account. It also reads what the waiting posts say, to compare them. */
+  topUp = false,
+): Promise<CapacityResult> {
   const { route, row } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
   if (route.kind !== "brand-route") return { complete: false, reason: routeRefusal(route) };
   if (row?.error || !row?.destination || !route.destinationIdentity || destinationHold(row.destination, false))
     return { complete: false, reason: "Check the LinkedIn account before checking capacity." };
   if (bufferWaitUntil(await ctx.runQuery(internal.bufferDelivery.control, {})))
     return { complete: false, reason: "Buffer asked us to wait before checking again." };
-  const context = bufferAdapterContext({ remaining: 22 });
+  const context = bufferAdapterContext(budget);
   const args = { ...target, brandId: route.brandId, userId, refreshId: row.refreshId };
   const failure = "Capacity could not be verified. Check again.";
   const pending = {
@@ -444,22 +463,24 @@ async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promis
     const pendingId = await ctx.runMutation(internal.queuePlanning.record, { ...args, observation: pending });
     if (!context.liveProviderValidationApproved || !context.env.BUFFER_API_KEY?.trim())
       return { complete: false, reason: failure };
-    const resolved = await resolveBufferLinkedInChannelId(route, context);
-    if (!resolved.ok || !resolved.destination.organizationId) return { complete: false, reason: failure };
-    if (destinationIdentity(resolved.destination) !== route.destinationIdentity) {
-      await ctx.runMutation(internal.queuePlanning.record, {
-        ...args, pendingId, observation: pending, identityMismatch: true,
-      });
-      return { complete: false, reason: "The LinkedIn account changed. Check the account again." };
+    if (!topUp) {
+      const resolved = await resolveBufferLinkedInChannelId(route, context);
+      if (!resolved.ok || !resolved.destination.organizationId) return { complete: false, reason: failure };
+      if (destinationIdentity(resolved.destination) !== route.destinationIdentity) {
+        await ctx.runMutation(internal.queuePlanning.record, {
+          ...args, pendingId, observation: pending, identityMismatch: true,
+        });
+        return { complete: false, reason: "The LinkedIn account changed. Check the account again." };
+      }
+      const hold = destinationHold(resolved.destination, false);
+      if (hold) {
+        await ctx.runMutation(internal.queuePlanning.record, {
+          ...args, pendingId, observation: pending, blockedAccount: resolved.destination,
+        });
+        return { complete: false, reason: hold };
+      }
     }
-    const hold = destinationHold(resolved.destination, false);
-    if (hold) {
-      await ctx.runMutation(internal.queuePlanning.record, {
-        ...args, pendingId, observation: pending, blockedAccount: resolved.destination,
-      });
-      return { complete: false, reason: hold };
-    }
-    const observation = await readBufferQueue(resolved.destination, context);
+    const observation = await readBufferQueue(row.destination, context, topUp);
     if (!observation.complete) return { complete: false, reason: failure };
     if (observation.organizationLimit === undefined) {
       await ctx.runMutation(internal.queuePlanning.record, {
@@ -478,16 +499,16 @@ async function refreshCapacityFor(ctx: ActionCtx, target: RefreshTarget): Promis
 }
 
 export const refreshDestination = action({
-  args: { brandId: brandIdValidator }, handler: (ctx, args) => refreshDestinationFor(ctx, args),
+  args: { brandId: brandIdValidator }, handler: async (ctx, args) => refreshDestinationFor(ctx, args, await requireActionUserId(ctx)),
 });
 export const refreshPostDestination = action({
-  args: { postId: v.id("v2Posts") }, handler: (ctx, args) => refreshDestinationFor(ctx, args),
+  args: { postId: v.id("v2Posts") }, handler: async (ctx, args) => refreshDestinationFor(ctx, args, await requireActionUserId(ctx)),
 });
 export const refreshCapacity = action({
-  args: { brandId: brandIdValidator }, handler: (ctx, args) => refreshCapacityFor(ctx, args),
+  args: { brandId: brandIdValidator }, handler: async (ctx, args) => refreshCapacityFor(ctx, args, await requireActionUserId(ctx)),
 });
 export const refreshPostCapacity = action({
-  args: { postId: v.id("v2Posts") }, handler: (ctx, args) => refreshCapacityFor(ctx, args),
+  args: { postId: v.id("v2Posts") }, handler: async (ctx, args) => refreshCapacityFor(ctx, args, await requireActionUserId(ctx)),
 });
 
 export const queueSelected = action({

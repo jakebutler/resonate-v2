@@ -14,7 +14,7 @@ import { bufferLiveChecks } from "./bufferLiveChecks";
 import { brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
 import { MONTHLY_RESERVE } from "./linkedInHistory";
 
-type Outcome = { ok: boolean; added: number; reason?: string };
+type Outcome = { ok: boolean; added: number; reason?: string; refused?: keyof typeof refusals };
 type Problem = NonNullable<HistoryRead["error"]> | "disconnected";
 type Account = { accountId: Id<"linkedInAccounts">; organizationId: string; channelId: string };
 
@@ -99,13 +99,13 @@ async function resolveLinks(ctx: ActionCtx, accountId: Id<"linkedInAccounts">, r
   }
 }
 
-async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Promise<Outcome> {
+export async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Promise<Outcome> {
   const checks = bufferLiveChecks();
   if (!checks.validation || !checks.credentials)
     return { ok: false, added: 0, reason: "Buffer is not set up on the server." };
   const runId = crypto.randomUUID();
   const begun = await ctx.runMutation(internal.linkedInHistory.begin, { userId, brandId, runId });
-  if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused] };
+  if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused], refused: begun.refused };
 
   const accounts: Account[] = begun.accounts;
   // Until an account is read to the end, assume the read failed.
@@ -151,7 +151,10 @@ const outcome = v.object({ ok: v.boolean(), added: v.number(), reason: v.optiona
 export const importNow = action({
   args: { brandId: brandIdValidator },
   returns: outcome,
-  handler: async (ctx, { brandId }): Promise<Outcome> => importFor(ctx, await requireUserId(ctx), brandId),
+  handler: async (ctx, { brandId }): Promise<Outcome> => {
+    const { ok, added, reason } = await importFor(ctx, await requireUserId(ctx), brandId);
+    return { ok, added, ...(reason ? { reason } : {}) };
+  },
 });
 
 export const runDaily = internalAction({

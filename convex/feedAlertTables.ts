@@ -57,7 +57,7 @@ export const feedAlertTables = {
     /** What is wrong now, and whether the owner was told or never has to be. */
     problems: v.array(v.object({
       key: v.string(), title: v.string(), line: v.string(), told: v.boolean(),
-      status: v.union(v.literal("failed"), v.literal("needs-check"), v.literal("missed")),
+      status: v.union(v.literal("failed"), v.literal("needs-check"), v.literal("missed"), v.literal("confirmed")),
     })),
     /** What the owner was told about posts that are in the archive now. Restoring one is no news. */
     putAway: v.optional(v.array(v.string())),

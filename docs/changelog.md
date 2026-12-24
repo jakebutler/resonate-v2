@@ -7529,7 +7529,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/confirm-ahead
 
-## 12/24/2026 14:10:52 PST
+## 12/24/2026 14:37:37 PST
 
 ### Summary
 
@@ -7537,60 +7537,86 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/JobNotice.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/feed/useWriting.ts
+- A	convex/__tests__/helpers/topUp.fixture.ts
+- A	convex/__tests__/topUp.test.ts
+- A	convex/__tests__/topUpAlerts.test.ts
+- A	convex/__tests__/topUpMonth.test.ts
+- A	convex/__tests__/topUpRuns.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/articlePublication.ts
+- M	convex/bufferLive.ts
+- M	convex/bufferLiveChecks.ts
+- A	convex/confirmationModel.ts
+- M	convex/feed.ts
+- M	convex/feedAlertTables.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/feedWatch.ts
+- M	convex/linkedInHistoryTables.ts
+- M	convex/linkedInImport.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishReview.ts
+- M	convex/publishing.ts
+- M	convex/queueDispatch.ts
+- M	convex/queueValidators.ts
+- A	convex/sendConfirmations.ts
+- A	convex/topUp.ts
+- A	convex/topUpRun.ts
+- M	lib/__tests__/queueCapacity.test.ts
+- M	lib/articleContracts.ts
+- M	lib/feed/__tests__/answer.test.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/__tests__/email.test.ts
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/classify.ts
+- M	lib/feed/email.ts
+- M	lib/feed/words.ts
+- M	lib/queueCapacity.ts
+- M	lib/readBufferQueue.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Working Tree Snapshot
 
-- M  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
+- A  convex/__tests__/helpers/topUp.fixture.ts
+- A  convex/__tests__/topUp.test.ts
+- A  convex/__tests__/topUpAlerts.test.ts
+- A  convex/__tests__/topUpMonth.test.ts
+- A  convex/__tests__/topUpRuns.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/articlePublication.ts
+- M  convex/bufferLive.ts
+- M  convex/bufferLiveChecks.ts
+- A  convex/confirmationModel.ts
+- M  convex/feed.ts
+- M  convex/feedAlertTables.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/feedWatch.ts
+- M  convex/linkedInHistoryTables.ts
+- M  convex/linkedInImport.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishReview.ts
+- M  convex/publishing.ts
+- M  convex/queueDispatch.ts
+- M  convex/queueValidators.ts
+- A  convex/sendConfirmations.ts
+- A  convex/topUp.ts
+- A  convex/topUpRun.ts
+- M  lib/__tests__/queueCapacity.test.ts
+- M  lib/articleContracts.ts
+- M  lib/feed/__tests__/answer.test.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/__tests__/email.test.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
+- M  lib/feed/email.ts
+- M  lib/feed/words.ts
+- M  lib/queueCapacity.ts
+- M  lib/readBufferQueue.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Branch
 
-- feat/article-posts-screen
-
-## 12/24/2026 14:22:45 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/feed/JobNotice.tsx
-- M	components/feed/WritePanel.tsx
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	e2e/queue.spec.ts
-
-### Working Tree Snapshot
-
-- M  components/feed/JobNotice.tsx
-- M  components/feed/WritePanel.tsx
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  e2e/queue.spec.ts
-
-### Branch
-
-- feat/article-posts-screen
-
-## 12/24/2026 14:31:59 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	e2e/queue.spec.ts
-
-### Working Tree Snapshot
-
-- M  e2e/queue.spec.ts
-
-### Branch
-
-- feat/article-posts-screen
+- feat/send-confirmations

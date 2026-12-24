@@ -8,6 +8,8 @@ import type { QueueObservation } from "./queueCapacity";
 export async function readBufferQueue(
   destination: BufferDestination,
   context: ProviderAdapterContext,
+  /** Also what the posts of this one account say. */
+  withTexts = false,
 ): Promise<QueueObservation> {
   const observation: QueueObservation = {
     identity: destinationIdentity(destination),
@@ -48,7 +50,7 @@ export async function readBufferQueue(
     const seen = new Set<string>();
     for (let page = 0; page < 20; page++) {
       const result = await client.graphql(
-        `query BufferQueue($input: PostsInput!, $after:String) { posts(first:50,after:$after,input:$input) { edges { node { id channelId status dueAt } } pageInfo { hasNextPage endCursor } } }`,
+        `query BufferQueue($input: PostsInput!, $after:String) { posts(first:50,after:$after,input:$input) { edges { node { id channelId status dueAt${withTexts ? " text" : ""} } } pageInfo { hasNextPage endCursor } } }`,
         {
           input: {
             organizationId: destination.organizationId,
@@ -67,6 +69,7 @@ export async function readBufferQueue(
                     channelId?: unknown;
                     status?: unknown;
                     dueAt?: unknown;
+                    text?: unknown;
                   };
                 }[];
                 pageInfo?: { hasNextPage?: boolean; endCursor?: string };
@@ -96,6 +99,7 @@ export async function readBufferQueue(
           channelId: node.channelId,
           status: String(node.status),
           ...(typeof node.dueAt === "string" ? { dueAt: node.dueAt } : {}),
+          ...(withTexts && node.channelId === destination.channelId && typeof node.text === "string" ? { text: node.text } : {}),
         });
       }
       if (!posts.pageInfo.hasNextPage) {

@@ -19,7 +19,7 @@ const fields = [
   "evidence",
   "attempt",
 ] as const;
-type ReviewField = (typeof fields)[number];
+export type ReviewField = (typeof fields)[number];
 
 export function changedReviewFields(reviewed: string, current: string): ReviewField[] {
   if (reviewed === current) return [];
@@ -34,10 +34,25 @@ export function changedReviewFields(reviewed: string, current: string): ReviewFi
   return ["post"];
 }
 
-async function reviewInputs(ctx: QueryCtx, post: Doc<"v2Posts">) {
+export function reviewAgainWords(changed: readonly ReviewField[]) {
+  const labels = changed.map((field) => (field === "firstComment" ? "first comment" : field));
+  return `Review the post again because the ${new Intl.ListFormat("en").format(labels)} changed.`;
+}
+
+/**
+ * What a review says about the post itself. The rest is about the moment of
+ * sending, and is new at every check. `also` leaves out one part more.
+ */
+export function lastingParts(reviewed: string, also?: ReviewField) {
+  const parts = Object.entries(JSON.parse(reviewed)).filter(([key]) => !["evidence", "version", also].includes(key));
+  return JSON.stringify(Object.fromEntries(parts));
+}
+
+/** `shared` is the capacity of the account this post goes to, when several posts are read in one request. */
+export async function reviewInputs(ctx: QueryCtx, post: Doc<"v2Posts">, shared?: Awaited<ReturnType<typeof queueCapacity>>) {
   const intent = await latestIntent(ctx, post._id);
   const { route, row } = await readPublishRoute(ctx, post);
-  const capacity = await queueCapacity(ctx, post);
+  const capacity = shared ?? (await queueCapacity(ctx, post));
   const { attempt } = await earlierSend(ctx, post._id, intent);
   return { intent, route, row, capacity, attempt };
 }

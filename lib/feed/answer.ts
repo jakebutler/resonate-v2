@@ -1,13 +1,13 @@
 import { localDay } from "../cadence";
 import { dayAt, dueAt } from "../schedules";
-import { LATE_MS, type FeedNeed, type FeedStatus } from "./classify";
+import { LATE_MS, LEAST_LEAD_MS, type FeedNeed, type FeedStatus } from "./classify";
 import { addDays, type FeedWeek } from "./schedule";
 
 export type AnswerItem = { id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null };
 export type FeedAnswer = {
   /** What the first button should do. */
   action:
-    | { code: "check" | "retry" | "answer"; id: string }
+    | { code: "check" | "retry" | "answer" | "held"; id: string }
     | { code: "review-missed"; count: number }
     | { code: "confirm"; ids: string[] }
     | { code: "fill"; day: string }
@@ -18,6 +18,8 @@ export type FeedAnswer = {
     problems: number; failed: number;
     /** On their way to Buffer, which has not said yes yet. */
     sending: number;
+    /** Confirmed and waiting for a place in Buffer, and confirmed ones that cannot go even when there is one. */
+    confirmed: number; held: number;
     /** Posts that the weeks up to the promised day stay behind, with no good day left for them. */
     short: number;
     /** Posts that ask something of the owner now. Old missed ones can wait. */
@@ -30,6 +32,9 @@ const DAY = 86_400_000;
 const NEAR_DAYS = 14;
 /** A post that missed its date asks for something this long. */
 const MISSED_MS = 7 * DAY;
+/** The owner hears about a confirmed post that is not in Buffer this long before its time: one that cannot go, and any. */
+export const HELD_MS = 2 * DAY;
+export const WAITING_MS = DAY;
 
 /** Today and the thirteen days after it, as the page lists them. Every count uses these same days. */
 export function nextFortnight(weeks: readonly FeedWeek[]) {
@@ -58,6 +63,9 @@ export function feedAnswer(input: {
   const missed = items.filter((i) => i.status === "missed");
   // Of a post without a time only the day is known, and `at` can lie behind us on that day.
   const unconfirmed = items.filter((i) => i.status === "not-confirmed" && near.has(i.id)).sort(byDate);
+  const confirmed = items.filter((i) => i.status === "confirmed");
+  // It can be solved whenever there is time for it, so one in three weeks counts too.
+  const held = confirmed.filter((i) => i.need === "held").sort(byDate);
   const open = fortnight.filter((day) => day.state === "open");
   // The promise ends at the first day that is empty, or that still needs something.
   const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));
@@ -72,13 +80,16 @@ export function feedAnswer(input: {
     failed: problems.filter((i) => i.status === "failed").length,
     missed: missed.length,
     sending: items.filter((i) => i.status === "sending").length,
+    confirmed: confirmed.filter((i) => !i.need && soon(i)).length,
+    held: held.length,
     short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
-    waiting: problems.length + (sendable ? unconfirmed.length : 0) + missed.filter((i) => i.at !== null && i.at > now - MISSED_MS).length,
+    waiting: problems.length + confirmed.filter((i) => i.need).length + (sendable ? unconfirmed.length : 0) + missed.filter((i) => i.at !== null && i.at > now - MISSED_MS).length,
   };
   if (problems.length)
     return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
   const asked = items.filter((i) => i.need === "answer").sort(byDate);
   if (asked.length) return { counts, action: { code: "answer", id: asked[0].id } };
+  if (held.length) return { counts, action: { code: "held", id: held[0].id } };
   // Missed posts are material for open days, so they come first only when
   // there is an open day for them or nothing else to do.
   if (unconfirmed.length) return { counts, action: { code: "confirm", ids: unconfirmed.map((i) => i.id) } };
@@ -88,8 +99,8 @@ export function feedAnswer(input: {
 }
 
 /**
- * The next moment at which another number of posts can wait, though nobody
- * changes anything. Null when there is none. That a post misses its own date is not in it.
+ * The next moment at which another number of posts can wait, or at which the
+ * owner has to hear about one, though nobody changes anything. Null when there is none. That a post misses its own date is not in it.
  */
 export function nextTurn({ now, items, timezone }: {
   now: number; items: readonly { status: FeedStatus; at: number | null }[]; timezone: string;
@@ -98,6 +109,7 @@ export function nextTurn({ now, items, timezone }: {
     if (at === null) return [];
     if (status === "in-buffer") return [at + LATE_MS];
     if (status === "missed") return [at + MISSED_MS];
+    if (status === "confirmed") return [at - HELD_MS, at - WAITING_MS, at - LEAST_LEAD_MS];
     if (status !== "not-confirmed") return [];
     // It counts from when its day comes near enough until that day is over. Without a time it can still
     // be waiting then, where it is a day earlier.

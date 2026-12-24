@@ -12,6 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { latestPublication } from "./articleDependencies";
 import { scheduleHold } from "./bufferAttempts";
 import { requireBrandAccess, type BrandId } from "./campaignAccess";
+import { openConfirmations, type OpenConfirmation } from "./confirmationModel";
 import { historyRows } from "./linkedInHistory";
 import { matchMarked, resolveReceipt, type Known } from "./markedByHand";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
@@ -59,6 +60,8 @@ export type FeedEntry = {
   marked: Known | null;
   /** A published post the owner has to compare this one with. */
   question: PublishedCopy | null;
+  /** The owner confirmed it, and it was not sent since. */
+  confirmation: OpenConfirmation | null;
 };
 
 /**
@@ -133,7 +136,7 @@ export async function loadFeed(
   const out = account ? [...recent, ...(await historyRows(ctx, account, 0, now - MATCH_MS).take(OLDER_ROWS))] : recent;
   // The newest one, should a post have gone out twice.
   const joined = new Map([...out].reverse().flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
-  const archive = await archiveVisibility(ctx, userId, mine);
+  const [archive, confirmationOf] = await Promise.all([archiveVisibility(ctx, userId, mine), openConfirmations(ctx, userId, brandId)]);
   const all = mine.filter((post) => post.channelId === "linkedin");
   // What the owner put away takes no room here. Only its own panel still reads it.
   const linkedIn = all.filter((post) => post.archivedAt === undefined || post._id === also)
@@ -155,6 +158,9 @@ export async function loadFeed(
       const question = open && !archived && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
       const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
       const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
+      const found = open && !archived ? await confirmationOf(post) : null;
+      // An answer on the page counts at once, also when the next look at the waiting posts is an hour away.
+      const confirmation = found?.hold?.check === "already-published" && !question ? { ...found, hold: null } : found;
       const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
       const facts: FeedFacts = {
         now,
@@ -172,9 +178,10 @@ export async function loadFeed(
         asked: question !== null,
         held,
         sendingSince: running.length ? Math.max(...running) : null,
+        confirmed: !confirmation || confirmation.changed ? null : confirmation.hold ? "stuck" : "waiting",
       };
       return {
-        post, evidence, intent, published, marked, question, series: places, crowded, archived, held,
+        post, evidence, intent, published, marked, question, confirmation, series: places, crowded, archived, held,
         articles: [...new Set([
           ...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned,
           ...articlesFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
@@ -246,7 +253,7 @@ export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): P
     ...feed.entries.flatMap(({ post, place, real: { at, status }, articles }) =>
       at !== null && !skip.has(post._id) && (wasSent(status) ||
         // What the list hides gets no date any more, but it can be out all the same.
-        (place.status !== "hidden" && (status === "not-confirmed" || (status === "failed" && at > feed.now))))
+        (place.status !== "hidden" && (status === "not-confirmed" || status === "confirmed" || (status === "failed" && at > feed.now))))
         ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, unsure: at <= feed.now && status !== "live" })) : []),
     ...feed.out.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];

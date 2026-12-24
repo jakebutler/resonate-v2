@@ -10,6 +10,8 @@ export type QueueObservation = {
     channelId: string;
     status: string;
     dueAt?: string;
+    /** Only read when posts are compared with it, and only for the account itself. */
+    text?: string;
   }[];
   organizationLimit?: number;
   error?: string;
@@ -21,6 +23,7 @@ export type DispatchAllocation = {
   channelId: string;
   organizationId: string;
   postId: string;
+  dueAt?: string;
 };
 /**
  * How many posts one account may have waiting. Buffer reports its limit with
@@ -28,6 +31,34 @@ export type DispatchAllocation = {
  */
 export const effectiveLimit = (reported: number | undefined, own: number | undefined) =>
   (reported === undefined ? undefined : Math.min(reported, own ?? reported));
+
+/** Buffer can be a little late with a post. */
+const SENT_MS = 10 * 60_000;
+/**
+ * How many places are probably free now, from a count that may be hours old. A
+ * post is taken as gone when its time came after that count. One that was late
+ * already then is stuck, and still takes its place. This only decides whether
+ * asking Buffer is worth it.
+ */
+export function likelyFree(
+  observation: QueueObservation, ownLimit: number | undefined,
+  { channelReserved, organizationReserved }: { channelReserved: number; organizationReserved: number },
+  claims: readonly DispatchAllocation[], now = Date.now(),
+) {
+  const { organizationLimit, channelId, organizationId, checkedAt, providerPosts } = observation;
+  if (organizationLimit === undefined) return 0;
+  const waits = ({ dueAt = "" }: { dueAt?: string }) => !(Date.parse(dueAt) > checkedAt && Date.parse(dueAt) + SENT_MS < now);
+  const counted = new Set(providerPosts.map(({ id }) => id));
+  const taken = [
+    ...providerPosts.filter(waits),
+    ...claims.filter((claim) => claim.status !== "released" && claim.organizationId === organizationId &&
+      !(claim.providerPostId && counted.has(claim.providerPostId)) && waits(claim)),
+  ];
+  return Math.min(
+    effectiveLimit(organizationLimit, ownLimit)! - channelReserved - taken.filter((post) => post.channelId === channelId).length,
+    organizationLimit - organizationReserved - taken.length,
+  );
+}
 
 export function capacityProjection(
   observation: QueueObservation | null | undefined,
