@@ -299,6 +299,38 @@ describe("explicit reviewed queue execution", () => {
     await f.user.action(api.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
   });
+  it("asks before repeating a send that Buffer answered with both a post and an error", async () => {
+    const f = await fixture(4);
+    gates();
+    const p = provider();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await answer(url, init);
+      return String(init.body).includes("BufferCreatePost")
+        ? Response.json({ ...(await response.json()), errors: [{ message: "sanitized field error" }] }) : response;
+    });
+    const [first, second] = f.posts.slice(2);
+    await f.user.action(api.bufferLive.submit, { postId: first });
+    expect(p.creates()).toBe(1);
+    const read = (postId: typeof first) => f.t.run(async (ctx) => (await ctx.db.get(postId))!);
+    await f.t.run(async (ctx) => ctx.db.patch(second, { content: (await ctx.db.get(first))!.content }));
+    await f.user.mutation(api.publishing.setApproval, { postId: second, approvalState: "approved" });
+    await f.user.mutation(api.bufferDestinations.pin, {
+      postId: second, expectedVersion: socialReleaseVersion(await read(second)), identity: destinationIdentity(f.destination),
+    });
+    expect((await f.user.query(api.feed.detail, { id: second }))!.question).toMatchObject({ coming: true });
+    expect(await f.user.action(api.bufferLive.submit, { postId: second })).toMatchObject({ submitted: false, reason: expect.stringMatching(/already out or on its way/) });
+    expect(p.creates()).toBe(1);
+  });
+  it("gives no place in the queue to a post that was published by hand", async () => {
+    const f = await fixture(3);
+    const [postId] = f.posts;
+    const { seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    await f.user.mutation(api.feed.markPosted, { postId, seen: seen!, at: Date.now() - 60_000 });
+    await expect(f.user.mutation(api.queuePlanning.reserve, { postId, seriesId: f.seriesId })).rejects.toThrow(/already published/);
+    const plan = await f.user.query(api.queuePlanning.plan, { brandId: "corvo" });
+    expect(plan.reservations.filter((row: { postId: string; status: string }) => row.postId === postId && row.status === "reserved")).toEqual([]);
+  });
   it("stops on an external queue-full race and holds untouched rows without retrying successful posts", async () => {
     const f = await fixture(5, 10);
     gates();

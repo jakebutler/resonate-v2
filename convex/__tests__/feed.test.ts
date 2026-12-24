@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { deliverySummary } from "../../lib/deliverySummary";
-import { publicationHold } from "../publicationHold";
+import { manualPublication } from "../markedByHand";
+import { publicationHold, recentCopies } from "../publicationHold";
 import schema from "../schema";
 import { reviewRow } from "../seriesReview";
 import { confirmFixture } from "./helpers/confirm.fixture";
@@ -218,6 +219,27 @@ describe("the overview", () => {
     // The answer was about these exact words.
     await f.t.run((ctx) => ctx.db.patch(postId, { content: `${text} today` }));
     expect((await f.overview()).answer.action).toEqual({ code: "answer", id: postId });
+  });
+
+  it("keeps the day of a post that has no time yet", async () => {
+    const f = await setup();
+    const day = (scheduledDate: string) => f.user.mutation(api.publishing.createPostWithIntent, {
+      brandId: "corvo", channelId: "linkedin", title: "Day only", content: `Words for ${scheduledDate}`, scheduledDate, timezone: zone,
+    });
+    const { postId } = await day("2026-03-03");
+    const { postId: past } = await day("2026-02-20");
+    const today = await day("2026-03-02");
+    const other = await f.add({ approved: true });
+    const page = await f.overview();
+    const row = (id: Id<"v2Posts">) => page.items.find((item) => item.id === id);
+    expect(row(postId)).toMatchObject({ status: "not-confirmed", need: "time", noTime: true, at: la("2026-03-03", "12:00") });
+    expect(row(today.postId)).toMatchObject({ status: "not-confirmed", need: "time" });
+    expect(row(past)).toMatchObject({ status: "missed", need: "new-date", noTime: true });
+    expect(page.weeks[0].days[1]).toMatchObject({ state: "needs-you", itemIds: [postId] });
+    expect(page.suggestions.map((s) => s.at)).not.toContain(la("2026-03-03"));
+    await expect(f.accept(await f.move(other, "2026-03-03"))).rejects.toEqual(refusal(/already goes out/));
+    await f.accept(await f.move(postId, "2026-03-03"));
+    expect(await f.detail(postId)).toMatchObject({ need: "approve", noTime: false });
   });
 
   it("proposes no more dates than one step accepts, and only for posts that can take one", async () => {
@@ -436,7 +458,7 @@ describe("posted by hand", () => {
   /** What the page lists, by title or by the imported text. */
   const listed = async (f: Awaited<ReturnType<typeof setup>>) => (await f.overview()).items.map((i) => (i.kind === "linkedin" ? i.excerpt : i.title));
 
-  it("shows a post once when the import finds it later, by its address or by its words around that day", async () => {
+  it("shows a post once when the import finds it later, by its address or by its words on that day", async () => {
     const f = await setup();
     const [byUrl, byText, far] = [await f.add(), await f.add({ content: intake }), await f.add({ content: `${intake} again and again` })];
     await f.mark(byUrl, { at: NOW - DAY, url: share(1) });
@@ -444,7 +466,7 @@ describe("posted by hand", () => {
     await f.mark(far, { at: NOW - 60 * DAY });
     const rows = await f.importPosts(
       { providerPostId: "one", text: "Other words entirely", sentAt: NOW - DAY / 2, url: `${share(1)}/` },
-      { providerPostId: "two", text: intake, sentAt: NOW - 3 * DAY, url: share(2) },
+      { providerPostId: "two", text: intake, sentAt: NOW - 2 * DAY - 2 * 3_600_000, url: share(2) },
     );
     // Only Buffer's own record ties an imported post to a Resonate post.
     expect(rows.map((row) => row.postId)).toEqual([undefined, undefined]);
@@ -492,7 +514,7 @@ describe("posted by hand", () => {
     const postId = await f.add({ title: "Mine", content: intake });
     // LinkedIn numbers a post differently as an activity, so this address cannot rule the first post out.
     await f.mark(postId, { at: NOW - 2 * DAY, url: "https://www.linkedin.com/posts/me_we-share-3-tips-activity-77-AbCd" });
-    const look = { providerPostId: "look", text: `${intake} indeed`, sentAt: NOW - 3 * DAY, url: share(1) };
+    const look = { providerPostId: "look", text: `${intake} indeed`, sentAt: NOW - 2 * DAY - 2 * 3_600_000, url: share(1) };
     await f.importPosts(look);
     expect(await listed(f)).toEqual(["Mine"]);
     const real = { providerPostId: "real", text: `${intake} again`, sentAt: NOW - DAY, url: "https://www.linkedin.com/feed/update/urn:li:activity:77/" };
@@ -509,7 +531,7 @@ describe("posted by hand", () => {
     const g = await setup();
     await g.mark(await g.add({ title: "Mine", content: intake }), { at: NOW - 2 * DAY + 5 });
     await g.importPosts(
-      { providerPostId: "a", text: intake, sentAt: NOW - 2 * DAY }, { providerPostId: "b", text: `${intake} today`, sentAt: NOW - DAY },
+      { providerPostId: "a", text: intake, sentAt: NOW - 2 * DAY }, { providerPostId: "b", text: `${intake} today`, sentAt: NOW - 2 * DAY + 3_600_000 },
     );
     expect(await listed(g)).toEqual([intake, "Mine", `${intake} today`]);
     const h = await setup();
@@ -632,24 +654,34 @@ describe("posted by hand", () => {
     expect((await f.detail(old))!.question).toBeNull();
   });
 
-  it("lets no guess about which posts are the same free a day or an article", async () => {
+  it("counts every day LinkedIn reports, whatever looks like the same post", async () => {
+    const f = await setup();
+    vi.setSystemTime(NOW + DAY);
+    await f.user.mutation(api.feed.saveCadence, {
+      brandId: "corvo", cadence: { perWeek: 2, weekdays: [3, 4], time: "09:00", timezone: zone },
+    });
+    await f.add({ day: "2026-02-10", approved: true });
+    // Marked for Monday, found on Tuesday: one of the two days may be wrong, so both stay listed.
+    await f.mark(await f.add({ title: "Out", content: intake }), { at: NOW });
+    await f.publish({ text: intake, sentAt: NOW + DAY - 60_000 });
+    const page = await f.overview();
+    expect(page.weeks[0]).toMatchObject({ covered: 2, open: 0 });
+    expect(page.suggestions.map((s) => s.at)).toEqual([la("2026-03-11", "08:00")]);
+    expect(await listed(f)).toHaveLength(3);
+  });
+
+  it("rests an article that only the imported text names", async () => {
     const f = await setup();
     const article = await f.article("a");
     const links = [{ url: "https://lnkd.in/x", target: "https://example.com/a", tries: 1 }];
-    // The owner typed the wrong day. The list pairs the two by their words and shows one.
-    await f.mark(await f.add({ title: "Out", content: intake }), { at: NOW - 2 * DAY });
+    // The list pairs the two by their words and their day, and shows one.
+    await f.mark(await f.add({ title: "Out", content: intake }), { at: NOW - 60_000 });
     await f.publish({ text: intake, sentAt: la("2026-03-02", "07:00"), links });
     expect(await listed(f)).toEqual(["Out"]);
     const again = await f.add({ day: "2026-02-10", approved: true, article });
     await expect(f.accept(await f.move(again, "2026-03-05"))).rejects.toEqual(refusal(/same article/));
     await expect(f.accept(await f.move(await f.add(), "2026-03-02"))).rejects.toEqual(refusal(/already goes out/));
     expect((await f.overview()).suggestions.map((s) => s.at)).toEqual([la("2026-03-17", "08:00")]);
-    // Nor is today proposed when the list shows that post on the day the owner typed.
-    await f.user.mutation(api.feed.saveCadence, {
-      brandId: "corvo", cadence: { perWeek: 3, weekdays: [1, 2, 3], time: "15:00", timezone: zone },
-    });
-    const free = await f.add({ day: "2026-02-11", approved: true });
-    expect((await f.overview()).suggestions.find((s) => s.candidateId === free)).toMatchObject({ at: la("2026-03-03", "15:00") });
   });
 
   it("shows nothing that was imported once the link has lapsed", async () => {
@@ -711,6 +743,32 @@ describe("posted by hand", () => {
     await more(1, NOW - DAY);
     expect(await hold()).toEqual({ code: "too-many" });
     expect((await f.overview()).complete).toBe(false);
+  }, 20_000);
+
+  it("is not stopped by what other people, brands or channels sent", async () => {
+    const f = await setup();
+    const postId = await f.add();
+    await f.t.run(async (ctx) => {
+      const intentId = (await ctx.db.query("v2PublishingIntents").first())!._id;
+      const row = {
+        postId, intentId, status: "success" as const, idempotencyKey: "k", retryCount: 0, sanitizedResponse: {}, updatedAt: NOW,
+        submissionSnapshot: { postId, brandId: "corvo" as const, channelId: "linkedin" as const, title: "", content: "Something else", timezone: zone },
+      };
+      for (let i = 0; i < 340; i++) {
+        const createdAt = i % 2 ? NOW - DAY : NOW - 300 * DAY;
+        await ctx.db.insert("v2PublishAttempts", { ...row, userId: "other", providerId: "buffer", createdAt });
+        await ctx.db.insert("v2PublishAttempts", { ...row, userId: "owner", providerId: "github-pr", createdAt });
+        await ctx.db.insert("v2PublishAttempts", {
+          ...row, userId: "owner", providerId: "buffer", createdAt, submissionSnapshot: { ...row.submissionSnapshot, brandId: "personal" },
+        });
+        await ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status: "published", lastCheckedAt: NOW, createdAt, updatedAt: NOW });
+      }
+    });
+    const read = await f.t.run(async (ctx) => {
+      const found = await recentCopies(ctx, "owner", "corvo", null);
+      return { complete: found.complete, copies: found.copies.length };
+    });
+    expect(read).toEqual({ complete: true, copies: 0 });
   }, 20_000);
 
   it("takes back one record and leaves the others as they were", async () => {
@@ -789,13 +847,42 @@ describe("posted by hand", () => {
     expect(page.candidates).toEqual([]);
     for (const postId of [inside, shared]) {
       await expect(f.accept(await f.move(postId, "2026-03-03"))).rejects.toEqual(refusal(/archived series/));
-      await expect(f.mark(postId, { at: NOW - DAY })).rejects.toThrow(/archived/);
+      await expect(f.mark(postId, { at: NOW - DAY })).rejects.toEqual(refusal(/archived series/));
     }
     const out = await f.add({ title: "Out" });
     const published = await series("Published", [out]);
     await f.mark(out, { at: NOW - DAY });
     await expect(f.user.mutation(api.series.archive, { seriesId: published }))
       .rejects.toThrow(/publishing history/);
+  });
+
+  it("still finds the publication when the first record is taken back before the import", async () => {
+    const f = await setup();
+    const [first, second, third, fourth, draft] = await Promise.all(["First", "Second", "Third", "Fourth", "Draft"].map((title) => f.add({ title, content: intake })));
+    await f.mark(first, { url: share(9), at: NOW - 181 * DAY + 60_000 + 2 * DAY });
+    // Two pages were open with the question about the first.
+    const answer = async (postId: Id<"v2Posts">) => {
+      const { question } = (await f.detail(postId))!;
+      return { postId, publishedId: question!.id, seen: question!.seen };
+    };
+    for (const said of await Promise.all([second, third].map(answer))) await f.user.mutation(api.feed.markPosted, said);
+    // This one is asked about a post that is itself a repeat.
+    await f.mark(fourth, { publishedId: (await f.detail(fourth))!.question!.id });
+    const points = await f.t.run(async (ctx) => (await Promise.all([second, third, fourth].map((id) => manualPublication(ctx, id)))).map((row) => row!.publishedId));
+    expect(points[1]).toBe(points[0]);
+    expect(points[2]).not.toBe(points[0]);
+    await f.undo(first);
+    // The next one stands for it now, and the others are repeats of that one.
+    const states = async () => Promise.all([second, third, fourth].map(async (postId) => (await f.detail(postId))!.status));
+    expect(await states()).toEqual(["live", "hidden", "hidden"]);
+    // Both days are more than half a year ago until the import knows better, and LinkedIn returns other words.
+    vi.setSystemTime(NOW + 3 * DAY);
+    expect((await f.detail(draft))!.question).toBeNull();
+    await f.importPosts({ providerPostId: "one", text: "Rewritten on LinkedIn since then", sentAt: NOW - 170 * DAY, url: share(9) });
+    expect((await f.detail(draft))!.question).toMatchObject({ text: intake, at: NOW - 170 * DAY });
+    await f.undo(second);
+    expect(await f.detail(third)).toMatchObject({ status: "live", at: NOW - 170 * DAY });
+    expect((await states()).slice(1)).toEqual(["live", "hidden"]);
   });
 
   it("undoes only the record that was on the screen", async () => {
@@ -1015,7 +1102,9 @@ describe("posted by hand", () => {
     ["published since", { status: "published", publishedAt: "soon" }, true],
     ["published long ago", { status: "published", publishedAt: "long ago" }, false],
     ["cancelled", { status: "cancelled" }, false],
-  ] as [string, { status: string; publishedAt?: string; dueAt?: string }, boolean][])("remembers a send made more than half a year ago: %s", async (_, state, counts) => {
+    ["never heard of again", { status: "submitted" }, true, { observedDeliveryStatus: undefined }],
+    ["answered with both a post and an error", { status: "failed" }, true, { status: "ambiguous" }],
+  ] as [string, { status: string; publishedAt?: string; dueAt?: string }, boolean, object?][])("remembers a send made more than half a year ago: %s", async (_, state, counts, attemptIs) => {
     const f = await fixture();
     await f.t.run((ctx) => ctx.db.patch(f.postId, { content: "An update about something new" }));
     const { postId: twin } = await f.user.mutation(api.publishing.createPostWithIntent, {
@@ -1024,7 +1113,8 @@ describe("posted by hand", () => {
     expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
     await f.t.run(async (ctx) => {
       const old = Date.now() - 300 * DAY;
-      for (const attempt of await ctx.db.query("v2PublishAttempts").collect()) await ctx.db.patch(attempt._id, { createdAt: old });
+      for (const attempt of await ctx.db.query("v2PublishAttempts").collect())
+        await ctx.db.patch(attempt._id, { createdAt: old, observedDeliveryStatus: state.status as never, ...attemptIs });
       for (const row of await ctx.db.query("v2ProviderStates").collect())
         await ctx.db.patch(row._id, {
           ...state, createdAt: old, lastCheckedAt: Date.now() - DAY,
@@ -1077,8 +1167,18 @@ describe("posted by hand", () => {
     expect((await f.confirm()).outcome).not.toBe("scheduled");
     expect(f.service.creates).toEqual([]);
     const page = await f.user.query(api.feed.overview, { brandId: "corvo" });
-    expect(page).toMatchObject({ sendable: false, linked: false, buffer: null });
+    expect(page).toMatchObject({ sendable: false, linked: false, buffer: null, accountName: null });
+    expect(await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }))
+      .toMatchObject({ claims: [], destination: null, snapshot: null, projection: { unknown: expect.stringMatching(/another workspace/) } });
     expect(page.items.map((item) => item.kind)).toEqual(["post"]);
+  });
+
+  it("sends nothing to an account that is linked for another brand", async () => {
+    const f = await fixture();
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("linkedInAccounts").first())!._id, { brandId: "personal" }));
+    expect((await f.confirm()).outcome).not.toBe("scheduled");
+    expect(f.service.creates).toEqual([]);
+    expect(await f.user.query(api.feed.overview, { brandId: "corvo" })).toMatchObject({ sendable: false, accountName: null });
   });
 
   it("stops at the last check when the account is linked for someone else after the claim", async () => {

@@ -28,6 +28,7 @@ export function needWords(need: FeedNeed | null): string | null {
     case "approve":
     case "send": return "It has a date, but it will not go out until you confirm it.";
     case "date": return "It has no date yet.";
+    case "time": return "It has a day but no time, so it cannot go out yet.";
     default: return null;
   }
 }

@@ -12,10 +12,11 @@ import { claimPollLock, readBufferControl } from "./bufferDelivery";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
 import { linkedInAccountFor, stillLinked } from "./linkedInLink";
-import { linkAddresses, matchMarked, MATCH_DAYS_MS } from "./markedByHand";
+import { linkAddresses, matchMarked } from "./markedByHand";
 
 type Reader = QueryCtx | MutationCtx;
 const RUN_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
 const LINK_TRIES = 3;
 /** Leave this many of Buffer's monthly requests for sending and checking posts. */
 export const MONTHLY_RESERVE = 300;
@@ -360,7 +361,11 @@ export const status = query({
 
 /** Published posts between two moments, for the calendar. Posts Resonate already shows are left out. */
 export const published = query({
-  args: { from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)) },
+  args: {
+    from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)),
+    /** The zone the calendar shows its days in. */
+    timezone: v.optional(v.string()),
+  },
   returns: v.object({
     posts: v.array(
       v.object({
@@ -375,7 +380,7 @@ export const published = query({
     /** True when an account has more posts in this range than are listed. */
     partial: v.boolean(),
   }),
-  handler: async (ctx, { from, to, brandIds }) => {
+  handler: async (ctx, { from, to, brandIds, timezone }) => {
     const userId = await requireUserId(ctx);
     if (!(to > from) || to - from > 100 * 86_400_000) throw new Error("Choose a range of up to 100 days.");
     const accounts = await ctx.db
@@ -394,9 +399,9 @@ export const published = query({
       const receipts = await ctx.db
         .query("manualPublications")
         .withIndex("by_user_brand_and_time", (q) =>
-          q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - MATCH_DAYS_MS).lt("at", to + MATCH_DAYS_MS))
+          q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - DAY_MS).lt("at", to + DAY_MS))
         .take(CALENDAR_ROWS);
-      const { claimed } = await matchMarked(ctx, receipts, list, account);
+      const { claimed } = await matchMarked(ctx, receipts, list, account, timezone ?? "UTC");
       rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !claimed.has(row._id)));
     }
     return {

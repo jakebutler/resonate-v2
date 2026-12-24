@@ -67,20 +67,19 @@ export function samePost(a: TextPrint, b: TextPrint): boolean {
   return shared / small.size >= 0.6;
 }
 
-/** How far the day the owner typed can be from the real one. */
-export const TYPED_DAY_MS = 7 * 86_400_000;
-type Marked = { id: string; print: TextPrint; at: number; url?: string };
+type Marked = { id: string; print: TextPrint; day: string; url?: string };
 /**
  * Which imported post a marked one probably is, so the page does not list both.
- * Only for display, and worked out again on every read. Two candidates on
+ * Only for display, and worked out again on every read. Both have to be on the
+ * same day, so a guess never changes which days have a post. Two candidates on
  * either side match nothing.
  */
 export function probablePairs<Row extends Marked>(
-  marked: readonly Marked[], rows: readonly Row[], toldApart: (markedId: string, rowId: string) => boolean,
+  marked: readonly Marked[], rows: readonly Row[], apart: (mark: Marked, row: Marked) => boolean,
 ): Map<string, Row> {
   const pairs = marked.flatMap((mark) => rows
-    .filter((row) => Math.abs(mark.at - row.at) < TYPED_DAY_MS && sameLinkedInPost(row.url, mark.url) !== false &&
-      samePost(mark.print, row.print) && !toldApart(mark.id, row.id))
+    .filter((row) => mark.day === row.day && sameLinkedInPost(row.url, mark.url) !== false &&
+      samePost(mark.print, row.print) && !apart(mark, row))
     .map((row) => ({ mark, row })));
   return new Map(pairs
     .filter(({ mark, row }) => pairs.filter((p) => p.mark === mark).length === 1 && pairs.filter((p) => p.row === row).length === 1)

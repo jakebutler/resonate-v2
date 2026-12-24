@@ -30,3 +30,15 @@ export async function linkedInLink(ctx: Reader, userId: string, brandId: BrandId
 }
 export const linkedInAccountFor = async (ctx: Reader, userId: string, brandId: BrandId) =>
   (await linkedInLink(ctx, userId, brandId)).account;
+
+/**
+ * True when this account is linked for someone else, or for another brand.
+ * Nothing may be sent to it from here, and what it holds is not theirs to see.
+ */
+export async function linkedElsewhere(
+  ctx: Reader, userId: string, brandId: BrandId, account: { organizationId: string; channelId: string } | undefined,
+) {
+  const owner = account && (await ctx.db.query("linkedInAccounts").withIndex("by_channel", (q) =>
+    q.eq("organizationId", account.organizationId).eq("channelId", account.channelId)).first());
+  return Boolean(owner && (owner.userId !== userId || owner.brandId !== brandId));
+}

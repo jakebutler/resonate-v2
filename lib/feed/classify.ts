@@ -12,7 +12,7 @@ export type FeedStatus =
   | "cancelled"
   | "hidden";
 /** The one thing the owner can do next about a post, or null when nothing is needed. */
-export type FeedNeed = "check" | "retry" | "answer" | "new-date" | "approve" | "send" | "date";
+export type FeedNeed = "check" | "retry" | "answer" | "new-date" | "approve" | "send" | "date" | "time";
 
 export type FeedFacts = {
   now: number;
@@ -24,6 +24,8 @@ export type FeedFacts = {
   provider: { status: string; dueAt?: string; publishedAt?: string } | null;
   /** The saved date as a moment, or null without a usable one. */
   dueAt: number | null;
+  /** The middle of the saved day, also when it has no time. */
+  dayAt: number | null;
   /** When it was published by hand, or found on LinkedIn and joined to this post. */
   publishedAt: number | null;
   /** It resembles a post found on LinkedIn, and the owner has not answered yet. */
@@ -33,7 +35,11 @@ export type FeedFacts = {
   /** When the send that is still running began. */
   sendingSince: number | null;
 };
-export type FeedPlace = { status: FeedStatus; at: number | null; need: FeedNeed | null };
+export type FeedPlace = {
+  status: FeedStatus; at: number | null; need: FeedNeed | null;
+  /** Only the day of `at` is known. */
+  noTime?: true;
+};
 
 /** Buffer can be a little late. After this, a post it still holds needs a look. */
 const LATE_MS = 60 * 60_000;
@@ -87,6 +93,9 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
   const place = (status: FeedStatus, need: FeedNeed): FeedPlace => ({
     status, at: dueAt, need: facts.asked ? "answer" : need,
   });
+  if (dueAt === null && facts.dayAt !== null)
+    // It keeps its day, but nothing can go out before it has a time.
+    return { ...(facts.dayAt + 12 * 60 * 60_000 <= now ? place("missed", "new-date") : place("not-confirmed", "time")), at: facts.dayAt, noTime: true };
   if (dueAt === null) return place("draft", "date");
   if (dueAt <= now) return place("missed", "new-date");
   return place("not-confirmed", facts.approved ? "send" : "approve");

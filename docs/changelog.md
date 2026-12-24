@@ -6618,3 +6618,49 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-feed
+
+## 12/24/2026 05:59:06 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInLink.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/queuePlanning.ts
+- M	convex/schema.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/classify.ts
+- M	lib/feed/words.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInLink.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/queuePlanning.ts
+- M  convex/schema.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/classify.ts
+- M  lib/feed/words.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/queue-feed

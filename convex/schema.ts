@@ -441,7 +441,9 @@ export default defineSchema({
   })
     .index("by_post", ["postId"])
     .index("by_intent", ["intentId"])
-    .index("by_idempotency_key", ["idempotencyKey"]).index("by_provider_and_status",["providerId","status"]).index("by_user_and_time",["userId","createdAt"]),
+    .index("by_idempotency_key", ["idempotencyKey"]).index("by_provider_and_status",["providerId","status"])
+    .index("by_owner_and_time",["userId","providerId","submissionSnapshot.brandId","createdAt"])
+    .index("by_owner_and_delivery",["userId","providerId","submissionSnapshot.brandId","observedDeliveryStatus","createdAt"]),
 
   v2AuditEvents: defineTable({
     userId: v.string(),
