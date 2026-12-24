@@ -28,6 +28,9 @@ export type QueueFeedFixture = {
   sendable: boolean;
   linkAgain: boolean;
   complete: boolean;
+  /** What the last hourly look counted, for the number in the menu. */
+  counted: number;
+  emails: { ready: boolean; on: boolean; address: string | null; sentAt: number | null; problem: string | null };
   refuse?: { message: string; postId?: string };
   push: () => void;
 };
@@ -60,7 +63,8 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     ],
     cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone, saved: true },
     buffer: { used: 1, limit: 10 },
-    role: "editor", sendable: true, linkAgain: false, complete: true,
+    role: "editor", sendable: true, linkAgain: false, complete: true, counted: 9,
+    emails: { ready: true, on: false, address: null, sentAt: null, problem: null },
     push: () => {},
   };
   const article = (key?: string) => (key ? { id: key, title: articles[key], live: true } : null);
@@ -94,7 +98,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       now: QUEUE_NOW, accountName: args.brandId === "personal" ? "Robin Harbor" : "Harbor team", linked: true,
       linkAgain: fixture.linkAgain, complete: fixture.complete, sendable: fixture.sendable, canEdit: fixture.role === "editor",
       cadence: fixture.cadence, weeks, items, candidates,
-      answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks }),
+      answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks, sendable: fixture.sendable }),
       suggestions: suggestForDays({
         openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
         candidates: candidates.filter((c) => c.approved || c.kind === "missed"), promotions, now: QUEUE_NOW,
@@ -126,6 +130,8 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     value(path, args) {
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }, { brandId: "personal", name: "Personal" }];
       if (path === "feed:overview") return overview(args);
+      if (path === "feedWatch:waiting") return [{ brandId: "corvo", waiting: fixture.counted }];
+      if (path === "feedWatch:settings") return fixture.emails;
       if (path === "feed:detail") return detail(String(args.id));
       if (["series:list", "publishing:listCalendarItems"].includes(path)) return [];
       if (path === "linkedInHistory:published")
@@ -174,6 +180,11 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       if (path === "feed:keepSeparate") {
         const post = find(args.postId);
         Object.assign(post, { asks: undefined, need: post.status === "missed" ? "new-date" : post.status === "draft" ? "date" : "send" });
+        return null;
+      }
+      if (path === "feedWatch:recount") { fixture.counted = Number(args.waiting); return null; }
+      if (path === "feedWatch:saveSettings") {
+        fixture.emails = { ...fixture.emails, on: Boolean(args.on), address: args.on ? String(args.address) : fixture.emails.address };
         return null;
       }
       if (path === "feed:saveCadence") { fixture.cadence = { ...(args.cadence as FeedCadence), saved: true }; return null; }

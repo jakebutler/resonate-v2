@@ -6904,3 +6904,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/queue-alerts-screen
+
+## 12/24/2026 07:05:42 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/shell/QueueCount.tsx
+- M	components/shell/Shell.test.tsx
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+
+### Working Tree Snapshot
+
+- M  components/shell/QueueCount.tsx
+- M  components/shell/Shell.test.tsx
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+
+### Branch
+
+- feat/queue-alerts-screen

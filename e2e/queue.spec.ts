@@ -211,6 +211,25 @@ test("the queue limit opens from its link, and a series is highlighted", async (
   ]);
 });
 
+test("the menu counts what waits, and emails are turned on from the page", async ({ page }) => {
+  const fx = await open(page);
+  // The hourly look said 9. The page counted again.
+  const menu = page.getByRole("navigation", { name: "workspace surfaces" });
+  await expect(menu.getByRole("link", { name: "Queue (2 posts need you)" })).toBeVisible();
+  expect(sent(fx, "feedWatch:recount")).toEqual([{ brandId: "corvo", waiting: 2 }]);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByLabel("Send them to").fill("robin@harbor.example");
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText("To robin@harbor.example, when a post fails or misses its date, and on Mondays.", { exact: false })).toBeVisible();
+  await expect(page.getByText("The first one is on its way.")).toBeVisible();
+  expect(sent(fx, "feedWatch:saveSettings")).toEqual([{ on: true, address: "robin@harbor.example", timezone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone) }]);
+  await shot(page, "emails");
+  await page.setViewportSize({ width: 390, height: 900 });
+  await shot(page, "emails-390");
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await expect(page.getByRole("button", { name: "Turn on" })).toBeVisible();
+});
+
 test("a viewer can read everything and change nothing", async ({ page }) => {
   await open(page, (fx) => { fx.role = "viewer"; });
   await expect(page.getByText("You can read this queue, but not change it.", { exact: false })).toBeVisible();

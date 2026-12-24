@@ -21,6 +21,6 @@ export function QueueCount() {
   if (!count) return null;
   return <>
     <span aria-hidden="true" className="ml-1.5 inline-flex min-w-5 justify-center rounded-full bg-rs-attention-soft px-1.5 text-rs-xs font-semibold text-rs-attention tabular-nums">{count > 99 ? "99+" : count}</span>
-    <span className="sr-only">, {posts(count)} {count === 1 ? "needs" : "need"} you</span>
+    <span className="sr-only">{` (${posts(count)} ${count === 1 ? "needs" : "need"} you)`}</span>
   </>;
 }

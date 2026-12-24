@@ -92,9 +92,9 @@ describe("the count beside Queue", () => {
     return said;
   };
   it("adds up every account, and says it in words too", async () => {
-    expect(await link([{ brandId: "corvo", waiting: 3 }, { brandId: "personal", waiting: 2 }])).toEqual(["/queue", "Queue5, 5 posts need you"]);
-    expect(await link([{ brandId: "corvo", waiting: 1 }])).toEqual(["/queue", "Queue1, 1 post needs you"]);
-    expect((await link([{ brandId: "corvo", waiting: 240 }]))[1]).toBe("Queue99+, 240 posts need you");
+    expect(await link([{ brandId: "corvo", waiting: 3 }, { brandId: "personal", waiting: 2 }])).toEqual(["/queue", "Queue5 (5 posts need you)"]);
+    expect(await link([{ brandId: "corvo", waiting: 1 }])).toEqual(["/queue", "Queue1 (1 post needs you)"]);
+    expect((await link([{ brandId: "corvo", waiting: 240 }]))[1]).toBe("Queue99+ (240 posts need you)");
   });
   it("shows no number when there is nothing to do, or nobody knows", async () => {
     for (const waiting of [[], [{ brandId: "corvo", waiting: 0 }], undefined, new Error("offline")]) expect((await link(waiting))[1]).toBe("Queue");
