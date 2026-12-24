@@ -87,7 +87,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     const promotions = shown().flatMap((post) =>
       post.article && post.at !== null && !["missed", "draft"].includes(post.status) ? [{ articleId: post.article, at: post.at }] : []);
     const candidates = orderCandidates(shown().filter((post) => ["missed", "draft"].includes(post.status) && !post.asks).map((post): Candidate => ({
-      id: post.id, kind: post.status === "missed" ? "missed" : "undated", articleIds: [post.article ?? null].filter(Boolean),
+      id: post.id, kind: post.status === "missed" ? "missed" : "undated", articleIds: post.article ? [post.article] : [],
       approved: Boolean(post.approved), at: post.at ?? QUEUE_NOW - DAY,
     })), promotions, QUEUE_NOW).map((candidate) => ({ ...candidate, hold: null }));
     return {
