@@ -22,24 +22,17 @@ export type DispatchAllocation = {
   organizationId: string;
   postId: string;
 };
-export function currentChannelLimit(
-  constraint: { checkedAt: number; channelLimit: number } | null,
-  now = Date.now(),
-) {
-  return constraint && now - constraint.checkedAt < 30 * 86400000
-    ? constraint.channelLimit
-    : undefined;
-}
-
-export function channelLimitHold(limit: number | undefined) {
-  return limit === undefined || !Number.isSafeInteger(limit) || limit < 0
-    ? "Confirm the destination's per-channel queue ceiling."
-    : null;
-}
+/**
+ * How many posts one account may have waiting. Buffer reports its limit with
+ * every count. The owner's own number only lowers it, and does not run out.
+ */
+export const effectiveLimit = (reported: number | undefined, own: number | undefined) =>
+  (reported === undefined ? undefined : Math.min(reported, own ?? reported));
 
 export function capacityProjection(
   observation: QueueObservation | null | undefined,
-  channelLimit: number | undefined,
+  /** The most the owner wants waiting there, if that is less than Buffer allows. */
+  ownLimit: number | undefined,
   reservations: {
     postId: string;
     providerPostId?: string;
@@ -94,9 +87,9 @@ export function capacityProjection(
     observation.checkedAt > now + 60000
   )
     unknown = "Capacity observation is stale; refresh before review.";
-  else unknown = channelLimitHold(channelLimit);
-  if (!unknown && observation?.organizationLimit === undefined)
+  else if (observation.organizationLimit === undefined)
     unknown = "Verify the organization queue ceiling.";
+  const channelLimit = effectiveLimit(observation?.organizationLimit, ownLimit);
   const channelFree =
     channelLimit === undefined
       ? null

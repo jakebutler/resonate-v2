@@ -7494,3 +7494,37 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/article-post-orders
+
+## 12/24/2026 13:38:04 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/prepareForPublish.test.ts
+- M	convex/__tests__/publishReadiness.test.ts
+- M	convex/feed.ts
+- M	convex/publishReadiness.ts
+- M	convex/queuePlanning.ts
+- M	lib/__tests__/queueCapacity.test.ts
+- M	lib/queueCapacity.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/prepareForPublish.test.ts
+- M  convex/__tests__/publishReadiness.test.ts
+- M  convex/feed.ts
+- M  convex/publishReadiness.ts
+- M  convex/queuePlanning.ts
+- M  lib/__tests__/queueCapacity.test.ts
+- M  lib/queueCapacity.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Branch
+
+- feat/confirm-ahead
