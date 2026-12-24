@@ -33,7 +33,7 @@ const page = (over: Record<string, unknown> = {}, items: Record<string, unknown>
   const weeks = feedWeeks({ cadence, now, weeks: 3, items: [] });
   return {
     now, accountName: "Harbor team", linked: true, linkAgain: false, complete: true, sendable: true, canEdit: true, cadence, weeks, items,
-    candidates: items.map((item) => ({ id: item.id, kind: "missed", articleId: null, approved: true, at: item.at, hold: null })),
+    candidates: items.map((item) => ({ id: item.id, kind: "missed", articleIds: [], approved: true, at: item.at, hold: null })),
     suggestions: items.map((item) => ({ candidateId: item.id, at: weeks[0].days.find((day) => day.state === "open")!.at!, reason: { code: "missed", at: item.at } })),
     answer: feedAnswer({ now, items: items as never, weeks }), buffer: null, ...over,
   };

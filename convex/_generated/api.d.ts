@@ -30,6 +30,7 @@ import type * as bufferLiveChecks from "../bufferLiveChecks.js";
 import type * as bufferSubmissionChecks from "../bufferSubmissionChecks.js";
 import type * as bufferValidators from "../bufferValidators.js";
 import type * as cadenceValidator from "../cadenceValidator.js";
+import type * as calendarPosts from "../calendarPosts.js";
 import type * as campaignAccess from "../campaignAccess.js";
 import type * as campaignSeries from "../campaignSeries.js";
 import type * as campaigns from "../campaigns.js";
@@ -142,6 +143,7 @@ declare const fullApi: ApiFromModules<{
   bufferSubmissionChecks: typeof bufferSubmissionChecks;
   bufferValidators: typeof bufferValidators;
   cadenceValidator: typeof cadenceValidator;
+  calendarPosts: typeof calendarPosts;
   campaignAccess: typeof campaignAccess;
   campaignSeries: typeof campaignSeries;
   campaigns: typeof campaigns;

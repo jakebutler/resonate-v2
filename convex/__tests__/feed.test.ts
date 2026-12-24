@@ -101,6 +101,22 @@ async function setup() {
     await t.mutation(internal.linkedInHistory.finish, { accountId, runId: "run", ...(partial ? { problem: "provider" as const } : {}) });
     return t.run((ctx) => ctx.db.query("linkedInPosts").order("desc").collect());
   };
+  /** A second home for a post, the way the series page adds one. */
+  const inArticleSeries = async (postId: Id<"v2Posts">, articlePostId: Id<"v2Posts">) => {
+    const seriesId = await user.mutation(api.series.create, { brandId: "corvo", title: "Articles", kind: "article" }) as Id<"postSeries">;
+    await user.mutation(api.series.attach, { seriesId, key: "one", articlePostId, companionPostIds: [postId] });
+  };
+  /** What the check of the connected account found. */
+  const account = (channelId: string) => t.run(async (ctx) => {
+    for (const row of await ctx.db.query("linkedInAccounts").collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("bufferDestinations").collect()) await ctx.db.delete(row._id);
+    await ctx.db.insert("bufferDestinations", {
+      userId: "owner", brandId: "corvo", updatedAt: NOW, destination: {
+        organizationId: "org", channelId, handle: "fixture", displayName: channelId, accountType: "page", checkedAt: NOW, flagsVerified: true,
+        locked: false, disconnected: false, queuePaused: false, firstComment: { value: "unknown", source: "unknown", checkedAt: 0, evidence: "" },
+      },
+    });
+  });
   /** Leaving a brand and joining again, which anyone can do. */
   const rejoin = () => t.run(async (ctx) => {
     const old = (await ctx.db.query("v2BrandMemberships").collect()).find((row) => row.userId === "owner" && row.brandId === "corvo")!;
@@ -108,7 +124,7 @@ async function setup() {
     await ctx.db.delete(_id);
     await ctx.db.insert("v2BrandMemberships", rest);
   });
-  return { t, user, add, article, evidence, publish, detail, move, accept, overview, get, dates, importPosts, runImport, rejoin, ...answers };
+  return { t, user, add, article, evidence, publish, detail, move, accept, overview, get, dates, importPosts, runImport, rejoin, inArticleSeries, account, ...answers };
 }
 type PublishedId = Id<"linkedInPosts"> | Id<"manualPublications"> | Id<"v2PublishAttempts">;
 type Owner = ReturnType<ReturnType<typeof convexTest>["withIdentity"]>;
@@ -356,6 +372,61 @@ describe("accepting dates", () => {
       const article = await f.article("soon", false, { day: "2026-03-10" });
       return f.accept(await f.move(good, "2026-03-03"), await f.move(await f.add({ article }), "2026-03-05"));
     }],
+    ["a second article that is not live by then", /will not be live/, async (f, good) => {
+      const post = await f.add({ day: "2026-02-10", approved: true, article: await f.article("live") });
+      const move = await f.move(post, "2026-03-05");
+      await f.inArticleSeries(post, await f.article("soon", false, { day: "2026-03-10" }));
+      const page = await f.overview();
+      expect(page.candidates.find((c) => c.id === post)).toMatchObject({ hold: "article" });
+      expect(page.suggestions.map((s) => s.candidateId)).not.toContain(post);
+      await expect(f.accept(move)).rejects.toEqual(refusal(/changed since/));
+      return f.accept(await f.move(good, "2026-03-03"), await f.move(post, "2026-03-05"));
+    }],
+    ["the second article of a post twice in two weeks", /same article/, async (f, good) => {
+      const [a, b] = [await f.article("a"), await f.article("b")];
+      const both = await f.add({ article: a, content: "Two reads: https://example.com/b" });
+      return f.accept(await f.move(good, "2026-03-03"), await f.move(both, "2026-03-04"), await f.move(await f.add({ article: b }), "2026-03-12"));
+    }],
+    ["a second article that was promoted last week", /same article/, async (f, good) => {
+      const [a, b] = [await f.article("a"), await f.article("b")];
+      await f.publish({ sentAt: la("2026-02-25"), text: "Read this https://example.com/b" });
+      const both = await f.add({ article: a, content: "Two reads: https://example.com/b" });
+      expect((await f.detail(both))!.article).toMatchObject({ id: a });
+      expect(b).not.toBe(a);
+      return f.accept(await f.move(good, "2026-03-03"), await f.move(both, "2026-03-04"));
+    }],
+    ["an article that a dated post promotes second", /same article/, async (f, good) => {
+      const [a, b] = [await f.article("a"), await f.article("b")];
+      await f.add({ article: a, content: "Two reads: https://example.com/b", day: "2026-03-12", approved: true });
+      return f.accept(await f.move(good, "2026-03-03"), await f.move(await f.add({ article: b }), "2026-03-04"));
+    }],
+    ["an article whose refused post can still be sent again", /same article/, async (f, good) => {
+      const article = await f.article("a");
+      const refused = await f.add({ article, day: "2026-03-04", approved: true });
+      await f.t.run(async (ctx) => {
+        const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", refused)).first())!;
+        await ctx.db.insert("v2PublishAttempts", {
+          postId: refused, intentId: intent._id, userId: "owner", providerId: "buffer", status: "retryable-failure", idempotencyKey: "k", retryCount: 0,
+          sanitizedResponse: {}, createdAt: NOW, updatedAt: NOW,
+          submissionSnapshot: { postId: refused, brandId: "corvo", channelId: "linkedin", title: "t", content: "c", timezone: zone },
+        });
+      });
+      expect((await f.detail(refused))!.status).toBe("failed");
+      const other = await f.add({ article });
+      return f.accept(await f.move(good, "2026-03-05"), await f.move(other, "2026-03-03"));
+    }],
+    ["a post in two article series before the second one is live", /will not be live/, async (f, good) => {
+      const post = await f.add();
+      await f.inArticleSeries(post, await f.article("live"));
+      await f.inArticleSeries(post, await f.article("soon", false, { day: "2026-03-10" }));
+      return f.accept(await f.move(good, "2026-03-03"), await f.move(post, "2026-03-05"));
+    }],
+    ["a date that was proposed for another account", /changed since/, async (f, good) => {
+      await f.account("first");
+      const move = await f.move(good, "2026-03-03");
+      await f.account("second");
+      return f.accept(move);
+    }],
     ["one article twice in two weeks", /same article/, async (f, good) => {
       const article = await f.article("a");
       return f.accept(
@@ -561,6 +632,49 @@ describe("posted by hand", () => {
     await f.publish({ text: "Something Buffer sent", sentAt: NOW - 2 * DAY, postId: joined });
     expect(await listed(f)).toHaveLength(2);
     expect((await f.overview()).answer.counts.live).toBe(2);
+    // The calendar lists each once too: as the imported post while the draft is not on it, as the Resonate post after that.
+    const imported = async () => (await f.user.query(api.linkedInHistory.published, { from: NOW - 30 * DAY, to: NOW })).posts.length;
+    const own = async () => (await f.user.query(api.publishing.listCalendarItems, {})).filter((row) => !row.postedCopy).length;
+    expect([await imported(), await own()]).toEqual([2, 0]);
+    const intentOf = (postId: Id<"v2Posts">) => f.t.run(async (ctx) =>
+      (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", postId)).first())!._id);
+    for (const postId of [marked, joined]) await f.t.run((ctx) => ctx.db.patch(postId, { variantReviewStatus: undefined }));
+    expect([await imported(), await own()]).toEqual([0, 2]);
+    const intentId = await intentOf(joined);
+    await f.t.run((ctx) => ctx.db.patch(intentId, { placement: "unplaced" }));
+    expect([await imported(), await own()]).toEqual([1, 1]);
+    // A repeat is not an entry of its own, so it stands for nothing when the first one is hidden.
+    const content = "Quite another story, about calendars and what they leave out";
+    const row = await f.publish({ text: content, sentAt: NOW - 3 * DAY });
+    const [first, second] = [await f.add({ content }), await f.add({ content })];
+    await f.mark(first, { publishedId: row });
+    await f.mark(second, { publishedId: (await f.detail(second))!.question!.id });
+    expect([await imported(), await own()]).toEqual([1, 2]);
+    await f.t.run((ctx) => ctx.db.patch(first, { variantReviewStatus: "pending" }));
+    expect([await imported(), await own()]).toEqual([2, 1]);
+  });
+
+  it("keeps a published post on the calendar when its series is archived", async () => {
+    const f = await setup();
+    const postId = await f.add();
+    await f.inArticleSeries(postId, await f.article("a"));
+    await f.publish({ postId });
+    const imported = async () => (await f.user.query(api.linkedInHistory.published, { from: NOW - 30 * DAY, to: NOW })).posts.length;
+    expect(await imported()).toBe(0);
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("postSeries").first())!._id, { archivedAt: NOW }));
+    expect((await f.user.query(api.publishing.listCalendarItems, {})).map((row) => row.post._id)).not.toContain(postId);
+    expect(await imported()).toBe(1);
+  });
+
+  it("shows how a post was published to nobody but its owner", async () => {
+    const f = await setup();
+    const postId = await f.add();
+    await f.mark(postId, { at: NOW - DAY });
+    const other = f.t.withIdentity({ subject: "other" });
+    await other.mutation(api.publishing.seedMvpWorkspace, {});
+    const trail = (who: Pick<Owner, "query">) => who.query(api.publishing.getPostAuditTrail, { postId });
+    expect((await trail(f.user)).auditEvents.length).toBeGreaterThan(0);
+    expect(await trail(other)).toEqual({ attempts: [], auditEvents: [] });
   });
 
   it("believes the import over a send that was never settled", async () => {
@@ -1188,7 +1302,10 @@ describe("posted by hand", () => {
 
   it("lets nobody else send to an account that is linked for its owner", async () => {
     const f = await fixture();
-    expect((await f.read()).ready).toBe(true);
+    const mine = await f.read();
+    expect(mine).toMatchObject({ ready: true, route: { routable: true } });
+    // The page never gets the name of the channel, whoever asks.
+    expect(mine.route).not.toHaveProperty("channelName");
     // Anyone who signs in can join a brand. The account belongs to the person it was linked for.
     await f.t.run(async (ctx) => {
       const link = (await ctx.db.query("linkedInAccounts").first())!;
@@ -1215,6 +1332,7 @@ describe("posted by hand", () => {
     const saved = await f.user.query(api.bufferDestinations.get, { brandId: "corvo" });
     expect(saved).toMatchObject({ error: expect.stringMatching(/another workspace/) });
     expect(saved!.destination).toBeUndefined();
+    expect(readiness.route).toMatchObject({ kind: "brand-route", routable: false });
     expect(JSON.stringify([readiness.route, await f.user.action(api.bufferLive.refreshCapacity, { brandId: "corvo" })])).not.toMatch(/org|page/);
   });
 

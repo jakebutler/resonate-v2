@@ -37,7 +37,7 @@ const clip = (text: string, length: number) => {
 };
 const firstLine = (text: string) => clip(text.trim().split("\n")[0] || "LinkedIn post", 90);
 
-function articleView(feed: Feed, articleId: Id<"v2Posts"> | null) {
+function articleView(feed: Feed, [articleId]: readonly Id<"v2Posts">[]) {
   const article = articleId ? feed.articles.get(articleId) : undefined;
   return article ? { id: article._id, title: article.title, live: feed.live.has(article._id) } : null;
 }
@@ -53,7 +53,7 @@ function postRow(feed: Feed, entry: FeedEntry) {
     need: place.need,
     at: place.at,
     approved: post.approvalState === "approved",
-    article: articleView(feed, entry.articleId),
+    article: articleView(feed, entry.articles),
     series: entry.series,
     url: marked?.url ?? published?.url ?? null,
     impressions: published?.metrics?.impressions ?? null,
@@ -72,7 +72,7 @@ function historyRow(feed: Feed, row: Published) {
     status: "live" as const,
     need: null,
     at: row.sentAt,
-    article: articleView(feed, feed.articleFor(historyLinkKeys(row))),
+    article: articleView(feed, feed.articlesFor(historyLinkKeys(row))),
     url: row.url ?? null,
     impressions: row.metrics?.impressions ?? null,
   };
@@ -84,16 +84,16 @@ function historyRow(feed: Feed, row: Published) {
  */
 function candidatesFor(feed: Feed) {
   const list = feed.entries.flatMap((entry) => {
-    const { post, place, articleId, series } = entry;
+    const { post, place, articles, series } = entry;
     if (!post.content.trim() || moveHold(entry)) return [];
     if (place.status !== "missed" && place.status !== "draft") return [];
     const hold =
-      articleId && !feed.live.has(articleId) ? "article" as const
+      articles.some((id) => !feed.live.has(id)) ? "article" as const
         : series.some((s) => s.kind === "sequence") ? "sequence" as const : null;
     const candidate: Candidate = {
       id: post._id,
       kind: place.status === "missed" ? "missed" : "undated",
-      articleId,
+      articleIds: articles,
       approved: post.approvalState === "approved",
       at: place.at ?? post.createdAt,
     };
@@ -188,9 +188,9 @@ export const detail = query({
     const others = article
       ? [
           ...feed.entries
-            .filter((e) => e.articleId === article._id && !["hidden", "cancelled"].includes(e.place.status))
+            .filter((e) => e.articles.includes(article._id) && !["hidden", "cancelled"].includes(e.place.status))
             .map((e) => postRow(feed, e)),
-          ...feed.history.filter((r) => feed.articleFor(historyLinkKeys(r)) === article._id).map((r) => historyRow(feed, r)),
+          ...feed.history.filter((r) => feed.articlesFor(historyLinkKeys(r)).includes(article._id)).map((r) => historyRow(feed, r)),
         ]
           .filter((other) => other.id !== id)
           .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
@@ -281,12 +281,11 @@ export const acceptDates = mutation({
     const taken = new Set(feedItems(feed, moving).filter((i) => i.state !== "past").map((i) => feedDay(feed, i.at)));
     const rested = promotions(feed, moving);
     for (const row of planned) {
-      const { post, articleId, series } = row.entry;
+      const { post, articles, series } = row.entry;
       const day = feedDay(feed, row.at);
       if (taken.has(day)) throw refuse("Another post already goes out on that day.", post._id);
       taken.add(day);
-      const article = articleId ? feed.articles.get(articleId) : undefined;
-      if (article && !feed.live.has(article._id)) {
+      for (const article of articles.flatMap((id) => (feed.live.has(id) ? [] : feed.articles.get(id) ?? []))) {
         // A date that has passed without the page going live is no promise either.
         const goesLive = dueAt(article);
         if (goesLive === null || goesLive <= feed.now || goesLive > row.at)
@@ -295,9 +294,9 @@ export const acceptDates = mutation({
       const near = [
         ...rested,
         ...planned.flatMap((other) =>
-          other !== row && other.entry.articleId ? [{ articleId: other.entry.articleId as string, at: other.at }] : []),
+          other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
-      if (restHold({ kind: "missed", articleId }, row.at, near) !== null)
+      if (restHold({ kind: "missed", articleIds: articles }, row.at, near) !== null)
         throw refuse("Another post promotes the same article within two weeks of that day.", post._id);
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {

@@ -50,8 +50,7 @@ export async function resolveReceipt(ctx: Reader, receipt: Receipt, account: Acc
  * The same for several at once, beside what was imported. A record that was
  * never tied to an imported post is paired by its words, so a list does not
  * show one publication twice. That is a guess: it is never stored, and nothing
- * that decides about sending reads it. `claimed` are the imported posts that a
- * marked one already stands for.
+ * that decides about sending reads it.
  */
 export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], rows: readonly Row[], account: Account, timezone: string) {
   const known = new Map<Id<"manualPublications">, Known>();
@@ -75,7 +74,7 @@ export async function matchMarked(ctx: Reader, receipts: readonly Receipt[], row
     known.set(_id, { ...rest, row, url: url ?? row.url });
     claimed.add(row._id);
   }
-  return { known, claimed };
+  return known;
 }
 
 /** For lists of posts: when a post went out by hand, and whether another post already stands for it. */

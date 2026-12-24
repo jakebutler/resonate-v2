@@ -307,6 +307,10 @@ describe("explicit reviewed queue execution", () => {
     ["with only an error from inside the new post", () => ({
       data: { createPost: null }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
     })],
+    ["with a timeout on the change itself", () => ({
+      data: { createPost: null }, errors: [{ message: "upstream timeout", path: ["createPost"] }],
+    })],
+    ["with an error that says nothing about where it happened", () => ({ errors: [{ message: "Something went wrong" }] })],
   ] as [string, (created: object) => object][])("asks before repeating a send that Buffer answered %s", async (_, answered) => {
     const f = await fixture(4);
     gates();
@@ -319,6 +323,9 @@ describe("explicit reviewed queue execution", () => {
     });
     const [first, second] = f.posts.slice(2);
     await f.user.action(api.bufferLive.submit, { postId: first });
+    expect(p.creates()).toBe(1);
+    // Neither the same post nor another one with the same words goes out again.
+    await f.user.action(api.bufferLive.submit, { postId: first }).catch(() => null);
     expect(p.creates()).toBe(1);
     const read = (postId: typeof first) => f.t.run(async (ctx) => (await ctx.db.get(postId))!);
     await f.t.run(async (ctx) => ctx.db.patch(second, { content: (await ctx.db.get(first))!.content }));

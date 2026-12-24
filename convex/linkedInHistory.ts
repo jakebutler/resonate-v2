@@ -9,6 +9,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { claimPollLock, readBufferControl } from "./bufferDelivery";
+import { shownOnCalendar } from "./calendarPosts";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
 import { linkedInAccountFor, stillLinked } from "./linkedInLink";
@@ -359,7 +360,7 @@ export const status = query({
   },
 });
 
-/** Published posts between two moments, for the calendar. Posts Resonate already shows are left out. */
+/** Published posts between two moments, for the calendar. One that the calendar already shows as a Resonate post is left out. */
 export const published = query({
   args: {
     from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)),
@@ -392,17 +393,21 @@ export const published = query({
     for (const account of accounts) {
       if (brandIds?.length && !brandIds.includes(account.brandId)) continue;
       if (!(await stillLinked(ctx, account))) continue;
-      const list = await historyRows(ctx, account, from, to)
-        .filter((q) => q.eq(q.field("postId"), undefined))
-        .take(CALENDAR_ROWS + 1);
+      const list = await historyRows(ctx, account, from, to).take(CALENDAR_ROWS + 1);
       partial ||= list.length > CALENDAR_ROWS;
       const receipts = await ctx.db
         .query("manualPublications")
         .withIndex("by_user_brand_and_time", (q) =>
           q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - DAY_MS).lt("at", to + DAY_MS))
         .take(CALENDAR_ROWS);
-      const { claimed } = await matchMarked(ctx, receipts, list, account, timezone ?? "UTC");
-      rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !claimed.has(row._id)));
+      const known = await matchMarked(ctx, receipts, list, account, timezone ?? "UTC");
+      const same = [
+        ...list.map((row) => [row._id, row.postId] as const),
+        ...receipts.map(({ _id, postId }) => [known.get(_id)!.row?._id, known.get(_id)!.repeat ? undefined : postId] as const),
+      ].flatMap(([row, postId]) => (row && postId ? [{ row, postId }] : []));
+      const shown = await shownOnCalendar(ctx, userId, same.map(({ postId }) => postId));
+      const listed = new Set(same.flatMap(({ row, postId }) => (shown.has(postId) ? [row] : [])));
+      rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !listed.has(row._id)));
     }
     return {
       partial,

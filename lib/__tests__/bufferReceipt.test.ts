@@ -66,6 +66,8 @@ async function submit(
   lookup: unknown = receipt,
   remaining = 4,
   headers?: Record<string, string>,
+  /** The whole answer to a send from the older, unreviewed path. */
+  unreviewed?: Response,
 ) {
   const calls: string[] = [];
   const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -90,7 +92,7 @@ async function submit(
         },
       });
     if (query.includes("BufferCreatePost"))
-      return Response.json({ data: { createPost: { post } } }, { headers });
+      return unreviewed ?? Response.json({ data: { createPost: { post } } }, { headers });
     expect(variables).toEqual({ id: "real" });
     if (lookup instanceof Error) throw lookup;
     return Response.json({ data: { post: lookup } });
@@ -118,7 +120,7 @@ async function submit(
       },
       env: { BUFFER_API_KEY: "test", BUFFER_LIVE_SUBMISSION: "approved" },
       liveProviderValidationApproved: true,
-      reviewed: true,
+      reviewed: !unreviewed,
       fetchImpl,
       requestBudget: { remaining },
     },
@@ -182,4 +184,25 @@ it("retains an id and uncertainty when lookup is inconclusive, conflicting, exha
       result: { ok: false, status: "ambiguous", providerPostId: "real" },
     });
   }
+});
+
+const no = { data: { createPost: { message: "Rejected" } } };
+const failed = [{ message: "Something went wrong" }];
+it.each([
+  ["a limit", { errors: failed }, 429, "retryable-failure"],
+  ["no access", { errors: failed }, 401, "permanent-failure"],
+  ["a clear no", no, 200, "permanent-failure"],
+  ["a clear no that sounds unsure", { data: { createPost: { message: "Unknown channel" } } }, 200, "permanent-failure"],
+  ["a request that was not valid", { errors: [{ message: "Unknown field", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }, 200, "permanent-failure"],
+  ["a limit inside a normal answer", { errors: [{ message: "Slow down", extensions: { code: "RATE_LIMIT_EXCEEDED" } }] }, 200, "retryable-failure"],
+  ["a limit that was hit while it ran", { data: { createPost: null }, errors: [{ message: "Slow down", path: ["createPost"], extensions: { code: "RATE_LIMIT_EXCEEDED" } }] }, 200, "ambiguous"],
+  ["one refusal among other errors", { errors: [{ message: "a", extensions: { code: "FORBIDDEN" } }, { message: "b" }] }, 200, "ambiguous"],
+  ["a refusal beside an answer", { ...no, errors: [{ message: "a", extensions: { code: "FORBIDDEN" } }] }, 200, "ambiguous"],
+  ["a clear no beside an error", { ...no, errors: failed }, 200, "ambiguous"],
+  ["a no with a post", { data: { createPost: { message: "Rejected", post: { id: null } } } }, 200, "ambiguous"],
+  ["a timeout before an answer", { errors: failed }, 408, "ambiguous"],
+  ["a server that broke", { errors: failed }, 503, "ambiguous"],
+  ["an error on the change", { data: { createPost: null }, errors: [{ message: "timeout", path: ["createPost"] }] }, 200, "ambiguous"],
+])("takes only a proven refusal for one: %s", async (_, body, status, outcome) => {
+  expect((await submit({}, receipt, 4, undefined, Response.json(body, { status }))).result).toMatchObject({ ok: false, status: outcome });
 });
