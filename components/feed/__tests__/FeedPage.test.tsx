@@ -835,7 +835,7 @@ describe("a limit that is missing in the middle of a review", () => {
     fireEvent.click(await panel.findByRole("button", { name: "Check queue limits" }));
     return { ui, panel, answer };
   };
-  const save = (panel: ReturnType<typeof within>) => fireEvent.click(panel.getByRole("button", { name: "Save" }));
+  const save = (panel) => fireEvent.click(panel.getByRole("button", { name: "Save" }));
 
   it("keeps the post open until the limit is saved, also when it is refused", async () => {
     const { panel } = await open({ buffer });
@@ -966,10 +966,10 @@ describe("writing a new post", () => {
     // Also after the form was closed, and from another form.
     press("Not now", panel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("The draft about “About tide”: Still being written.").closest("[data-tone]")).toHaveAttribute("data-tone", "attention");
+    expect(screen.getByText("The draft about “About tide”, with your note “The crew was tired.”: Still being written.").closest("[data-tone]")).toHaveAttribute("data-tone", "attention");
     fx.write.mockRejectedValueOnce(lost());
     press("Try again");
-    await screen.findByText(/^The draft about “About tide”: No answer came back/);
+    await screen.findByText(/^The draft about “About tide”, with your note “The crew was tired\.”: No answer came back/);
     fx.write.mockResolvedValueOnce({ postId: "one", dated: true });
     press("Try again");
     await screen.findByText("The draft about “About tide” is written. It was put on Wednesday, Feb 7.");
@@ -1031,7 +1031,7 @@ describe("writing a new post", () => {
     expect(panel.queryByText(/^The draft about/)).toBeNull();
     press("Cancel", panel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const notice = screen.getByText("The draft about “About lamp”: The writing service is busy. Nothing was saved.");
+    const notice = screen.getByText("The draft about “About lamp”, with your note “A long thought.”: The writing service is busy. Nothing was saved.");
     expect(notice.closest("[data-tone]")).toHaveAttribute("data-tone", "attention");
     press("Open it again");
     panel = within(await screen.findByRole("dialog"));
@@ -1090,11 +1090,11 @@ describe("writing a new post", () => {
     expect(fx.close).not.toHaveBeenCalled();
     fx.orders = [order({ state: "failed", problem: "Not this time." }, { requestId }), ...(fx.orders as unknown[])];
     ui.rerender(<FeedPage />);
-    expect(screen.getByText("The draft about “About tide”: Not this time.")).toBeVisible();
+    expect(screen.getByText("The draft about “About tide”, with your note “A long thought.”: Not this time.")).toBeVisible();
     expect(screen.queryByText(/Writing was interrupted/)).toBeNull();
     await waitFor(() => expect(fx.close.mock.calls).toEqual([[{ requestId: "kept" }]]));
     // The other one belongs to the profile.
-    const other = within(screen.getByText(/^The draft about “About tide”: Nothing was saved/).closest<HTMLElement>("[data-tone]")!);
+    const other = within(screen.getByText(/^The draft about “About tide”, .+: Nothing was saved/).closest<HTMLElement>("[data-tone]")!);
     expect(other.getByText("My profile")).toBeVisible();
     press("Open it again", other);
     panel = within(await screen.findByRole("dialog"));
@@ -1104,7 +1104,7 @@ describe("writing a new post", () => {
     press("Cancel", panel);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(fx.close).toHaveBeenCalledTimes(1);
-    press("Leave it", within(screen.getByText(/^The draft about “About tide”: Nothing was saved/).closest<HTMLElement>("[data-tone]")!));
+    press("Leave it", within(screen.getByText(/^The draft about “About tide”, .+: Nothing was saved/).closest<HTMLElement>("[data-tone]")!));
     expect(fx.close).toHaveBeenLastCalledWith({ requestId: "older" });
     const told = fx.close.mock.calls.map(([args]) => args.requestId);
     expect(new Set(told).size).toBe(told.length);
@@ -1271,7 +1271,7 @@ describe("writing a new post", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(kept()).toBeNull();
     // It still says what was ordered, not what the form was changed to.
-    expect(screen.getAllByText("The draft about “About tide”: Nothing was saved.")).toHaveLength(1);
+    expect(screen.getAllByText("The draft about “About tide”, with your note “A long thought.”: Nothing was saved. You changed something in its form after that. It is kept until you leave this page.")).toHaveLength(1);
     panel = await reopen();
     expect(panel.getByLabelText("Article")).toHaveValue("lamp");
     expect(panel.getByLabelText("Something to add (optional)")).toHaveValue("A longer thought.");
@@ -1287,7 +1287,7 @@ describe("writing a new post", () => {
     expect(kept()).toBeNull();
     fx.write.mockRejectedValueOnce(refused("Not now."));
     press("Try again");
-    await screen.findByText("The draft about “About lamp”: Not now.");
+    await screen.findByText("The draft about “About lamp”, with your note “A longer thought.”: Not now.");
     expect(fx.write.mock.calls[1]).toEqual(fx.write.mock.calls[0]);
     expect(fx.write.mock.calls[0][0]).toMatchObject({ articleId: "lamp", note: "A longer thought.", start: { kind: "section", key: "1:Keel" } });
   });
@@ -1304,6 +1304,64 @@ describe("writing a new post", () => {
     }
     fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
     expect(words()).toEqual([before[1]]);
+  });
+
+  it("keeps an order that was tried again in the place of the one before it", async () => {
+    // The same article and the same refusal. Only the notes tell them apart.
+    fx.orders = ["one", "two"].map((requestId) => order({ state: "failed", problem: "Nothing was saved." }, { requestId, note: `Note ${requestId}` }));
+    render(<FeedPage />);
+    const words = () => screen.getAllByText(/^The draft about/).map((notice) => notice.textContent);
+    const before = words();
+    expect(before[0]).toContain("“Note one”");
+    fireEvent.click(screen.getAllByRole("button", { name: "Open it again" })[0]);
+    const panel = within(await screen.findByRole("dialog"));
+    fx.write.mockRejectedValueOnce(refused("Nothing was saved."));
+    press("Write a draft", panel);
+    await waitFor(() => expect(fx.write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(panel.getByRole("button", { name: "Cancel" })).toBeEnabled());
+    await close(panel);
+    expect(words()).toEqual(before);
+    fireEvent.click(screen.getAllByRole("button", { name: "Leave it" })[0]);
+    expect(words()).toEqual([before[1]]);
+    expect(fx.close.mock.calls.map(([args]) => args.requestId)).not.toContain("two");
+  });
+
+  it("keeps a note in its place when a draft that was ordered with it fails", async () => {
+    render(<FeedPage />);
+    for (const text of ["First thought.", "Second thought."]) {
+      const panel = await start();
+      fireEvent.change(note(panel), { target: { value: text } });
+      await close(panel);
+    }
+    press("Go on writing", within(screen.getByText(/First thought/).closest<HTMLElement>("[data-tone]")!));
+    const panel = within(await screen.findByRole("dialog"));
+    fx.write.mockRejectedValueOnce(refused("Not now."));
+    press("Write a draft", panel);
+    await panel.findByText("Not now.");
+    await close(panel);
+    expect(screen.getAllByText(/(First|Second) thought/).map((notice) => notice.textContent)).toEqual([
+      "The draft about “About tide”, with your note “First thought.”: Not now.",
+      expect.stringMatching(/^You typed “Second thought\.”/),
+    ]);
+  });
+
+  it.each<[string, (panel: ReturnType<typeof within>) => unknown, Record<string, unknown>?]>([
+    ["another part", (panel) => fireEvent.click(panel.getByRole("radio", { name: /Keel/ }))],
+    ["an idea", (panel) => fireEvent.click(panel.getByRole("radio", { name: "One of your ideas" }))],
+    ["another idea", (panel) => fireEvent.change(panel.getByLabelText("Idea"), { target: { value: "" } }), { start: { kind: "idea", ideaId: "idea" } }],
+    ["another note", (panel) => fireEvent.change(note(panel), { target: { value: "Something else." } })],
+  ])("does not repeat an old refusal once %s was chosen", async (_, change, args = {}) => {
+    fx.orders = [order({ state: "failed", problem: "Nothing was saved." }, args)];
+    render(<FeedPage />);
+    press("Open it again");
+    let panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByRole("alert")).toHaveTextContent("Nothing was saved.");
+    change(panel);
+    expect(panel.queryByRole("alert")).toBeNull();
+    await close(panel);
+    press("Open it again");
+    panel = within(await screen.findByRole("dialog"));
+    expect(panel.queryByRole("alert")).toBeNull();
   });
 
   it("keeps what is typed when a later read finds no articles", async () => {

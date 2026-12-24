@@ -98,6 +98,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   /** The order that something else was chosen after. What was said about it does not go for that. */
   const [changed, setChanged] = useState(() => (request.changed ? own?.args.requestId : undefined));
   const onChange = () => setChanged(own?.args.requestId);
+  const pick = (value: string) => { setPicked(value); onChange(); };
   const { failed, options } = useOptions(brandId, articleId || undefined);
   const busy = own?.state === "writing";
   const unclear = own?.state === "unclear";
@@ -179,17 +180,17 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
         : <fieldset className="space-y-2">
           <legend className="font-medium">Start from</legend>
           {sections.length > 0 && <p className="text-rs-sm text-rs-ink-muted">A part of the article. Parts that no post has told yet come first.</p>}
-          {shown.map(({ key, heading, excerpt, told }) => <Choice key={key} name="start" value={`section:${key}`} checked={start === `section:${key}`} disabled={locked} onPick={setPicked}
+          {shown.map(({ key, heading, excerpt, told }) => <Choice key={key} name="start" value={`section:${key}`} checked={start === `section:${key}`} disabled={locked} onPick={pick}
             title={heading} tag={told ? "Another post already tells this" : undefined}>
             <span className="line-clamp-2 text-rs-sm break-words text-rs-ink-muted">{excerpt}</span></Choice>)}
           {!all && shown.length < sections.length && <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {sections.length} parts</Button>}
           {options.newer.length > 0 && <p className="pt-1 text-rs-sm text-rs-ink-muted">Something newer you published on the same subject.</p>}
-          {options.newer.map(({ id, title }) => <Choice key={id} name="start" value={`article:${id}`} checked={start === `article:${id}`} disabled={locked} onPick={setPicked} title={title} />)}
+          {options.newer.map(({ id, title }) => <Choice key={id} name="start" value={`article:${id}`} checked={start === `article:${id}`} disabled={locked} onPick={pick} title={title} />)}
           {(options.ideas.length > 0 || (locked && start === "idea")) && <>
             <p className="pt-1 text-rs-sm text-rs-ink-muted">Something you saved.</p>
-            <Choice name="start" value="idea" checked={start === "idea"} disabled={locked} onPick={setPicked} title="One of your ideas" />
+            <Choice name="start" value="idea" checked={start === "idea"} disabled={locked} onPick={pick} title="One of your ideas" />
             {start === "idea" && <FormField label="Idea" hint="Once the draft is saved, the idea is marked as used.">
-              <select className={select} disabled={locked} value={idea || locked ? ideaId : ""} onChange={(event) => { setIdeaId(event.target.value); setIdeaTitle(event.target.selectedOptions[0].text); }}>
+              <select className={select} disabled={locked} value={idea || locked ? ideaId : ""} onChange={(event) => { setIdeaId(event.target.value); setIdeaTitle(event.target.selectedOptions[0].text); onChange(); }}>
                 <option value="">Choose an idea</option>
                 {/* It is used as soon as the draft exists. */}
                 {locked && !idea && <option value={ideaId}>{ideaTitle}</option>}
@@ -199,7 +200,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
           </>}
         </fieldset>}
       <FormField label="Something to add (optional)" hint="A new insight, a result or a detail that is not in the article. The post is built around it.">
-        <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={locked} value={note} onChange={(event) => setNote(event.target.value)} />
+        <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={locked} value={note} onChange={(event) => { setNote(event.target.value); onChange(); }} />
       </FormField>
     </div>
     <SheetFooter className="border-t border-rs-line">

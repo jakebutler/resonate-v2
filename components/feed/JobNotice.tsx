@@ -25,11 +25,13 @@ export function JobNotice({ job, account, onAgain, onForget, onRead, onReopen }:
       {writtenLaterWords({ title: job.title, wanted: job.args.day, dated: job.dated })}</Notice>;
     default: {
       const unclear = job.state === "unclear";
+      const { note } = job.args;
       return <Notice tone="attention" title={account} action={<>
         {unclear ? <Button size="sm" variant="secondary" onClick={onAgain}>Try again</Button>
           : onReopen && <Button size="sm" variant="secondary" onClick={onReopen}>Open it again</Button>}
         <Button size="sm" variant="ghost" onClick={onForget}>Leave it</Button>
-      </>}>{draft}: {job.problem}</Notice>;
+      </>}>{draft}{note.trim() && `, with your note “${startOf(note)}”`}: {job.problem}
+        {job.left?.changed && " You changed something in its form after that. It is kept until you leave this page."}</Notice>;
     }
   }
 }

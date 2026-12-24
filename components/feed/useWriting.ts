@@ -100,6 +100,8 @@ export function useWriting(refreshKey: number) {
   async function start({ args, title, from, instead = [] }: Order) {
     // The same form once more takes the place of its last try.
     const last = jobs.filter((job) => from && job.from === from);
+    const before = places.findIndex((id) => last.some(same(id)));
+    if (before >= 0) setPlaces(places.map((id, index) => (index === before ? args.requestId : id)));
     forget(...last.filter(({ state }) => state === "unsent"));
     const order = { args, title, from, instead: [...instead, ...last.filter(({ state }) => state === "failed").flatMap((job) => [job.args.requestId, ...replacedBy(job)])] };
     tell({ ...order, state: "writing" });
