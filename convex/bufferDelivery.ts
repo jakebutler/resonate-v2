@@ -11,8 +11,9 @@ import {v} from "convex/values";
 import {internalMutation,internalQuery,type MutationCtx,type QueryCtx,query} from "./_generated/server";
 import type {Doc,Id} from "./_generated/dataModel";
 import {audit,requireBrandAccess,requireUserId} from "./campaignAccess";
-import {ACTIVE_BUFFER_STATES,mayApplyDelivery} from "../lib/bufferContracts";
+import {ACTIVE_BUFFER_STATES,askTurn,mayApplyDelivery} from "../lib/bufferContracts";
 import {sanitizeProviderResponse} from "../lib/sanitize";
+import {dueAt} from "../lib/schedules";
 export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
  const state=await ctx.db.get(args.providerStateId);const post=await ctx.db.get(args.postId);const checkedAt=args.checkedAt??Date.now();
  if(!state||!post||state.postId!==post._id||state.simulated===true||state.providerId!=="buffer"||args.expectedAttemptId&&args.expectedAttemptId!==state.lastAttemptId||args.providerPostId&&args.providerPostId!==state.providerPostId||(state.lastCheckedAt??0)>checkedAt)return {updated:false};
@@ -77,16 +78,23 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
  await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_refresh",summary:`Verified Buffer ${args.providerStateStatus}; editorial approval retained.`,metadata:{receipt,checkedAt,attemptId:state.lastAttemptId}});return {updated:true};
 }
 export const oldestActive=internalQuery({args:{limit:v.number()},returns:v.any(),handler:async(ctx,args)=>{
- const limit=Math.min(50,Math.max(1,args.limit));const rows=[];
+ const limit=Math.min(50,Math.max(1,args.limit));const now=Date.now();const turns={first:[] as Doc<"v2ProviderStates">[],later:[] as Doc<"v2ProviderStates">[]};
  for(const status of ACTIVE_BUFFER_STATES){
   const page=await ctx.db.query("v2ProviderStates").withIndex("by_provider_status_and_last_checked",q=>q.eq("providerId","buffer").eq("status",status)).filter(q=>q.and(
    q.neq(q.field("simulated"),true),q.neq(q.field("providerPostId"),undefined),q.neq(q.field("providerPostId"),""),
    // The lexical interval [mock-, mock.) contains every mock- prefixed ID.
    q.or(q.lt(q.field("providerPostId"),"mock-"),q.gte(q.field("providerPostId"),"mock.")),
-  )).take(limit);
-  rows.push(...page);
+  )).take(200);
+  for(const state of page){
+   // The row is as old as the draft. Only the attempt knows when it was sent.
+   const attempt=state.lastAttemptId?await ctx.db.get(state.lastAttemptId):null;
+   const turn=askTurn(state,attempt&&{at:attempt.createdAt,dueAt:dueAt(attempt.submissionSnapshot)},now);
+   if(turn)turns[turn].push(state);
+  }
  }
- return rows.sort((a,b)=>(a.lastCheckedAt??0)-(b.lastCheckedAt??0)||a._creationTime-b._creationTime).slice(0,limit);
+ // One that is due does not wait behind the daily looks.
+ const oldest=(a:Doc<"v2ProviderStates">,b:Doc<"v2ProviderStates">)=>(a.lastCheckedAt??0)-(b.lastCheckedAt??0)||a._creationTime-b._creationTime;
+ return [...turns.first.sort(oldest),...turns.later.sort(oldest)].slice(0,limit);
 }});
 export function readBufferControl(ctx: QueryCtx) {
   return ctx.db.query("bufferPollControl").withIndex("by_key", q => q.eq("key", "buffer")).first();

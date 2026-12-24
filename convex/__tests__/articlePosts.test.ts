@@ -574,6 +574,15 @@ describe("what is offered", () => {
     expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[lamp, "no-known-post"], [tide, "last-promoted"]]);
     expect((await f.options(tide)).sections.map(({ heading, told }) => [heading, told])).toEqual([["Sail", false], ["Keel", true]]);
   });
+  it("counts the newest time a post went out, also when the first one was long ago", async () => {
+    const f = await setup();
+    const tide = await f.article("tide", { day: "2025-05-01" });
+    const postId = await f.post(tide, "The same words, sent twice.", "2025-05-10", { status: "published" });
+    await f.link();
+    for (const daysAgo of [100, 250, 70]) await f.publish({ postId, text: "The same words, sent twice.", sentAt: NOW - daysAgo * DAY });
+    const page = await f.overview();
+    expect(page.articles).toMatchObject([{ id: tide, lastAt: NOW - 70 * DAY }]);
+  });
   it("counts a draft that the owner called the same as another post on the day that one went out", async () => {
     const f = await setup();
     const tide = await f.article("tide");
