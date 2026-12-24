@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays, addMonths, datesForView, endOfMonth, formatDateLabel, formatDateTime,
-  formatRangeLabel, formatTimestamp, formatYMD, itemScheduledDate, startOfMonth, startOfWeek,
+  formatRangeLabel, formatTimestamp, formatYMD, itemDelivery, itemScheduledDate, itemWhen, startOfMonth, startOfWeek,
 } from "@/components/publishing/calendarView";
 import type { PersistedCalendarItem } from "@/components/publishing/calendarItem";
 
@@ -51,5 +51,17 @@ describe("publishing calendar date helpers", () => {
     expect(itemScheduledDate(item)).toBe("2024-02-29");
     expect(itemScheduledDate({ ...item, intent: null })).toBe("2026-12-31");
     expect(itemScheduledDate({ post: {} } as PersistedCalendarItem)).toBeUndefined();
+  });
+  it("puts a post that went out by hand on its real day, even without a planned one", () => {
+    const post = { post: { timezone: "America/Los_Angeles" }, postedAt: Date.parse("2026-02-12T06:30:00Z") } as PersistedCalendarItem;
+    const planned = { ...post, intent: { scheduledDate: "2026-02-20", scheduledTime: "09:00", timezone: "America/Los_Angeles" } };
+    for (const item of [post, planned]) {
+      expect(itemScheduledDate(item)).toBe("2026-02-11");
+      expect(itemWhen(item)).toEqual({ date: "2026-02-11", time: "22:30", timezone: "America/Los_Angeles" });
+      expect(itemDelivery(item)).toBe("posted by hand");
+    }
+    expect(itemWhen({ ...post, post: { ...post.post, timezone: "PSTX" } }).date).toMatch(/^2026-02-1[12]$/);
+    expect(itemWhen({ ...planned, postedAt: null })).toMatchObject({ date: "2026-02-20", time: "09:00" });
+    expect(itemDelivery({ ...planned, postedAt: null })).toBe("not-submitted");
   });
 });

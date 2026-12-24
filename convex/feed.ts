@@ -1,0 +1,464 @@
+import { ConvexError, v } from "convex/values";
+import { safeLinkedInUrl } from "../lib/bufferContracts";
+import { feedAnswer } from "../lib/feed/answer";
+import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
+import { orderCandidates, restHold, suggestForDays, type Candidate } from "../lib/feed/suggest";
+import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
+import { allowedTransition } from "../lib/postDispatchState";
+import { currentChannelLimit } from "../lib/queueCapacity";
+import { dueAt } from "../lib/schedules";
+import type { Doc, Id } from "./_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { providerScheduleHold } from "./bufferAttempts";
+import { brandTarget } from "./bufferDestinations";
+import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
+import {
+  ARCHIVED_POST, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, readCadence,
+  type Feed, type FeedEntry, type Published,
+} from "./feedModel";
+import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
+import { linkedInAccountFor } from "./linkedInLink";
+import { getOwnedPost } from "./ownedPost";
+import { archivedSeriesId } from "./seriesArchive";
+import { loadDispatchEvidence } from "./postDispatchEvidence";
+import { manualPublication, receiptVersion } from "./markedByHand";
+import {
+  importedCopy, markedCopy, matchTexts, recentCopies, seenVersion, sentCopy, sentText, type PublishedCopy,
+} from "./publicationHold";
+import { writeSchedule } from "./publishing";
+import { queueCapacity } from "./queuePlanning";
+
+const refuse = (message: string, postId?: Id<"v2Posts">) =>
+  new ConvexError({ code: "FEED_REFUSED", message, ...(postId ? { postId } : {}) });
+
+const clip = (text: string, length: number) => {
+  const plain = text.replace(/\s+/g, " ").trim();
+  return plain.length <= length ? plain : `${plain.slice(0, length).replace(/\s+\S*$/, "")}…`;
+};
+const firstLine = (text: string) => clip(text.trim().split("\n")[0] || "LinkedIn post", 90);
+
+function articleView(feed: Feed, [articleId]: readonly Id<"v2Posts">[]) {
+  const article = articleId ? feed.articles.get(articleId) : undefined;
+  return article ? { id: article._id, title: article.title, live: feed.live.has(article._id) } : null;
+}
+
+function postRow(feed: Feed, entry: FeedEntry) {
+  const { post, place, published, question, marked } = entry;
+  return {
+    kind: "post" as const,
+    id: post._id as string,
+    title: post.title.trim() || firstLine(post.content),
+    excerpt: clip(post.content, 200),
+    status: place.status,
+    need: place.need,
+    at: place.at,
+    approved: post.approvalState === "approved",
+    article: articleView(feed, entry.articles),
+    series: entry.series,
+    url: marked?.url ?? published?.url ?? null,
+    impressions: published?.metrics?.impressions ?? null,
+    /** It has a day but no time, so `at` only says which day. */
+    noTime: place.noTime ?? false,
+    question: question?.id ?? null,
+    canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
+  };
+}
+function historyRow(feed: Feed, row: Published) {
+  return {
+    kind: "linkedin" as const,
+    id: row._id as string,
+    title: firstLine(row.text),
+    excerpt: clip(row.text, 200),
+    status: "live" as const,
+    need: null,
+    at: row.sentAt,
+    article: articleView(feed, feed.articlesFor(historyLinkKeys(row))),
+    url: row.url ?? null,
+    impressions: row.metrics?.impressions ?? null,
+  };
+}
+
+/**
+ * Existing posts that could fill an open day. A part of a sequence is listed
+ * but never suggested: its place in the series was planned on purpose.
+ */
+function candidatesFor(feed: Feed) {
+  const list = feed.entries.flatMap((entry) => {
+    const { post, place, articles, series } = entry;
+    if (!post.content.trim() || moveHold(entry)) return [];
+    if (place.status !== "missed" && place.status !== "draft") return [];
+    const hold =
+      articles.some((id) => !feed.live.has(id)) ? "article" as const
+        : series.some((s) => s.kind === "sequence") ? "sequence" as const : null;
+    const candidate: Candidate = {
+      id: post._id,
+      kind: place.status === "missed" ? "missed" : "undated",
+      articleIds: articles,
+      approved: post.approvalState === "approved",
+      at: place.at ?? post.createdAt,
+    };
+    return [{ candidate, hold }];
+  });
+  const before = promotions(feed);
+  const holds = new Map(list.map(({ candidate, hold }) => [candidate.id, hold]));
+  return {
+    before,
+    ordered: orderCandidates(list.map(({ candidate }) => candidate), before, feed.now)
+      .map((candidate) => ({ ...candidate, hold: holds.get(candidate.id) ?? null })),
+  };
+}
+
+/** One account's feed: what is out, what is coming, what is stuck and what could fill the open days. */
+export const overview = query({
+  args: {
+    brandId: brandIdValidator,
+    weeks: v.optional(v.number()),
+    /** Used until a posting rhythm is saved. */
+    timezone: v.optional(v.string()),
+    /** Changes when time alone makes the last answer old. */
+    refreshKey: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const feed = await loadFeed(ctx, userId, args.brandId, args.timezone);
+    // Three whole weeks always contain the next fourteen days.
+    const weeks = feedWeeks({
+      cadence: feed.cadence, now: feed.now, items: feedItems(feed),
+      weeks: Math.min(9, Math.max(3, Math.floor(args.weeks ?? 3))),
+    });
+    const posts = await Promise.all(feed.entries
+      .filter(({ place }) => place.status !== "hidden" && place.status !== "cancelled")
+      .map(async (entry) => ({ ...postRow(feed, entry), version: await moveVersion(feed, entry) })));
+    const items = [...posts, ...feed.history.map((row) => historyRow(feed, row))]
+      .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+    const { ordered, before } = candidatesFor(feed);
+    const suggestions = suggestForDays({
+      openAt: weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES),
+      candidates: ordered.filter((c) => !c.hold && (c.approved || c.kind === "missed")),
+      promotions: before,
+      now: feed.now,
+    });
+    const capacity = feed.sendable ? await queueCapacity(ctx, brandTarget(userId, args.brandId)) : null;
+    return {
+      now: feed.now,
+      accountName: feed.destination?.displayName ?? feed.account?.channelName ?? null,
+      linked: feed.account !== null,
+      /** The link was made with an earlier membership. Nothing is sent until it is made again. */
+      linkAgain: feed.lapsed,
+      /** False when this account has more posts than one page can check. */
+      complete: feed.complete,
+      sendable: feed.sendable,
+      canEdit: feed.membership.role !== "viewer",
+      cadence: { ...feed.cadence, saved: feed.cadenceSaved },
+      answer: feedAnswer({ now: feed.now, items, weeks }),
+      weeks,
+      items,
+      candidates: ordered,
+      suggestions,
+      buffer: capacity && {
+        identity: feed.identity,
+        used: capacity.snapshot ? capacity.projection.channelUsed + capacity.projection.channelClaims : null,
+        limit: currentChannelLimit(capacity.constraint) ?? null,
+        checkedAt: capacity.snapshot?.checkedAt ?? null,
+        certain: !capacity.projection.unknown,
+      },
+    };
+  },
+});
+
+/** Everything about one post, for the side panel. Works for Resonate posts and imported ones. */
+export const detail = query({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const userId = await requireUserId(ctx);
+    const postId = ctx.db.normalizeId("v2Posts", id);
+    const historyId = ctx.db.normalizeId("linkedInPosts", id);
+    const stored = postId ? await ctx.db.get(postId) : historyId ? await ctx.db.get(historyId) : null;
+    if (!stored || stored.userId !== userId) return null;
+    const feed = await loadFeed(ctx, userId, stored.brandId, undefined, postId);
+    const entry = feed.entries.find(({ post }) => post._id === postId);
+    const published = feed.history.find((row) => row._id === historyId) ?? null;
+    if (!entry && !published) return null;
+    const row = entry ? postRow(feed, entry) : historyRow(feed, published!);
+    const question = entry?.question ?? null;
+    const article = row.article ? feed.articles.get(row.article.id) : undefined;
+    const others = article
+      ? [
+          ...feed.entries
+            .filter((e) => e.articles.includes(article._id) && !["hidden", "cancelled"].includes(e.place.status))
+            .map((e) => postRow(feed, e)),
+          ...feed.history.filter((r) => feed.articlesFor(historyLinkKeys(r)).includes(article._id)).map((r) => historyRow(feed, r)),
+        ]
+          .filter((other) => other.id !== id)
+          .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+          .map(({ id, kind, title, status, at, url }) => ({ id, kind, title, status, at, url }))
+      : [];
+    return {
+      ...row,
+      question: question && {
+        id: question.id, text: question.text, at: question.sentAt, url: question.url ?? null,
+        impressions: question.impressions, coming: question.coming, seen: await seenVersion(entry!.post, question),
+        /** Another post in Resonate that it went out from. */
+        from: (question.postId && feed.entries.find(({ post }) => post._id === question.postId)?.post.title) ?? null,
+      },
+      /** Sent back with an answer, so it only counts for the text that was shown. */
+      seen: entry ? await seenVersion(entry.post, null) : null,
+      version: entry ? await moveVersion(feed, entry) : null,
+      timezone: feed.cadence.timezone,
+      canEdit: feed.membership.role !== "viewer",
+      text: entry ? sentText(entry.post) : published!.text,
+      firstComment: entry?.post.linkedinFirstComment?.trim() || null,
+      /** Set when the owner marked it as posted. Sent back to undo exactly that record. */
+      receipt: entry?.evidence.manualReceipt ? await receiptVersion(entry.evidence.manualReceipt) : null,
+      articleUrl: article?.blogArtifact?.canonicalUrl ?? null,
+      others,
+    };
+  },
+});
+
+export const saveCadence = mutation({
+  args: { brandId: brandIdValidator, cadence: feedCadenceValidator },
+  returns: v.null(),
+  handler: async (ctx, { brandId, cadence }) => {
+    const userId = await requireUserId(ctx);
+    if ((await requireBrandAccess(ctx, userId, brandId)).role === "viewer")
+      throw refuse("Changing the posting rhythm needs an editor.");
+    const problem = cadenceProblem(cadence);
+    if (problem) throw refuse(problem);
+    const old = await readCadence(ctx, userId, brandId);
+    const value = { cadence: { ...cadence, weekdays: [...cadence.weekdays].sort() }, updatedAt: Date.now() };
+    if (old) await ctx.db.patch(old._id, value);
+    else await ctx.db.insert("feedCadences", { userId, brandId, ...value });
+    await audit(ctx, {
+      userId, brandId, action: "feed.cadence_saved", summary: "Changed how often this account should post.",
+    });
+    return null;
+  },
+});
+
+/**
+ * Give several posts a date at once. Every row is checked, then the calendar
+ * as it would be afterwards, before anything is written. One problem saves nothing.
+ */
+export const acceptDates = mutation({
+  args: {
+    brandId: brandIdValidator,
+    timezone: v.string(),
+    moves: v.array(v.object({
+      postId: v.id("v2Posts"),
+      expectedVersion: v.string(),
+      scheduledDate: v.string(),
+      scheduledTime: v.string(),
+    })),
+  },
+  returns: v.object({ moved: v.number() }),
+  handler: async (ctx, { brandId, timezone, moves }) => {
+    const userId = await requireUserId(ctx);
+    const feed = await loadFeed(ctx, userId, brandId, timezone);
+    if (feed.membership.role === "viewer") throw refuse("Changing dates needs an editor.");
+    if (!feed.complete) throw refuse("This account has more posts than can be checked at once. Change dates in the editor.");
+    const moving = new Set<string>(moves.map((move) => move.postId));
+    if (!moves.length || moves.length > MOST_DATES || moving.size !== moves.length)
+      throw refuse(`Choose 1 to ${MOST_DATES} different posts.`);
+
+    const planned = [];
+    for (const { postId, expectedVersion, scheduledDate, scheduledTime } of moves) {
+      const entry = feed.entries.find(({ post }) => post._id === postId);
+      if (!entry?.intent) throw refuse("This post cannot get a date here.", postId);
+      const hold = moveHold(entry);
+      if (hold) throw refuse(hold, postId);
+      if (expectedVersion !== (await moveVersion(feed, entry)))
+        throw refuse("This post changed since the dates were proposed. Look at it again.", postId);
+      const at = dueAt({ scheduledDate, scheduledTime, timezone });
+      if (at === null) throw refuse("Choose a valid date and time.", postId);
+      if (at <= feed.now) throw refuse("Choose a time in the future.", postId);
+      planned.push({ entry, intent: entry.intent, at, schedule: { scheduledDate, scheduledTime, timezone } });
+    }
+
+    const taken = new Set(feedItems(feed, moving).filter((i) => i.state !== "past").map((i) => feedDay(feed, i.at)));
+    const rested = promotions(feed, moving);
+    for (const row of planned) {
+      const { post, articles, series } = row.entry;
+      const day = feedDay(feed, row.at);
+      if (taken.has(day)) throw refuse("Another post already goes out on that day.", post._id);
+      taken.add(day);
+      for (const article of articles.flatMap((id) => (feed.live.has(id) ? [] : feed.articles.get(id) ?? []))) {
+        // A date that has passed without the page going live is no promise either.
+        const goesLive = dueAt(article);
+        if (goesLive === null || goesLive <= feed.now || goesLive > row.at)
+          throw refuse("Its article will not be live by then.", post._id);
+      }
+      const near = [
+        ...rested,
+        ...planned.flatMap((other) =>
+          other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
+      ];
+      if (restHold({ kind: "missed", articleIds: articles }, row.at, near) !== null)
+        throw refuse("Another post promotes the same article within two weeks of that day.", post._id);
+      for (const own of series.filter((s) => s.kind === "sequence"))
+        for (const other of feed.entries) {
+          const place = other.series.find((s) => s.id === own.id);
+          const at = planned.find((p) => p.entry === other)?.at ??
+            (["hidden", "cancelled", "missed"].includes(other.place.status) ? null : other.place.at);
+          if (place && at !== null && other !== row.entry && (place.order < own.order ? at >= row.at : at <= row.at))
+            throw refuse("That day puts this part of the series out of order.", post._id);
+        }
+    }
+    for (const { entry, intent, schedule } of planned) await writeSchedule(ctx, entry.post, intent, schedule);
+    return { moved: planned.length };
+  },
+});
+
+/** A post this person may answer about, with a sentence the page can show when its series is archived. */
+async function answerable(ctx: QueryCtx, userId: string, postId: Id<"v2Posts">) {
+  const post = await getOwnedPost(ctx, userId, postId, "editor-read");
+  if (await archivedSeriesId(ctx, post)) throw refuse(ARCHIVED_POST, postId);
+  return post;
+}
+
+/** The published post an answer is about, if it is this person's, on this account and still what it was. */
+async function publishedCopy(ctx: QueryCtx, post: Doc<"v2Posts">, id: PublishedCopy["id"]) {
+  const mine = (row: { userId: string; brandId: string } | null) => row?.userId === post.userId && row.brandId === post.brandId;
+  const receiptId = ctx.db.normalizeId("manualPublications", id);
+  if (receiptId) {
+    const receipt = await ctx.db.get(receiptId);
+    if (!receipt || !mine(receipt)) throw refuse("That post is no longer marked as published.", post._id);
+    return markedCopy(ctx, receipt, await linkedInAccountFor(ctx, post.userId, post.brandId));
+  }
+  const attemptId = ctx.db.normalizeId("v2PublishAttempts", id);
+  if (attemptId) {
+    const attempt = await ctx.db.get(attemptId);
+    const copy = attempt && mine({ userId: attempt.userId, brandId: attempt.submissionSnapshot.brandId }) ? await sentCopy(ctx, attempt) : null;
+    if (!copy) throw refuse("That post is no longer going out.", post._id);
+    return copy;
+  }
+  const account = await linkedInAccountFor(ctx, post.userId, post.brandId);
+  const row = await ctx.db.get(id as Id<"linkedInPosts">);
+  if (!account || !row || row.userId !== post.userId ||
+      row.organizationId !== account.organizationId || row.channelId !== account.channelId)
+    throw refuse("That LinkedIn post is not on this account.", post._id);
+  return importedCopy(row);
+}
+
+/**
+ * What is already known to be at this address. An older post is found by the
+ * next import instead.
+ */
+async function atAddress(ctx: QueryCtx, post: Doc<"v2Posts">, url: string) {
+  const { copies } = await recentCopies(ctx, post.userId, post.brandId, await linkedInAccountFor(ctx, post.userId, post.brandId));
+  for (const { read } of copies) {
+    const copy = await read(ctx);
+    if (copy && sameLinkedInPost(copy.url, url)) return copy;
+  }
+  return null;
+}
+
+async function saidDifferent(ctx: QueryCtx, post: Doc<"v2Posts">, copy: PublishedCopy) {
+  const answers = await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", post._id)).collect();
+  return answers.some((answer) => answer.publishedId === copy.id && JSON.stringify(answer.texts) === JSON.stringify(matchTexts(post, copy)));
+}
+
+/** The answer was given for this text. Editing the draft, or a newer import, asks again. */
+async function assertSeen(post: Doc<"v2Posts">, copy: PublishedCopy | null, seen: string) {
+  if (seen !== (await seenVersion(post, copy)))
+    throw refuse("The text changed since you opened this. Look at it again.", post._id);
+}
+
+/** "I posted this myself." From now on Resonate never sends it. */
+export const markPosted = mutation({
+  args: {
+    postId: v.id("v2Posts"),
+    seen: v.string(),
+    /** The published post it turned out to be, or when and where it went out. */
+    publishedId: v.optional(publishedIdValidator),
+    at: v.optional(v.number()),
+    url: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx: MutationCtx, args) => {
+    const userId = await requireUserId(ctx);
+    const post = await answerable(ctx, userId, args.postId);
+    if (post.channelId !== "linkedin") throw refuse("Only LinkedIn posts can be marked as posted.", post._id);
+    if (await manualPublication(ctx, post._id)) return null;
+    const url = args.url?.trim() ? safeLinkedInUrl(args.url.trim()) : undefined;
+    if (args.url?.trim() && !url) throw refuse("Paste the address of the post on LinkedIn.", post._id);
+    // The same rule as a new date: a post that is out, or may still go out, keeps its own record.
+    const evidence = await loadDispatchEvidence(ctx, post);
+    if (!allowedTransition("change-date", evidence).allowed || (await providerScheduleHold(ctx, post._id)))
+      throw refuse("Buffer has a record of sending this post. Check that first.", post._id);
+    const chosen = args.publishedId ? await publishedCopy(ctx, post, args.publishedId) : null;
+    await assertSeen(post, chosen, args.seen);
+    if (chosen?.coming) throw refuse("That post has not gone out yet.", post._id);
+    const copy = chosen ?? (url ? await atAddress(ctx, post, url) : null);
+    // Two drafts can both be the post that went out, but only the owner can say so. An address alone does not.
+    if (!chosen && copy?.postId && copy.postId !== post._id && (await ctx.db.get(copy.postId)))
+      throw refuse("That LinkedIn post already belongs to another post in Resonate.", post._id);
+    if (!chosen && copy && (await saidDifferent(ctx, post, copy)))
+      throw refuse("You said that LinkedIn post is a different one. Check the address.", post._id);
+    const at = copy?.sentAt ?? args.at;
+    if (at === undefined || !Number.isFinite(at) || at > Date.now() + 5 * 60_000 || at < Date.UTC(2010, 0, 1))
+      throw refuse("Choose the day it went out.", post._id);
+    const now = Date.now();
+    await ctx.db.insert("manualPublications", {
+      userId, brandId: post.brandId, postId: post._id, text: sentText(post), at, url: copy?.url ?? url,
+      publishedId: copy?.id, previousStatus: post.status,
+    });
+    // Nothing will be sent for this post, so it must not keep a place in Buffer.
+    for (const slot of evidence.reservations)
+      if (slot.status === "reserved") await ctx.db.patch(slot._id, { status: "released", actor: userId, updatedAt: now });
+    await ctx.db.patch(post._id, { status: "published", updatedAt: now });
+    await audit(ctx, {
+      userId, brandId: post.brandId, postId: post._id, action: "feed.marked_posted",
+      summary: "Marked as published on LinkedIn by hand.",
+    });
+    return null;
+  },
+});
+
+/** Undo "I posted this myself", for the record that was on the screen. No other post changes its state. */
+export const undoPosted = mutation({
+  args: { postId: v.id("v2Posts"), receipt: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const post = await answerable(ctx, userId, args.postId);
+    const receipt = await manualPublication(ctx, post._id);
+    if (!receipt) return null;
+    if (args.receipt !== (await receiptVersion(receipt)))
+      throw refuse("This record changed since you opened it. Look at it again.", post._id);
+    // Posts marked as the same one point at this record. The first of them takes its place. It has
+    // the same address, so an import can still find the publication.
+    const [heir, ...others] = await ctx.db.query("manualPublications").withIndex("by_published", (q) => q.eq("publishedId", receipt._id)).collect();
+    if (heir) await ctx.db.patch(heir._id, { publishedId: receipt.publishedId });
+    for (const other of others) await ctx.db.patch(other._id, { publishedId: receipt.publishedId ?? heir._id });
+    await ctx.db.delete(receipt._id);
+    // Only take back what marking changed. A record that arrived meanwhile stays.
+    const before = receipt.previousStatus as Doc<"v2Posts">["status"];
+    const evidence = await loadDispatchEvidence(ctx, { ...post, status: before });
+    if (post.status === "published" && allowedTransition("change-date", evidence).allowed)
+      await ctx.db.patch(post._id, { status: before, updatedAt: Date.now() });
+    await audit(ctx, {
+      userId, brandId: post.brandId, postId: post._id, action: "feed.unmarked_posted",
+      summary: "No longer marked as published by hand.",
+    });
+    return null;
+  },
+});
+
+/** "These are two different posts." Remembered until either text changes. */
+export const keepSeparate = mutation({
+  args: { postId: v.id("v2Posts"), publishedId: publishedIdValidator, seen: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { postId, publishedId, seen }) => {
+    const userId = await requireUserId(ctx);
+    const post = await answerable(ctx, userId, postId);
+    const copy = await publishedCopy(ctx, post, publishedId);
+    await assertSeen(post, copy, seen);
+    const old = (await ctx.db.query("postedAnswers").withIndex("by_post", (q) => q.eq("postId", postId)).collect())
+      .find((answer) => answer.publishedId === publishedId);
+    const texts = matchTexts(post, copy);
+    if (old) await ctx.db.patch(old._id, { texts });
+    else await ctx.db.insert("postedAnswers", { userId, postId, publishedId, texts });
+    return null;
+  },
+});

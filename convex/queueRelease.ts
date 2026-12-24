@@ -21,6 +21,7 @@ import {
   requireBrandAccess,
 } from "./campaignAccess";
 import { ownedSeries, seriesPost } from "./series";
+import { loadComparison } from "./publicationHold";
 import { bufferSubmissionContext } from "./publishing";
 import {
   dispatchCapacity,
@@ -58,6 +59,7 @@ export const prepare = mutation({
       : null;
     if (series && series.brandId !== args.brandId)
       throw new Error("Series brand mismatch");
+    const comparison = await loadComparison(ctx, userId, args.brandId);
     const rows = [];
     let bytes = 0;
     let remaining: number | null = null;
@@ -92,6 +94,7 @@ export const prepare = mutation({
         {
           postId: id,
           userId,
+          comparison,
         },
         allocation.capacity,
       );
@@ -102,7 +105,7 @@ export const prepare = mutation({
       ) {
         const retryContext = await bufferSubmissionContext(
           ctx,
-          { postId: id, userId, retry: true },
+          { postId: id, userId, retry: true, comparison },
           allocation.capacity,
         );
         if (retryContext.eligible) {
@@ -209,6 +212,7 @@ export const latest = query({
         packetHold ??= "Series membership changed; review again.";
     }
     stale ||= Boolean(packetHold);
+    const comparison = result.some((row) => row.status === "ready") ? await loadComparison(ctx, userId, review.brandId) : undefined;
     const checked = [];
     for (const row of result) {
       let staleReason: string | null =
@@ -230,6 +234,7 @@ export const latest = query({
               postId: row.postId,
               userId,
               retry: row.retry,
+              comparison,
             },
             capacity,
           );
@@ -306,6 +311,7 @@ export const begin = internalMutation({
       if (series.revision !== review.seriesRevision)
         reason = "Series membership changed; review again.";
     }
+    const comparison = await loadComparison(ctx, args.userId, review.brandId);
     const dispatchable: Id<"queueReleaseRows">[] = [];
     for (const row of result) {
       if (row.status === "queued") continue;
@@ -358,6 +364,7 @@ export const begin = internalMutation({
           postId: row.postId,
           userId: args.userId,
           retry: row.retry,
+          comparison,
         },
         capacity,
       );

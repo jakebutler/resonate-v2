@@ -7,7 +7,7 @@ import { submissionChecks } from "../lib/approvalGate";
 import { exactScheduleHold } from "../lib/articleContracts";
 import { destinationHold, firstCommentHold, type BufferDestination } from "../lib/bufferContracts";
 import { findUnpublishable } from "../lib/publishableText";
-import { routeRefusal, type PublishRoute } from "../lib/publishRoute";
+import { routeRefusal, type BrandRoute, type PublishRoute } from "../lib/publishRoute";
 import { channelLimitHold, currentChannelLimit } from "../lib/queueCapacity";
 import { linkedInPayload } from "../lib/socialPayload";
 import type { Id } from "./_generated/dataModel";
@@ -27,6 +27,7 @@ import {
 } from "./bufferSubmissionChecks";
 import { requireUserId } from "./campaignAccess";
 import { latestIntent, UNPLACED_MESSAGE } from "./intentPlacement";
+import { publicationHold, publicationHoldMessage } from "./publicationHold";
 import { buildReviewed } from "./publishReview";
 import { dispatchCapacity } from "./queueDispatch";
 
@@ -46,6 +47,7 @@ type CheckId =
   | "plan-limit"
   | "article"
   | "earlier-send"
+  | "already-published"
   | "service-wait"
   | "approval"
   | "account-review";
@@ -62,10 +64,12 @@ export type ReadinessCheck = {
   sentence: string;
   fix?: Fix;
 };
+/** Without the name of the channel: anyone can join a brand, and nobody needs it on the page. */
+type ShownRoute = Exclude<PublishRoute, BrandRoute> | Omit<BrandRoute, "channelName">;
 export type PublishReadiness = {
   recovery?: PublishRecovery;
   ready: boolean;
-  route: PublishRoute;
+  route: ShownRoute;
   checks: ReadinessCheck[];
   preview?: {
     text: string;
@@ -280,11 +284,15 @@ export async function readPublishReadiness(
 ): Promise<PublishReadiness> {
   const { post, reason: access } = await bufferAccess(ctx, userId ?? (await requireUserId(ctx)), postId);
   if (!post) throw new Error("Post not found");
-  const { route, row } = await readPublishRoute(ctx, post);
+  const { route, row, foreign } = await readPublishRoute(ctx, post);
+  const { destinationIdentity } = route.kind === "brand-route" ? route : {};
+  const shown: ShownRoute = route.kind !== "brand-route" ? route : {
+    kind: route.kind, brandId: route.brandId, routable: route.routable && !foreign, ...(destinationIdentity ? { destinationIdentity } : {}),
+  };
   if (await archivedSeriesId(ctx, post))
-    return {ready:false, route, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
+    return {ready:false, route: shown, checks:[fail("access", ARCHIVED_MESSAGE, action("series.restore"))]};
   const intent = await latestIntent(ctx, postId);
-  const routable = route.kind === "brand-route" && route.routable;
+  const routable = route.kind === "brand-route" && route.routable && !foreign;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;
   const rows = access ? [] : await mediaRows(ctx, post);
   const media = !access && (rows.length || post.mediaVersion !== undefined)
@@ -306,6 +314,7 @@ export async function readPublishReadiness(
   const article = await companionArticleHold(ctx, post);
   const earlier = await earlierSend(ctx, postId, intent, retry, { reviewed: !retry, viewer: !!access });
   const recovery = earlier.recovery;
+  const published = access ? null : await publicationHold(ctx, post);
   const until = bufferWaitUntil(await readBufferControl(ctx));
   const checks: ReadinessCheck[] = [
     ...liveChecks(),
@@ -376,6 +385,11 @@ export async function readPublishReadiness(
       : pass("plan-limit", "The account’s queue limit is confirmed."),
     ...(post.companionLink || article ? [articleCheck(article)] : []),
     earlierCheck(earlier),
+    ...(published ? [fail(
+      "already-published",
+      published.code === "asked" ? "This looks like a post that is already out or on its way." : publicationHoldMessage(published),
+      action("feed.answer"),
+    )] : []),
     until
       ? fail("service-wait", "Buffer asked us to wait before trying again.", {
           kind: "wait",
@@ -407,11 +421,11 @@ export async function readPublishReadiness(
           },
   ];
   if (checks.some((c) => c.result === "fail" || c.result === "unknown"))
-    return { ready: false, route, checks, recovery };
+    return { ready: false, route: shown, checks, recovery };
   return {
     ready: true,
     recovery,
-    route,
+    route: shown,
     checks,
     preview: {
       text,

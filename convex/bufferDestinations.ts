@@ -1,3 +1,4 @@
+import { linkedElsewhere, OTHER_ACCOUNT } from "./linkedInLink";
 import { requireActivePost } from "./seriesArchive";
 import { accountReviewCurrent } from "./bufferSubmissionChecks";
 import { assertPostTransition } from "./postSave";
@@ -38,7 +39,9 @@ async function brandEvidence(ctx: Reader, post: Target) {
       .first(),
     channelRoutable(ctx, post),
   ]);
-  return { row, routable };
+  // Someone else's account is as good as no account: no screen may show it, and nothing can be planned for it.
+  const foreign = await linkedElsewhere(ctx, post.userId, post.brandId, row?.destination);
+  return { row: row && foreign ? { ...row, destination: undefined, error: OTHER_ACCOUNT } : row, routable, foreign };
 }
 
 // Only brand routes share evidence. Resolve each post first, including account
@@ -49,16 +52,17 @@ export async function readPublishRoute(
   cache?: Map<string, ReturnType<typeof brandEvidence>>,
 ) {
   const route = serverRoute(post);
-  if (route.kind !== "brand-route") return { route, row: null };
+  if (route.kind !== "brand-route") return { route, row: null, foreign: false };
   const key = JSON.stringify([post.userId, post.brandId]);
   const pending = cache?.get(key) ?? brandEvidence(ctx, post);
   cache?.set(key, pending);
-  const { row, routable } = await pending;
+  const { row, routable, foreign } = await pending;
   return {
     route: resolvePublishRoute(post, {
       mapping: process.env.BUFFER_LINKEDIN_CHANNELS, destination: row?.destination, routable,
     }),
     row,
+    foreign,
   };
 }
 

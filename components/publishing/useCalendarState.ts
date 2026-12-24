@@ -18,6 +18,7 @@ import {
   fallbackDisplayTimezone,
   formatYMD,
   itemScheduledDate,
+  itemWhen,
 } from "./calendarView";
 import { defaultBrands, defaultPlatforms, defaultStatuses } from "./filterOptions";
 
@@ -78,7 +79,7 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
   const bufferLiveGateResolved = bufferLiveGate !== undefined;
   const bufferLiveEnabled = bufferLiveGate?.enabled === true;
 
-  const visibleItems = useMemo(() => noMatches ? [] : items ?? [], [items, noMatches]);
+  const visibleItems = useMemo(() => noMatches ? [] : (items ?? []).filter((item) => !item.postedCopy), [items, noMatches]);
   const loading = brands === undefined || !seriesResolved || (!noMatches && items === undefined);
   const defaults = useQuery(api.publishing.getNewPostDefaults, isConvexAuthenticated ? {} : "skip");
   const newPostBrand = defaults && pickNewPostBrand({ ...defaults, selectedBrandIds: effectiveBrandFilters });
@@ -111,9 +112,7 @@ export function useCalendarState({ initialPostId, initialSeriesId }: {
         .sort((a, b) => {
           const aDate = itemScheduledDate(a) ?? "";
           const bDate = itemScheduledDate(b) ?? "";
-          return `${aDate} ${a.intent?.scheduledTime ?? ""}`.localeCompare(
-            `${bDate} ${b.intent?.scheduledTime ?? ""}`
-          );
+          return `${aDate} ${itemWhen(a).time ?? ""}`.localeCompare(`${bDate} ${itemWhen(b).time ?? ""}`);
         }),
     [visibleDateKeys, visibleItems]
   );

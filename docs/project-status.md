@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 00:55:50 PST
+Last updated: 12/24/2026 06:43:49 PST
 
 ## State
 
@@ -16,21 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3d50fed fix: never read Buffer without a known request balance
+- f106c54 Let evidence of a running send outrank the status of its answer
 
 ## Recent Commits
 
-- 3d50fed fix: never read Buffer without a known request balance
-- 9166f9d fix: count every Buffer request against the monthly reserve
-- f079a53 fix: harden the LinkedIn import after review
-- 6e183b1 feat: import published LinkedIn posts through Buffer
-- 87cc6be Merge pull request #386 from jakebutler/feat/linkedin-media-editor
+- f106c54 Let evidence of a running send outrank the status of its answer
+- 0252a0f Answer the eighth review of the feed backend
+- 0995cb4 Answer the seventh review of the feed backend
+- bb09f53 Close the gaps the sixth review found
+- 2529377 Answer the fifth review of the feed backend
 
 ## Local Working Tree
 
-- M  convex/__tests__/linkedInHistory.test.ts
-- M  convex/bufferDelivery.ts
-- M  convex/linkedInImport.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
 
 ## Next Agent Pickup
 
@@ -39,4 +38,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/linkedin-history
+- feat/queue-feed

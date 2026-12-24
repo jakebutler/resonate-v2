@@ -300,6 +300,18 @@ describe("PersistedPublishingPanel", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("leaves out a post that another one already stands for", () => {
+    const marked = (id: string, title: string, postedCopy: boolean) => ({
+      ...unapprovedItem, post: { ...unapprovedItem.post, _id: id, title, status: "published" }, postedAt: Date.now(), postedCopy,
+    });
+    const query = vi.mocked(useQuery).getMockImplementation()!;
+    vi.mocked(useQuery).mockImplementation((reference, args) =>
+      reference === "publishing:listCalendarItems" ? [marked("a", "First", false), marked("b", "Repeat", true)] : query(reference, args));
+    render(<PersistedPublishingPanel />);
+    expect(screen.getByRole("button", { name: "Details First" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Details Repeat" })).toBeNull();
+  });
+
   it("disables detail Open PR with the current non-visual export review reason", () => {
     const current = { ...blogItem, post: { ...blogItem.post, contentFingerprint: "current-article" } };
     const query = vi.mocked(useQuery).getMockImplementation()!;

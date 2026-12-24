@@ -3,6 +3,8 @@ import { destinationValidator } from "./bufferValidators";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import {priorDispatchHold} from "./bufferAttempts";
 import {companionSubmissionHold} from "./articleDependencies";
+import { manualPublication } from "./markedByHand";
+import { publicationHoldMessage } from "./publicationHold";
 import { v } from "convex/values";
 import {
   query,
@@ -17,6 +19,7 @@ import {
   requireBrandAccess,
   requireUserId,
 } from "./campaignAccess";
+import { OTHER_ACCOUNT } from "./linkedInLink";
 import { ownedSeries, seriesPost } from "./series";
 import { brandTarget, readPublishRoute, refreshContext, serverRoute } from "./bufferDestinations";
 import { ACCOUNTS_NOT_READY, routeRefusal, type RoutePost } from "../lib/publishRoute";
@@ -31,11 +34,12 @@ export async function queueCapacity(
   target: RoutePost & { userId: string },
 ) {
   const { userId, brandId } = target;
-  const { route, row: destinationRecord } = await readPublishRoute(ctx, target);
+  const { route, row: destinationRecord, foreign } = await readPublishRoute(ctx, target);
   const destination = destinationRecord?.destination;
   if (!destination || route.kind !== "brand-route" || !route.destinationIdentity) {
     const projection = capacityProjection(null, undefined, [], []);
     if (route.kind !== "brand-route") projection.unknown = routeRefusal(route);
+    else if (foreign) projection.unknown = OTHER_ACCOUNT;
     return {
       projection,
       snapshot: null,
@@ -306,6 +310,7 @@ export const reserve = mutation({
         .first())
     )
       throw new Error("Reserve a linked LinkedIn post.");
+    if (await manualPublication(ctx, post._id)) throw new Error(publicationHoldMessage({ code: "published" }));
     const { route, row: saved } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") throw new Error(routeRefusal(route));
     const d = saved?.destination;
@@ -443,6 +448,7 @@ export async function buildQueuePlan(
     let reason: string | null = null;
     if (blocked.has(post._id)) reason = ARCHIVED_MESSAGE;
     else if (route.kind !== "brand-route") reason = routeRefusal(route);
+    else if (await manualPublication(ctx, post._id)) reason = publicationHoldMessage({ code: "published" });
     else if (intent?.placement === "unplaced") reason = UNPLACED_MESSAGE;
     else if (
       post.approvalState !== "approved" ||

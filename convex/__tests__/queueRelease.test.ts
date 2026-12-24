@@ -19,8 +19,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-async function fixture(count = 10, limit = 10) {
-  const t = convexTest(schema, modules);
+async function fixture(count = 10, limit = 10, transactionLimits = false) {
+  const t = convexTest({ schema, modules, transactionLimits });
   const user = t.withIdentity({ subject: "editor" });
   await user.mutation(api.publishing.seedMvpWorkspace, {});
   const destination = {
@@ -101,7 +101,7 @@ async function fixture(count = 10, limit = 10) {
           brandId: "corvo",
           channelId: "linkedin",
           title: `${n < 2 ? "Launch" : "Backlog"} ${n}`,
-          content: `Exact 42% body ${n}.\n${artifact.canonicalUrl}`,
+          content: `Exact 42% body ${n}. Lesson ${n} of the fixture.\n${artifact.canonicalUrl}`,
           scheduledDate: "2030-10-07",
           scheduledTime: `${String(9 + Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`,
           timezone: "America/Los_Angeles",
@@ -275,6 +275,94 @@ describe("explicit reviewed queue execution", () => {
     await f.user.action(api.bufferLive.queueSelected, { reviewId: changed });
     expect(p.creates()).toBe(8);
   });
+  it("reviews and sends eight posts beside a long history without reading it again for each", async () => {
+    const f = await fixture(10, 10, true);
+    gates();
+    const p = provider();
+    // Two hundred sends of about ten kilobytes each, to be compared with every post.
+    for (let part = 0; part < 4; part++)
+      await f.t.run(async (ctx) => {
+        const [intent] = await ctx.db.query("v2PublishingIntents").take(1);
+        for (let n = 0; n < 50; n++)
+          await ctx.db.insert("v2PublishAttempts", {
+            postId: intent.postId, intentId: intent._id, userId: "editor", providerId: "buffer", status: "permanent-failure",
+            idempotencyKey: `old-${part}-${n}`, retryCount: 0, createdAt: Date.now(), updatedAt: Date.now(),
+            submissionSnapshot: {
+              postId: intent.postId, brandId: "corvo", channelId: "linkedin", title: "Old", content: `Old ${part} ${n}`, timezone: "UTC",
+            },
+            sanitizedResponse: { filler: "x".repeat(10_000) },
+          });
+      });
+    const reviewId = await review(f);
+    const read = () => f.user.query(api.queueRelease.latest, { brandId: "corvo", seriesId: f.seriesId });
+    expect((await read()).rows.every((r) => r.status === "ready" && !r.staleReason)).toBe(true);
+    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    expect(p.creates()).toBe(8);
+  });
+  it.each([
+    ["with both a post and an error", (created: object) => ({ ...created, errors: [{ message: "sanitized field error" }] })],
+    ["with a post whose id it could not return", () => ({
+      data: { createPost: { post: { id: null, status: "scheduled" } } }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    })],
+    ["with only an error from inside the new post", () => ({
+      data: { createPost: null }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    })],
+    ["with a timeout on the change itself", () => ({
+      data: { createPost: null }, errors: [{ message: "upstream timeout", path: ["createPost"] }],
+    })],
+    ["with a client error from inside the new post", () => ({
+      data: { createPost: null }, errors: [{ message: "sanitized", path: ["createPost", "post", "id"] }],
+    }), 400],
+    ["with an error that says nothing about where it happened", () => ({ errors: [{ message: "Something went wrong" }] })],
+  ] as [string, (created: object) => object, number?][])("asks before repeating a send that Buffer answered %s", async (_, answered, status = 200) => {
+    const f = await fixture(4);
+    gates();
+    const p = provider();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await answer(url, init);
+      return String(init.body).includes("BufferCreatePost")
+        ? Response.json(answered(await response.json()), { status }) : response;
+    });
+    const [first, second] = f.posts.slice(2);
+    await f.user.action(api.bufferLive.submit, { postId: first });
+    expect(p.creates()).toBe(1);
+    // Neither the same post nor another one with the same words goes out again.
+    await f.user.action(api.bufferLive.submit, { postId: first }).catch(() => null);
+    expect(p.creates()).toBe(1);
+    const read = (postId: typeof first) => f.t.run(async (ctx) => (await ctx.db.get(postId))!);
+    await f.t.run(async (ctx) => ctx.db.patch(second, { content: (await ctx.db.get(first))!.content }));
+    await f.user.mutation(api.publishing.setApproval, { postId: second, approvalState: "approved" });
+    await f.user.mutation(api.bufferDestinations.pin, {
+      postId: second, expectedVersion: socialReleaseVersion(await read(second)), identity: destinationIdentity(f.destination),
+    });
+    expect((await f.user.query(api.feed.detail, { id: second }))!.question).toMatchObject({ coming: true });
+    expect(await f.user.action(api.bufferLive.submit, { postId: second })).toMatchObject({ submitted: false, reason: expect.stringMatching(/already out or on its way/) });
+    expect(p.creates()).toBe(1);
+  });
+  it("gives no place in the queue to a post that was published by hand", async () => {
+    const f = await fixture(3);
+    const [postId] = f.posts;
+    const { seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    await f.user.mutation(api.feed.markPosted, { postId, seen: seen!, at: Date.now() - 60_000 });
+    await expect(f.user.mutation(api.queuePlanning.reserve, { postId, seriesId: f.seriesId })).rejects.toThrow(/already published/);
+    const plan = await f.user.query(api.queuePlanning.plan, { brandId: "corvo" });
+    expect(plan.reservations.filter((row: { postId: string; status: string }) => row.postId === postId && row.status === "reserved")).toEqual([]);
+  });
+  it("lets nobody reserve places on an account that is linked for someone else", async () => {
+    const f = await fixture(3);
+    const reserve = () => f.user.mutation(api.queuePlanning.reserve, { postId: f.posts[2], seriesId: f.seriesId });
+    const { organizationId, channelId } = f.destination;
+    const other = f.t.withIdentity({ subject: "other" });
+    await other.mutation(api.publishing.seedMvpWorkspace, {});
+    const bind = (userId: string) => f.t.mutation(internal.linkedInHistory.bind, {
+      userId, brandId: "corvo", organizationId, channelId, channelName: "fixture", kind: "page",
+    });
+    await bind("other");
+    await expect(reserve()).rejects.toThrow(/Verify the destination/);
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query("linkedInAccounts").first())!._id));
+    expect(await reserve()).toBeTruthy();
+  });
   it("stops on an external queue-full race and holds untouched rows without retrying successful posts", async () => {
     const f = await fixture(5, 10);
     gates();
@@ -428,6 +516,38 @@ describe("explicit reviewed queue execution", () => {
       (await f.t.run((ctx) => ctx.db.query("queueDispatchClaims").collect()))[0]
         .status,
     ).toBe("released");
+  });
+  it("can release a post again after a look-alike stopped it and the owner said it is another post", async () => {
+    const f = await fixture(3);
+    gates();
+    await f.t.mutation(internal.linkedInHistory.bind, {
+      userId: "editor", brandId: "corvo", organizationId: "fixture-org", channelId: "fixture-page", channelName: "fixture", kind: "page",
+    });
+    const postId = f.posts[2];
+    let imported = false;
+    const p = provider({
+      // The import lands after the claim, and before Buffer is asked to create anything.
+      beforeChannels: async () => {
+        if (imported) return;
+        imported = true;
+        const text = (await f.t.run((ctx) => ctx.db.get(postId)))!.content;
+        await f.t.run((ctx) => ctx.db.insert("linkedInPosts", {
+          userId: "editor", brandId: "corvo", organizationId: "fixture-org", channelId: "fixture-page", providerPostId: "hand",
+          origin: "linkedin", text, sentAt: Date.now() - 86_400_000, links: [], linksPending: false,
+        }));
+      },
+    });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(0);
+    const { question, status, need } = (await f.user.query(api.feed.detail, { id: postId }))!;
+    expect([status, need]).toEqual(["failed", "answer"]);
+    // Still stopped until somebody answers.
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(0);
+    await f.user.mutation(api.feed.keepSeparate, { postId, publishedId: question!.id, seen: question!.seen });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    expect(p.creates()).toBe(1);
+    expect(await f.user.query(api.feed.detail, { id: postId })).toMatchObject({ status: "in-buffer" });
   });
   it("serializes concurrent single/batch allocation and cannot borrow unselected reserved slots", async () => {
     const f = await fixture(4, 3);

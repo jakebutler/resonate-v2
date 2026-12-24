@@ -19,7 +19,7 @@ export async function loadDispatchEvidence(
       );
     return rows;
   }
-  const [intents, providerStates, attempts, reservations, claims] = await Promise.all([
+  const [intents, providerStates, attempts, reservations, claims, manualReceipt] = await Promise.all([
     history(
       ctx.db
         .query("v2PublishingIntents")
@@ -37,6 +37,7 @@ export async function loadDispatchEvidence(
       ctx.db.query("queueReservations").withIndex("by_post_and_identity", (q) => q.eq("postId", postId)),
     ),
     history(ctx.db.query("queueDispatchClaims").withIndex("by_post", (q) => q.eq("postId", postId))),
+    ctx.db.query("manualPublications").withIndex("by_post", (q) => q.eq("postId", postId)).first(),
   ]);
   return {
     post,
@@ -46,5 +47,6 @@ export async function loadDispatchEvidence(
     attempts,
     reservations,
     claims,
+    manualReceipt,
   } satisfies DispatchEvidence;
 }

@@ -28,7 +28,7 @@ import {
   visualPublicationReviewReason,
 } from "./BlogFields";
 import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
-import { formatDateTime, formatRangeLabel, formatYMD } from "./calendarView";
+import { formatDateTime, formatRangeLabel, formatYMD, itemDelivery, itemWhen } from "./calendarView";
 import { Badge, KeyValue, Metric, OpenPrButton, PrStatusBadge } from "./PostDetail";
 import type { CalendarState } from "./useCalendarState";
 import type { PublishingActions } from "./usePublishingActions";
@@ -389,8 +389,8 @@ function CalendarItemChip({
 }) {
   const post = item.post;
   const providerState = item.providerState;
-  const scheduledTime = item.intent?.scheduledTime ?? "--:--";
-  const providerStatus = providerState?.status ?? "not-submitted";
+  const scheduledTime = itemWhen(item).time ?? "--:--";
+  const providerStatus = itemDelivery(item);
 
   return (
     <button
@@ -452,6 +452,7 @@ function AgendaItem(props: {
   const targetVisualHero = Boolean(approvalReviewMatchesPost(post, targetReview) && targetReview?.hasVisuals && !targetReview.blockedReason);
   const reviewReason = visualPublicationReviewReason(post, targetReview, props.visualUiEnabled);
   const intent = item.intent;
+  const when = itemWhen(item);
   const providerState = item.providerState;
   const approved = post.approvalState === "approved";
   const providerIntentRecorded = providerState?.status === "cancel-intent-recorded";
@@ -624,12 +625,12 @@ function AgendaItem(props: {
         <KeyValue label="Brand" value={post.brandId} />
         <KeyValue
           label="Schedule"
-          value={formatDateTime(intent?.scheduledDate, intent?.scheduledTime, intent?.timezone)}
+          value={formatDateTime(when.date, when.time, when.timezone)}
         />
         <KeyValue label="Approval" value={post.approvalState} />
         <KeyValue
           label="Submission status"
-          value={providerState?.status ?? "not-submitted"}
+          value={itemDelivery(item)}
         />
         {existingPrUrl && (
           <KeyValue label="Pull request" value={existingPrUrl} />

@@ -28,6 +28,7 @@ import { accountReview, saveAccountReview, channelRoutable, destinationSubmissio
 import { applyRefresh, readBufferControl } from "./bufferDelivery";
 import { destinationValidator, deliveryStatusValidator } from "./bufferValidators";
 import { ownedSeries } from "./series";
+import { isCalendarPost } from "./calendarPosts";
 import { blogArtifactValidator, preparedHeroValidator } from "./blogValidators";
 import { blogEditorialFingerprint, missingBlogEditorialFields } from "../lib/blogContract";
 import { previewSeedIdeas, previewSeedPosts } from "./previewSeedData";
@@ -56,6 +57,8 @@ import schema from "./schema";
 import { publicationVisualsValidator } from "./visualWorkflowTables";
 import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
+import { manualPublication, postedByHand } from "./markedByHand";
+import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
 import { approvalArticleSignature, publicationMetadataSignature, resolvePublicationSchedule, publicationTransitionRequired } from "../lib/publicationReview";
@@ -593,10 +596,6 @@ export const listPosts = query({
   },
 });
 
-function isCalendarPost(post: Doc<"v2Posts">) {
-  return post.variantReviewStatus !== "pending" && post.variantReviewStatus !== "rejected";
-}
-
 async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Parameters<typeof readPublishRoute>[2], archivedSeriesId?: Id<"postSeries">) {
   const intent = await latestIntent(ctx, post._id);
   if (!archivedSeriesId && intent?.placement === "unplaced") return null;
@@ -628,6 +627,8 @@ async function calendarRow(ctx: QueryCtx, post: Doc<"v2Posts">, cache?: Paramete
     intent,
     saveVersion: postSaveVersion({ post, intent }),
     providerState,
+    /** When it really went out, if the owner posted it by hand. The saved date stays as it was. */
+    ...(await postedByHand(ctx, post)),
     articlePublication:post.channelId==="corvo-blog"?await latestPublication(ctx,post._id):null,
     attemptCount: attempts.length,
     lastAttempt: attempts.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
@@ -741,13 +742,8 @@ export const getPostAuditTrail = query({
     const userId = await requireUserId(ctx);
     const normalizedId = ctx.db.normalizeId("v2Posts", args.postId);
     if (!normalizedId) return { attempts: [], auditEvents: [] };
-    const post = await ctx.db.get(normalizedId);
+    const post = await getOwnedPost(ctx, userId, normalizedId).catch(() => null);
     if (!post) return { attempts: [], auditEvents: [] };
-    try {
-      await requireBrandAccess(ctx, userId, post.brandId);
-    } catch {
-      return { attempts: [], auditEvents: [] };
-    }
     const attemptLimit = Math.min(Math.max(args.attemptLimit ?? 20, 1), 100);
     const eventLimit = Math.min(Math.max(args.eventLimit ?? 50, 1), 200);
     const intent = await latestIntent(ctx, normalizedId);
@@ -1009,6 +1005,9 @@ export const deletePost = mutation({
     if(receipt.length>100||receipt.some(attempt=>attempt.providerId!=="mock"))throw new Error("Publication attempt history must be retained; this post cannot be deleted.");
     const liveStates=await ctx.db.query("v2ProviderStates").withIndex("by_post",q=>q.eq("postId",post._id)).take(101);
     if(liveStates.length>100||liveStates.some(state=>state.simulated!==true&&state.providerPostId&&!state.providerPostId.startsWith("mock-")))throw new Error("Provider receipts must be retained; this post cannot be deleted.");
+    if (await manualPublication(ctx, post._id)) throw new Error("This post was published on LinkedIn; its record must be kept.");
+    for (const answer of await ctx.db.query("postedAnswers").withIndex("by_post", q => q.eq("postId", post._id)).collect())
+      await ctx.db.delete(answer._id);
     const intents = await ctx.db
       .query("v2PublishingIntents")
       .withIndex("by_post", (q) => q.eq("postId", args.postId))
@@ -1171,6 +1170,31 @@ export const setApproval = mutation({
   }
 });
 
+/** Move a post to another date. The caller has already checked that this is allowed. */
+export async function writeSchedule(
+  ctx: MutationCtx,
+  post: Doc<"v2Posts">,
+  intent: Doc<"v2PublishingIntents">,
+  { timezone, ...date }: { scheduledDate: string; scheduledTime?: string; timezone?: string },
+) {
+  const now = Date.now();
+  await ctx.db.patch(post._id, {
+    ...date,
+    timezone: timezone ?? post.timezone,
+    status: post.approvalState === "approved" ? "scheduled" : post.status,
+    updatedAt: now,
+  });
+  await ctx.db.patch(intent._id, { ...date, timezone: timezone ?? intent.timezone, updatedAt: now });
+  await audit(ctx, {
+    userId: post.userId,
+    brandId: post.brandId,
+    postId: post._id,
+    intentId: intent._id,
+    action: "post.reschedule",
+    summary: "Date-only schedule change preserved approval state.",
+  });
+}
+
 export const reschedule = mutation({
   args: {
     postId: v.id("v2Posts"),
@@ -1198,30 +1222,8 @@ export const reschedule = mutation({
     if (post.blogSyncPending) throw new Error("Article schedule sync is in progress; refresh before changing it again.");
     const syncArticle = await assertCurrentSave(ctx, post, intent, args, "change-date");
     const syncKey = JSON.stringify([args.scheduledDate, args.scheduledTime ?? null, args.timezone ?? post.timezone]);
-    const now = Date.now();
     const timezone = args.timezone ?? post.timezone;
-
-    await ctx.db.patch(args.postId, {
-      scheduledDate: args.scheduledDate,
-      scheduledTime: args.scheduledTime,
-      timezone,
-      status: post.approvalState === "approved" ? "scheduled" : post.status,
-      updatedAt: now,
-    });
-    await ctx.db.patch(intent._id, {
-      scheduledDate: args.scheduledDate,
-      scheduledTime: args.scheduledTime,
-      timezone: args.timezone ?? intent.timezone,
-      updatedAt: now,
-    });
-    await audit(ctx, {
-      userId,
-      brandId: post.brandId,
-      postId: args.postId,
-      intentId: intent._id,
-      action: "post.reschedule",
-      summary: "Date-only schedule change preserved approval state.",
-    });
+    await writeSchedule(ctx, post, intent, { ...schedule, timezone: args.timezone });
 
     if (syncArticle && post.prUrl && post.branchName) {
         await ctx.db.patch(post._id, {blogSyncPending: syncKey});
@@ -2152,7 +2154,7 @@ export const bufferLiveSubmissionEnabled = query({
 
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
-  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
+  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean; comparison?: Comparison },
   sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
   confirming = false,
   uploads?: { organizationId: string; media: SnapshotMedia },
@@ -2160,6 +2162,8 @@ export async function bufferSubmissionContext(
   const { post, reason } = await bufferAccess(ctx, args.userId, args.postId);
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
   if (await archivedSeriesId(ctx, post)) return { eligible: false as const, reason: ARCHIVED_MESSAGE };
+  const published = await publicationHold(ctx, post, args.comparison);
+  if (published) return { eligible: false as const, brandId: post.brandId, reason: publicationHoldMessage(published) };
   const rows = await mediaRows(ctx, post);
   const { route, row } = await readPublishRoute(ctx, post);
   if (rows.length || post.mediaVersion !== undefined || uploads) {
@@ -3173,6 +3177,8 @@ export const revalidateBufferClaim = internalMutation({
     const role = await requireBrandAccess(ctx, args.userId, post.brandId);
     if (role.role === "viewer") return "Editor access was revoked.";
     if (await archivedSeriesId(ctx, post)) return ARCHIVED_MESSAGE;
+    const published = await publicationHold(ctx, post);
+    if (published) return publicationHoldMessage(published);
     const { route, row } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);

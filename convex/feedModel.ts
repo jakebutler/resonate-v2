@@ -1,0 +1,228 @@
+import { localDay } from "../lib/cadence";
+import { classifyPost, feedState, type FeedPlace } from "../lib/feed/classify";
+import { defaultCadence, type FeedCadence, type FeedItem } from "../lib/feed/schedule";
+import type { Promotion } from "../lib/feed/suggest";
+import { historyLinkKeys, linkKey, plainLinks } from "../lib/linkedInLinks";
+import { publicationEvidenceHold } from "../lib/articleContracts";
+import { allowedTransition, dispatchClass } from "../lib/postDispatchState";
+import { postSaveVersion } from "../lib/postVersion";
+import { dayAt, dueAt } from "../lib/schedules";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { latestPublication } from "./articleDependencies";
+import { scheduleHold } from "./bufferAttempts";
+import { requireBrandAccess, type BrandId } from "./campaignAccess";
+import { matchMarked, resolveReceipt, type Known } from "./markedByHand";
+import { loadDispatchEvidence } from "./postDispatchEvidence";
+import { feedAccount, recentCopies, unansweredMatch, type PublishedCopy } from "./publicationHold";
+import { sha256 } from "./queueDispatch";
+import { readEntry } from "./series";
+import { archiveVisibility } from "./seriesArchive";
+
+type Reader = QueryCtx | MutationCtx;
+type Post = Doc<"v2Posts">;
+export type Published = Doc<"linkedInPosts">;
+type SeriesPlace = { id: Id<"postSeries">; title: string; kind: "article" | "sequence"; order: number; revision: number };
+/** One request can read this many posts with all their records. The newest ones come first. */
+const MOST_POSTS = 300;
+const MOST_SERIES = 20;
+
+export type FeedEntry = {
+  post: Post;
+  evidence: Awaited<ReturnType<typeof loadDispatchEvidence>>;
+  intent: Doc<"v2PublishingIntents"> | null;
+  place: FeedPlace;
+  /** Every article it belongs to or links to, the one it was written for first. */
+  articles: Id<"v2Posts">[];
+  series: SeriesPlace[];
+  /** In more series than were read, so its place in them is not known. */
+  crowded: boolean;
+  /** One of its series is archived, so it gets no date and is never sent. */
+  archived: boolean;
+  /** An earlier send that was never settled. */
+  held: boolean;
+  /** The imported copy of this post, once it is out. */
+  published: Published | null;
+  /** What is known about it when the owner marked it as posted. */
+  marked: Known | null;
+  /** A published post the owner has to compare this one with. */
+  question: PublishedCopy | null;
+};
+
+/**
+ * An article counts as live when its page was seen with it, however long ago.
+ * A merge or an old status is not enough, and neither is a later edit a reason
+ * to say it is gone.
+ */
+async function articleLive(ctx: Reader, article: Post) {
+  const evidence = (await latestPublication(ctx, article._id))?.evidence;
+  return Boolean(evidence) &&
+    publicationEvidenceHold(evidence, evidence!.editorialVersion, evidence!.artifactVersion, evidence!.checkedAt) === null;
+}
+
+async function seriesPlaces(ctx: Reader, post: Post) {
+  const links = await ctx.db
+    .query("seriesPostLinks")
+    .withIndex("by_post", (q) => q.eq("postId", post._id))
+    .take(MOST_SERIES + 1);
+  const places: SeriesPlace[] = [];
+  const articles: Id<"v2Posts">[] = [];
+  for (const link of links.slice(0, MOST_SERIES)) {
+    const [series, entry] = await Promise.all([ctx.db.get(link.seriesId), ctx.db.get(link.entryId)]);
+    if (!series || !entry || series.userId !== post.userId || series.brandId !== post.brandId) continue;
+    const parsed = readEntry(series, entry);
+    if (parsed.kind === "malformed") continue;
+    if (parsed.kind === "article") articles.push(parsed.articlePostId);
+    places.push({ id: series._id, title: series.title, kind: parsed.kind, order: entry.sequence, revision: series.revision });
+  }
+  return { places, articles, crowded: links.length > MOST_SERIES };
+}
+
+export async function readCadence(ctx: Reader, userId: string, brandId: BrandId) {
+  return ctx.db
+    .query("feedCadences")
+    .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
+    .first();
+}
+
+/**
+ * Everything one LinkedIn account has out, planned or waiting. The page and
+ * every change to dates read this same picture, so they cannot disagree.
+ */
+export async function loadFeed(
+  ctx: Reader, userId: string, brandId: BrandId, timezone?: string,
+  /** Read this post too, however old it is. */
+  also?: Id<"v2Posts"> | null,
+) {
+  const now = Date.now();
+  const membership = await requireBrandAccess(ctx, userId, brandId);
+  const [{ account, lapsed, foreign, route, destination }, saved, all] = await Promise.all([
+    feedAccount(ctx, userId, brandId),
+    readCadence(ctx, userId, brandId),
+    ctx.db.query("v2Posts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+  ]);
+  const sendable = route.kind === "brand-route" && route.routable && !foreign;
+  const cadence: FeedCadence = saved?.cadence ?? {
+    ...defaultCadence, perWeek: sendable ? defaultCadence.perWeek : 0, timezone: timezone ?? "UTC",
+  };
+  const mine = all.filter((post) => post.brandId === brandId);
+  const articles = new Map(mine.filter((post) => post.channelId === "corvo-blog").map((post) => [post._id, post]));
+  const live = new Set<string>();
+  const articleByLink = new Map<string, Id<"v2Posts">>();
+  for (const article of articles.values()) {
+    if (await articleLive(ctx, article)) live.add(article._id);
+    const key = linkKey(article.blogArtifact?.canonicalUrl);
+    if (key) articleByLink.set(key, article._id);
+  }
+  const articlesFor = (keys: (string | null)[]) => [...new Set(keys.flatMap((key) => (key && articleByLink.get(key)) || []))];
+
+  const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
+  const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
+  const joined = new Map(recent.flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
+  const archive = await archiveVisibility(ctx, userId, mine);
+  const linkedIn = mine.filter((post) => post.channelId === "linkedin").sort((a, b) => b._creationTime - a._creationTime);
+  const complete = linkedIn.length <= MOST_POSTS && compared;
+  const entries = await Promise.all(
+    linkedIn.filter((post, index) => index < MOST_POSTS || post._id === also).map(async (post): Promise<FeedEntry> => {
+      const [evidence, { places, articles: planned, crowded }] = await Promise.all([
+        loadDispatchEvidence(ctx, post), seriesPlaces(ctx, post),
+      ]);
+      const dispatch = dispatchClass(evidence);
+      const receipt = evidence.manualReceipt;
+      const marked = receipt && (known.get(receipt._id) ?? (await resolveReceipt(ctx, receipt, account)));
+      const published = marked?.row ?? joined.get(post._id) ?? null;
+      const intent = evidence.latestIntent;
+      const provider = evidence.providerStates.find((state) => !state.simulated && state.status !== "not-submitted") ?? null;
+      const open = ["unsent", "failed", "simulated", "reserved", "withdrawn"].includes(dispatch);
+      const archived = archive.blocked.has(post._id);
+      const question = open && !archived && post.content.trim() ? await unansweredMatch(ctx, post, copies) : null;
+      const attempts = evidence.attempts.filter((attempt) => attempt.providerId === "buffer").reverse();
+      const held = scheduleHold(evidence.providerStates[0] ?? null, { rows: attempts, overflow: attempts.length > 100 }) !== null;
+      const running = attempts.filter((attempt) => attempt.status === "pending").map((attempt) => attempt.createdAt);
+      return {
+        post, evidence, intent, published, marked, question, series: places, crowded, archived, held,
+        articles: [...new Set([
+          ...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned,
+          ...articlesFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
+          ...articlesFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
+        ])],
+        place: classifyPost({
+          now,
+          // A repeat of a post that is listed anyway has nothing left to do.
+          hidden: Boolean(marked?.repeat) || archive.hidden.has(post._id) ||
+            (!marked && (["pending", "rejected"].includes(post.variantReviewStatus ?? "") || intent?.placement === "unplaced")),
+          approved: post.approvalState === "approved",
+          postStatus: post.status,
+          dispatch,
+          provider,
+          dueAt: dueAt(post),
+          dayAt: dayAt(post),
+          // An imported post is joined by Buffer's own id, so it proves this one is out.
+          publishedAt: marked?.at ?? published?.sentAt ?? null,
+          asked: question !== null,
+          held,
+          sendingSince: running.length ? Math.max(...running) : null,
+        }),
+      };
+    }),
+  );
+  // Posts that the list above already shows. One that is hidden there still went out, so it stays in the history.
+  const listed = new Set(entries.flatMap(({ place, published }) => (place.status === "live" && published ? [published._id] : [])));
+  const history = recent.filter((row) => !listed.has(row._id));
+  return {
+    now, membership, account, lapsed, destination,
+    identity: route.kind === "brand-route" ? (route.destinationIdentity ?? null) : null, sendable, cadence,
+    cadenceSaved: saved !== null, articles, live, articlesFor, entries, history, recent, complete,
+  };
+}
+export type Feed = Awaited<ReturnType<typeof loadFeed>>;
+
+export const ARCHIVED_POST = "This post belongs to an archived series. Restore the series first.";
+/** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
+export function moveHold({ place, intent, evidence, question, held, crowded, archived }: FeedEntry): string | null {
+  if (archived) return ARCHIVED_POST;
+  if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
+  if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
+  if (question) return "First say whether this post repeats another one.";
+  if (crowded) return "This post is part of too many series to move it here. Change its date in the editor.";
+  return null;
+}
+
+/**
+ * Everything a proposed date was based on: the saved post, its calendar entry,
+ * its places in a series, its articles and the account it would go to.
+ */
+export const moveVersion = (feed: Feed, { post, intent, series, articles }: FeedEntry) =>
+  sha256(JSON.stringify([
+    postSaveVersion({ post, intent }), intent?._id, articles, feed.account?._id, feed.identity,
+    series.map(({ id, order, revision }) => [id, order, revision]),
+  ]));
+
+/** What holds a day, as marks on the calendar. */
+export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): FeedItem[] {
+  return [
+    ...feed.entries.flatMap(({ post, place }) => {
+      const state = skip.has(post._id) ? null : feedState(place);
+      return state ? [{ id: post._id as string, at: place.at!, state }] : [];
+    }),
+    ...feed.history.map((row) => ({ id: row._id as string, at: row.sentAt, state: "covered" as const })),
+  ];
+}
+
+/**
+ * Every time an article was promoted here, or is about to be. Missed and
+ * undated posts never were. A refused one keeps its date until it passes,
+ * because it can be sent again. Every imported post counts, also one that the list
+ * shows as the same as a marked post: only its own text may name the article.
+ */
+export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): Promotion[] {
+  return [
+    ...feed.entries.flatMap(({ post, place: { at, status }, articles }) =>
+      at !== null && !skip.has(post._id) && (status === "failed" ? at > feed.now
+        : ["live", "in-buffer", "sending", "not-confirmed", "needs-check"].includes(status))
+        ? articles.map((articleId) => ({ articleId, at })) : []),
+    ...feed.recent.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
+  ];
+}
+
+export const feedDay = (feed: Feed, at: number) => localDay(at, feed.cadence.timezone);

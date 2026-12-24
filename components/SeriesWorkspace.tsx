@@ -31,6 +31,8 @@ type Entry = Omit<Doc<"seriesEntries">, "kind"> & {
   posts: {
     post: Doc<"v2Posts">;
     providerState: Doc<"v2ProviderStates"> | null;
+    postedAt?: number | null;
+    postedCopy?: boolean;
     articlePublication?: Doc<"articlePublications"> | null;
   }[];
 };
@@ -262,6 +264,7 @@ export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSerie
           : x.post.status === "published"
             ? "Legacy publication unverified"
             : x.post.status;
+    if (x.postedAt) return "Posted by hand";
     if (x.providerState?.simulated) return "Simulated receipt";
     return (
       STATUS_LABELS[(x.providerState?.status ?? x.post.status) as PostStatus] ??
@@ -281,7 +284,7 @@ export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSerie
     published: linked.filter((x) =>
       x.post.channelId === "corvo-blog"
         ? verifiedArticle(x)
-        : x.providerState?.status === "published" && !x.providerState.simulated,
+        : x.postedAt ? !x.postedCopy : (x.providerState?.status === "published" && !x.providerState.simulated),
     ).length,
     held: linked.filter((x) =>
       ["needs-review", "failed", "unavailable"].includes(x.providerState?.status ?? ""),
@@ -492,7 +495,7 @@ export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSerie
               />
             </div>
             <ul>
-              {entry.posts.map(({ post, providerState, articlePublication }) => (
+              {entry.posts.map(({ post, providerState, articlePublication, postedAt }) => (
                 <li key={post._id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
                   <Link className="underline" href={sequence && series.setupStep && post.channelId === "linkedin"
                     ? `/series/review?seriesId=${encodeURIComponent(seriesId)}&postId=${encodeURIComponent(post._id)}`
@@ -501,7 +504,7 @@ export function SeriesDetail({ seriesId, onArchived }: { seriesId: Id<"postSerie
                   </Link>
                   <span className={cn(tokens.textMuted)}>
                     {post.channelId} · {post.approvalState} ·{" "}
-                    {status({ post, providerState, articlePublication })}
+                    {status({ post, providerState, articlePublication, postedAt })}
                   </span>
                   <span className={cn(tokens.textMuted)}>
                     {post.scheduledDate ?? "Unscheduled"} {post.scheduledTime}{" "}

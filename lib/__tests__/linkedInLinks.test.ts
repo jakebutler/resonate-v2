@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { linkKey, plainLinks, shortLinks } from "../linkedInLinks";
+import { linkKey, plainLinks, sameLinkedInPost, shortLinks } from "../linkedInLinks";
 import { resolveShortLink } from "../linkedInShortLink";
 
 describe("links in published posts", () => {
@@ -62,5 +62,20 @@ describe("reading a short link", () => {
     for (const bad of ["https://lnkd.in.evil.example/a", "https://lnkd.in/a/../b", "http://169.254.169.254/"])
       expect(await resolveShortLink(bad, fetchImpl)).toBeNull();
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("two addresses of one LinkedIn post", () => {
+  const feed = (name: string) => `https://www.linkedin.com/feed/update/urn:li:${name}`;
+  it("compares LinkedIn's own number in every form of the address", () => {
+    for (const other of ["https://linkedin.com/feed/update/urn%3Ali%3Ashare%3A71/?utm_source=x", "https://www.linkedin.com/posts/me_we-share-3-tips-share-71-AbCd"])
+      expect(sameLinkedInPost(feed("share:71"), other)).toBe(true);
+    expect(sameLinkedInPost(feed("share:71"), feed("share:72"))).toBe(false);
+    expect(sameLinkedInPost("https://www.linkedin.com/a", "https://www.linkedin.com/b")).toBe(false);
+  });
+  it("does not guess between different kinds of number, or without an address", () => {
+    expect(sameLinkedInPost(feed("share:71"), feed("activity:72"))).toBeNull();
+    expect(sameLinkedInPost(feed("share:71"), undefined)).toBeNull();
+    expect(sameLinkedInPost("not an address", "not an address")).toBeNull();
   });
 });

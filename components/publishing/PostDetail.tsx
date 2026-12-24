@@ -21,7 +21,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { type BlogPublishSnapshot, blogPrBlockedReason, blogPrReady } from "./BlogFields";
 import { type PersistedCalendarItem, channelLabel, hasLiveBufferProviderPost, hasSubmissionRoute, statusLabel } from "./calendarItem";
-import { formatDateTime, formatTimestamp } from "./calendarView";
+import { formatDateTime, formatTimestamp, itemDelivery, itemWhen } from "./calendarView";
 import { PersistedPostComposer } from "./PostComposer";
 
 function prStatusLabel(status?: string) {
@@ -92,6 +92,7 @@ export function PublishingDetailDrawer(props: {
     item.lastAttempt?.status === "retryable-failure" ||
     item.lastAttempt?.status === "ambiguous";
   const isLinkedIn = post.channelId === "linkedin";
+  const when = itemWhen(item);
   const hasRoute = hasSubmissionRoute(item);
   const showLiveBuffer = isLinkedIn && props.bufferLiveEnabled;
   const showSimulate =
@@ -133,9 +134,9 @@ export function PublishingDetailDrawer(props: {
             </div>
             <h3 className="mt-2 text-lg font-semibold">{post.title}</h3>
             <p className="mt-1 text-sm text-gray-600">
-              {formatDateTime(intent?.scheduledDate, intent?.scheduledTime, intent?.timezone)}
+              {formatDateTime(when.date, when.time, when.timezone)}
               {" · "}
-              {providerState?.status ?? "not-submitted"}
+              {itemDelivery(item)}
             </p>
           </div>
           <button
@@ -221,16 +222,12 @@ export function PublishingDetailDrawer(props: {
                 <KeyValue label="Platform" value={channelLabel(post.channelId)} />
                 <KeyValue
                   label="Schedule"
-                  value={formatDateTime(
-                    intent?.scheduledDate,
-                    intent?.scheduledTime,
-                    intent?.timezone
-                  )}
+                  value={formatDateTime(when.date, when.time, when.timezone)}
                 />
                 <KeyValue label="Approval" value={post.approvalState} />
                 <KeyValue
                   label="Submission status"
-                  value={providerState?.status ?? "not-submitted"}
+                  value={itemDelivery(item)}
                 />
                 {existingPrUrl && <KeyValue label="Pull request" value={existingPrUrl} />}
                 {post.blogPrNumber !== undefined && (
@@ -554,7 +551,9 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
     Boolean(providerState?.status && providerState.status !== "not-submitted");
   const prior = useQuery(api.publishReadiness.getPublishReadiness, attempted ? { postId: post._id } : "skip");
   const confirmed = prior?.recovery?.outcome === "scheduled";
-  const status = confirmed ? (providerState?.status === "published" ? "Published" : "Scheduled")
+  const posted = Boolean(item.postedAt);
+  const status = posted ? "Published"
+    : confirmed ? (providerState?.status === "published" ? "Published" : "Scheduled")
     : attempted ? "Check status" : "Draft";
 
   useEffect(() => {
@@ -587,7 +586,7 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
         back={{ href: `/series?seriesId=${encodeURIComponent(series._id)}`, label: "Back to series" }}
         description={`Part ${position} of ${count} · ${brand} · LinkedIn`} />
       <main ref={root} aria-label="Review series post" className="min-w-0 space-y-4">
-        <Panel title={post.title} actions={<StatusPill tone={confirmed ? "success" : "neutral"}>{status}</StatusPill>}>
+        <Panel title={post.title} actions={<StatusPill tone={posted || confirmed ? "success" : "neutral"}>{status}</StatusPill>}>
           <PersistedPostComposer
             embedded
             item={item}
@@ -595,19 +594,20 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
             onContentFocused={() => {}}
             onSave={values => save(item, values)}
             onScheduleEditorChange={setEditor}
-            seriesReview={{ saved, readOnly: confirmed || hasLiveBufferProviderPost(providerState) }}
+            seriesReview={{ saved, readOnly: posted || confirmed || hasLiveBufferProviderPost(providerState) }}
           />
           <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-rs-line pt-4">
             {live === undefined ? <p role="status">Checking scheduling access…</p>
               : !live ? <Notice tone="attention">Live sending is turned off. You can still save a draft.</Notice>
               : <>
                 <p className="min-w-48 flex-1 text-rs-md text-rs-ink-muted">
-                  {attempted ? "Check the result of the earlier scheduling request."
+                  {posted ? "You posted this yourself on LinkedIn."
+                    : attempted ? "Check the result of the earlier scheduling request."
                     : "This date is only a plan. Review the post, account and time before you confirm."}
                 </p>
                 <ScheduleReviewTrigger
                   postId={post._id}
-                  label={attempted ? "View status" : "Schedule…"}
+                  label={posted || attempted ? "View status" : "Schedule…"}
                   editor={editor}
                   onFix={fix}
                   onOutcome={setOutcome}

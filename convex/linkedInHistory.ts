@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { linkKey, plainLinks, shortLinks } from "../lib/linkedInLinks";
+import { shortLinks } from "../lib/linkedInLinks";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
@@ -9,36 +9,21 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { claimPollLock, readBufferControl } from "./bufferDelivery";
-import { audit, brandIdValidator, requireBrandAccess, requireUserId, type BrandId } from "./campaignAccess";
+import { shownOnCalendar } from "./calendarPosts";
+import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import { historyMetricsValidator, historyOrigin, importProblem } from "./linkedInHistoryTables";
+import { linkedInAccountFor, stillLinked } from "./linkedInLink";
+import { linkAddresses, matchMarked } from "./markedByHand";
 
 type Reader = QueryCtx | MutationCtx;
 const RUN_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
 const LINK_TRIES = 3;
 /** Leave this many of Buffer's monthly requests for sending and checking posts. */
 export const MONTHLY_RESERVE = 300;
 const REQUESTS_PER_RUN = 60;
 const CALENDAR_ROWS = 300;
-
-/**
- * True while the person still holds the membership the account was linked with.
- * Anyone can join a brand again, so a new membership needs a new link.
- */
-async function stillLinked(ctx: Reader, account: Doc<"linkedInAccounts">, edit = false) {
-  const access = await requireBrandAccess(ctx, account.userId, account.brandId).catch(() => null);
-  return access?._id === account.membershipId && !(edit && access.role === "viewer");
-}
-
-/** The one real account this person is linked to for a brand, or null. Membership alone never links. */
-export async function linkedInAccountFor(ctx: Reader, userId: string, brandId: BrandId) {
-  await requireBrandAccess(ctx, userId, brandId);
-  const rows = await ctx.db
-    .query("linkedInAccounts")
-    .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
-    .take(2);
-  if (rows.length > 1) throw new Error("More than one LinkedIn account is linked to this brand.");
-  return rows[0] && (await stillLinked(ctx, rows[0])) ? rows[0] : null;
-}
+const ADDRESS_ROWS = 1000;
 
 export function historyRows(ctx: Reader, account: Doc<"linkedInAccounts">, from = 0, to = Infinity) {
   return ctx.db
@@ -52,13 +37,6 @@ export function historyRows(ctx: Reader, account: Doc<"linkedInAccounts">, from 
       return Number.isFinite(to) ? start.lt("sentAt", to) : start;
     })
     .order("desc");
-}
-
-/** Page addresses this published post links to, comparable with an article's address. */
-export function historyLinkKeys(row: Pick<Doc<"linkedInPosts">, "links" | "text">) {
-  return [...row.links.map((link) => link.target), ...plainLinks(row.text)]
-    .map((url) => linkKey(url))
-    .filter((key) => key !== null);
 }
 
 const unresolved = (link: Doc<"linkedInPosts">["links"][number]) => !link.target && link.tries < LINK_TRIES;
@@ -261,10 +239,11 @@ export const save = internalMutation({
       // Anything can be missing from a later answer. Keep the last value we saw.
       const text = post.text ?? old?.text ?? "";
       const links = shortLinks(text).map((url) => known.get(url) ?? { url, tries: 0 });
+      const url = post.url ?? old?.url;
       const next = {
         text,
         sentAt: post.sentAt,
-        url: post.url ?? old?.url,
+        url,
         metrics: post.metrics || old?.metrics ? { ...old?.metrics, ...post.metrics } : undefined,
         links,
         linksPending: links.some(unresolved),
@@ -298,6 +277,8 @@ export const finish = internalMutation({
     const account = await ctx.db.get(accountId);
     if (!account || account.runId !== runId) return null;
     const now = Date.now();
+    if (await stillLinked(ctx, account, true))
+      await linkAddresses(ctx, account, () => historyRows(ctx, account).take(ADDRESS_ROWS));
     await ctx.db.patch(accountId, {
       runId: undefined,
       finishedAt: now,
@@ -379,9 +360,13 @@ export const status = query({
   },
 });
 
-/** Published posts between two moments, for the calendar. Posts Resonate already shows are left out. */
+/** Published posts between two moments, for the calendar. One that the calendar already shows as a Resonate post is left out. */
 export const published = query({
-  args: { from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)) },
+  args: {
+    from: v.number(), to: v.number(), brandIds: v.optional(v.array(brandIdValidator)),
+    /** The zone the calendar shows its days in. */
+    timezone: v.optional(v.string()),
+  },
   returns: v.object({
     posts: v.array(
       v.object({
@@ -396,7 +381,7 @@ export const published = query({
     /** True when an account has more posts in this range than are listed. */
     partial: v.boolean(),
   }),
-  handler: async (ctx, { from, to, brandIds }) => {
+  handler: async (ctx, { from, to, brandIds, timezone }) => {
     const userId = await requireUserId(ctx);
     if (!(to > from) || to - from > 100 * 86_400_000) throw new Error("Choose a range of up to 100 days.");
     const accounts = await ctx.db
@@ -408,11 +393,21 @@ export const published = query({
     for (const account of accounts) {
       if (brandIds?.length && !brandIds.includes(account.brandId)) continue;
       if (!(await stillLinked(ctx, account))) continue;
-      const list = await historyRows(ctx, account, from, to)
-        .filter((q) => q.eq(q.field("postId"), undefined))
-        .take(CALENDAR_ROWS + 1);
+      const list = await historyRows(ctx, account, from, to).take(CALENDAR_ROWS + 1);
       partial ||= list.length > CALENDAR_ROWS;
-      rows.push(...list.slice(0, CALENDAR_ROWS));
+      const receipts = await ctx.db
+        .query("manualPublications")
+        .withIndex("by_user_brand_and_time", (q) =>
+          q.eq("userId", userId).eq("brandId", account.brandId).gte("at", from - DAY_MS).lt("at", to + DAY_MS))
+        .take(CALENDAR_ROWS);
+      const known = await matchMarked(ctx, receipts, list, account, timezone ?? "UTC");
+      const same = [
+        ...list.map((row) => [row._id, row.postId] as const),
+        ...receipts.map(({ _id, postId }) => [known.get(_id)!.row?._id, known.get(_id)!.repeat ? undefined : postId] as const),
+      ].flatMap(([row, postId]) => (row && postId ? [{ row, postId }] : []));
+      const shown = await shownOnCalendar(ctx, userId, same.map(({ postId }) => postId));
+      const listed = new Set(same.flatMap(({ row, postId }) => (shown.has(postId) ? [row] : [])));
+      rows.push(...list.slice(0, CALENDAR_ROWS).filter((row) => !listed.has(row._id)));
     }
     return {
       partial,

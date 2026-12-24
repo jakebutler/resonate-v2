@@ -223,6 +223,15 @@ describe("SeriesWorkspace", () => {
     ).toBe("DT");
   });
 
+  it("counts a publication once when two posts were marked as the same one", () => {
+    const [article, companion] = entry.posts;
+    const marked = (id: string, postedCopy: boolean) => ({ ...companion, post: { ...companion.post, _id: id }, postedAt: 1, postedCopy });
+    mockQueries({ entryPage: [{ ...entry, posts: [article, marked("a", false), marked("b", true)] }] });
+    render(<SeriesWorkspace initialSeriesId="series_1" />);
+    expect(screen.getByTestId("series-stat-published")).toHaveTextContent("Published1");
+    expect(screen.getAllByText(/Posted by hand/)).toHaveLength(2);
+  });
+
   it("shows a loading state for progress instead of zeroed counts", () => {
     mockQueries({ entriesLoading: true });
     render(<SeriesWorkspace initialSeriesId="series_1" />);

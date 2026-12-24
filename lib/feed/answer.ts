@@ -1,0 +1,72 @@
+import type { FeedNeed, FeedStatus } from "./classify";
+import type { FeedWeek } from "./schedule";
+
+export type AnswerItem = { id: string; title: string; status: FeedStatus; need: FeedNeed | null; at: number | null };
+export type FeedAnswer = {
+  /** What the first button should do. */
+  action:
+    | { code: "check" | "retry" | "answer"; id: string }
+    | { code: "review-missed"; count: number }
+    | { code: "confirm"; ids: string[] }
+    | { code: "fill"; day: string }
+    | { code: "none"; through: string | null };
+  counts: {
+    inBuffer: number; live: number; notConfirmed: number; open: number; problems: number; missed: number;
+    /** On their way to Buffer, which has not said yes yet. */
+    sending: number;
+    /** Posts that the weeks up to the promised day stay behind, with no good day left for them. */
+    short: number;
+  };
+};
+
+const DAY = 86_400_000;
+
+/** Today and the thirteen days after it, as the page lists them. Every count uses these same days. */
+export function nextFortnight(weeks: readonly FeedWeek[]) {
+  const days = weeks.flatMap((week) => week.days);
+  const today = days.findIndex((day) => !day.past);
+  return today < 0 ? [] : days.slice(today, today + 14);
+}
+
+/**
+ * Answers "is my feed covered?" for the next two weeks. A post in trouble
+ * comes before anything about empty days, and only posts that will go out by
+ * themselves count as covered.
+ */
+export function feedAnswer(input: { now: number; items: readonly AnswerItem[]; weeks: readonly FeedWeek[] }): FeedAnswer {
+  const { now, items, weeks } = input;
+  const days = weeks.flatMap((week) => week.days);
+  const fortnight = nextFortnight(weeks);
+  const near = new Set(fortnight.flatMap((day) => day.itemIds));
+  const soon = (item: AnswerItem) => near.has(item.id) && item.at !== null && item.at > now;
+  const byDate = (a: AnswerItem, b: AnswerItem) => (a.at ?? 0) - (b.at ?? 0);
+  const problems = items.filter((i) => i.status === "failed" || i.status === "needs-check").sort(byDate);
+  const missed = items.filter((i) => i.status === "missed");
+  // Of a post without a time only the day is known, and `at` can lie behind us on that day.
+  const unconfirmed = items.filter((i) => i.status === "not-confirmed" && near.has(i.id)).sort(byDate);
+  const open = fortnight.filter((day) => day.state === "open");
+  // The promise ends at the first day that is empty, or that still needs something.
+  const gap = days.findIndex((day) => !day.past && (day.state === "open" || day.state === "needs-you"));
+  const through = days.slice(0, gap < 0 ? undefined : gap).filter((day) => day.state === "covered").at(-1)?.day ?? null;
+  const until = [through ?? "", fortnight.at(-1)?.day ?? ""].sort().at(-1)!;
+  const counts = {
+    inBuffer: items.filter((i) => i.status === "in-buffer" && soon(i)).length,
+    live: items.filter((i) => i.status === "live" && i.at !== null && i.at > now - 7 * DAY).length,
+    notConfirmed: unconfirmed.length,
+    open: open.length,
+    problems: problems.length,
+    missed: missed.length,
+    sending: items.filter((i) => i.status === "sending").length,
+    short: weeks.filter((week) => week.start <= until).reduce((sum, week) => sum + week.short, 0),
+  };
+  if (problems.length)
+    return { counts, action: { code: problems[0].status === "failed" ? "retry" : "check", id: problems[0].id } };
+  const asked = items.filter((i) => i.need === "answer").sort(byDate);
+  if (asked.length) return { counts, action: { code: "answer", id: asked[0].id } };
+  // Missed posts are material for open days, so they come first only when
+  // there is an open day for them or nothing else to do.
+  if (unconfirmed.length) return { counts, action: { code: "confirm", ids: unconfirmed.map((i) => i.id) } };
+  if (open.length)
+    return { counts, action: missed.length ? { code: "review-missed", count: missed.length } : { code: "fill", day: open[0].day } };
+  return { counts, action: { code: "none", through } };
+}

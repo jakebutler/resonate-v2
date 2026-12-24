@@ -6292,3 +6292,529 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/linkedin-history
+
+## 12/24/2026 01:03:21 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- A	convex/__tests__/feed.test.ts
+- M	convex/_generated/api.d.ts
+- A	convex/feed.ts
+- A	convex/feedModel.ts
+- A	convex/feedTables.ts
+- M	convex/postDispatchEvidence.ts
+- A	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	convex/schema.ts
+- A	lib/feed/__tests__/classify.test.ts
+- A	lib/feed/__tests__/schedule.test.ts
+- A	lib/feed/__tests__/suggest.test.ts
+- A	lib/feed/alreadyPosted.ts
+- A	lib/feed/answer.ts
+- A	lib/feed/classify.ts
+- A	lib/feed/schedule.ts
+- A	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- A  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- A  convex/feed.ts
+- A  convex/feedModel.ts
+- A  convex/feedTables.ts
+- M  convex/postDispatchEvidence.ts
+- A  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  convex/schema.ts
+- A  lib/feed/__tests__/classify.test.ts
+- A  lib/feed/__tests__/schedule.test.ts
+- A  lib/feed/__tests__/suggest.test.ts
+- A  lib/feed/alreadyPosted.ts
+- A  lib/feed/answer.ts
+- A  lib/feed/classify.ts
+- A  lib/feed/schedule.ts
+- A  lib/feed/suggest.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 01:19:14 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/calendarView.test.ts
+- A	components/feed/AlreadyPosted.tsx
+- A	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/PublishingCalendar.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/calendarItem.ts
+- M	components/publishing/calendarView.ts
+- M	components/publishing/useCalendarState.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/bufferAttempts.ts
+- M	convex/bufferLive.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/classify.ts
+- A	lib/feed/refusal.ts
+- M	lib/feed/schedule.ts
+- M	lib/feed/suggest.ts
+- A	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/calendarView.test.ts
+- A  components/feed/AlreadyPosted.tsx
+- A  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/PublishingCalendar.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  components/publishing/useCalendarState.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferAttempts.ts
+- M  convex/bufferLive.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/classify.ts
+- A  lib/feed/refusal.ts
+- M  lib/feed/schedule.ts
+- M  lib/feed/suggest.ts
+- A  lib/feed/words.ts
+- ?? components/feed/FeedAnswer.tsx
+- ?? components/feed/FeedWeeks.tsx
+- ?? components/feed/FillPanel.tsx
+- ?? components/feed/types.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 01:36:44 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/SeriesReviewPanel.tsx
+- M	components/SeriesWorkspace.tsx
+- M	components/__tests__/calendarView.test.ts
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	components/publishing/PostDetail.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/calendarItem.ts
+- M	components/publishing/calendarView.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- A	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queuePlanning.ts
+- M	convex/series.ts
+- M	convex/seriesReview.ts
+- M	lib/__tests__/linkedInLinks.test.ts
+- M	lib/deliverySummary.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
+
+### Working Tree Snapshot
+
+- M  components/SeriesReviewPanel.tsx
+- M  components/SeriesWorkspace.tsx
+- M  components/__tests__/calendarView.test.ts
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  components/publishing/PostDetail.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/calendarItem.ts
+- M  components/publishing/calendarView.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- A  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queuePlanning.ts
+- M  convex/series.ts
+- M  convex/seriesReview.ts
+- M  lib/__tests__/linkedInLinks.test.ts
+- M  lib/deliverySummary.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 01:56:29 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/SeriesWorkspace.tsx
+- M	components/__tests__/SeriesWorkspace.test.tsx
+- M	components/feed/AlreadyPosted.tsx
+- M	components/feed/__tests__/AlreadyPosted.test.tsx
+- M	convex/__tests__/bufferText.test.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	convex/linkedInHistory.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- M	convex/schema.ts
+- M	convex/seriesReview.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
+- M	lib/feed/words.ts
+- M	lib/linkedInLinks.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  components/SeriesWorkspace.tsx
+- M  components/__tests__/SeriesWorkspace.test.tsx
+- M  components/feed/AlreadyPosted.tsx
+- M  components/feed/__tests__/AlreadyPosted.test.tsx
+- M  convex/__tests__/bufferText.test.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- M  convex/schema.ts
+- M  convex/seriesReview.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
+- M  lib/feed/words.ts
+- M  lib/linkedInLinks.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 01:56:46 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/linkedInHistory.ts
+
+### Working Tree Snapshot
+
+- M  convex/linkedInHistory.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 05:35:42 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/__tests__/PersistedPublishingPanel.test.tsx
+- M	components/publishing/useCalendarState.ts
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- A	convex/linkedInLink.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/publishing.ts
+- M	convex/queueRelease.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/answer.ts
+
+### Working Tree Snapshot
+
+- M  components/__tests__/PersistedPublishingPanel.test.tsx
+- M  components/publishing/useCalendarState.ts
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- A  convex/linkedInLink.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/publishing.ts
+- M  convex/queueRelease.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/answer.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 05:59:06 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- M	convex/linkedInLink.ts
+- M	convex/markedByHand.ts
+- M	convex/publicationHold.ts
+- M	convex/queuePlanning.ts
+- M	convex/schema.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/alreadyPosted.ts
+- M	lib/feed/classify.ts
+- M	lib/feed/words.ts
+- M	lib/schedules.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- M  convex/linkedInLink.ts
+- M  convex/markedByHand.ts
+- M  convex/publicationHold.ts
+- M  convex/queuePlanning.ts
+- M  convex/schema.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/alreadyPosted.ts
+- M  lib/feed/classify.ts
+- M  lib/feed/words.ts
+- M  lib/schedules.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:12:23 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/bufferDestinations.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInLink.ts
+- M	convex/publicationHold.ts
+- M	convex/queuePlanning.ts
+- M	lib/feed/__tests__/classify.test.ts
+- M	lib/feed/answer.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/bufferDestinations.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInLink.ts
+- M  convex/publicationHold.ts
+- M  convex/queuePlanning.ts
+- M  lib/feed/__tests__/classify.test.ts
+- M  lib/feed/answer.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:26:13 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- A	convex/calendarPosts.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/linkedInHistory.ts
+- M	convex/markedByHand.ts
+- M	convex/publishReadiness.ts
+- M	convex/publishing.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/suggest.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- A  convex/calendarPosts.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/linkedInHistory.ts
+- M  convex/markedByHand.ts
+- M  convex/publishReadiness.ts
+- M  convex/publishing.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/suggest.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:35:05 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/feedModel.ts
+- M	convex/publishReadiness.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/feedModel.ts
+- M  convex/publishReadiness.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:40:53 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/feed.test.ts
+- M	convex/__tests__/queueRelease.test.ts
+- M	convex/publishReadiness.ts
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/feed.test.ts
+- M  convex/__tests__/queueRelease.test.ts
+- M  convex/publishReadiness.ts
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed
+
+## 12/24/2026 06:43:49 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	lib/__tests__/bufferReceipt.test.ts
+- M	lib/providerAdapters.ts
+
+### Working Tree Snapshot
+
+- M  lib/__tests__/bufferReceipt.test.ts
+- M  lib/providerAdapters.ts
+
+### Branch
+
+- feat/queue-feed

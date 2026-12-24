@@ -1,5 +1,6 @@
 import { ARCHIVED_MESSAGE } from "./seriesArchive";
 import { refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
+import { postedByHand } from "./markedByHand";
 import { requireCitations, requireSourceAccess } from "./sourceAccess";
 import { ConvexError, v } from "convex/values";
 import {
@@ -205,6 +206,7 @@ export async function reviewRow(
     .withIndex("by_post", (q) => q.eq("postId", post._id))
     .order("desc")
     .first();
+  const posted = await postedByHand(ctx, post);
   const snapshot = {
     post,
     finalContent:
@@ -218,6 +220,7 @@ export async function reviewRow(
     approvalError,
     ...source,
     providerState: state,
+    ...posted,
   };
   const reviewVersion = JSON.stringify([
     postScheduleVersion(post),
@@ -232,6 +235,8 @@ export async function reviewRow(
     source,
     approvalError,
     holds,
+    // Only there when it was marked, so reviews of other posts stay valid.
+    ...(posted.postedAt === null ? [] : [posted]),
   ]);
   return { snapshot, editorialVersion: editorialVersion(post), reviewVersion };
 }
