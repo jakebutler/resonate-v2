@@ -125,8 +125,6 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const [taken, setTaken] = useState<string>();
-  /** The confirmation from this review was seen to stand. It can be taken back elsewhere, or end with a change. */
-  const [stood, setStood] = useState(false);
   const preparing = useRef(false);
   const preparedOnce = useRef(false);
   const inFlight = useRef(false);
@@ -187,11 +185,13 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
   const currentAvailable = current && !(current instanceof Error);
   const reviewCurrent = Boolean(currentAvailable && confirmable(current) && current.reviewed && prepared?.reviewed === current.reviewed && !recovery);
-  const standing = Boolean(currentAvailable && current.confirmed);
-  if (currentAvailable && standing !== stood && result?.outcome === "waiting" && !busy) {
-    setStood(standing);
-    if (stood) setResult({ outcome: "refused", sentence: "This is not confirmed any more, so it does not go out by itself." });
-  }
+  // Only the server says that a confirmation ended. A check that is out of date or did not work says nothing about it.
+  const confirmation = currentAvailable ? current.confirmation : undefined;
+  const ended = result?.outcome === "waiting" && !busy && confirmation?.stands === false;
+  const told: Confirmation | undefined = ended
+    ? { outcome: "refused", sentence: `This does not go out by itself any more. ${confirmation.sentence ?? ""}`.trim() } : result;
+  const stands = Boolean(confirmation?.stands);
+  const held = stands && confirmation?.sentence ? `${confirmation.sentence} Resonate keeps checking, and sends it once this is solved.` : null;
   // As things are now: a place can have come free, or have been taken, since this was opened.
   const waits = reviewCurrent && currentAvailable && !current.ready;
   const confirmName = waits ? "Confirm" : "Confirm and schedule";
@@ -291,35 +291,37 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
         {cancel}
       </>}
     </>;
-  } else if (result && result.outcome !== "refused") {
-    const done = result.outcome === "scheduled" || result.outcome === "waiting";
-    body = <Notice tone={done ? "success" : "attention"}>{outcomeSentence(result, prepared?.preview)}</Notice>;
+  } else if (told && told.outcome !== "refused") {
+    const done = told.outcome === "scheduled" || told.outcome === "waiting";
+    body = <><Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, prepared?.preview)}</Notice>
+      {told.outcome === "waiting" && held && <Notice tone="attention">{held}</Notice>}</>;
     controls = done ? <Button onClick={onClose}>Done</Button> : <>
-      {result.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
-      {result.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
-      {(["cancelled-before-send", "rejected"].includes(result.outcome)) && currentAvailable && confirmable(current) && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
-      {result.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
+      {told.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
+      {told.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {(["cancelled-before-send", "rejected"].includes(told.outcome)) && currentAvailable && confirmable(current) && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {told.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
     </>;
   } else if (prepared && !reviewCurrent) {
-    const held = [currentAvailable ? current : undefined, prepared].find(readiness => readiness && !confirmable(readiness));
-    const checks = held?.checks.filter(check => check.result === "fail" || check.result === "unknown") ?? [];
-    body = checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
+    const blocked = [currentAvailable ? current : undefined, prepared].find(readiness => readiness && !confirmable(readiness));
+    const checks = blocked?.checks.filter(check => check.result === "fail" || check.result === "unknown") ?? [];
+    body = <>{stands && <Notice>You confirmed this, and that still counts.</Notice>}
+      {checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>}</>;
     controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
-  } else if (prepared && waits && currentAvailable && current.confirmed) {
-    body = <><Notice tone="success">You confirmed this. Resonate sends it to Buffer as soon as a place is free.</Notice><ReviewText preview={prepared.preview} given /></>;
+  } else if (prepared && waits && stands) {
+    body = <><Notice tone={held ? "attention" : "success"}>You confirmed this. {held ?? "Resonate sends it to Buffer as soon as a place is free."}</Notice><ReviewText preview={prepared.preview} given /></>;
     controls = <><Button onClick={onClose}>Done</Button><Button variant="secondary" disabled={busy} onClick={() => void changeMind()}>Take it back</Button></>;
   } else if (prepared) {
     body = <>{waits && <Notice>No place in Buffer is free now. Confirm this, and Resonate sends it there as soon as there is one. If none is free before its time, it will not go out.</Notice>}
-      {!waits && standing && <Notice>You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.</Notice>}
+      {!waits && stands && <Notice>You confirmed this already. {held ?? "A place in Buffer is free now, and Resonate sends it there by itself if nothing else is in the way."} You can also do it yourself now.</Notice>}
       <ReviewText preview={prepared.preview} /></>;
     controls = <><Button disabled={busy || !prepared.preview} onClick={() => void confirmReview()}>{confirmName}</Button>{cancel}</>;
   } else {
     body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;
   }
   return <ScheduleReviewPanel footer={controls}>
-    {result?.outcome === "refused" && !recovery && !unsavedChanges && !inFlight.current &&
-      <Notice tone="attention">{result.sentence}</Notice>}
-    {taken && !result && !recovery && !unsavedChanges && !(currentAvailable && current.confirmed) && <Notice>{taken}</Notice>}
+    {told?.outcome === "refused" && !recovery && !unsavedChanges && !inFlight.current &&
+      <Notice tone="attention">{told.sentence}</Notice>}
+    {taken && !result && !recovery && !unsavedChanges && !stands && <Notice>{taken}</Notice>}
     {body}
   </ScheduleReviewPanel>;
 }

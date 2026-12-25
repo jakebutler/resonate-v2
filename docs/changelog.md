@@ -7734,3 +7734,31 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/confirm-ahead-screen
+
+## 12/24/2026 16:29:13 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	convex/__tests__/topUp.test.ts
+- M	convex/confirmationModel.ts
+- M	convex/publishReadiness.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/topUp.test.ts
+- M  convex/confirmationModel.ts
+- M  convex/publishReadiness.ts
+
+### Branch
+
+- fix/standing-confirmation

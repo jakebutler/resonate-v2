@@ -970,7 +970,7 @@ describe("a post that is confirmed ahead", () => {
   });
 
   it("does not ask the owner to read again what they just confirmed", async () => {
-    const reviewed = { checks: [], route: { kind: "brand-route" }, reviewed: "r", ready: false, waits: true, confirmed: false,
+    const reviewed = { checks: [], route: { kind: "brand-route" }, reviewed: "r", ready: false, waits: true,
       preview: { text: "Three questions. The rest of it.", accountLabel: "Harbor team", date: "2035-02-07", time: "09:00", timezone: "UTC" } };
     show({ status: "not-confirmed", need: "approve" });
     fx.readiness = reviewed;
@@ -978,7 +978,7 @@ describe("a post that is confirmed ahead", () => {
     fireEvent.click(panel.getByRole("button", { name: "Review and confirm" }));
     fx.ahead.mockImplementationOnce(async () => {
       // Confirming approves the text, which makes another version of the post.
-      fx.readiness = { ...reviewed, confirmed: true };
+      fx.readiness = { ...reviewed, confirmation: { stands: true } };
       change(ui, () => show({ version: "v2" }));
       return { outcome: "waiting", sentence: "Confirmed." };
     });

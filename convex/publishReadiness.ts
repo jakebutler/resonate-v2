@@ -26,7 +26,7 @@ import {
 } from "./bufferSubmissionChecks";
 import { requireUserId } from "./campaignAccess";
 import { latestIntent, UNPLACED_MESSAGE } from "./intentPlacement";
-import { confirmationFor, confirmationState, confirmedVersion, waitProblem } from "./confirmationModel";
+import { confirmationFor, standingOf, waitProblem, type Standing } from "./confirmationModel";
 import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { buildReviewed } from "./publishReview";
 import { dispatchCapacity } from "./queueDispatch";
@@ -72,8 +72,8 @@ export type PublishReadiness = {
   ready: boolean;
   /** A full queue is the only thing in the way, and the post can wait for a free place. */
   waits?: boolean;
-  /** The owner confirmed exactly this already, and it waits. It can still do so when a place has just come free. */
-  confirmed?: boolean;
+  /** What the owner's last yes is worth. It can stand while a check has to be done again, and end while nothing is in the way. */
+  confirmation?: Standing;
   route: ShownRoute;
   checks: ReadinessCheck[];
   preview?: {
@@ -296,9 +296,11 @@ export async function readPublishReadiness(
   const shown: ShownRoute = route.kind !== "brand-route" ? route : {
     kind: route.kind, brandId: route.brandId, routable: route.routable && !foreign, ...(destinationIdentity ? { destinationIdentity } : {}),
   };
+  const given = retry ? null : await confirmationFor(ctx, postId);
+  const standing = async (inputs?: Parameters<typeof standingOf>[3]) => (given ? { confirmation: await standingOf(ctx, given, post, inputs) } : {});
   const archived = await archiveHold(ctx, post);
   if (archived)
-    return {ready:false, route: shown, checks:[fail("access", archived, action(archived === ARCHIVED_MESSAGE ? "series.restore" : "postArchive.restore"))]};
+    return {ready:false, ...(await standing()), route: shown, checks:[fail("access", archived, action(archived === ARCHIVED_MESSAGE ? "series.restore" : "postArchive.restore"))]};
   const intent = await latestIntent(ctx, postId);
   const routable = route.kind === "brand-route" && route.routable && !foreign;
   const gate = intent ? submissionChecks(bufferSubmissionFacts(post, intent, routable)) : null;
@@ -423,16 +425,14 @@ export async function readPublishReadiness(
   ];
   const open = checks.filter((c) => c.result === "fail" || c.result === "unknown");
   const full = !retry && open.length === 1 && open[0].id === "capacity" && allocation.full && !allocation.besides;
-  if (open.length && !full) return { ready: false, route: shown, checks, recovery };
-  const given = retry ? null : await confirmationFor(ctx, postId);
-  const waiting = (full || given !== null) && (await waitProblem(ctx, person, post)) === null;
-  if (full && !waiting) return { ready: false, route: shown, checks, recovery };
   const inputs = { intent, route, row, capacity, attempt: earlier.attempt };
-  const confirmed = waiting && given !== null && confirmationState(given, await confirmedVersion(ctx, post, inputs), Date.now()).code === "waiting";
+  const confirmation = await standing(inputs);
+  if ((open.length && !full) || (full && (await waitProblem(ctx, person, post)) !== null))
+    return { ready: false, ...confirmation, route: shown, checks, recovery };
   return {
     ready: !full,
     ...(full ? { waits: true } : {}),
-    ...(full || confirmed ? { confirmed } : {}),
+    ...confirmation,
     recovery,
     route: shown,
     checks,

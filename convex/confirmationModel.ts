@@ -110,6 +110,20 @@ const over: Record<ConfirmationState["code"], string | null> = {
   used: "This confirmation was already used.",
 };
 
+/** Whether a confirmation still counts, whatever else stops the post at this moment. */
+export type Standing = {
+  stands: boolean;
+  /** What ended it, or why the post does not go out by itself for now. */
+  sentence?: string;
+};
+export async function standingOf(ctx: Reader, row: Confirmation, post: Post, inputs?: Parameters<typeof buildReviewed>[2]): Promise<Standing> {
+  const state = confirmationState(row, await confirmedVersion(ctx, post, inputs), Date.now());
+  const ended = over[state.code];
+  if (ended) return { stands: false, sentence: ended };
+  const sentence = (await waitProblem(ctx, row.userId, post)) ?? (inputs?.capacity?.constraint?.channelLimit === 0 ? PAUSED : row.held?.sentence);
+  return { stands: true, ...(sentence ? { sentence } : {}) };
+}
+
 /** What the page tells about a post that was confirmed and is not sent yet. */
 export type OpenConfirmation = {
   row: Confirmation;
