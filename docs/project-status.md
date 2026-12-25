@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:28:58 PST
+Last updated: 12/24/2026 15:50:11 PST
 
 ## State
 
@@ -16,20 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
+- 031a2b1 Merge main into feat/send-confirmations
 
 ## Recent Commits
 
-- 87a52f1 Merge pull request #394 from jakebutler/feat/article-posts-screen
-- 634b2e9 Run the queue's browser tests in one time zone on every machine
-- 368bec6 Show a typed note in full before it is thrown away
-- b6fb890 Keep a retried order in its place, and tell orders apart by their note
-- 3b76511 Merge main into feat/article-posts-screen
+- 031a2b1 Merge main into feat/send-confirmations
+- b54639d Merge pull request #399 from jakebutler/fix/check-article-in-review
+- 9e6e88b fix(queue): notice an edited post in the look before an automatic send
+- 2446892 fix(queue): read Buffer's queue once more right before each automatic send
+- 812c012 fix(review): check the linked article when a review is opened
 
 ## Local Working Tree
 
-- M  convex/__tests__/prepareForPublish.test.ts
-- M  convex/prepareForPublish.ts
+- M  convex/__tests__/topUp.test.ts
+- M  convex/topUp.ts
+- M  convex/topUpRun.ts
+- M  lib/feed/alreadyPosted.ts
 
 ## Next Agent Pickup
 
@@ -38,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- fix/check-article-in-review
+- feat/send-confirmations

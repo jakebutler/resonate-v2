@@ -144,20 +144,21 @@ export function hasCanonicalLink(text: string, url: string) {
   );
 }
 
-export function articleArtifactVersion(artifact: unknown) {
-  function canonical(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (value && typeof value === "object")
-      return Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .filter(([, v]) => v !== undefined)
-          .map(([key, v]) => [key, canonical(v)]),
-      );
-    return value;
-  }
-  return JSON.stringify(canonical(artifact ?? null));
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .filter(([, v]) => v !== undefined)
+        .map(([key, v]) => [key, canonical(v)]),
+    );
+  return value;
 }
+/** The same text for the same value, in whatever order its fields were written. */
+export const canonicalJson = (value: unknown) => JSON.stringify(canonical(value));
+
+export const articleArtifactVersion = (artifact: unknown) => canonicalJson(artifact ?? null);
 
 export function articlePublicationSourceVersion(post: {prUrl?: string; branchName?: string; blogArtifact?: unknown}) {
   return JSON.stringify([post.prUrl ?? null, post.branchName ?? null, articleArtifactVersion(post.blogArtifact)]);

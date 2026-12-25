@@ -47,6 +47,8 @@ export const linkedInHistoryTables = {
     finishedAt: v.optional(v.number()),
     completeAt: v.optional(v.number()),
     problem: v.optional(importProblem),
+    /** The last time a place in Buffer was asked for and nothing could be sent. */
+    topUpFailedAt: v.optional(v.number()),
   })
     .index("by_user_and_brand", ["userId", "brandId"])
     .index("by_channel", ["organizationId", "channelId"])

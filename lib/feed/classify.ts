@@ -4,6 +4,8 @@ export type FeedStatus =
   | "live"
   | "in-buffer"
   | "sending"
+  /** The owner confirmed it, and Resonate sends it as soon as Buffer has a place. */
+  | "confirmed"
   | "not-confirmed"
   | "draft"
   | "missed"
@@ -12,7 +14,7 @@ export type FeedStatus =
   | "cancelled"
   | "hidden";
 /** The one thing the owner can do next about a post, or null when nothing is needed. */
-export type FeedNeed = "check" | "retry" | "answer" | "new-date" | "approve" | "send" | "date" | "time";
+export type FeedNeed = "check" | "retry" | "answer" | "new-date" | "approve" | "send" | "date" | "time" | "held";
 
 export type FeedFacts = {
   now: number;
@@ -34,6 +36,12 @@ export type FeedFacts = {
   held: boolean;
   /** When the send that is still running began. */
   sendingSince: number | null;
+  /**
+   * Confirmed exactly as it is now, and waiting for a place in Buffer. "stuck"
+   * when it cannot go even then. "missed" when its time passed before anything
+   * was tried again.
+   */
+  confirmed: "waiting" | "stuck" | "missed" | null;
 };
 export type FeedPlace = {
   status: FeedStatus; at: number | null; need: FeedNeed | null;
@@ -43,6 +51,8 @@ export type FeedPlace = {
 
 /** Buffer can be a little late. After this, a post it still holds needs a look. */
 export const LATE_MS = 60 * 60_000;
+/** Room for the send itself. Closer to its time than this, a confirmed post does not go out by itself any more. */
+export const LEAST_LEAD_MS = 15 * 60_000;
 /** A send takes seconds. After this, nobody is waiting for its answer any more. */
 export const SENDING_MS = 10 * 60_000;
 const parse = (value: string | undefined) => {
@@ -61,13 +71,18 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
     at: parse(provider?.publishedAt) ?? parse(provider?.dueAt) ?? dueAt,
     need: null,
   });
+  // One that failed before and was confirmed again waits like any other.
+  const confirmed = (): FeedPlace | null => (!facts.confirmed || facts.held || dueAt === null ? null
+    // What failed before that was told already. That it did not go this time either is new.
+    : dueAt <= now ? facts.confirmed === "missed" ? { status: "missed", at: dueAt, need: facts.asked ? "answer" : "new-date" } : null
+    : { status: "confirmed", at: dueAt, need: facts.asked ? "answer" : facts.confirmed === "stuck" ? "held" : null });
   switch (facts.dispatch) {
     case "unknown":
       return check();
     case "withdrawn":
       return { status: "cancelled", at: dueAt, need: null };
     case "failed":
-      return facts.held ? check() : { status: "failed", at: dueAt, need: facts.asked ? "answer" : "retry" };
+      return facts.held ? check() : confirmed() ?? { status: "failed", at: dueAt, need: facts.asked ? "answer" : "retry" };
     case "sent":
     case "in-flight": {
       if (provider?.status === "published" || (!provider && facts.postStatus === "published")) return live();
@@ -98,13 +113,13 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
     return { ...(facts.dayAt + 12 * 60 * 60_000 <= now ? place("missed", "new-date") : place("not-confirmed", "time")), at: facts.dayAt, noTime: true };
   if (dueAt === null) return place("draft", "date");
   if (dueAt <= now) return place("missed", "new-date");
-  return place("not-confirmed", facts.approved ? "send" : "approve");
+  return confirmed() ?? place("not-confirmed", facts.approved ? "send" : "approve");
 }
 
 /** The same post as one mark on its feed day. */
 export function feedState(place: FeedPlace): "covered" | "needs-you" | "past" | null {
   if (place.at === null) return null;
-  if (place.status === "live" || place.status === "in-buffer") return "covered";
-  if (["not-confirmed", "sending", "failed", "needs-check"].includes(place.status)) return "needs-you";
+  if (place.status === "live" || place.status === "in-buffer" || (place.status === "confirmed" && !place.need)) return "covered";
+  if (["confirmed", "not-confirmed", "sending", "failed", "needs-check"].includes(place.status)) return "needs-you";
   return place.status === "missed" ? "past" : null;
 }

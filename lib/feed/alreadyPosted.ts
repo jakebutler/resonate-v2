@@ -49,6 +49,9 @@ function oneWordApart(a: string[], b: string[]) {
   return short.slice(long.length === short.length ? same + 1 : same).join(" ") === long.slice(same + 1).join(" ");
 }
 
+/** The same text to the letter. Only spaces and line breaks can differ. */
+export const sameWriting = (a?: string, b?: string) => a?.replace(/\s+/g, " ").trim() === b?.replace(/\s+/g, " ").trim();
+
 export function samePost(a: TextPrint, b: TextPrint): boolean {
   if (a.text && a.text === b.text) return true;
   if (!a.words.length && !b.words.length) {

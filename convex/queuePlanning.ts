@@ -126,9 +126,13 @@ export async function queueCapacity(
     projection.unknown = hold;
     projection.availableForBacklog = null;
   }
+  // What the posts in Buffer say is only for comparing them with one that is about to be sent.
+  const shown = snapshot?.identity === identity ? { ...snapshot, observation: {
+    ...snapshot.observation, providerPosts: snapshot.observation.providerPosts.map(({ id, channelId, status, dueAt }) => ({ id, channelId, status, dueAt })),
+  } } : null;
   return {
     projection,
-    snapshot: snapshot?.identity === identity ? snapshot : null,
+    snapshot: shown,
     constraint,
     reservations,
     claims: [...claims, ...legacy],

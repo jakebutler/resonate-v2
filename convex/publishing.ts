@@ -9,7 +9,7 @@ import { deletePostMedia } from "./postMediaOwnership";
 import { corvoWritingIssue } from "../lib/corvoWriting";
 import { stopGuidance } from "../lib/publishRecovery";
 import { claimBinding, originalClaim } from "./sendRecovery";
-import { buildReviewed, changedReviewFields } from "./publishReview";
+import { buildReviewed, changedReviewFields, reviewAgainWords } from "./publishReview";
 import { bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
 import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator, reviewedResult } from "./reviewedDispatch";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
@@ -58,6 +58,7 @@ import { publicationVisualsValidator } from "./visualWorkflowTables";
 import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
 import { manualPublication, postedByHand } from "./markedByHand";
+import { confirmationFor, confirmationHold } from "./confirmationModel";
 import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
@@ -1008,6 +1009,8 @@ export const deletePost = mutation({
     if (await manualPublication(ctx, post._id)) throw new Error("This post was published on LinkedIn; its record must be kept.");
     for (const answer of await ctx.db.query("postedAnswers").withIndex("by_post", q => q.eq("postId", post._id)).collect())
       await ctx.db.delete(answer._id);
+    const confirmation = await confirmationFor(ctx, post._id);
+    if (confirmation) await ctx.db.delete(confirmation._id);
     const intents = await ctx.db
       .query("v2PublishingIntents")
       .withIndex("by_post", (q) => q.eq("postId", args.postId))
@@ -2415,6 +2418,8 @@ export const claimBufferSubmission = internalMutation({
     userId: v.string(),
     retry: v.optional(v.boolean()),
     reviewed: v.optional(v.string()),
+    /** The owner confirmed this before there was a place. Nothing is approved here then. */
+    confirmationId: v.optional(v.id("sendConfirmations")),
     uploads: v.optional(v.object({ organizationId: v.string(), media: snapshotMedia })),
     reviewRowId: v.optional(v.id("queueReleaseRows")),
     runId: v.optional(v.string()),
@@ -2469,18 +2474,19 @@ export const claimBufferSubmission = internalMutation({
       if (archived) return refused(archived);
       const changed = changedReviewFields(args.reviewed, await buildReviewed(ctx, stored));
       if (changed.length) {
-        const labels = changed.map(field => field === "firstComment" ? "first comment" : field);
-        return {
-          eligible: false as const, outcome: "stale-review" as const, changed,
-          reason: `Review the post again because the ${new Intl.ListFormat("en").format(labels)} changed.`,
-        };
+        return { eligible: false as const, outcome: "stale-review" as const, changed, reason: reviewAgainWords(changed) };
       }
       if (access) return refused(access);
       if (args.retry || args.reviewRowId || args.runId) return refused("Review this post on its own.");
       const gate = bufferLiveRefusal();
       if (gate) return refused(gate);
       if (bufferWaitUntil(await readBufferControl(ctx))) return refused("Buffer asked us to wait.");
+      if (args.confirmationId) {
+        const hold = await confirmationHold(ctx, await ctx.db.get(args.confirmationId), stored, args.userId);
+        if (hold) return refused(hold);
+      }
     }
+    if (args.confirmationId && !confirming) return refused("Review this post on its own.");
     const context = await bufferSubmissionContext(ctx, args, undefined, confirming, args.uploads);
     if (!context.eligible) return confirming ? refused(context.reason) : context;
     const post = (await ctx.db.get(args.postId))!;
@@ -2554,6 +2560,9 @@ export const claimBufferSubmission = internalMutation({
 
     if (confirming) {
       if (!context.review || post.blogExportClaimKey) return refused("Review the post and account again.");
+    }
+    // What was confirmed earlier was approved and reviewed then, and did not change since.
+    if (confirming && !args.confirmationId) {
       try {
         await assertPostPublishable(ctx, post);
       } catch (error) {
@@ -2561,9 +2570,9 @@ export const claimBufferSubmission = internalMutation({
         throw error;
       }
       await applyEditorialApproval(ctx, args.userId, post, "approved");
-      await saveAccountReview(ctx, post, context.review);
-      if (args.uploads) await saveAssets(ctx, post, args.uploads.media, args.uploads.organizationId);
+      await saveAccountReview(ctx, post, context.review!);
     }
+    if (confirming && args.uploads) await saveAssets(ctx, post, args.uploads.media, args.uploads.organizationId);
 
     await ctx.db.patch(intent._id, {
       activeBufferClaimKey: idempotencyKey,
@@ -2584,6 +2593,8 @@ export const claimBufferSubmission = internalMutation({
       createdAt: now,
       updatedAt: now,
     });
+
+    if (args.confirmationId) await ctx.db.patch(args.confirmationId, { attemptId, held: undefined, updatedAt: now });
 
     const claimId = await allocateDispatch(
       ctx,
@@ -3190,6 +3201,11 @@ export const revalidateBufferClaim = internalMutation({
     if (archived) return archived;
     const published = await publicationHold(ctx, post);
     if (published) return publicationHoldMessage(published);
+    // Resonate sends this one by itself, so what the owner confirmed has to stand up to now.
+    const confirmation = await confirmationFor(ctx, post._id);
+    const unconfirmed = confirmation?.attemptId === attempt._id
+      ? await confirmationHold(ctx, confirmation, post, args.userId, attempt._id) : null;
+    if (unconfirmed) return unconfirmed;
     const { route, row } = await readPublishRoute(ctx, post);
     if (route.kind !== "brand-route") return routeRefusal(route);
     const intent = await latestIntent(ctx, post._id);

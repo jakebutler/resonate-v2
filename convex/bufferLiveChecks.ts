@@ -9,6 +9,9 @@ export function bufferLiveChecks() {
   };
 }
 
+/** Posts that were confirmed while Buffer was full go there by themselves. The operator turns this on. */
+export const topUpsOn = () => process.env.BUFFER_TOP_UPS?.trim() === "on";
+
 export const liveRefusals = {
   live: "Live sending is turned off.",
   validation: "Live sending has not been approved.",

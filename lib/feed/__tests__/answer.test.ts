@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dayAt, dueAt } from "../../schedules";
-import { feedAnswer, nextTurn } from "../answer";
-import { classifyPost, feedState } from "../classify";
+import { feedAnswer, HELD_MS, nextTurn, WAITING_MS } from "../answer";
+import { classifyPost, feedState, LEAST_LEAD_MS } from "../classify";
 import { addDays, feedWeeks } from "../schedule";
 
 const HOUR = 3_600_000;
@@ -27,15 +27,16 @@ describe("when time alone changes how many posts wait", () => {
         // Around the days on which something can change. The clocks change in this month too.
         const scheduledDate = addDays("2026-03-07", [-8, -7, -6, 0, 1, 12, 13, 14, 15][pick(9)]);
         const post = { scheduledDate, timezone: zones[pick(zones.length)], ...(pick(3) ? { scheduledTime: `${String(pick(24)).padStart(2, "0")}:30` } : {}) };
-        return { id: `p${index}`, due: dueAt(post), noon: dayAt(post), queued: pick(4) === 0 };
+        return { id: `p${index}`, due: dueAt(post), noon: dayAt(post), queued: pick(4) === 0, confirmed: pick(4) === 0 };
       });
       const read = (now: number) => {
-        const items = posts.map(({ id, due, noon, queued }) => {
+        const items = posts.map(({ id, due, noon, queued, confirmed }) => {
           const sent = queued && due !== null;
           return { id, title: id, ...classifyPost({
             now, hidden: false, approved: true, postStatus: "approved", dispatch: sent ? "sent" : "unsent",
             provider: sent ? { status: "queued", dueAt: new Date(due).toISOString() } : null,
             dueAt: due, dayAt: noon, publishedAt: null, asked: false, held: false, sendingSince: null,
+            confirmed: confirmed && due !== null ? (due - now <= LEAST_LEAD_MS ? "stuck" : "waiting") : null,
           }) };
         });
         const weeks = feedWeeks({ cadence, now, weeks: 3, items: items.flatMap((item) => {
@@ -67,9 +68,15 @@ describe("when time alone changes how many posts wait", () => {
     const due = Date.parse("2026-03-06T17:00:00Z");
     const place = (now: number) => classifyPost({
       now, hidden: false, approved: true, postStatus: "approved", dispatch: "sent", provider: { status: "queued", dueAt: new Date(due).toISOString() },
-      dueAt: due, dayAt: due, publishedAt: null, asked: false, held: false, sendingSince: null,
+      dueAt: due, dayAt: due, publishedAt: null, asked: false, held: false, sendingSince: null, confirmed: null,
     });
     const turn = nextTurn({ now: due, items: [place(due)], timezone: "UTC" })!;
     expect([place(turn - 1).status, place(turn).status]).toEqual(["in-buffer", "needs-check"]);
+  });
+  it("announces each moment at which the owner has to hear about a confirmed post", () => {
+    const at = Date.parse("2026-03-10T17:00:00Z");
+    const next = (now: number) => nextTurn({ now, items: [{ status: "confirmed", at }], timezone: "UTC" });
+    const moments = [at - HELD_MS, at - WAITING_MS, at - LEAST_LEAD_MS];
+    expect([at - 100 * HOUR, moments[0], moments[1], moments[2]].map(next)).toEqual([...moments, null]);
   });
 });

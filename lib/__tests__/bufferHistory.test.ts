@@ -75,9 +75,13 @@ describe("reading what was published", () => {
   });
   it("tells an empty post from one whose text did not come back", async () => {
     expect(await readBufferHistory(target, context(page([node("a", { text: "" })])))).toMatchObject({ complete: true, posts: [{ text: "" }] });
-    const missing = await readBufferHistory(target, context(page([node("a", { text: null })])));
+    const missing = await readBufferHistory(target, context(page([node("a", { text: undefined })])));
     expect(missing).toMatchObject({ complete: false, error: "unreadable-rows" });
     expect(missing.posts[0]).not.toHaveProperty("text");
+    // A post with only an image. What was read of it before is not replaced by nothing.
+    const image = await readBufferHistory(target, context(page([node("a", { text: null })])));
+    expect(image.complete).toBe(true);
+    expect(image.posts[0]).not.toHaveProperty("text");
   });
   it("drops a link that is not LinkedIn", async () => {
     const result = await readBufferHistory(target, context(page([node("a", { externalLink: "https://evil.example/x" })])));

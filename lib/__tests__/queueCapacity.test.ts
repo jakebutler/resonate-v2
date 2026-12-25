@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { capacityProjection, type QueueObservation } from "../queueCapacity";
+import { capacityProjection, likelyFree, type QueueObservation } from "../queueCapacity";
 import { readBufferQueue } from "../readBufferQueue";
 import { scheduleToUtcIso, calendarDayOffset } from "../schedules";
 const destination = {
@@ -160,6 +160,43 @@ describe("capacity evidence", () => {
     });
   });
 });
+describe("how many places are probably free some hours after a count", () => {
+  const HOUR = 3_600_000;
+  const at = Date.parse("2035-01-08T16:00:00Z");
+  const post = (id: string, hours: number, channelId = "page") => ({ id, channelId, status: "scheduled", dueAt: new Date(at + hours * HOUR).toISOString() });
+  const none = { channelReserved: 0, organizationReserved: 0 };
+  const free = (posts: QueueObservation["providerPosts"], { hours = 0, own, reserved = none, claims = [] as Parameters<typeof likelyFree>[3], limit = 3 as number | null } = {} as {
+    hours?: number; own?: number; reserved?: typeof none; claims?: Parameters<typeof likelyFree>[3]; limit?: number | null }) =>
+    likelyFree(observation(posts, { checkedAt: at, organizationLimit: limit ?? undefined }), own, reserved, claims, at + hours * HOUR);
+  const claim = (over: Partial<Parameters<typeof likelyFree>[3][number]> = {}) => ({ postId: "p", status: "submitted", channelId: "page", organizationId: "org", ...over });
+
+  it("takes a post as gone some minutes after its time", () => {
+    const posts = [post("a", 1), post("b", 2), post("c", 50)];
+    expect([0, 1, 1.1, 1.2, 2.2, 49].map((hours) => free(posts, { hours }))).toEqual([0, 0, 0, 1, 2, 2]);
+  });
+  it("leaves the place to a post that was late already, or whose time is not known", () => {
+    expect(free([post("a", -1), post("b", 0), { id: "c", channelId: "page", status: "scheduled" }], { hours: 48 })).toBe(0);
+  });
+  it("counts what other accounts have there, and the owner's own number only for this one", () => {
+    const posts = [post("a", 50), post("b", 50, "other")];
+    expect(free(posts)).toBe(1);
+    expect(free(posts, { own: 1 })).toBe(0);
+    expect(free(posts, { limit: 10, own: 4 })).toBe(3);
+    expect(free(posts, { limit: 10, own: 50 })).toBe(8);
+    expect(free(posts, { limit: 5, reserved: { channelReserved: 1, organizationReserved: 2 } })).toBe(1);
+  });
+  it("counts what was sent after the count, once, and until its time", () => {
+    const sent = claim({ providerPostId: "new", dueAt: post("", 5).dueAt });
+    expect(free([post("a", 50)], { claims: [sent] })).toBe(1);
+    expect(free([post("a", 50)], { claims: [sent], hours: 6 })).toBe(2);
+    expect(free([post("a", 50)], { claims: [claim({ providerPostId: "a" })] })).toBe(2);
+    // Nobody knows what came of this one.
+    expect(free([], { claims: [claim()], hours: 48 })).toBe(2);
+    expect(free([], { claims: [claim({ status: "released" }), claim({ organizationId: "else" })] })).toBe(3);
+  });
+  it("finds none when Buffer did not say how many it takes", () => expect(free([], { limit: null, own: 5 })).toBe(0));
+});
+
 describe("bounded provider queue reads", () => {
   function response(data: unknown) {
     return new Response(JSON.stringify({ data }), {

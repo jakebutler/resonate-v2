@@ -22,6 +22,12 @@ export async function sha256(value: string) {
   ).join("");
 }
 export { priorBufferAttempts, priorDispatchHold } from "./bufferAttempts";
+const FULL = "Queue capacity is full or retained for launch reservations.";
+
+/**
+ * Whether this post can have a place now. `besides` is what stops it apart from
+ * a full queue, so that a post never waits for a place that would not help it.
+ */
 export async function dispatchCapacity(
   ctx: QueryCtx | MutationCtx,
   post: Doc<"v2Posts">,
@@ -35,13 +41,11 @@ export async function dispatchCapacity(
       r.status === "reserved" &&
       r.identity === capacity.snapshot?.identity,
   );
-  let reason = capacity.projection.unknown;
-  if (
-    !reason &&
-    (capacity.projection.availableForBacklog ?? 0) + (own ? 1 : 0) <= 0
-  )
-    reason = "Queue capacity is full or retained for launch reservations.";
-  reason ??= exactScheduleHold(post);
+  const { unknown, channelFree, channelReserved, organizationFree, organizationReserved } = capacity.projection;
+  // What is reserved for others does not count for a post with a reservation of its own. But that adds no place to a full queue.
+  const full = !unknown && (own ? Math.min(channelFree ?? 0, organizationFree ?? 0)
+    : Math.min((channelFree ?? 0) - channelReserved, (organizationFree ?? 0) - organizationReserved)) <= 0;
+  let reason = unknown ?? exactScheduleHold(post);
   if (!reason && capacity.constraint?.dailyLimit !== undefined) {
     const limit = capacity.constraint.dailyLimit;
     const localDay = (due: string) =>
@@ -114,7 +118,7 @@ export async function dispatchCapacity(
           "Confirmed daily posting ceiling is full or reserved for this exact date.";
     }
   }
-  return { capacity, reservation: own ?? null, reason };
+  return { capacity, reservation: own ?? null, full, besides: reason, reason: unknown ?? (full ? FULL : reason) };
 }
 export async function releasePin(
   ctx: QueryCtx | MutationCtx,

@@ -20,7 +20,7 @@ export type HistoryPost = {
   channelId: string;
   /** "linkedin": written on LinkedIn itself. "buffer": went out through Buffer. */
   origin: "linkedin" | "buffer";
-  /** Missing when Buffer did not return it. An empty post has an empty text. */
+  /** Missing when Buffer did not return it, or says that there is none: a post can have only an image. */
   text?: string;
   sentAt: number;
   url?: string;
@@ -121,7 +121,7 @@ export async function readBufferHistory(
       for (const edge of result.edges) {
         const post = readPost(edge?.node, wanted);
         if (post) posts.set(post.providerPostId, post);
-        if (post?.text === undefined) unreadable = true;
+        if (!post || (post.text === undefined && edge.node!.text !== null)) unreadable = true;
       }
       if (!result.pageInfo.hasNextPage) return stop(unreadable ? "unreadable-rows" : undefined);
       const cursor = result.pageInfo.endCursor;

@@ -72,6 +72,28 @@ export const feedTables = {
     .index("by_user_brand_and_published", ["userId", "brandId", "publishedId"])
     .index("by_user_brand_and_time", ["userId", "brandId", "at"]),
 
+  /** The owner read exactly this post and wants it sent as soon as Buffer has a place for it. */
+  sendConfirmations: defineTable({
+    userId: v.string(),
+    brandId: brandIdValidator,
+    postId: v.id("v2Posts"),
+    /** What was confirmed. Any later change ends it, also one that is undone again. */
+    post: v.string(),
+    parts: v.string(),
+    dueAt: v.number(),
+    confirmedAt: v.number(),
+    /** When the owner should see something else. Looking again and finding the same is no change. */
+    updatedAt: v.number(),
+    /** The one send it was used for, whatever came of that. */
+    attemptId: v.optional(v.id("v2PublishAttempts")),
+    takenBackAt: v.optional(v.number()),
+    /** Why it cannot go out now, though there may be a place. */
+    held: v.optional(v.object({ check: v.string(), sentence: v.string(), at: v.number() })),
+  })
+    .index("by_post", ["postId"])
+    .index("by_account_and_time", ["userId", "brandId", "dueAt"])
+    .index("by_account_and_change", ["userId", "brandId", "updatedAt"]),
+
   /** The owner looked at a similar published post and said it is a different one. */
   postedAnswers: defineTable({
     userId: v.string(),

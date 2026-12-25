@@ -14,7 +14,7 @@ import { bufferLiveChecks } from "./bufferLiveChecks";
 import { brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
 import { MONTHLY_RESERVE } from "./linkedInHistory";
 
-type Outcome = { ok: boolean; added: number; reason?: string };
+type Outcome = { ok: boolean; added: number; reason?: string; refused?: keyof typeof refusals };
 type Problem = NonNullable<HistoryRead["error"]> | "disconnected";
 type Account = { accountId: Id<"linkedInAccounts">; organizationId: string; channelId: string };
 
@@ -37,32 +37,32 @@ const UNKNOWN_LIMIT_MS = 60 * 60_000;
 const UNKNOWN_REQUESTS = 2;
 
 /**
- * Everything that reads Buffer here: one budget, counted and handed back with
- * the lock, whatever happens.
+ * One budget for a piece of work with Buffer, counted and handed back with the
+ * lock, whatever happens. Without a remembered number the work has two requests,
+ * and calls `learn` after them: that finds out how many are left.
  */
-async function withBuffer<T>(
+export async function withBuffer<T>(
   ctx: ActionCtx,
   runId: string,
   claim: { requests: number; known: boolean },
-  read: (context: ReturnType<typeof bufferAdapterContext>, connected: Awaited<ReturnType<typeof channels>>) => Promise<T>,
+  work: (budget: BufferRequestBudget, learn: () => void) => Promise<T>,
 ) {
   const budget: BufferRequestBudget = {
     remaining: claim.known ? claim.requests : UNKNOWN_REQUESTS, monthlyReserve: MONTHLY_RESERVE,
   };
-  const context = bufferAdapterContext(budget);
+  const learn = () => {
+    if (claim.known) return;
+    const monthly = monthlyWindow(budget);
+    // Without a number, now or remembered, the reserve cannot be kept.
+    if (!monthly) throw new BufferRequestBudgetError();
+    budget.remaining = Math.min(
+      claim.requests - budget.requests!,
+      monthly.remaining - MONTHLY_RESERVE,
+      ...budget.observedWindows!.map((window) => window.remaining),
+    );
+  };
   try {
-    const connected = await channels(context);
-    if (connected && !claim.known) {
-      const monthly = monthlyWindow(budget);
-      // Without a number, now or remembered, the reserve cannot be kept.
-      if (!monthly) throw new BufferRequestBudgetError();
-      budget.remaining = Math.min(
-        claim.requests - budget.requests!,
-        monthly.remaining - MONTHLY_RESERVE,
-        ...budget.observedWindows!.map((window) => window.remaining),
-      );
-    }
-    return await read(context, connected);
+    return await work(budget, learn);
   } finally {
     const result = pollResult(runId, budget);
     await ctx.runMutation(internal.bufferDelivery.finishPoll, {
@@ -73,9 +73,10 @@ async function withBuffer<T>(
   }
 }
 
-async function channels(context: ReturnType<typeof bufferAdapterContext>) {
+async function channels(context: ReturnType<typeof bufferAdapterContext>, learn: () => void) {
   const result = await listBufferLinkedInChannels(context);
   if (!result.ok) return null;
+  learn();
   return result.linkedinChannels.map((row): HistoryChannel & { disconnected: boolean } => ({
     id: String(row.id ?? ""),
     organizationId: String(row.organizationId ?? ""),
@@ -99,13 +100,13 @@ async function resolveLinks(ctx: ActionCtx, accountId: Id<"linkedInAccounts">, r
   }
 }
 
-async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Promise<Outcome> {
+export async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Promise<Outcome> {
   const checks = bufferLiveChecks();
   if (!checks.validation || !checks.credentials)
     return { ok: false, added: 0, reason: "Buffer is not set up on the server." };
   const runId = crypto.randomUUID();
   const begun = await ctx.runMutation(internal.linkedInHistory.begin, { userId, brandId, runId });
-  if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused] };
+  if (!begun.accounts) return { ok: false, added: 0, reason: refusals[begun.refused], refused: begun.refused };
 
   const accounts: Account[] = begun.accounts;
   // Until an account is read to the end, assume the read failed.
@@ -114,7 +115,9 @@ async function importFor(ctx: ActionCtx, userId: string, brandId?: BrandId): Pro
   let added = 0;
   try {
     try {
-      await withBuffer(ctx, runId, begun, async (context, connected) => {
+      await withBuffer(ctx, runId, begun, async (budget, learn) => {
+        const context = bufferAdapterContext(budget);
+        const connected = await channels(context, learn);
         for (const { accountId, organizationId, channelId } of connected ? accounts : []) {
           const channel = connected!.find((c) => c.id === channelId && c.organizationId === organizationId);
           if (!channel || channel.disconnected) {
@@ -151,7 +154,10 @@ const outcome = v.object({ ok: v.boolean(), added: v.number(), reason: v.optiona
 export const importNow = action({
   args: { brandId: brandIdValidator },
   returns: outcome,
-  handler: async (ctx, { brandId }): Promise<Outcome> => importFor(ctx, await requireUserId(ctx), brandId),
+  handler: async (ctx, { brandId }): Promise<Outcome> => {
+    const { ok, added, reason } = await importFor(ctx, await requireUserId(ctx), brandId);
+    return { ok, added, ...(reason ? { reason } : {}) };
+  },
 });
 
 export const runDaily = internalAction({
@@ -173,7 +179,7 @@ export const linkAccounts = internalAction({
     const runId = crypto.randomUUID();
     const claim = await ctx.runMutation(internal.linkedInHistory.beginLinking, { runId });
     if (claim.refused) throw new Error(refusals[claim.refused]);
-    const connected = await withBuffer(ctx, runId, claim, async (_, found) => found);
+    const connected = await withBuffer(ctx, runId, claim, (budget, learn) => channels(bufferAdapterContext(budget), learn));
     if (!connected) throw new Error("Buffer did not return the connected accounts.");
     const results: { brandId: BrandId; result: string }[] = [];
     for (const brandId of brandIds) {

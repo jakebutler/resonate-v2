@@ -9,7 +9,7 @@ const HOUR = 3_600_000;
 const later = now + 48 * HOUR;
 const facts = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   now, hidden: false, approved: true, postStatus: "scheduled", dispatch: "unsent",
-  provider: null, dueAt: later, dayAt: null, publishedAt: null, asked: false, held: false, sendingSince: null, ...over,
+  provider: null, dueAt: later, dayAt: null, publishedAt: null, asked: false, held: false, sendingSince: null, confirmed: null, ...over,
 });
 const at = (ms: number) => new Date(ms).toISOString();
 const is = (over: Partial<FeedFacts>) => { const p = classifyPost(facts(over)); return [p.status, p.need]; };
@@ -79,6 +79,27 @@ describe("one status and one next step per post", () => {
     expect(is({ asked: true, dueAt: now - HOUR })).toEqual(["missed", "answer"]);
     expect(is({ asked: true, dispatch: "sent", provider: { status: "queued", dueAt: at(later) } })).toEqual(["in-buffer", null]);
   });
+  it("tells a confirmed post that waits for a place from one that cannot go", () => {
+    expect(is({ confirmed: "waiting" })).toEqual(["confirmed", null]);
+    expect(is({ confirmed: "stuck" })).toEqual(["confirmed", "held"]);
+    expect(is({ confirmed: "waiting", asked: true })).toEqual(["confirmed", "answer"]);
+    // One that Buffer refused before, and that was confirmed again.
+    expect(is({ confirmed: "waiting", dispatch: "failed" })).toEqual(["confirmed", null]);
+    expect(is({ confirmed: "waiting", dispatch: "failed", held: true })[0]).toBe("needs-check");
+    // Anything that says more goes first.
+    expect(is({ confirmed: "waiting", dueAt: now - HOUR })).toEqual(["missed", "new-date"]);
+    // Failed once, confirmed again, and then its time passed without another try.
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR })).toEqual(["missed", "new-date"]);
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR, asked: true })).toEqual(["missed", "answer"]);
+    expect(is({ confirmed: "missed", dispatch: "failed", dueAt: now - HOUR, held: true })[0]).toBe("needs-check");
+    expect(is({ confirmed: "waiting", dispatch: "failed", dueAt: now - HOUR })).toEqual(["failed", "retry"]);
+    expect(is({ confirmed: "waiting", dueAt: null })[0]).toBe("draft");
+    expect(is({ confirmed: "waiting", hidden: true })[0]).toBe("hidden");
+    expect(is({ confirmed: "waiting", dispatch: "unknown" })[0]).toBe("needs-check");
+    expect(is({ confirmed: "waiting", dispatch: "sent", provider: { status: "queued", dueAt: at(later) } })).toEqual(["in-buffer", null]);
+    expect(feedState({ status: "confirmed", at: later, need: null })).toBe("covered");
+    for (const need of ["held", "answer"] as const) expect(feedState({ status: "confirmed", at: later, need })).toBe("needs-you");
+  });
   it("counts only what goes out by itself as covered", () => {
     const states = (["live", "in-buffer", "not-confirmed", "needs-check", "failed", "missed", "draft", "cancelled", "hidden"] as const)
       .map((status) => feedState({ status, at: now, need: null }));
@@ -104,6 +125,18 @@ describe("the sentence at the top", () => {
     const waiting = [item("b", { status: "not-confirmed", need: "send", at: later + HOUR }), item("a", { status: "not-confirmed", need: "send" })];
     expect(answer([...waiting, item("dup", { status: "missed", need: "answer" })]).action).toEqual({ code: "answer", id: "dup" });
     expect(answer(waiting).action).toEqual({ code: "confirm", ids: ["a", "b"] });
+  });
+  it("then a confirmed post that cannot go, before what still needs a yes", () => {
+    const held = [item("far", { status: "confirmed", need: "held", at: later + 480 * HOUR }), item("near", { status: "confirmed", need: "held" })];
+    const rest = [item("b", { status: "not-confirmed", need: "send" }), item("w", { status: "confirmed" }), item("w2", { status: "confirmed", at: later + 480 * HOUR })];
+    const result = answer([...held, ...rest]);
+    expect(result.action).toEqual({ code: "held", id: "near" });
+    expect(result.counts).toMatchObject({ held: 2, confirmed: 1, notConfirmed: 1, waiting: 3 });
+    expect(answerWords(result, (id) => id)).toMatchObject({ sentence: "2 posts cannot go out as they are", button: "See why" });
+    // What waits by itself asks for nothing, and its day is covered.
+    const day = item("2026-02-10", { status: "confirmed", at: Date.parse("2026-02-10T09:00:00Z") });
+    expect(answer([day], full.filter((d) => d !== "2026-02-10"))).toMatchObject({ action: { code: "none", through: "2026-02-17" }, counts: { waiting: 0, open: 0 } });
+    expect(answer([item("dup", { status: "missed", need: "answer" }), ...held]).action).toEqual({ code: "answer", id: "dup" });
   });
   it("offers missed posts for open days, otherwise the first open day", () => {
     expect(answer([item("m", { status: "missed", need: "new-date", at: now - HOUR })]).action).toEqual({ code: "review-missed", count: 1 });

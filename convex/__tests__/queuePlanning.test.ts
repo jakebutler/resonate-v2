@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "../schema";
 import { api, internal } from "../_generated/api";
+import { dispatchCapacity } from "../queueDispatch";
 import { destinationIdentity } from "../../lib/bufferContracts";
 import { blogEditorialFingerprint } from "../../lib/blogContract";
 import {
@@ -103,6 +104,19 @@ async function fixture() {
   return { t, user, seriesId, posts, reservations, identity, destination };
 }
 describe("durable queue planning", () => {
+  it("gives the last place to a post that has a reservation, also when more are reserved, and to no other", async () => {
+    const { t, posts, identity } = await fixture();
+    const reasons = async (used: number) => {
+      await t.mutation(internal.queuePlanning.record, { userId: "editor", brandId: "corvo", observation: {
+        identity, channelId: "page", organizationId: "org", checkedAt: Date.now(), complete: true, organizationLimit: 10,
+        providerPosts: Array.from({ length: used }, (_, n) => ({ id: `in-buffer-${n}`, channelId: "page", status: "scheduled", dueAt: `2030-11-${String(n + 10)}T17:00:00Z` })),
+      } });
+      return t.run(async (ctx) => Promise.all(posts.slice(0, 3).map(async ({ postId }) => (await dispatchCapacity(ctx, (await ctx.db.get(postId as never))!)).reason)));
+    };
+    const full = "Queue capacity is full or retained for launch reservations.";
+    expect(await reasons(9)).toEqual([null, null, full]);
+    expect(await reasons(10)).toEqual([full, full, full]);
+  });
   it("permits eight backlog posts, persists holds and rejects foreign ownership", async () => {
     const { t, user, reservations } = await fixture();
     const plan = await user.query(api.queuePlanning.plan, { brandId: "corvo" });
