@@ -13,7 +13,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { NOTE_LENGTH } from "@/lib/feed/newPost";
 import { marksArticles, otherAccounts } from "@/lib/feed/accounts";
 import { MOST_DATES } from "@/lib/feed/schedule";
-import { dayWords, dollarWords, lastWords, posts, weekWords } from "@/lib/feed/words";
+import { dateWords, dayWords, dollarWords, lastWords, posts, weekWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
 import { nothingMarked, type Article, type BrandId, type Overview } from "./types";
 import { useReturnFocus } from "./useReturnFocus";
@@ -97,7 +97,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const [ideaId, setIdeaId] = useState(request.ideaId ?? "");
   const [ideaTitle, setIdeaTitle] = useState("");
   const [note, setNote] = useState(request.note ?? "");
-  const [campaign, setCampaign] = useState(request.campaign ?? false);
+  const [goesWith, setGoesWith] = useState(request.goesWith ?? []);
   const [all, setAll] = useState(false);
   /** The order that something else was chosen after. What was said about it does not go for that. */
   const [changed, setChanged] = useState(() => (request.changed ? own?.args.requestId : undefined));
@@ -110,7 +110,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const locked = busy || unclear;
 
   const article = find(articleId);
-  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note, campaign, changed: own !== undefined && changed === own.args.requestId }, title: article?.title ?? "" }));
+  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note, goesWith, changed: own !== undefined && changed === own.args.requestId }, title: article?.title ?? "" }));
   const open = openDays(page);
   const at = open.find((d) => d.day === day)?.at;
   const sections = options?.sections ?? [];
@@ -118,12 +118,15 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const start = picked ?? choices[0];
   const idea = start === "idea" ? options?.ideas.find(({ id }) => id === ideaId) : undefined;
   const ready = start !== undefined && choices.includes(start) && (start !== "idea" || idea);
-  /** The other account has a post about this article near this day. An older server knows of no such days. */
-  const near = (at?: number) => at !== undefined && Boolean(article?.together?.includes(at));
+  /** What the other account posts about this article near a day that is free otherwise. An older server knows of no such days. */
+  const near = (at?: number) => article?.together?.find((day) => day.at === at)?.posts;
+  const partners = near(at);
+  // It was said about certain posts, and says nothing about another one that is near.
+  const agreed = Boolean(partners?.every(({ id }) => goesWith.includes(id)));
   const other = otherAccounts[brandId]?.name;
   // A draft that was ordered can have taken its day itself.
   const dayProblem = !day || locked ? undefined : at === undefined ? "This day is not open any more. Choose another one."
-    : near(at) ? campaign ? undefined : `There is a post about this article on ${other} less than two weeks from this day. Choose another day, or say that the two belong together.`
+    : partners ? agreed ? undefined : `There is a post about this article on ${other} less than two weeks from this day. Choose another day, or say that they belong together.`
     : article && !article.days.includes(at) ? "Another post about this article is less than 60 days from this day. Choose another day." : undefined;
   const waiting = page.candidates.filter((candidate) => candidate.articleIds.includes(articleId));
   // What was picked stays in sight when only a few are shown.
@@ -134,7 +137,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
     setArticleId(id);
     setPicked(undefined);
     setAll(false);
-    setCampaign(false);
+    setGoesWith([]);
     onChange();
     if (day && !(at !== undefined && next?.days.includes(at))) setDay(firstDay(page, next));
   };
@@ -149,7 +152,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
     onWrite({
       args: {
         brandId, articleId: article.id, start: from, note, requestId: crypto.randomUUID(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}), ...(campaign && near(at) ? { campaign } : {}),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}), ...(partners && agreed ? { goesWith: partners.map(({ id }) => id) } : {}),
       },
       title: article.title, from: request,
     });
@@ -187,10 +190,12 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
           </optgroup>)}
         </select>
       </FormField>
-      {(near(at) || (locked && campaign)) && <label className="flex cursor-pointer items-start gap-3">
-        <input type="checkbox" className="mt-1 accent-rs-action" disabled={locked} checked={campaign} onChange={(event) => { setCampaign(event.target.checked); onChange(); }} />
-        <span className="min-w-0"><span className="block font-medium">The two posts belong together</span>
-          <span className="block text-rs-sm text-rs-ink-muted">They promote the article at the same time, so they can go out close together, even on one day.</span></span>
+      {(partners || (locked && goesWith.length > 0)) && <label className="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" className="mt-1 accent-rs-action" disabled={locked} checked={locked ? goesWith.length > 0 : agreed}
+          onChange={(event) => { setGoesWith(event.target.checked ? partners!.map(({ id }) => id) : []); onChange(); }} />
+        <span className="min-w-0"><span className="block font-medium">{partners && partners.length > 1 ? "These posts belong together" : "The two posts belong together"}</span>
+          <span className="block text-rs-sm text-rs-ink-muted">{partners && `About this article on ${other}: ${partners.map((post) => dateWords(post.at, page.cadence.timezone)).join(" and ")}. `}
+            Posts that promote it at the same time can go out close together, even on one day.</span></span>
       </label>}
       {personal && noteField}
       {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and open it again. Your note is kept.</Notice>

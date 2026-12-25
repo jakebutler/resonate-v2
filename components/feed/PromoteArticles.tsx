@@ -23,7 +23,7 @@ export function PromoteArticles({ brandId, page, more, onWrite }: { brandId: Bra
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 font-medium break-words">{article.title}</p>
           <p className="text-rs-sm text-rs-ink-muted">{lastWords(article, page.now, page.cadence.timezone)}
-            {!article.days.length && `. Every open day is near a post on ${otherAccounts[brandId]?.name}`}</p>
+            {!article.days.length && `. The days it can still get are near a post on ${otherAccounts[brandId]?.name}`}</p>
         </div>
         <Button size="sm" variant="secondary" aria-label={`Write a post about ${article.title}`} onClick={() => onWrite(article.id)}>Write a post</Button>
       </li>)}

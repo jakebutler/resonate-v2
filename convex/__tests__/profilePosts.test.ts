@@ -58,13 +58,16 @@ async function setup(transactionLimits = false) {
   } as never));
   const asked: { messages: { content: string }[] }[] = [];
   const answers: unknown[] = [];
+  const f = { during: undefined as undefined | (() => Promise<unknown>) };
   vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
     asked.push(JSON.parse(String(init.body)));
+    await f.during?.();
+    if (answers[0] === "broken") { answers.shift(); return new Response("no", { status: 500 }); }
     return Response.json({ choices: [{ message: { content: JSON.stringify(answers.shift()) } }] });
   });
   const mark = (articleId: Id<"v2Posts">, marked = true, who = user) => who.mutation(api.feed.markArticle, { brandId: "personal", articleId, marked });
   const overview = (brandId: Brand = "personal") => user.query(api.feed.overview, { brandId, timezone: zone });
-  const write = async (articleId: Id<"v2Posts">, over: { day?: string; campaign?: boolean; note?: string } = {}) => {
+  const write = async (articleId: Id<"v2Posts">, over: { day?: string; goesWith?: string[]; note?: string } = {}) => {
     const { sections } = await user.query(api.articlePosts.options, { brandId: "personal", articleId, timezone: zone });
     return user.action(api.articlePosts.write, {
       brandId: "personal", articleId, start: { kind: "section", key: sections[0].key }, note: "", timezone: zone, requestId: `r${++count}`, ...over,
@@ -77,7 +80,7 @@ async function setup(transactionLimits = false) {
   const leave = (brandId: Brand) => t.run(async (ctx) => {
     for (const row of await ctx.db.query("v2BrandMemberships").collect()) if (row.brandId === brandId) await ctx.db.delete(row._id);
   });
-  return { t, user, article, post, publish, asked, answers, mark, overview, write, get, accept, leave };
+  return Object.assign(f, { t, user, article, post, publish, asked, answers, mark, overview, write, get, accept, leave });
 }
 type Page = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["overview"]>>;
 const refusal = (message: RegExp) => expect.objectContaining({ data: expect.objectContaining({ code: "FEED_REFUSED", message: expect.stringMatching(message) }) });
@@ -178,10 +181,11 @@ describe("two accounts about one article", () => {
     let page = await f.overview();
     expect(page.articles).toMatchObject([{ lastAt: null, together: [] }]);
     expect(daysOf(page, page.articles[0].days)).toEqual(["2026-02-04", "2026-02-11", "2026-02-18"]);
-    await f.post("corvo", tide, "2026-02-12");
+    const near = await f.post("corvo", tide, "2026-02-12");
     page = await f.overview();
     expect(daysOf(page, page.articles[0].days)).toEqual([]);
-    expect(daysOf(page, page.articles[0].together)).toEqual(["2026-02-04", "2026-02-11", "2026-02-18"]);
+    expect(daysOf(page, page.articles[0].together.map(({ at }) => at))).toEqual(["2026-02-04", "2026-02-11", "2026-02-18"]);
+    expect(page.articles[0].together[0].posts).toEqual([{ id: near, at: Date.parse("2026-02-12T17:00:00Z") }]);
     expect(page.writing).toEqual([]);
     await expect(f.write(tide, { day: "2026-02-11" })).rejects.toEqual(refusal(/on the Corvo Labs page less than two weeks/));
     expect(f.asked).toEqual([]);
@@ -202,10 +206,10 @@ describe("two accounts about one article", () => {
     await f.mark(tide);
     const page = await f.post("corvo", tide, "2026-02-11");
     f.answers.push({ content: draft("first tide") });
-    const { postId, dated } = await f.write(tide, { day: "2026-02-11", campaign: true });
+    const { postId, dated } = await f.write(tide, { day: "2026-02-11", goesWith: [page] });
     expect(dated).toBe(true);
     expect(await f.get(postId)).toMatchObject({ brandId: "personal", goesWith: [page], scheduledDate: "2026-02-11" });
-    expect((await f.user.query(api.articlePosts.orders, {}))[0].args).toMatchObject({ day: "2026-02-11", campaign: true });
+    expect((await f.user.query(api.articlePosts.orders, {}))[0].args).toMatchObject({ day: "2026-02-11", goesWith: [page] });
     // They stay together when either gets another date.
     await expect(f.accept("personal", postId, "2026-02-19")).resolves.toEqual({ moved: 1 });
     await expect(f.accept("corvo", page, "2026-02-18")).resolves.toEqual({ moved: 1 });
@@ -214,7 +218,50 @@ describe("two accounts about one article", () => {
     await expect(f.accept("corvo", other, "2026-03-04")).rejects.toEqual(refusal(/on your own profile within two weeks/));
     await expect(f.accept("corvo", other, "2026-03-05")).resolves.toEqual({ moved: 1 });
     // The 60 days on the profile itself are not waived.
-    await expect(f.write(tide, { day: "2026-04-15", campaign: true })).rejects.toEqual(refusal(/less than 60 days/));
+    await expect(f.write(tide, { day: "2026-04-15", goesWith: [page] })).rejects.toEqual(refusal(/less than 60 days/));
+  });
+
+  it("only go together with the posts that the owner said it about", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    await f.mark(tide);
+    const first = await f.post("corvo", tide, "2026-02-03");
+    const second = await f.post("corvo", tide, "2026-02-20");
+    const { together } = (await f.overview()).articles[0];
+    expect(together.map(({ posts }) => posts.map(({ id }) => id))).toEqual([[first], [first, second], [second]]);
+    for (const goesWith of [[], [first], ["something else"]])
+      await expect(f.write(tide, { day: "2026-02-11", goesWith })).rejects.toEqual(refusal(/say that they belong together/));
+    expect(f.asked).toEqual([]);
+    // While it is being written, that post moves away and another one comes near.
+    f.during = () => f.t.run(async (ctx) => {
+      for (const [postId, scheduledDate] of [[first, "2026-03-10"], [second, "2026-02-12"]] as const) await ctx.db.patch(postId, { scheduledDate });
+    });
+    f.answers.push({ content: draft("first tide") });
+    const { postId, dated } = await f.write(tide, { day: "2026-02-04", goesWith: [first] });
+    expect(dated).toBe(false);
+    expect((await f.get(postId))!.goesWith).toEqual([first]);
+    await expect(f.accept("personal", postId, "2026-02-04")).rejects.toEqual(refusal(/on the Corvo Labs page within two weeks/));
+  });
+
+  it("count from the day Buffer really sent something, also before it is found on LinkedIn", async () => {
+    const f = await setup();
+    const tide = await f.article("tide");
+    await f.mark(tide);
+    const late = await f.post("corvo", tide, "2026-01-10", { status: "published" });
+    await f.t.run(async (ctx) => {
+      const intent = (await ctx.db.query("v2PublishingIntents").collect()).find(({ postId }) => postId === late)!;
+      const post = (await ctx.db.get(late))!;
+      const lastAttemptId = await ctx.db.insert("v2PublishAttempts", {
+        postId: late, intentId: intent._id, userId: "owner", providerId: "buffer", idempotencyKey: "late", status: "success", retryCount: 0, sanitizedResponse: {}, providerPostId: "b1", createdAt: NOW - 25 * DAY, updatedAt: NOW,
+        submissionSnapshot: { postId: late, brandId: "corvo", channelId: "linkedin", title: post.title, content: post.content, scheduledDate: "2026-01-10", scheduledTime: "09:00", timezone: zone },
+      });
+      await ctx.db.insert("v2ProviderStates", {
+        postId: late, intentId: intent._id, providerId: "buffer", providerPostId: "b1", lastAttemptId, simulated: false, status: "published", publishedAt: new Date(NOW - DAY).toISOString(), createdAt: NOW, updatedAt: NOW,
+      });
+    });
+    expect((await f.overview("corvo")).items.find(({ id }) => id === late)).toMatchObject({ status: "live", at: NOW - DAY });
+    expect(daysOf(await f.overview(), (await f.overview()).articles[0].days)).toEqual(["2026-02-18"]);
+    await expect(f.write(tide, { day: "2026-02-04" })).rejects.toEqual(refusal(/less than two weeks/));
   });
 
   it("still belong together once one of them is found on LinkedIn", async () => {
@@ -224,7 +271,7 @@ describe("two accounts about one article", () => {
     // Posted on the page by hand, and only known from the import.
     const copy = await f.publish("corvo", "Read this: https://example.com/tide", NOW - DAY);
     f.answers.push({ content: draft("first tide") });
-    const { postId } = await f.write(tide, { day: "2026-02-04", campaign: true });
+    const { postId } = await f.write(tide, { day: "2026-02-04", goesWith: [copy] });
     expect((await f.get(postId))!.goesWith).toEqual([copy]);
     await expect(f.accept("personal", postId, "2026-02-05")).resolves.toEqual({ moved: 1 });
     // The other way round: the page's next post was written for the one on the profile, which is out now.
@@ -258,7 +305,8 @@ describe("two accounts about one article", () => {
     await f.post("corvo", tide, "2026-03-21");
     await f.t.run(async (ctx) => { await ctx.db.patch(old, { archivedAt: NOW }); });
     await f.post("corvo", null, "2026-03-22");
-    expect(await f.overview()).toMatchObject({ complete: false, articles: [], writing: [] });
+    await f.post("personal", tide, undefined, { approvalState: "approved" });
+    expect(await f.overview()).toMatchObject({ complete: false, articles: [], writing: [], suggestions: [] });
     await expect(f.write(tide, { day: "2026-02-26" })).rejects.toEqual(refusal(/more posts on the Corvo Labs page than can be checked/));
     const mine = await f.post("personal", null);
     await expect(f.accept("personal", mine, "2026-02-26")).rejects.toEqual(refusal(/more posts than can be checked/));
@@ -297,11 +345,16 @@ describe("a draft for the personal profile", () => {
     const f = await setup();
     const tide = await f.article("tide");
     const long = draft("first tide", walk.repeat(4));
-    f.answers.push({ content: long }, { content: long });
-    const { postId } = await f.write(tide);
-    expect(f.asked).toHaveLength(2);
-    expect(f.asked[1].messages.at(-1)!.content).toMatch(/The draft has \d{3} words\. It has to have 120 to 200\./);
-    expect((await f.get(postId))!.content).toContain(walk.repeat(5).trim());
+    // It is paid for, so it is not lost when the second try brings nothing.
+    for (const second of [{ content: long }, { content: "" }, "broken"]) {
+      f.asked.length = 0;
+      f.answers.push({ content: long }, second);
+      const { postId } = await f.write(tide);
+      expect(f.asked).toHaveLength(2);
+      expect(f.asked[1].messages.at(-1)!.content).toMatch(/The draft has \d{3} words\. It has to have 120 to 200\./);
+      expect((await f.get(postId))!.content).toContain(walk.repeat(5).trim());
+      await f.t.run((ctx) => ctx.db.delete(postId));
+    }
   });
 
   it("belongs to its article in the editor too", async () => {

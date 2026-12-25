@@ -8082,3 +8082,51 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/profile-article-posts
+
+## 12/24/2026 23:58:14 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/PromoteArticles.tsx
+- M	components/feed/WritePanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	components/feed/useWriting.ts
+- M	convex/__tests__/profilePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/feedTables.ts
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- M	lib/feed/draftChecks.ts
+- M	lib/feed/newPost.ts
+- M	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/PromoteArticles.tsx
+- M  components/feed/WritePanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  components/feed/useWriting.ts
+- M  convex/__tests__/profilePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/feedTables.ts
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- M  lib/feed/draftChecks.ts
+- M  lib/feed/newPost.ts
+- M  lib/feed/suggest.ts
+
+### Branch
+
+- feat/profile-article-posts

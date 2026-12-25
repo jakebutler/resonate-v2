@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { looksAlreadyPosted } from "../alreadyPosted";
-import { orderCandidates, restHold, suggestForDays, type Candidate } from "../suggest";
+import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate } from "../suggest";
 
 const DAY = 86_400_000;
 const now = 1000 * DAY;
@@ -47,6 +47,10 @@ describe("what goes on an open day", () => {
     // Either of the two can be the one that was written for the other, and it can be known by its copy.
     expect(restHold({ ...about, goesWith: ["copy"] }, now, there)).toBeNull();
     expect(restHold({ ...about, id: "mine" }, now, [{ ...there[0], goesWith: ["mine"] }])).toBeNull();
+    // Its copy on LinkedIn is the same post.
+    const both = [...there, { articleId: "a", at: now + DAY, elsewhere: true, ids: ["copy", "post"] }, { articleId: "a", at: now + 2 * DAY, elsewhere: true, ids: ["next"] }, { articleId: "a", at: now }];
+    expect(nearElsewhere(about, now + 14 * DAY, both).map(({ ids }) => ids![0])).toEqual(["copy", "next"]);
+    expect(nearElsewhere(about, now, both).map(({ ids }) => ids![0])).toEqual(["post", "next"]);
     // It says nothing about a third post, or about this account itself.
     expect(restHold({ ...about, id: "mine", goesWith: ["another"] }, now, [{ ...there[0], goesWith: ["another"] }])).toBe(now + 14 * DAY);
     expect(restHold({ ...about, goesWith: ["post"] }, now + 5 * DAY, [{ articleId: "a", at: now, ids: ["post"] }])).toBe(now + 60 * DAY);

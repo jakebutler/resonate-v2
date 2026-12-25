@@ -8,8 +8,8 @@ import { writingFailure } from "@/lib/feed/refusal";
 /** What the writing form opens with. */
 export type WriteRequest = {
   articleId?: string; day?: string; picked?: string; ideaId?: string; note?: string;
-  /** It goes together with a post on the owner's other account. */
-  campaign?: boolean;
+  /** The posts on the owner's other account that it goes together with. */
+  goesWith?: string[];
   /** Something else was chosen since the last answer, so what was said then does not go for this. */
   changed?: boolean;
 };
@@ -39,8 +39,8 @@ const withAnswer = (job: Job, there?: Stored): Job =>
   (!there || job.state === "unsent" || over(job) ? job : { ...there, args: job.args, from: job.from, instead: job.instead });
 const same = (id: string) => ({ args }: { args: { requestId: string } }) => args.requestId === id;
 /** Everything that was filled in for an order. */
-const ordered = ({ args: { articleId, day = "", start, note, campaign } }: Order): WriteRequest => ({
-  articleId, day, note, campaign,
+const ordered = ({ args: { articleId, day = "", start, note, goesWith } }: Order): WriteRequest => ({
+  articleId, day, note, goesWith,
   ...(start.kind === "idea" ? { picked: "idea", ideaId: start.ideaId } : { picked: start.kind === "article" ? `article:${start.articleId}` : `section:${start.key}` }),
 });
 

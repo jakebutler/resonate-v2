@@ -1,7 +1,7 @@
 import { feedAnswer } from "../../../lib/feed/answer";
 import { feedState, type FeedNeed, type FeedStatus } from "../../../lib/feed/classify";
 import { feedWeeks, MOST_DATES, type FeedCadence } from "../../../lib/feed/schedule";
-import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../../../lib/feed/suggest";
+import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../../../lib/feed/suggest";
 import { scheduleToUtcIso } from "../../../lib/schedules";
 import { SyncMutationFailure } from "../mockConvexSync";
 import { effectiveLimit } from "../../../lib/queueCapacity";
@@ -45,7 +45,7 @@ export type QueueFeedFixture = {
   noWriting: string | null;
   /** The articles the owner marked for the personal profile, and what the company page posts about them. */
   marked: string[];
-  elsewhere: { articleId: string; at: number }[];
+  elsewhere: { articleId: string; at: number; ids: string[] }[];
   refuse?: { message: string; postId?: string };
   push: () => void;
 };
@@ -122,7 +122,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       const days = fits(promotions);
       return {
         candidate, id, title, lastAt: before.length ? Math.max(...before) : null,
-        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days, together: fits(own).filter((day) => !days.includes(day)),
+        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days, together: fits(own).filter((day) => !days.includes(day)).map((day) => ({ at: day, posts: nearElsewhere(candidate, day, promotions).map((post) => ({ id: post.ids![0], at: post.at })) })),
       };
     });
     const all = suggestForDays({ openAt, promotions, now: QUEUE_NOW, candidates: [

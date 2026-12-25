@@ -70,6 +70,12 @@ export function restHold(
   return near.length ? Math.max(...near.map((p) => p.at + rest(p))) : null;
 }
 
+/** The posts on the other account that are too close to that day, each of them once. */
+export function nearElsewhere(candidate: Parameters<typeof restHold>[0], at: number, promotions: readonly Promotion[]) {
+  return promotions.filter((p) => p.elsewhere && restHold(candidate, at, [p]) !== null)
+    .filter(({ ids }, index, all) => !all.slice(0, index).some((other) => other.ids?.some((id) => ids?.includes(id))));
+}
+
 /** Existing posts first, then articles. Inside each: no known promotion, then longest ago, then oldest. */
 export function orderCandidates(candidates: readonly Candidate[], promotions: readonly Promotion[], now: number) {
   const last = (c: Candidate) => lastBefore(promotions, c, now) ?? 0;

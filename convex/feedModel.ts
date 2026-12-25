@@ -161,9 +161,16 @@ export async function loadFeed(
   const joined = new Map([...out].reverse().flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
   const [archive, confirmationOf] = await Promise.all([archiveVisibility(ctx, userId, mine), openConfirmations(ctx, userId, brandId)]);
   const all = mine.filter((post) => post.channelId === "linkedin");
-  // One that went out late, or was posted by hand, can have an old date or none.
-  const lately = near && new Set([...recent.filter((row) => row.sentAt >= near.since), ...receipts.filter(({ _id }) => known.get(_id)!.at >= near.since)].map(({ postId }) => postId));
-  const from = (post: Post) => (lately?.has(post._id) ? now : dueAt(post) ?? dayAt(post) ?? 0);
+  const planned = (post: Post) => dueAt(post) ?? dayAt(post) ?? 0;
+  // One that Buffer sent late, or that was posted by hand, can have an old date or none.
+  const lately = new Set<string>();
+  if (near) {
+    const old = new Set(all.filter((post) => planned(post) < near.since).map(({ _id }) => _id));
+    await Promise.all(copies.map(async ({ postId, read }) => {
+      if (postId && old.has(postId) && ((await read(ctx))?.sentAt ?? 0) >= near.since) lately.add(postId);
+    }));
+  }
+  const from = (post: Post) => (lately.has(post._id) ? now : planned(post));
   // What the owner put away takes no room here. Only its own panel still reads it.
   const linkedIn = all.filter((post) => (post.archivedAt === undefined || post._id === also) && (!near || from(post) >= near.since))
     .sort((a, b) => (near ? Math.abs(from(a) - now) - Math.abs(from(b) - now) : distance(a, now) - distance(b, now)) || b._creationTime - a._creationTime);

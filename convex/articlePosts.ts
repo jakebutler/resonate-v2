@@ -5,7 +5,7 @@ import { articleSections, plainText, topicWords, usedShares } from "../lib/feed/
 import {
   checkNewPost, likeness, newPostBody, NOTE_LENGTH, PERSON_WORDS, problemWords, withArticleLink, wordsOff, type Start,
 } from "../lib/feed/newPost";
-import { restHold, type Promotion } from "../lib/feed/suggest";
+import { nearElsewhere, restHold } from "../lib/feed/suggest";
 import { reviewRevision } from "../lib/humanizer/guard";
 import { detect } from "../lib/humanizer/patterns";
 import { revisionBody } from "../lib/humanizer/revision";
@@ -136,26 +136,25 @@ async function startOf(ctx: Reader, feed: Feed, article: Post, start: Run["start
   return { kind: "idea", title: idea!.sourceTitle ?? "", text };
 }
 
-type Partners = NonNullable<Post["goesWith"]>;
-/** Why this article gets no post on that day, or when exactly it would go out, and the posts on the other account that it then goes together with. */
-async function placeOn(ctx: Reader, feed: Feed, { articleId, campaign }: Pick<Run, "articleId" | "campaign">, day: string): Promise<{ at: number; goesWith: Partners } | { problem: string; goesWith?: Partners }> {
+/** Why this article gets no post on that day, or when exactly it would go out, and which of the posts it goes with are near then. */
+async function placeOn(
+  ctx: Reader, feed: Feed, { articleId, goesWith = [] }: Pick<Run, "articleId" | "goesWith">, day: string,
+): Promise<{ at: number; goesWith: string[] } | { problem: string }> {
   const at = dueAt({ scheduledDate: day, scheduledTime: feed.cadence.time, timezone: feed.cadence.timezone });
   if (at === null || at <= feed.now) return { problem: "This day has passed. Choose another one." };
   const post = { kind: "promote" as const, articleIds: [articleId] };
-  const tooSoon = (list: readonly Promotion[]) => restHold(post, at, list) !== null;
-  const there = await promotionsElsewhere(ctx, feed);
-  const near = there.list.filter((one) => tooSoon([one]));
-  // Kept also when the draft gets no day after all: it still belongs with them.
-  const goesWith = campaign ? [...new Set(near.flatMap(({ ids }) => ids ?? []))] as Partners : [];
   if (feedItems(feed).some((item) => item.state !== "past" && feedDay(feed, item.at) === feedDay(feed, at)))
-    return { problem: "Another post already goes out on that day.", goesWith };
-  if (tooSoon(promotions(feed)))
-    return { problem: "Another post about this article is less than 60 days from that day.", goesWith };
+    return { problem: "Another post already goes out on that day." };
+  if (restHold(post, at, promotions(feed)) !== null)
+    return { problem: "Another post about this article is less than 60 days from that day." };
+  const there = await promotionsElsewhere(ctx, feed);
   if (!there.complete)
-    return { problem: `There are more posts on ${otherAccounts[feed.brandId]!.name} than can be checked at once, so one of them may be too close to that day. Write this post without a day.`, goesWith };
-  if (near.length && !campaign)
-    return { problem: `There is a post about this article on ${otherAccounts[feed.brandId]!.name} less than two weeks from that day. Choose another day, or say that the two belong together.` };
-  return { at, goesWith };
+    return { problem: `There are more posts on ${otherAccounts[feed.brandId]!.name} than can be checked at once, so one of them may be too close to that day. Write this post without a day.` };
+  const near = nearElsewhere(post, at, there.list).map(({ ids = [] }) => ids);
+  // The owner only spoke about the posts that were on the screen.
+  if (near.some((ids) => !ids.some((id) => goesWith.includes(id))))
+    return { problem: `There is a post about this article on ${otherAccounts[feed.brandId]!.name} less than two weeks from that day. Choose another day, or say that they belong together.` };
+  return { at, goesWith: near.flat() };
 }
 
 /** Everything the writing panel offers for one article. */
@@ -210,8 +209,8 @@ const requestArgs = {
   brandId: brandIdValidator, articleId: v.id("v2Posts"), start: startValidator, note: v.string(),
   /** Without one, the draft waits for a day. */
   day: v.optional(v.string()),
-  /** It goes together with a post about the same article on the owner's other account. */
-  campaign: v.optional(v.boolean()),
+  /** The posts about the same article on the owner's other account that it goes together with. */
+  goesWith: v.optional(v.array(v.string())),
   timezone: v.optional(v.string()),
   /** One click, for good. Asking again with it gives the same result and is never paid for twice. */
   requestId: v.string(),
@@ -242,10 +241,10 @@ export const claim = internalMutation({
     const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
     if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
     for (const run of runs.drafts) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
-    const { brandId, articleId, start, day, campaign, timezone, requestId } = args;
+    const { brandId, articleId, start, day, timezone, requestId } = args;
     const runId = await ctx.db.insert("articlePostRuns", {
       userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: oneCall(), calls: 1,
-      ...(day === undefined ? {} : { day }), ...(campaign ? { campaign } : {}), ...(timezone === undefined ? {} : { timezone }),
+      ...(day === undefined ? {} : { day }), ...(place?.goesWith.length ? { goesWith: place.goesWith } : {}), ...(timezone === undefined ? {} : { timezone }),
     });
     return { runId, body };
   },
@@ -273,15 +272,16 @@ async function end(ctx: MutationCtx, run: Run, problem: string) {
 
 /** Looks at what came back, and says what the second call is for: another try, an edit, or nothing. */
 export const check = internalMutation({
-  args: { runId: v.id("articlePostRuns"), value: v.any() },
-  returns: v.union(refusedValidator, v.object({ again: v.string() }), v.object({ content: v.string(), edit: v.union(v.string(), v.null()) })),
-  handler: async (ctx, { runId, value }) => {
+  /** kept: an earlier draft that was only too short or too long. */
+  args: { runId: v.id("articlePostRuns"), value: v.any(), kept: v.optional(v.string()) },
+  returns: v.union(refusedValidator, v.object({ again: v.string(), kept: v.optional(v.string()) }), v.object({ content: v.string(), edit: v.union(v.string(), v.null()) })),
+  handler: async (ctx, { runId, value, kept }) => {
     const now = await current(ctx, runId);
     if (now.refused !== undefined) return end(ctx, now.run, now.refused);
     const { run, from, voice, service } = now;
     const checked = checkNewPost(value, { ...from, brandId: run.brandId });
     const last = run.calls >= CALLS;
-    if (!checked.ok && last) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
+    if (!checked.ok && last) return kept ? { content: kept, edit: null } : end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
     // It is paid for, so after the last try a wrong length or word does not throw it away. The page points it out.
     if (checked.ok && last) return { content: checked.content, edit: null };
     const words = checked.ok && run.brandId === "personal" ? wordsOff(checked.content) : null;
@@ -290,7 +290,7 @@ export const check = internalMutation({
     if (checked.ok && !problem && !findings.length) return { content: checked.content, edit: null };
     await ctx.db.patch(runId, { spentCents: run.spentCents + oneCall(), calls: run.calls + 1 });
     if (checked.ok && !problem) return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
-    return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problem! } }) };
+    return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problem! } }), ...(checked.ok ? { kept: checked.content } : {}) };
   },
 });
 
@@ -309,8 +309,7 @@ export const store = internalMutation({
     const checked = checks.find((one) => one.ok);
     if (!checked?.ok) return end(ctx, run, "The draft could not be used. Nothing was saved. Try again.");
     // It is paid for, so a day that was taken meanwhile does not throw it away.
-    const place = run.day === undefined ? null : await placeOn(ctx, feed, run, run.day);
-    const dated = place !== null && "at" in place;
+    const dated = run.day !== undefined && "at" in (await placeOn(ctx, feed, run, run.day));
     const { postId } = await createCanonicalPost(ctx, userId, {
       brandId, channelId: "linkedin", title: firstLine(checked.content), content: withArticleLink(checked.content, url), timezone: feed.cadence.timezone,
       ...(dated ? { scheduledDate: run.day, scheduledTime: feed.cadence.time } : {}),
@@ -319,7 +318,7 @@ export const store = internalMutation({
     await ctx.db.patch(postId, {
       companionLink: { articlePostId: articleId, placement: "body", canonicalUrl: url, resolvedPlacement: "body" },
       repeatsArticle: true,
-      ...(place?.goesWith?.length ? { goesWith: place.goesWith } : {}),
+      ...(run.goesWith ? { goesWith: run.goesWith as Post["goesWith"] } : {}),
       ...(checked === checks[0] ? { humanizer } : {}),
     });
     if (start.kind === "idea") {
@@ -346,12 +345,12 @@ export const orders = query({
     const runs = await ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", now - TOLD_FOR))
       .order("desc").filter((q) => q.neq(q.field("closed"), true)).take(50);
     return Promise.all(runs.map(async (run) => {
-      const { brandId, articleId, start, note, day, campaign, timezone, requestId } = run;
+      const { brandId, articleId, start, note, day, goesWith, timezone, requestId } = run;
       const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
         : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };
       const article = await ctx.db.get(articleId);
       const title = article && (await isMember(ctx, userId, article.brandId)) ? article.title : "an article";
-      return { args: { brandId, articleId, start, note, day, campaign, timezone, requestId }, title, ...outcome };
+      return { args: { brandId, articleId, start, note, day, goesWith, timezone, requestId }, title, ...outcome };
     }));
   },
 });
@@ -392,11 +391,12 @@ export const write = action({
     const ask = (body: string, kind: "drafts" | "revision") => callSeriesGateway({ body, offered: [], numbered: false }, kind);
     let result: { postId: Id<"v2Posts">; dated: boolean } | { refused: string };
     try {
-      const look = async (body: string): Promise<{ refused: string } | { again: string } | { content: string; edit: string | null }> =>
-        ctx.runMutation(internal.articlePosts.check, { runId, value: await ask(body, "drafts") });
+      const look = async (body: string, kept?: string): Promise<{ refused: string } | { again: string; kept?: string } | { content: string; edit: string | null }> =>
+        // With a draft in hand, a call that fails is like one that brought nothing.
+        ctx.runMutation(internal.articlePosts.check, { runId, kept, value: await ask(body, "drafts").catch((error) => { if (kept) return null; throw error; }) });
       let checked = await look(body);
       // The run counts its calls, so this ends.
-      while ("again" in checked) checked = await look(checked.again);
+      while ("again" in checked) checked = await look(checked.again, checked.kept);
       result = "refused" in checked ? checked : await ctx.runMutation(internal.articlePosts.store, {
         runId, content: checked.content,
         // The edit only polishes a good draft. Without it, that draft is saved.

@@ -75,7 +75,7 @@ export function newPostBody(input: Material & {
 const HASHTAG = /#[\p{L}\p{N}_]+/gu;
 const LINK = /\b(?:https?:\/\/|www\.)\S+|\blnkd\.in\/\S+|\b(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|ai|dev|app|co|me)\/\S+/giu;
 /** Text without the digits that say nothing: in addresses, in hashtags and in front of a list. */
-const spoken = (text: string) => text.replace(LINK, " ").replace(HASHTAG, " ").replace(/^\s*\d{1,2}[.)]\s+/gm, "");
+const spoken = (text: string) => withoutLinks(text).replace(HASHTAG, " ").replace(/^\s*\d{1,2}[.)]\s+/gm, "");
 /** Nobody writes a finished post with these. They are gaps to fill, or notes about sources. */
 const BRACKETS = /\[[^\]\n]*\]/;
 
@@ -84,11 +84,13 @@ type Checked = { ok: true; content: string } | { ok: false; problem: PostProblem
 
 /** What a personal profile never shows, whatever the model makes of the voice: a dash that only machines type, and hashtags. */
 const asPerson = (text: string) => text.replace(/(\d)[ \t]*[–—][ \t]*(?=\d)/g, "$1-").replace(/[ \t]*[–—]+[ \t]*/g, " - ").replace(/^ - /gm, "- ")
-  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?<![\p{L}\p{N}_&/#])#(?=[\p{N}_]*\p{L})/gu, "");
+  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?:\n\s*#[\p{L}\p{N}_]+(?:[ \t]+#[\p{L}\p{N}_]+)*)+\s*$/u, "").replace(/(?<![\p{L}\p{N}_&/#])#(?=[\p{N}_]*\p{L})/gu, "");
+/** What the owner says in it, without the address below. */
+export const withoutLinks = (text: string) => text.replace(LINK, " ");
 /** How many words it has, when that is not what a personal profile wants. The address does not count. */
 export function wordsOff(content: string) {
   const [least, most] = PERSON_WORDS;
-  const count = content.replace(LINK, " ").match(/[\p{L}\p{N}]\S*/gu)?.length ?? 0;
+  const count = withoutLinks(content).match(/[\p{L}\p{N}]\S*/gu)?.length ?? 0;
   return count < least * (1 - WORD_ROOM) || count > most * (1 + WORD_ROOM) ? count : null;
 }
 

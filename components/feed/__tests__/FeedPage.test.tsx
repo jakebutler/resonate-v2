@@ -1936,7 +1936,9 @@ describe("writing a new post", () => {
     it("keeps two weeks to the other account, unless the owner says the posts belong together", async () => {
       const base = mine();
       const [first, second, ...rest] = base.articles[0].days;
-      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [first, second] }], writing: [] };
+      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [
+        { at: first, posts: [{ id: "p1", at: second }] }, { at: second, posts: [{ id: "p1", at: second }, { id: "p2", at: rest[0] }] },
+      ] }], writing: [] };
       show();
       const panel = await start("Write a post about About tide");
       const day = panel.getByLabelText("Day") as HTMLSelectElement;
@@ -1948,28 +1950,35 @@ describe("writing a new post", () => {
       fireEvent.change(day, { target: { value: "2035-02-07" } });
       expect(panel.getByText(/^There is a post about this article on the Corvo Labs page less than two weeks from this day\./)).toBeVisible();
       expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
-      fireEvent.click(panel.getByRole("checkbox", { name: /^The two posts belong together/ }));
+      // It covers exactly the posts it names, so it is asked again for a day with another one near.
+      fireEvent.change(day, { target: { value: "2035-02-06" } });
+      fireEvent.click(panel.getByRole("checkbox", { name: /^The two posts belong together ?About this article on the Corvo Labs page: Feb 7\. Posts/ }));
+      expect(panel.queryByText(/less than two weeks from this day/)).toBeNull();
+      fireEvent.change(day, { target: { value: "2035-02-07" } });
+      expect(panel.getByRole("checkbox")).not.toBeChecked();
+      expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
+      fireEvent.click(panel.getByRole("checkbox", { name: /^These posts belong together ?About this article on the Corvo Labs page: Feb 7 and Feb 8\./ }));
       expect(panel.queryByText(/less than two weeks from this day/)).toBeNull();
       fx.write.mockRejectedValueOnce(refused("The service is busy."));
       press("Write a draft", panel);
       expect(await panel.findByRole("alert")).toHaveTextContent("The service is busy.");
-      expect(fx.write.mock.calls[0][0]).toMatchObject({ brandId: "personal", day: "2035-02-07", campaign: true });
+      expect(fx.write.mock.calls[0][0]).toMatchObject({ brandId: "personal", day: "2035-02-07", goesWith: ["p1", "p2"] });
       // It says nothing about another day.
       fireEvent.change(day, { target: { value: "2035-02-08" } });
       fx.write.mockRejectedValueOnce(refused("The service is busy."));
       press("Write a draft", panel);
       expect(await panel.findByRole("alert")).toHaveTextContent("The service is busy.");
-      expect(fx.write.mock.calls[1][0]).not.toHaveProperty("campaign");
+      expect(fx.write.mock.calls[1][0]).not.toHaveProperty("goesWith");
     });
 
     it("offers an article whose only days are near a post on the other account, or further away than the page shows", async () => {
       const base = mine();
       const { days } = base.articles[0];
       fx.answer = { ...base, writing: [{ ...base.writing[0], candidateId: "lamp", at: days.at(-1)! }],
-        articles: [{ ...base.articles[0], days: [], together: days }, { ...base.articles[1], days: days.slice(-1) }] };
+        articles: [{ ...base.articles[0], days: [], together: days.map((at) => ({ at, posts: [{ id: "p1", at }] })) }, { ...base.articles[1], days: days.slice(-1) }] };
       const ui = show();
       const list = () => within(screen.getByRole("region", { name: "Articles to promote" })).getAllByRole("listitem").map(({ textContent }) => textContent);
-      expect(list()).toEqual(["About tideNo known post yet. Every open day is near a post on the Corvo Labs pageWrite a post", "About lampLast known post Dec 10Write a post"]);
+      expect(list()).toEqual(["About tideNo known post yet. The days it can still get are near a post on the Corvo Labs pageWrite a post", "About lampLast known post Dec 10Write a post"]);
       // Once the page shows that day, the article is offered there.
       press("Show more weeks");
       ui.rerender(<FeedPage initialBrandId="personal" />);
@@ -1980,8 +1989,8 @@ describe("writing a new post", () => {
     it("finds that answer again in an order that failed", async () => {
       const base = mine();
       const [first, ...rest] = base.articles[0].days;
-      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [first] }] };
-      fx.orders = [{ args: { brandId: "personal", articleId: "tide", start: { kind: "section", key: "1:Keel" }, note: "", day: "2035-02-06", campaign: true, timezone: "UTC", requestId: "r" }, title: "About tide", state: "failed", problem: "It did not work." }];
+      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [{ at: first, posts: [{ id: "p1", at: first }] }] }] };
+      fx.orders = [{ args: { brandId: "personal", articleId: "tide", start: { kind: "section", key: "1:Keel" }, note: "", day: "2035-02-06", goesWith: ["p1"], timezone: "UTC", requestId: "r" }, title: "About tide", state: "failed", problem: "It did not work." }];
       show();
       press("Open it again");
       const panel = within(await screen.findByRole("dialog"));

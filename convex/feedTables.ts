@@ -29,7 +29,8 @@ export const feedTables = {
     start: startValidator,
     note: v.string(),
     day: v.optional(v.string()),
-    campaign: v.optional(v.boolean()),
+    /** The posts on the owner's other account that it goes out together with. */
+    goesWith: v.optional(v.array(v.string())),
     timezone: v.optional(v.string()),
     requestId: v.string(),
     /** Everything it is written from. */

@@ -3,7 +3,7 @@ import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { articleBrands, marksArticles, otherAccounts } from "../lib/feed/accounts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
-import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
+import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { effectiveLimit } from "../lib/queueCapacity";
@@ -145,8 +145,9 @@ function articlesToWriteAbout(
       /** Posts about it that have no day yet. Using those costs nothing. */
       waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
       days,
-      /** Days that only fit when the post goes together with one on the owner's other account. */
-      together: fits(before.filter(({ elsewhere }) => !elsewhere)).filter((at) => !days.includes(at)),
+      /** Days that only fit when the post goes together with these on the owner's other account. */
+      together: fits(before.filter(({ elsewhere }) => !elsewhere)).filter((at) => !days.includes(at))
+        .map((at) => ({ at, posts: nearElsewhere(candidate, at, before).map((post) => ({ id: post.ids![0], at: post.at })) })),
     };
   });
 }
@@ -173,7 +174,7 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
   // Something that is not in this picture may have gone out last week.
   const articles = complete ? articlesToWriteAbout(feed, openAt, ordered, before, promoted) : [];
   // A post that exists is always used first. An article only gets a new one when none is left.
-  const all = suggestForDays({
+  const all = !complete ? [] : suggestForDays({
     openAt,
     candidates: [
       // Where the rhythm is about the marked articles, nothing else takes one of its days.

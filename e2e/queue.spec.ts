@@ -259,7 +259,7 @@ for (const width of [1360, 390])
   test(`a post for the personal profile is written from a marked article at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const fx = await open(page, (fx) => {
-      Object.assign(fx, { sendable: false, posts: [], elsewhere: [{ articleId: "gulls", at: Date.parse("2035-02-06T17:00:00Z") }] });
+      Object.assign(fx, { sendable: false, posts: [], elsewhere: [{ articleId: "gulls", ids: ["page-gulls"], at: Date.parse("2035-02-06T17:00:00Z") }] });
       fx.cadence = { ...fx.cadence, perWeek: 1, weekdays: [3, 4], saved: false };
     });
     await page.getByRole("button", { name: "My profile" }).click();
@@ -290,7 +290,7 @@ for (const width of [1360, 390])
     await expect(dialog(page).getByText("Check that everything it says about you really happened.")).toBeVisible();
     await still(page);
     await page.screenshot({ path: `test-results/queue-profile-written-${width}.png` });
-    expect(sent(fx, "articlePosts:write")).toEqual([expect.objectContaining({ brandId: "personal", articleId: "gulls", day: "2035-02-07", campaign: true, note: "My kids asked why the gulls were so loud." })]);
+    expect(sent(fx, "articlePosts:write")).toEqual([expect.objectContaining({ brandId: "personal", articleId: "gulls", day: "2035-02-07", goesWith: ["page-gulls"], note: "My kids asked why the gulls were so loud." })]);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(wide).toBeLessThanOrEqual(0);
   });
