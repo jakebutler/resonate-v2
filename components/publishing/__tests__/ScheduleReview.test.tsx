@@ -219,8 +219,12 @@ it("says in the server's own words what is not known about the space", async () 
   await waitFor(() => expect(fx.prepare).toHaveBeenCalledTimes(2));
 });
 describe("a full queue", () => {
-  const full = { ...ready, ready: false, waits: true, confirmed: false, checks: [{ id: "capacity", result: "fail", sentence: "Buffer is full.", fix: { kind: "wait", target: "capacity" } }] };
-  const given = { ...full, confirmed: true };
+  const full = { ...ready, ready: false, waits: true, checks: [{ id: "capacity", result: "fail", sentence: "Buffer is full.", fix: { kind: "wait", target: "capacity" } }] };
+  const given = { ...full, confirmation: { stands: true } };
+  const notToday = "Buffer already has another post for that day, which did not come from Resonate.";
+  const keeps = `${notToday} Resonate keeps checking, and sends it once this is solved.`;
+  /** The count of the queue is more than five minutes old. */
+  const old = { ...blocked, checks: [{ id: "capacity", result: "unknown", sentence: "The queue check is out of date.", fix: { kind: "action", target: "bufferLive.refreshPostCapacity" } }] };
   const answer = "Confirmed for Tuesday, January 23, 2035 at 9:00 AM (Los Angeles time) on Harbor team. Resonate sends it to Buffer as soon as a place is free.";
   const now = (readiness: unknown) => { fx.readiness = readiness; fx.query.mockResolvedValue(readiness); fx.prepare.mockResolvedValue(readiness); };
   beforeEach(() => { now(full); fx.ahead.mockResolvedValue({ outcome: "waiting", sentence: "Confirmed." }); });
@@ -235,7 +239,8 @@ describe("a full queue", () => {
     expect(await screen.findByText(answer)).toBeVisible();
     expect(fx.ahead).toHaveBeenCalledExactlyOnceWith({ postId, reviewed: full.reviewed });
     expect(fx.confirm).not.toHaveBeenCalled();
-    expect(told).toHaveBeenCalledExactlyOnceWith(answer);
+    // The screen below keeps this one, so it does not say what a later change can end.
+    expect(told).toHaveBeenCalledExactlyOnceWith("You confirmed a post. Until it goes out, the Queue page shows where it stands.");
     expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
   });
   it("sends it right away when a place came free meanwhile", async () => {
@@ -280,14 +285,81 @@ describe("a full queue", () => {
     expect(await screen.findByText(answer)).toBeVisible();
     again();
     expect(screen.getByText(answer)).toBeVisible();
-    now(full); again();
+    now({ ...full, confirmation: { stands: false, sentence: "You took this confirmation back." } }); again();
     expect(screen.queryByText(answer)).toBeNull();
-    expect(screen.getByText("This is not confirmed any more, so it does not go out by itself.")).toBeVisible();
+    expect(screen.getByText("This does not go out by itself any more. You took this confirmation back.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    // Every half a minute it is read again. Until that answers, what was said last counts.
+    now(undefined); again();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText(/any more\. You took this confirmation back\./)).toBeVisible();
+    // Confirmed there once more, it counts here too, for the day it has now.
+    now({ ...given, confirmation: { stands: true, given: { ...preview, date: "2035-01-24" } } }); again();
+    const other = answer.replace("Tuesday, January 23", "Wednesday, January 24");
+    expect(screen.getByText(other)).toBeVisible();
+    expect(screen.queryByText(/any more/)).toBeNull();
+    now(undefined); again();
+    expect(screen.getByText(other)).toBeVisible();
+  });
+  it("tells after an earlier refusal by Buffer that it was confirmed again", async () => {
+    const recovery = { attemptId: "a", outcome: "rejected", nextAction: "review", sentence: "Buffer did not accept this post.", date: preview.date, time: preview.time, timezone: preview.timezone, accountLabel: preview.accountLabel, channelId: "c", organizationId: "o" };
+    now({ ...full, recovery }); const ui = show();
+    expect(await screen.findByText("Buffer did not accept this post.")).toBeVisible();
+    expect(screen.queryByText(/You confirmed this again/)).toBeNull();
+    expect(screen.queryByText("The earlier try")).toBeNull();
+    now({ ...full, confirmation: { stands: true, given: { ...preview, date: "2035-01-24" } }, recovery });
+    ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    expect(screen.getByText("After that, you confirmed it again for Wednesday, January 24, 2035 at 9:00 AM (Los Angeles time) on Harbor team. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
+    expect(screen.getByText("The earlier try")).toBeVisible();
+    expect(screen.getByText("Tuesday, January 23, 2035 at 9:00 AM (Los Angeles time)")).toBeVisible();
+  });
+  it("does not take a confirmation back in words once the post was handed to Buffer", async () => {
+    fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });
+    const ui = show(); const again = () => ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(answer)).toBeVisible();
+    const recovery = { attemptId: "a", outcome: "scheduled", nextAction: "none", sentence: "Buffer has it.", date: preview.date, time: preview.time, timezone: preview.timezone, accountLabel: preview.accountLabel, channelId: "c", organizationId: "o" };
+    now({ ...blocked, confirmation: { stands: false, used: true }, recovery }); again();
+    expect(screen.getByText(/^Scheduled for Tuesday/)).toBeVisible();
+    now(undefined); again();
+    expect(screen.queryByText(/any more/)).toBeNull();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText("Resonate handed this on to Buffer. Checking what came of it…")).toBeVisible();
+  });
+  it("does not call a confirmation over because a check is out of date", async () => {
+    fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });
+    const ui = show(); const again = () => ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(answer)).toBeVisible();
+    // The second is what a server says that does not know more.
+    for (const state of [{ ...old, confirmation: { stands: true } }, old, given]) {
+      now(state); again();
+      expect(screen.getByText(answer)).toBeVisible();
+      expect(screen.queryByText(/any more/)).toBeNull();
+    }
+    // Buffer got another post for that day meanwhile.
+    now({ ...given, confirmation: { stands: true, sentence: notToday } }); again();
+    expect(screen.getByText(`You confirmed this. ${keeps}`)).toBeVisible();
+    expect(screen.queryByText(/as soon as a place is free/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
+  });
+  it("says that the yes still counts while something has to be checked again", async () => {
+    now({ ...old, confirmation: { stands: true } }); show();
+    expect(await screen.findByText("You confirmed this, and that still counts.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check free spaces" })).toBeVisible();
+  });
+  it("says why it is held, instead of when it goes", async () => {
+    now({ ...given, confirmation: { stands: true, sentence: notToday } }); const ui = show();
+    expect(await screen.findByText(`You confirmed this. ${keeps}`)).toBeVisible();
+    expect(screen.queryByText(/as soon as a place is free/)).toBeNull();
+    now({ ...ready, confirmation: { stands: true, sentence: notToday } });
+    ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    expect(screen.getByText(`You confirmed this already. ${keeps} You can also do it yourself now.`)).toBeVisible();
+    expect(screen.queryByText(/A place in Buffer is free now/)).toBeNull();
   });
   it("says that it was confirmed when a place has just come free", async () => {
-    now({ ...ready, confirmed: true }); show();
-    expect(await screen.findByText("You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.")).toBeVisible();
+    now({ ...ready, confirmation: { stands: true } }); show();
+    expect(await screen.findByText("You confirmed this already. A place in Buffer is free now, and Resonate sends it there by itself if nothing else is in the way. You can also do it yourself now.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
   });
   it("shows why it is not taken, and lets the owner read it again", async () => {

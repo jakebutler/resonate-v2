@@ -1,4 +1,4 @@
-import { focusScheduleFix, ScheduleReviewTrigger, type ScheduleEditorState } from "./ScheduleReview";
+import { focusScheduleFix, ScheduleReviewTrigger, standingWords, type ScheduleEditorState } from "./ScheduleReview";
 import { useComposerSave, type ComposerValues } from "./usePublishingActions";
 import { ArticleDependencyPanel } from "../ArticleDependencyPanel";
 import { BufferDestinationPanel } from "../BufferDestinationPanel";
@@ -521,6 +521,22 @@ export function KeyValue(props: { label: string; value: string }) {
   );
 }
 
+/** What the server says about sending this post. Time alone ends a confirmation, so one that stands is asked about again. */
+function useSending(postId: Id<"v2Posts">, asks: boolean) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const read = useQuery(api.publishReadiness.getPublishReadiness, asks ? { postId, refreshKey } : "skip");
+  const [last, setLast] = useState(read);
+  if (read !== undefined && read !== last) setLast(read);
+  const known = asks ? read ?? last : undefined;
+  const stands = Boolean(known?.confirmation?.stands);
+  useEffect(() => {
+    if (!stands) return;
+    const timer = window.setInterval(() => setRefreshKey(key => key + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [stands]);
+  return known;
+}
+
 export function SeriesPostEditor({ item, series, position, count, live }: {
   item: PersistedCalendarItem;
   series: Doc<"postSeries">;
@@ -546,15 +562,20 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
   }
 
   // A local date or even a "scheduled" post status is not proof of a send.
-  // Ask the same recovery check used by Schedule review for any prior attempt.
+  // Ask what Schedule review asks: what came of an earlier attempt, and whether
+  // the owner confirmed it, because then it goes out without another click.
   const attempted = item.attemptCount > 0 || Boolean(providerState?.providerPostId) ||
     Boolean(providerState?.status && providerState.status !== "not-submitted");
-  const prior = useQuery(api.publishReadiness.getPublishReadiness, attempted ? { postId: post._id } : "skip");
+  const asks = attempted || Boolean(live);
+  const prior = useSending(post._id, asks);
   const confirmed = prior?.recovery?.outcome === "scheduled";
   const posted = Boolean(item.postedAt);
+  const standing = prior?.confirmation;
+  const waits = Boolean(standing?.stands);
   const status = posted ? "Published"
     : confirmed ? (providerState?.status === "published" ? "Published" : "Scheduled")
-    : attempted ? "Check status" : "Draft";
+    : waits ? (standing!.sentence ? "Cannot go out" : "Confirmed")
+    : attempted ? "Check status" : asks && prior === undefined ? "Checking" : "Draft";
 
   useEffect(() => {
     if (!dirty) return;
@@ -586,7 +607,7 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
         back={{ href: `/series?seriesId=${encodeURIComponent(series._id)}`, label: "Back to series" }}
         description={`Part ${position} of ${count} · ${brand} · LinkedIn`} />
       <main ref={root} aria-label="Review series post" className="min-w-0 space-y-4">
-        <Panel title={post.title} actions={<StatusPill tone={posted || confirmed ? "success" : "neutral"}>{status}</StatusPill>}>
+        <Panel title={post.title} actions={<StatusPill tone={posted || confirmed ? "success" : waits ? (standing!.sentence ? "attention" : "action") : "neutral"}>{status}</StatusPill>}>
           <PersistedPostComposer
             embedded
             item={item}
@@ -602,12 +623,14 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
               : <>
                 <p className="min-w-48 flex-1 text-rs-md text-rs-ink-muted">
                   {posted ? "You posted this yourself on LinkedIn."
+                    : waits ? standingWords(standing!)
                     : attempted ? "Check the result of the earlier scheduling request."
-                    : "This date is only a plan. Review the post, account and time before you confirm."}
+                    : prior === undefined ? "Checking whether this goes out…"
+                    : `This date is only a plan. ${standing?.sentence ?? "Review the post, account and time before you confirm."}`}
                 </p>
                 <ScheduleReviewTrigger
                   postId={post._id}
-                  label={posted || attempted ? "View status" : "Schedule…"}
+                  label={waits ? "Review it again" : posted || attempted ? "View status" : "Schedule…"}
                   editor={editor}
                   onFix={fix}
                   onOutcome={setOutcome}
