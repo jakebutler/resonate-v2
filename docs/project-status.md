@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:34:12 PST
+Last updated: 12/24/2026 17:49:44 PST
 
 ## State
 
@@ -12,24 +12,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Refreshed documentation for the current repository state.
+- Updated repository documentation and handoff records.
 
 ## Last Completed Task
 
-- b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
+- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
 
 ## Recent Commits
 
+- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
+- 5d74341 fix(voice): leave a failed comparison behind with its version
+- 27089d5 Merge pull request #401 from jakebutler/fix/standing-confirmation
 - b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
 - 62009e9 feat(voice): show what published posts suggest for a saved voice
-- 9ffe6c8 fix(voice): refuse bare headings, repeated quotes and an answer to older posts
-- b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
-- 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
 
 ## Local Working Tree
 
-- M  components/settings/voice/VoiceWorkspace.tsx
-- M  components/settings/voice/__tests__/VoiceWorkspace.test.tsx
+- M  docs/ops-runbook.md
+- M  vercel.json
 
 ## Next Agent Pickup
 

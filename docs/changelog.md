@@ -7908,3 +7908,23 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/voice-suggestions-screen
+
+## 12/24/2026 17:49:44 PST
+
+### Summary
+
+- Updated repository documentation and handoff records.
+
+### Staged Changes
+
+- M	docs/ops-runbook.md
+- M	vercel.json
+
+### Working Tree Snapshot
+
+- M  docs/ops-runbook.md
+- M  vercel.json
+
+### Branch
+
+- feat/voice-suggestions-screen
