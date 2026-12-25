@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ vi.mock("convex/react", () => ({
 
 function show(options: {
   detached?: boolean; otherCampaign?: boolean; channel?: string; disabled?: boolean;
-  prior?: "unknown" | "scheduled"; blocked?: boolean | "account"; noSetup?: boolean;
+  prior?: "unknown" | "scheduled"; blocked?: boolean | "account"; noSetup?: boolean; confirmation?: Record<string, unknown>; reading?: boolean;
 } = {}) {
   const schedule = { scheduledDate: "2035-01-22", scheduledTime: "15:30", timezone: "UTC" };
   const post = {
@@ -28,6 +28,7 @@ function show(options: {
   const setup = { series: { _id: "series-one", title: "Notes from the harbor" }, campaignId: "series-plan",
     basics: { brandId: "corvo", partCount: 5 } };
   const readiness = {
+    confirmation: options.confirmation,
     ready: !options.prior && !options.blocked, reviewed: "reviewed-v1",
     checks: options.blocked === "account"
       ? [{ result: "fail", id: "account", sentence: "Check the account.", fix: { kind: "action", target: "bufferLive.refreshPostDestination" } }]
@@ -56,14 +57,18 @@ function show(options: {
       case "series:entries": return { page: options.detached ? [] : [{ kind: "sequence", sequence: 1, posts: [row] }] };
       case "publishing:getCalendarItem": return row;
       case "publishing:bufferLiveSubmissionEnabled": return { enabled: !options.disabled };
-      case "publishReadiness:getPublishReadiness": return readiness;
+      case "publishReadiness:getPublishReadiness": return options.reading ? undefined : readiness;
       case "articleDependencies:details": return { post, hold: null, article: null };
     }
   });
   vi.mocked(useQueries).mockReturnValue({ readiness });
   query.mockResolvedValue(readiness);
-  render(<SeriesPostReview seriesId="series-one" postId="part-post" />);
-  return { prepare, save, confirm, other, post };
+  const ui = render(<SeriesPostReview seriesId="series-one" postId="part-post" />);
+  const say = (confirmation: Record<string, unknown>) => {
+    readiness.confirmation = confirmation;
+    ui.rerender(<SeriesPostReview seriesId="series-one" postId="part-post" />);
+  };
+  return { prepare, save, confirm, other, post, say };
 }
 
 it("lands directly on the draft with no automatic side effects, unrelated panels or inferred scheduling", () => {
@@ -135,6 +140,43 @@ it.each(["scheduled", "unknown"] as const)("shows the verified recovery state fo
   expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
   expect(fx.prepare).not.toHaveBeenCalled();
   expect(fx.confirm).not.toHaveBeenCalled();
+});
+
+it("says that a confirmed part goes out by itself, for as long as that is so", () => {
+  const given = { accountLabel: "Harbor team", date: "2035-01-23", time: "15:30", timezone: "UTC" };
+  const cases = [
+    [{ stands: true, given }, "Confirmed", "You confirmed this for Tuesday, January 23, 2035 at 3:30 PM (UTC time) on Harbor team. Resonate sends it to Buffer as soon as a place is free.", "Review it again"],
+    [{ stands: true, given, sentence: "Your own limit for this account is 0, so nothing goes to Buffer." }, "Cannot go out", /is 0, so nothing goes to Buffer\. Resonate keeps checking/, "Review it again"],
+    [{ stands: false, sentence: "You took this confirmation back." }, "Draft", "This date is only a plan. You took this confirmation back.", "Schedule…"],
+  ] as const;
+  for (const [confirmation, status, words, button] of cases) {
+    show({ confirmation });
+    expect(screen.getByText(status)).toBeVisible();
+    expect(screen.getByText(words)).toBeVisible();
+    expect(screen.getByRole("button", { name: button })).toBeVisible();
+    cleanup();
+  }
+  // After an earlier try, what was confirmed since then counts.
+  show({ prior: "unknown", confirmation: { stands: true, given } });
+  expect(screen.getByText("Confirmed")).toBeVisible();
+  cleanup();
+  show({ prior: "unknown", confirmation: { stands: false, used: true } });
+  expect(screen.getByText("Check status")).toBeVisible();
+  cleanup();
+  show({ reading: true });
+  expect(screen.queryByText("Draft")).toBeNull();
+  expect(screen.queryByText(/only a plan/)).toBeNull();
+});
+
+it("does not go on showing what the review said once that is over", async () => {
+  const fx = show();
+  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
+  await screen.findByText(/^Scheduled for .* on Harbor team\.$/, { selector: '[data-tone="success"] *' });
+  expect(screen.getAllByText(/^Scheduled for/)).toHaveLength(2);
+  fx.say({ stands: false, sentence: "You took this confirmation back." });
+  expect(screen.getAllByText(/^Scheduled for/)).toHaveLength(1);
+  expect(screen.getByText("This date is only a plan. You took this confirmation back.")).toBeVisible();
 });
 
 it("opens the optional account controls only when a blocked review needs them", async () => {

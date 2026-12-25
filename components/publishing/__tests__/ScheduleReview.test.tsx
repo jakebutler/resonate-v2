@@ -305,8 +305,23 @@ describe("a full queue", () => {
     now({ ...full, recovery }); const ui = show();
     expect(await screen.findByText("Buffer did not accept this post.")).toBeVisible();
     expect(screen.queryByText(/You confirmed this again/)).toBeNull();
-    now({ ...given, recovery }); ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
-    expect(screen.getByText("You confirmed this again after that. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
+    expect(screen.queryByText("The earlier try")).toBeNull();
+    now({ ...full, confirmation: { stands: true, given: { ...preview, date: "2035-01-24" } }, recovery });
+    ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    expect(screen.getByText("After that, you confirmed it again for Wednesday, January 24, 2035 at 9:00 AM (Los Angeles time) on Harbor team. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
+    expect(screen.getByText("The earlier try")).toBeVisible();
+    expect(screen.getByText("Tuesday, January 23, 2035 at 9:00 AM (Los Angeles time)")).toBeVisible();
+  });
+  it("does not take a confirmation back in words once the post was handed to Buffer", async () => {
+    fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });
+    const ui = show(); const again = () => ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(answer)).toBeVisible();
+    const recovery = { attemptId: "a", outcome: "scheduled", nextAction: "none", sentence: "Buffer has it.", date: preview.date, time: preview.time, timezone: preview.timezone, accountLabel: preview.accountLabel, channelId: "c", organizationId: "o" };
+    now({ ...blocked, confirmation: { stands: false, used: true }, recovery }); again();
+    expect(screen.getByText(/^Scheduled for Tuesday/)).toBeVisible();
+    now(undefined); again();
+    expect(screen.queryByText(/any more/)).toBeNull();
   });
   it("does not call a confirmation over because a check is out of date", async () => {
     fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });

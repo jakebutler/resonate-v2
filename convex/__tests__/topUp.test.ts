@@ -267,6 +267,13 @@ describe("what the review says about an earlier yes", () => {
     expect(await said(f, f.postId)).toMatchObject({ ready: false, confirmation: { stands: false, sentence: "The post changed after you confirmed it. Review it again." } });
   });
 
+  it("leaves the rest to the attempt once it was handed on", async () => {
+    const f = await waiting();
+    await f.room();
+    expect(f.buffer.created).toHaveLength(1);
+    expect(await f.read(f.postId)).toMatchObject({ ready: false, confirmation: { stands: false, used: true }, recovery: { outcome: "scheduled" } });
+  });
+
   it("does not promise a place to an account that lost its link, or that is limited to 0", async () => {
     const f = await waiting();
     const { identity } = (await f.t.run((ctx) => ctx.db.query("queueObservations").first()))!;
