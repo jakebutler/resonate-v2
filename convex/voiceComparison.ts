@@ -198,9 +198,9 @@ export const store = internalMutation({
     }
     const { profile } = opened;
     if (profile.version !== run.version) return end(ctx, run, changed);
-    const posts = await Promise.all(run.posts.map((id) => ctx.db.get(id)));
-    // A post that is gone has nothing left to quote.
-    const suggestions = readSuggestions(value, profile.markdown, posts.map((post) => ({ text: post?.text ?? "", sentAt: post?.sentAt ?? 0 })));
+    const posts = (await Promise.all(run.posts.map((id) => ctx.db.get(id)))).flatMap((post) => post ?? []);
+    if ((await sampleKey(posts)) !== run.sample) return end(ctx, run, "One of the posts changed in the meantime, so the answer does not fit it any more. Compare again.");
+    const suggestions = readSuggestions(value, profile.markdown, posts);
     if (!suggestions) return end(ctx, run, "What came back did not hold up against the voice and the posts. Nothing was changed. Try again.");
     for (const other of await runsOf(ctx, run.userId, profile)) if (other._id !== runId) await ctx.db.patch(other._id, { closed: true });
     await ctx.db.patch(runId, {

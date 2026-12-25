@@ -80,14 +80,14 @@ export function quoted(quote: string, post: string) {
 }
 /** What only a post says does not go into the voice, where everyone who may edit it can read it. */
 function borrows(text: string, voice: string, posts: readonly Row[]) {
-  const joined = (one: string) => ` ${comparableWords(one).join(" ")} `;
-  const [own, others] = [joined(voice), posts.map((post) => joined(post.text))];
+  const [own, others] = [comparable(voice), posts.map((post) => comparable(post.text))];
   const words = comparableWords(text);
   return words.some((_, at) => {
     const run = words.slice(at, at + BORROWED);
     return run.length === BORROWED && !own.includes(` ${run.join(" ")} `) && others.some((other) => other.includes(` ${run.join(" ")} `));
   });
 }
+const comparable = (text: string) => ` ${comparableWords(text).join(" ")} `;
 /** More than one paragraph, or a heading: what stands around it would lose its place. */
 const crosses = (text: string) => /\n\s*\n|^#{1,6}\s/m.test(text);
 const once = (text: string, part: string) => {
@@ -113,7 +113,8 @@ export function readSuggestions(value: unknown, voice: string, posts: readonly R
     if (!text || !why || why.length > LONGEST.why || text === find || crosses(find) || crosses(text) || borrows(text, voice, posts)) continue;
     if (find) {
       const at = find.length < SHORTEST.find || find.length > LONGEST.find || text.length > LONGEST.text ? null : once(voice, find);
-      if (at === null || taken.some(([from, to]) => at < to && from < at + find.length)) continue;
+      // Also a heading that came back without its signs.
+      if (at === null || /^#{1,6}\s/.test(voice.slice(voice.lastIndexOf("\n", at) + 1)) || taken.some(([from, to]) => at < to && from < at + find.length)) continue;
       taken.push([at, at + find.length]);
     } else if (text.length > LONGEST.addition || /\n/.test(text) || flat(voice).includes(flat(text)) || kept.some((other) => other.text === text)) continue;
     const quotes = (Array.isArray(one?.quotes) ? one.quotes as ({ post?: unknown; text?: unknown } | null)[] : []).flatMap((quote) => {
@@ -121,8 +122,9 @@ export function readSuggestions(value: unknown, voice: string, posts: readonly R
       const said = posts[post - 1] && typeof quote?.text === "string" ? quoted(quote.text, posts[post - 1].text) : null;
       return said === null ? [] : [{ post, text: said }];
     }).filter((quote, index, all) => all.findIndex(({ post }) => post === quote.post) === index).slice(0, MOST_QUOTES);
+    const repeats = quotes.some((quote) => comparable(text).includes(comparable(quote.text)) && !comparable(voice).includes(comparable(quote.text)));
     // One post can always be the exception.
-    if (quotes.length < 2) {
+    if (quotes.length < 2 || repeats) {
       if (find) taken.pop();
       continue;
     }

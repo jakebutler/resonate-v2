@@ -219,6 +219,13 @@ describe("saving suggestions", () => {
     expect(await f.state()).toMatchObject({ result: null });
   });
 
+  it("drops an answer about posts that changed while it was asked", async () => {
+    const f = await setup();
+    f.answers.push(async () => { await f.t.run((ctx) => ctx.db.patch(f.ids[4], { text: words("wharf") })); return f.say(add); });
+    await expect(f.compare()).rejects.toEqual(refusal(/^One of the posts changed in the meantime/));
+    expect(await f.state()).toMatchObject({ result: null, latest: { state: "failed" } });
+  });
+
   it("refuses nothing, something unknown, and more than fits", async () => {
     const f = await setup();
     const { runId } = await f.ready(add, change);

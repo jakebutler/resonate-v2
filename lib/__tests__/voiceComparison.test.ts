@@ -37,7 +37,7 @@ it("sends the voice and the numbered posts as material, and asks for a form only
 });
 
 describe("readSuggestions", () => {
-  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n## Beliefs\n\nKeep sentences short.\n\nWe were founded by the pier in the first winter.";
+  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n## Beliefs and all\n\nKeep sentences short.\n\nWe were founded by the pier in the first winter.";
   const posts = [post("tide"), post("gull"), post("rope")];
   const quotes = [{ post: 1, text: "I stood on the tide pier." }, { post: 2, text: "I stood on the gull pier." }];
   const add = { find: "", text: "Open with where you stood.", why: "Posts begin at a place.", quotes };
@@ -50,6 +50,12 @@ describe("readSuggestions", () => {
       { id: "1", ...add },
       { id: "2", ...change, quotes: [{ post: 3, text: "What would your “log” say?" }, { post: 1, text: "What would your “log” say?" }] },
     ]);
+  });
+  it("may say again what the voice itself already says", () => {
+    const own = "# Voice\n\nEnd with: what would your log say?";
+    const change = { find: "End with: what would your log say?", text: "End most posts with: what would your log say?", why: "Most do.",
+      quotes: [1, 2].map((number) => ({ post: number, text: "What would your “log” say?" })) };
+    expect(readSuggestions({ suggestions: [change] }, own, posts)).toEqual([{ id: "1", ...change }]);
   });
   it("tells nothing to suggest from nothing usable", () => {
     expect(read()).toEqual([]);
@@ -75,6 +81,8 @@ describe("readSuggestions", () => {
     ["one that reaches into the next paragraph", { find: "Never ask a question at the end.\n\nKeep sentences short.\n\nWe were founded", text: "Do." }],
     ["one that takes a heading with it", { find: "Never ask a question at the end.\n## Beliefs", text: "Do." }],
     ["one that brings a heading along", { find: "Never ask a question at the end.", text: "Do.\n# Beliefs" }],
+    ["a heading that came without its signs", { find: "Beliefs and all", text: "Do. And do." }],
+    ["what it quotes itself", { text: "Close with: what would your log say?", quotes: [1, 2].map((post) => ({ post, text: "What would your “log” say?" })) }],
     ["words that only a post has", { text: "Open like this: rope3 rope4 rope5 rope6 rope7 rope8." }],
   ])("drops %s, and keeps the rest", (_, over) => {
     expect(read({ ...add, ...over }, { ...add, text: "Another one." })).toEqual([{ id: "1", ...add, text: "Another one." }]);
