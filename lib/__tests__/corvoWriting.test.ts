@@ -6,7 +6,8 @@ const part = { partId: "one", seq: 1, title: "A test", content: "We tried the ch
 const context = { sourced: false, brandId: "corvo" };
 
 it.each(["Game-Changing", "game changer", "game‑changers", "GAME—CHANGING", "game**changer**", "game\u200bchanger"])("blocks %s in Corvo copy only", content => {
-  expect(corvoWritingIssue("personal", content)).toBeNull();
+  expect(corvoWritingIssue("lower-db", content)).toBeNull();
+  expect(corvoWritingIssue("personal", content)).toMatchObject({ blocks: false });
   for (const field of ["title", "content", "firstComment"]) {
     expect(checkSequence([{ ...part, [field]: content }], context)).toMatchObject({
       blocked: true, notes: [{ code: "brand-language", blocks: true }],

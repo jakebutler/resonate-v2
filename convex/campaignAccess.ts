@@ -24,23 +24,27 @@ export async function requireUserId(ctx: {
   return identity.subject;
 }
 
+const membershipsOf = (ctx: QueryCtx | MutationCtx, userId: string, brandId: BrandId) =>
+  ctx.db
+    .query("v2BrandMemberships")
+    .withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId))
+    .take(2);
+
 export async function requireBrandAccess(
   ctx: QueryCtx | MutationCtx,
   userId: string,
   brandId: BrandId
 ) {
-  const memberships = await ctx.db
-    .query("v2BrandMemberships")
-    .withIndex("by_user_and_brand", (q) =>
-      q.eq("userId", userId).eq("brandId", brandId)
-    )
-    .take(2);
-
+  const memberships = await membershipsOf(ctx, userId, brandId);
   if (memberships.length > 1) throw new Error("Ambiguous brand membership");
   const membership = memberships[0];
   if (!membership) throw new Error("Brand access denied");
   return membership;
 }
+
+/** The same as a question: false for a brand this person left, or never joined. */
+export const isMember = async (ctx: QueryCtx | MutationCtx, userId: string, brandId: BrandId) =>
+  (await membershipsOf(ctx, userId, brandId)).length === 1;
 
 export async function getOwnedCampaign(
   ctx: QueryCtx | MutationCtx,

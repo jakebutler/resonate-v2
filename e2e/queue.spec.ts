@@ -255,6 +255,46 @@ test("the personal profile is for copying, and starts without a rhythm", async (
   await shot(page, "personal");
 });
 
+for (const width of [1360, 390])
+  test(`a post for the personal profile is written from a marked article at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const fx = await open(page, (fx) => {
+      Object.assign(fx, { sendable: false, posts: [], elsewhere: [{ articleId: "gulls", ids: ["page-gulls"], at: Date.parse("2035-02-06T17:00:00Z") }] });
+      fx.cadence = { ...fx.cadence, perWeek: 1, weekdays: [3, 4], saved: false };
+    });
+    await page.getByRole("button", { name: "My profile" }).click();
+    await expect(page.getByText("1 post a week, on Wednesday or Thursday at 9:00 AM (Los Angeles time). This is a starting point.")).toBeVisible();
+    const marks = page.getByRole("region", { name: "Articles for your profile" });
+    await expect(marks.getByText("Mark your strongest articles")).toBeVisible();
+    await shot(page, `profile-unmarked-${width}`);
+    await marks.getByRole("checkbox", { name: "What the gulls know about the weather" }).check();
+    await expect(marks.getByText("1 of 6 marked")).toBeVisible();
+    expect(sent(fx, "feed:markArticle")).toEqual([{ brandId: "personal", articleId: "gulls", marked: true }]);
+    await shot(page, `profile-marked-${width}`);
+    // The company's own post about it goes out this week, so this one waits or joins in.
+    await page.getByRole("button", { name: "Write a post about What the gulls know about the weather" }).click();
+    await expect(dialog(page).getByLabel("Day")).toHaveValue("2035-02-21");
+    await dialog(page).getByLabel("Day").selectOption("2035-02-07");
+    await expect(dialog(page).getByText(/on the Corvo Labs page less than two weeks from this day/)).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Write a draft" })).toBeDisabled();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-profile-near-${width}.png` });
+    await dialog(page).getByRole("checkbox", { name: /The two posts belong together/ }).check();
+    await dialog(page).getByLabel("Your side of it (optional)").fill("My kids asked why the gulls were so loud.");
+    await dialog(page).getByLabel("Your side of it (optional)").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/queue-profile-write-${width}.png` });
+    await dialog(page).getByRole("button", { name: "Write a draft" }).click();
+    await expect(dialog(page).getByText("The draft is written")).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Copy the text" })).toBeVisible();
+    await expect(dialog(page).getByText(/Remove the card, and leave the link in the text\./)).toBeVisible();
+    await expect(dialog(page).getByText("Check that everything it says about you really happened.")).toBeVisible();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-profile-written-${width}.png` });
+    expect(sent(fx, "articlePosts:write")).toEqual([expect.objectContaining({ brandId: "personal", articleId: "gulls", day: "2035-02-07", goesWith: ["page-gulls"], note: "My kids asked why the gulls were so loud." })]);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(wide).toBeLessThanOrEqual(0);
+  });
+
 test("the queue limit opens from its link, and a series is highlighted", async ({ page }) => {
   const fx = await open(page, undefined, "/queue?brandId=corvo&section=limits&seriesId=tide-series");
   await expect(page.getByText("The posts of “Reading the tide” are highlighted below.")).toBeVisible();

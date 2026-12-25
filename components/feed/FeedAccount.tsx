@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { FormField } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
+import { marksArticles } from "@/lib/feed/accounts";
 import { cadenceProblem } from "@/lib/feed/schedule";
 import { agoWords, cadenceWords, weekdayName } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
@@ -129,7 +130,8 @@ export function FeedAccount({ brandId, page, form, onForm }: {
     <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
       <Row title="Posting rhythm" action={canEdit && form !== "rhythm" && <Button size="sm" variant="ghost" onClick={() => onForm("rhythm")}>Change</Button>}>
         {form === "rhythm" && canEdit ? <RhythmForm brandId={brandId} page={page} onDone={close} />
-          : <p>{cadenceWords(cadence)}{!cadence.saved && cadence.perWeek > 0 && " This is a starting point. Change it to fit."}</p>}
+          : <p>{cadenceWords(cadence)}{!cadence.saved && cadence.perWeek > 0 && " This is a starting point. Change it to fit."}
+            {marksArticles(brandId) && cadence.perWeek > 0 && " Only posts about an article count here. Whatever else you post is extra."}</p>}
       </Row>
       {buffer ? <Row title="In Buffer" action={canEdit && <Button size="sm" variant="ghost" aria-label="Check the space in Buffer now" loading={capacity.busy} onClick={() => void capacity.check()}>Check now</Button>}>
         <p>{buffer.checkedAt === null ? "Not checked yet."

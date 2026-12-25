@@ -53,6 +53,26 @@ describe("open days", () => {
     expect(open([next])).toEqual([]);
     expect(next.short).toBe(2);
   });
+  it("does not count a post the rhythm is not about, but leaves its day alone", () => {
+    const aside = (value: string, state?: FeedItem["state"]) => ({ ...item(value, state), aside: true });
+    const one = { perWeek: 1, weekdays: [3, 4] };
+    const [week] = weeks("2026-02-02T08:00:00-08:00", [aside("2026-02-03T17:00:00Z"), aside("2026-02-04T17:00:00Z", "needs-you")], 1, one);
+    expect(week).toMatchObject({ covered: 0, needsYou: 0, open: 1, short: 0 });
+    expect(week.days.map(({ state }) => state)).toEqual(["empty", "covered", "needs-you", "open", "empty", "empty", "empty"]);
+    // A post it is about counts, also on a day it shares with another one.
+    const [both] = weeks("2026-02-02T08:00:00-08:00", [aside("2026-02-04T17:00:00Z"), item("2026-02-04T20:00:00Z", "needs-you")], 1, one);
+    expect(both).toMatchObject({ covered: 0, needsYou: 1, open: 0 });
+    expect(both.days[2].state).toBe("covered");
+  });
+  it("never moves a missed usual day to one that should stay free", () => {
+    // Christmas Eve is a Wednesday here.
+    const now = "2025-12-22T08:00:00-08:00";
+    const one = { perWeek: 1, weekdays: [3, 4] };
+    expect(open(weeks(now, [], 1, one))).toEqual(["2025-12-23"]);
+    expect(open(weeks(now, [], 1, { ...one, avoid: [2] }))).toEqual(["2025-12-26"]);
+    // What the owner chose themselves is theirs.
+    expect(open(weeks(now, [], 1, { perWeek: 1, weekdays: [2], avoid: [2] }))).toEqual(["2025-12-23"]);
+  });
   it("needs two hours’ notice", () => {
     expect(open(weeks("2026-02-03T06:59:00-08:00"))[0]).toBe("2026-02-03");
     expect(open(weeks("2026-02-03T07:01:00-08:00"))[0]).toBe("2026-02-04");

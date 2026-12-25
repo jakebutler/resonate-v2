@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { articleSections, plainText, topicWords, usedShares } from "../angles";
-import { checkNewPost, likeness, newPostBody, problemWords, withArticleLink } from "../newPost";
+import { draftChecks } from "../draftChecks";
+import { checkNewPost, likeness, newPostBody, problemWords, withArticleLink, wordsOff } from "../newPost";
 
 const words = (text: string, count = 50) => Array.from({ length: count }, (_, index) => `${text}${index % 7 ? "" : "."}`).join(" ");
 const markdown = `---
@@ -79,7 +80,7 @@ const material = {
 const body = "We kept a tide log for a whole winter, and the empty lines taught us more than the full ones did. Nobody had planned to read those, but they showed us exactly where the plan was wrong and who had stopped looking at it.";
 
 describe("what came back", () => {
-  const check = (content: unknown, earlier: string[] = []) => checkNewPost({ content }, { ...material, earlier });
+  const check = (content: unknown, earlier: string[] = []) => checkNewPost({ content }, { ...material, earlier, brandId: "corvo" });
   it("is used when it only says what its material says", () => {
     const text = `${body} That was 1204 tides, 17% of them missed, in 10.5 minutes. Now 42 more.\n\n1. Look twice\n2. Write once\n\n#Harbor2035`;
     expect(check(`\u200b${text} `)).toEqual({ ok: true, content: text });
@@ -89,7 +90,7 @@ describe("what came back", () => {
     // The material writes them in words, or as a date in figures.
     const said = { ...material, note: "It took twelve weeks, from 2025-03-04, and the first try failed." };
     const same = `${body} It took 12 weeks, from March 4, 2025, and the 1st try failed.`;
-    expect(checkNewPost({ content: same }, { ...said, earlier: [] })).toEqual({ ok: true, content: same });
+    expect(checkNewPost({ content: same }, { ...said, earlier: [], brandId: "corvo" })).toEqual({ ok: true, content: same });
   });
   it.each([
     ["a number from nowhere", `${body} It was 18% better.`, "number", "18"],
@@ -113,7 +114,7 @@ describe("what came back", () => {
   });
   it("is refused when readers have seen it before", () => {
     expect(check(body, ["Something else entirely, about lamps and glass and nothing more than that.", `${body} #Old`])).toMatchObject({ ok: false, problem: "repeat" });
-    expect(checkNewPost(null, { ...material, earlier: [] })).toMatchObject({ ok: false, problem: "empty" });
+    expect(checkNewPost(null, { ...material, earlier: [], brandId: "corvo" })).toMatchObject({ ok: false, problem: "empty" });
   });
 });
 
@@ -141,4 +142,27 @@ it("asks for exactly this material, and only a service that knows the format get
   expect(plain).not.toHaveProperty("response_format");
   expect(plain.messages[1].content).not.toContain("ownerNote");
   expect(plain.messages[0].content.length).toBeLessThan(request.messages[0].content.length);
+});
+
+it("keeps a personal post free of long dashes and hashtags, and leaves the page's own alone", () => {
+  const raw = `${body}\n\n— It took 10.5 minutes—no more. We tried 2–3 times, and #tides are not in #3.\n\n#Harbor #Tides2035\n`;
+  const as = (brandId: string, content = raw) => checkNewPost({ content }, { ...material, note: "It took 2-3 tries, see #3.", earlier: [], brandId });
+  expect(as("personal")).toEqual({ ok: true, content: `${body}\n\n- It took 10.5 minutes - no more. We tried 2-3 times, and tides are not in #3.` });
+  expect(as("personal", `${body} That was #3`)).toEqual({ ok: true, content: `${body} That was #3` });
+  // A line with nothing but tags goes, whatever they are, so that the address comes last.
+  expect(as("personal", `${body}\n\n#2026 #Harbor\n#7#8`)).toEqual({ ok: true, content: body });
+  expect(as("personal", `${body} They call it “#SlowTides”, *#Harbor* or C#, and we did.`)).toEqual({ ok: true, content: `${body} They call it “SlowTides”, *Harbor* or C#, and we did.` });
+  expect(as("corvo")).toEqual({ ok: true, content: raw.trim() });
+});
+
+it("tells the owner what a draft for their own profile got wrong", () => {
+  const words = (count: number) => `${Array.from({ length: count }, () => "tide").join(" ")} -\n\nhttps://example.com/a-long-address`;
+  expect([119, 120, 150, 200, 201].map((count) => wordsOff(words(count)))).toEqual([119, null, null, null, 201]);
+  expect([107, 108, 220, 221].map((count) => wordsOff(words(count), 0.1))).toEqual([107, null, null, 221]);
+  const always = "Check that everything it says about you really happened.";
+  expect(draftChecks(words(150))).toEqual([always]);
+  expect(draftChecks(`${words(150)}/landscape`)).toEqual([always]);
+  expect(draftChecks(`We leveraged it, and Leveraged it again. ${words(240)}`)).toEqual([
+    always, "It still says “leveraged”, which you never use.", "It has 247 words. You want 120 to 200.",
+  ]);
 });

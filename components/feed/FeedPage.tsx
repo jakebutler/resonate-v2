@@ -19,6 +19,7 @@ import { FeedAnswer } from "./FeedAnswer";
 import { dayId, FeedWeeks } from "./FeedWeeks";
 import { FillPanel } from "./FillPanel";
 import { JobNotice } from "./JobNotice";
+import { MarkedArticles } from "./MarkedArticles";
 import { NeedsYou } from "./NeedsYou";
 import { PostPanel } from "./PostPanel";
 import { PromoteArticles } from "./PromoteArticles";
@@ -145,7 +146,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const jobNotices = jobs.filter((job) => job !== own && (!writing || !["failed", "unsent"].includes(job.state))).map((job) => {
     const { brandId: owner, requestId } = job.args;
     const toOwner = () => { if (owner !== brandId) switchTo(owner); };
-    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => { if (job.state !== "unsent") void start(job); }} onForget={() => forget(job)} {...(!writing && {
+    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => { if (job.state !== "unsent") void start(job); }} onForget={() => forget(job)} {...(!writing && mine.some(({ id }) => id === owner) && {
       onRead: () => { toOwner(); forget(job); if (job.state === "written") setPost({ id: job.postId, note: writtenWords({ wanted: job.args.day, dated: job.dated }) }); },
       onReopen: () => { toOwner(); setWriting(reopen(job)); },
     })} />;
@@ -189,7 +190,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
     {!page.canEdit && <Notice>You can read this queue, but not change it. That needs an editor of this brand.</Notice>}
     {page.linkAgain && <Notice tone="danger" title="This LinkedIn account has to be linked again">
       Your access to this brand changed, or Buffer now sends to another account. Nothing is sent until the link is made again.</Notice>}
-    {!page.complete && <Notice tone="attention">This account has more posts than this page can check at once. Posts that still have to go out come first, some older ones are left out, and dates have to be changed in the editor.</Notice>}
+    {!page.complete && <Notice tone="attention">There are more posts than this page can check at once. Posts that still have to go out come first, some older ones are left out, and dates have to be changed in the editor.</Notice>}
     <div ref={answerRef} tabIndex={-1} className="outline-none"><FeedAnswer page={page} onAct={act} onDay={showDay} /></div>
     {series && <Notice action={<Button size="sm" variant="secondary" onClick={() => setSeriesId(undefined)}>Stop highlighting</Button>}>
       The posts of “{series.title}” are highlighted below.</Notice>}
@@ -202,7 +203,8 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
           onMore={weeks < FILL_WEEKS ? () => setWeeks(Math.min(FILL_WEEKS, weeks + 2)) : undefined} />
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
-        <PromoteArticles page={page} onWrite={(articleId) => openWriting({ articleId })} />
+        <MarkedArticles key={`marks ${brandId}`} brandId={brandId} page={page} />
+        <PromoteArticles brandId={brandId} page={page} more={weeks > 3} onWrite={(articleId) => openWriting({ articleId })} />
         <PublishedList page={page} onOpen={openPost} />
         <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />

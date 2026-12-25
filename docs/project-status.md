@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:49:44 PST
+Last updated: 12/25/2026 00:06:51 PST
 
 ## State
 
@@ -12,24 +12,30 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Updated repository documentation and handoff records.
+- Refreshed documentation for the current repository state.
 
 ## Last Completed Task
 
-- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
+- 0390441 fix(queue): tie posts that belong together to the posts that were shown
 
 ## Recent Commits
 
-- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
-- 5d74341 fix(voice): leave a failed comparison behind with its version
-- 27089d5 Merge pull request #401 from jakebutler/fix/standing-confirmation
-- b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
-- 62009e9 feat(voice): show what published posts suggest for a saved voice
+- 0390441 fix(queue): tie posts that belong together to the posts that were shown
+- 723c6bb fix(queue): keep the two accounts apart, except for the posts that were meant together
+- 0814a60 feat(queue): write posts about live articles for the personal profile
+- a3cec23 Merge pull request #403 from jakebutler/feat/voice-suggestions-screen
+- 31abdb9 chore(vercel): build main only
 
 ## Local Working Tree
 
-- M  docs/ops-runbook.md
-- M  vercel.json
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/profilePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/campaignAccess.ts
+- M  convex/feedModel.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/newPost.ts
 
 ## Next Agent Pickup
 
@@ -38,4 +44,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/voice-suggestions-screen
+- feat/profile-article-posts

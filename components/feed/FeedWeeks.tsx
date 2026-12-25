@@ -56,17 +56,21 @@ function OpenLine({ day, suggestion, title, article, now, timezone, onFill, onWr
 
 export const dayId = (day: string) => `day-${day}`;
 
+/** Every week that was read. Otherwise only the ones the answer above is about. */
+export function shownWeeks({ weeks }: Overview, more: boolean) {
+  const soon = new Set(nextFortnight(weeks).map(({ day }) => day));
+  return weeks.filter((week) => more || week.days.some(({ day }) => soon.has(day)));
+}
+
 /** Every day that holds something or could, week by week. */
 export function FeedWeeks({ page, more, seriesId, onOpen, onFill, onWrite, onMore }: {
-  /** Every week that was read. Otherwise only the ones the answer above is about. */
   more: boolean;
   page: Overview; seriesId?: string; onOpen: (id: string) => void; onFill: (day: string) => void; onWrite: (request: WriteRequest) => void; onMore?: () => void;
 }) {
   const rows = new Map(page.items.map((item) => [item.id, item]));
   const { timezone, perWeek } = page.cadence;
-  const soon = new Set(nextFortnight(page.weeks).map((day) => day.day));
   return <div className="space-y-6">
-    {page.weeks.filter((week) => more || week.days.some((day) => soon.has(day.day))).map((week, index) => {
+    {shownWeeks(page, more).map((week, index) => {
       const days = week.days.filter((day) => day.itemIds.length || day.state === "open");
       const label = weekWords(week, index);
       return <section key={week.start} aria-label={label} className="space-y-2">

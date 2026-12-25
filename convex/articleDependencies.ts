@@ -2,6 +2,7 @@ import { requireActivePost, archiveVisibility } from "./seriesArchive";
 import { assertPostTransition, latestSaveVersion } from "./postSave";
 import { providerScheduleHold } from "./bufferAttempts";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../lib/articleContracts";
+import { articleBrands } from "../lib/feed/accounts";
 import { v } from "convex/values";
 import {
   query,
@@ -11,7 +12,7 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import { audit, requireUserId, requireBrandAccess } from "./campaignAccess";
+import { audit, isMember, requireUserId, requireBrandAccess } from "./campaignAccess";
 import { readEntry, seriesPost } from "./series";
 import { blogEditorialFingerprint } from "../lib/blogContract";
 import {
@@ -72,7 +73,7 @@ export async function companionArticleHold(
   if (
     !article ||
     article.userId !== post.userId ||
-    article.brandId !== post.brandId ||
+    !articleBrands(post.brandId).includes(article.brandId) ||
     article.channelId !== "corvo-blog"
   )
     return "Parent article is inaccessible or has changed.";
@@ -103,6 +104,16 @@ export async function companionArticleHold(
     blogEditorialFingerprint(article),
     articleArtifactVersion(article.blogArtifact),
   );
+}
+/** The article a post sends people to. Its brand can be another one than that of the post. */
+async function articleOf(
+  ctx: QueryCtx | MutationCtx,
+  post: Doc<"v2Posts">,
+  id: Id<"v2Posts">,
+  options?: { allowArchived: boolean },
+) {
+  const brandId = (await ctx.db.get(id))?.brandId;
+  return seriesPost(ctx, post.userId, brandId && articleBrands(post.brandId).includes(brandId) ? brandId : post.brandId, id, options);
 }
 async function own(
   ctx: QueryCtx | MutationCtx,
@@ -225,10 +236,9 @@ export const details = query({
       post.channelId === "corvo-blog"
         ? post
         : post.companionLink
-          ? await seriesPost(
+          ? await articleOf(
               ctx,
-              userId,
-              post.brandId,
+              post,
               post.companionLink.articlePostId,
               { allowArchived: true },
             )
@@ -272,11 +282,14 @@ export const candidates = query({
       .order("desc")
       .take(501);
     const { blocked } = await archiveVisibility(ctx, userId, rows);
+    const brands = articleBrands(post.brandId);
+    const member = await Promise.all(brands.map((id) => isMember(ctx, userId, id)));
+    const open = brands.filter((_, index) => member[index]);
     return {
       posts: rows
         .slice(0, 500)
         .filter(
-          (p) => !blocked.has(p._id) && p.brandId === post.brandId && p.channelId === "corvo-blog",
+          (p) => !blocked.has(p._id) && open.includes(p.brandId) && p.channelId === "corvo-blog",
         ),
       partial: rows.length > 500,
     };
@@ -294,12 +307,7 @@ export const link = mutation({
     const userId = await requireUserId(ctx);
     const post = await own(ctx, userId, args.postId, true);
     await assertPostTransition(ctx, post);
-    const article = await seriesPost(
-      ctx,
-      userId,
-      post.brandId,
-      args.articlePostId,
-    );
+    const article = await articleOf(ctx, post, args.articlePostId);
     if (
       post.channelId === "corvo-blog" ||
       article.channelId !== "corvo-blog" ||
@@ -354,12 +362,7 @@ export const applyLink = mutation({
       companionReviewVersion(post) !== args.expectedVersion
     )
       throw new Error("Companion changed; review the complete proposal again.");
-    const article = await seriesPost(
-      ctx,
-      userId,
-      post.brandId,
-      post.companionLink.articlePostId,
-    );
+    const article = await articleOf(ctx, post, post.companionLink.articlePostId);
     if (article.blogArtifact?.canonicalUrl !== args.canonicalUrl)
       throw new Error("Canonical artifact changed; refresh the proposal.");
     if (post.companionLink.placement === "first-comment" && post.channelId !== "linkedin") throw new Error("First-comment placement requires LinkedIn.");

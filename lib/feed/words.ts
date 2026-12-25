@@ -131,7 +131,8 @@ export function usualTime({ time, timezone }: Pick<FeedCadence, "time" | "timezo
 }
 export function cadenceWords({ perWeek, weekdays, time, timezone }: FeedCadence) {
   if (!perWeek) return "No posting rhythm is set.";
-  const list = new Intl.ListFormat("en").format([...weekdays].sort().map((day) => weekdayName(day)));
+  // With more days than posts, any one of them will do.
+  const list = new Intl.ListFormat("en", { type: perWeek < weekdays.length ? "disjunction" : "conjunction" }).format([...weekdays].sort().map((day) => weekdayName(day)));
   return `${posts(perWeek)} a week, on ${list} at ${usualTime({ time, timezone })}.`;
 }
 

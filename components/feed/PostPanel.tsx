@@ -12,6 +12,8 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { localDay } from "@/lib/cadence";
+import { marksArticles } from "@/lib/feed/accounts";
+import { draftChecks } from "@/lib/feed/draftChecks";
 import { afterDateWords, changedWords, dateWords, dayWords, needWords, placeWords, statusFor, viewsWords, whenWords } from "@/lib/feed/words";
 import { scheduleToUtcIso } from "@/lib/schedules";
 import { CompareCopies } from "./AlreadyPosted";
@@ -187,6 +189,8 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
       {confirmed && <p className="pb-3 text-rs-ink-muted">With another date, you have to confirm it again.</p>}
       <DateForm {...forms} id={post.id} version={version.value} brandId={brandId} saving={date} blocked={changed || busy} onSaved={onSaved}
         own={needsTime && post.at !== null ? localDay(post.at, timezone) : undefined} /></More>}
+    {/* An older server does not say who wrote it. */}
+    {unsent && post.written && marksArticles(brandId) && <Notice title="Before you post this"><ul className="list-disc space-y-1 pl-4">{draftChecks(post.text).map((line) => <li key={line}>{line}</li>)}</ul></Notice>}
     <Section title="Text"><p className="rounded-control border border-rs-line p-3 break-words whitespace-pre-wrap">{post.text}</p></Section>
     {post.firstComment && <Section title="First comment"><p className="break-words whitespace-pre-wrap">{post.firstComment}</p></Section>}
     {post.article && <Section title="Article">
@@ -277,6 +281,7 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
+      {byHand && /https?:\/\//.test(found.text) && <p className="text-rs-sm text-rs-ink-muted">Once you paste this, LinkedIn adds a preview card for the link. Remove the card, and leave the link in the text.</p>}
       {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel}

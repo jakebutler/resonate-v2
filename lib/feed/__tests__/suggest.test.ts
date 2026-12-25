@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { looksAlreadyPosted } from "../alreadyPosted";
-import { orderCandidates, restHold, suggestForDays, type Candidate } from "../suggest";
+import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate } from "../suggest";
 
 const DAY = 86_400_000;
 const now = 1000 * DAY;
@@ -38,6 +38,28 @@ describe("what goes on an open day", () => {
     const list = [candidate("a", { kind: "promote" })];
     expect(pick(days(5), list, [{ articleId: "a", at: now - 54 * DAY }])).toEqual([]);
     expect(pick(days(6), list, [{ articleId: "a", at: now - 54 * DAY }])).toEqual(["a"]);
+  });
+  it("keeps two weeks to the other account, whatever kind of post it is, unless the two belong together", () => {
+    const there = [{ articleId: "a", at: now, elsewhere: true, repeat: true, ids: ["post", "copy"] }];
+    const about = candidate("a", { kind: "promote" });
+    expect(restHold(about, now + 5 * DAY, there)).toBe(now + 14 * DAY);
+    expect(restHold(about, now + 14 * DAY, there)).toBeNull();
+    // Either of the two can be the one that was written for the other, and it can be known by its copy.
+    expect(restHold({ ...about, goesWith: ["copy"] }, now, there)).toBeNull();
+    expect(restHold({ ...about, id: "mine" }, now, [{ ...there[0], goesWith: ["mine"] }])).toBeNull();
+    // Its copy on LinkedIn is the same post.
+    const both = [...there, { articleId: "a", at: now + DAY, elsewhere: true, ids: ["copy", "post"] }, { articleId: "a", at: now + 2 * DAY, elsewhere: true, ids: ["next"] }, { articleId: "a", at: now }];
+    expect(nearElsewhere(about, now + 14 * DAY, both).map(({ ids }) => ids![0])).toEqual(["copy", "next"]);
+    expect(nearElsewhere(about, now, both).map(({ ids }) => ids![0])).toEqual(["post", "next"]);
+    // It says nothing about a third post, or about this account itself.
+    expect(restHold({ ...about, id: "mine", goesWith: ["another"] }, now, [{ ...there[0], goesWith: ["another"] }])).toBe(now + 14 * DAY);
+    expect(restHold({ ...about, goesWith: ["post"] }, now + 5 * DAY, [{ articleId: "a", at: now, ids: ["post"] }])).toBe(now + 60 * DAY);
+  });
+  it("does not call a post on the other account the last one about an article", () => {
+    const promotions = [{ articleId: "a", at: now - 20 * DAY, elsewhere: true }, { articleId: "b", at: now - 90 * DAY }];
+    const list = orderCandidates([candidate("b", { kind: "promote" }), candidate("a", { kind: "promote" })], promotions, now);
+    expect(suggestForDays({ openAt: days(1, 2), candidates: list, promotions, now }).map(({ candidateId, reason }) => [candidateId, reason.code]))
+      .toEqual([["a", "no-known-post"], ["b", "last-promoted"]]);
   });
   it("also looks ahead: a post dated for next week blocks its article this week", () => {
     const dated = [{ articleId: "a", at: now + 9 * DAY }];

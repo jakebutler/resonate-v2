@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { afterDateWords, dateWords, dayWords, excerptWords, lastWords, posts, reasonWords, usualTime, weekWords } from "@/lib/feed/words";
 import { MOST_DATES } from "@/lib/feed/schedule";
 import { refusalPost, refusalText } from "@/lib/feed/refusal";
-import type { BrandId, Overview, PostRow } from "./types";
+import { nothingMarked, type BrandId, type Overview, type PostRow } from "./types";
 import { useReturnFocus } from "./useReturnFocus";
 import { slowWords, useSlow } from "./useSave";
 import type { WriteRequest } from "./useWriting";
@@ -150,7 +150,8 @@ export function FillPanel({ brandId, live, failed, day, shown: seen, title, onCl
             : <p role="status" className="text-rs-ink-muted">Finding open days…</p>
           : plan.length === 0 ? <Notice>{only ? "This day is not open any more." : "There are no open days in the next nine weeks."}</Notice>
           : !page.candidates.length ? <EmptyState title="No post is waiting for a day" action={write} secondaryAction={ideas}
-              body={`${only ? "This day is" : plan.length === 1 ? "1 day is" : `${plan.length} days are`} open, but every post you have is dated, on its way or out. ${writing.length ? `A new post about “${writing[0].article.title}” would fit ${dayWords(writing[0].day, "long")}.` : "Write a new one, or start from an idea you saved."}`} />
+              body={`${only ? "This day is" : plan.length === 1 ? "1 day is" : `${plan.length} days are`} open, but every post you have is dated, on its way or out. ${writing.length ? `A new post about “${writing[0].article.title}” would fit ${dayWords(writing[0].day, "long")}.` : nothingMarked(page) ? "Close this and mark the articles you would like to post about, or start from an idea you saved."
+                : "Write a new one, or start from an idea you saved."}`} />
           : <ol className="space-y-2">
             {shown.map((d, index) => {
               const pick = canEdit && !d.gone && (changing === d.day || (only && !d.post));

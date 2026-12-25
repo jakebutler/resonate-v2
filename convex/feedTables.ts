@@ -29,6 +29,8 @@ export const feedTables = {
     start: startValidator,
     note: v.string(),
     day: v.optional(v.string()),
+    /** The posts on the owner's other account that it goes out together with. */
+    goesWith: v.optional(v.array(v.string())),
     timezone: v.optional(v.string()),
     requestId: v.string(),
     /** Everything it is written from. */
@@ -84,6 +86,13 @@ export const feedTables = {
     cadence: feedCadenceValidator,
     updatedAt: v.number(),
   }).index("by_user_and_brand", ["userId", "brandId"]),
+
+  /** Articles the owner finds good enough for their personal profile. No others are suggested there. */
+  articleMarks: defineTable({
+    userId: v.string(),
+    brandId: brandIdValidator,
+    articleId: v.id("v2Posts"),
+  }).index("by_user_and_brand", ["userId", "brandId", "articleId"]),
 
   /** A Resonate post that went out by hand. While this exists, Resonate never sends the post. */
   manualPublications: defineTable({
