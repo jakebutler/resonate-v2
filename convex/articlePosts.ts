@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { campaignDraftingCredential, campaignDraftingRunLimits } from "../lib/campaignDrafting";
+import { campaignDraftingCredential } from "../lib/campaignDrafting";
 import { articleSections, plainText, topicWords, usedShares } from "../lib/feed/angles";
 import {
   checkNewPost, likeness, newPostBody, NOTE_LENGTH, problemWords, withArticleLink, type Start,
@@ -11,7 +11,7 @@ import { revisionBody } from "../lib/humanizer/revision";
 import { historyLinkKeys } from "../lib/linkedInLinks";
 import { dayAt, dueAt } from "../lib/schedules";
 import { callSeriesGateway, inputBudget } from "../lib/seriesDrafting";
-import { draftFailureCategory, SeriesDraftFailure, type DraftFailureCategory } from "../lib/seriesDraftFailure";
+import { draftFailureCategory, SeriesDraftFailure } from "../lib/seriesDraftFailure";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -22,6 +22,7 @@ import { startValidator } from "./feedTables";
 import { createCanonicalPost } from "./publishing";
 import { sha256 } from "./queueDispatch";
 import { voiceForBrand } from "./voice";
+import { assertFree, failureWords, modelOf, oneCall, overLimit, recentRuns, refusalWords, refuse, spending } from "./writingRuns";
 
 type Reader = QueryCtx | MutationCtx;
 type Post = Doc<"v2Posts">;
@@ -41,8 +42,7 @@ const MOST_IDEAS = 50;
 /** An idea can hold a whole pasted page. */
 const IDEA_LENGTH = 20_000;
 
-const refuse = (message: string, more: { running?: boolean } = {}) => new ConvexError({ code: "FEED_REFUSED", message, ...more });
-const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const COSTS = "A draft costs up to";
 const clip = (text: string, length: number) => {
   const plain = text.replace(/\s+/g, " ").trim();
   return plain.length <= length ? plain : `${plain.slice(0, length).replace(/\s+\S*$/, "")}…`;
@@ -146,35 +146,20 @@ function placeOn(feed: Feed, articleId: Id<"v2Posts">, day: string): { at: numbe
   return { at };
 }
 
-const recentRuns = (ctx: Reader, userId: string) =>
-  ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", Date.now() - DAY)).collect();
-function spending(runs: readonly Run[]) {
-  const { costPerDraftCents: each, runCeilingCents: limit } = campaignDraftingRunLimits(process.env);
-  const used = runs.reduce((sum, run) => sum + run.spentCents, 0);
-  return { each, estimate: CALLS * each, used, limit };
-}
-const overLimit = ({ estimate, used, limit }: ReturnType<typeof spending>) =>
-  used + estimate > limit ? `A draft costs up to ${money(estimate)}, and ${money(used)} of the ${money(limit)} for one day is used. Try again tomorrow.` : null;
-
 /** Everything the writing panel offers for one article. */
 export const options = query({
   args: { brandId: brandIdValidator, articleId: v.id("v2Posts"), timezone: v.optional(v.string()) },
   handler: async (ctx, { brandId, articleId, timezone }) => {
     const userId = await requireUserId(ctx);
     const feed = await loadFeed(ctx, userId, brandId, timezone);
-    const refused = (error: unknown) => {
-      const message = error instanceof ConvexError ? (error.data as { message?: string }).message : undefined;
-      if (!message) throw error;
-      return message;
-    };
     let article: Post;
     try {
       ({ article } = openArticle(feed, articleId));
     } catch (error) {
-      return { refusal: refused(error), sections: [], newer: [], ideas: [], cost: null };
+      return { refusal: refusalWords(error), sections: [], newer: [], ideas: [], cost: null };
     }
-    const cost = spending(await recentRuns(ctx, userId));
-    const refusal = await writer(ctx, userId, brandId).then(() => overLimit(cost), refused);
+    const cost = spending(await recentRuns(ctx, userId), CALLS);
+    const refusal = await writer(ctx, userId, brandId).then(() => overLimit(cost, COSTS), refusalWords);
     const sections = articleSections(article.content);
     const told = usedShares(sections, postsAbout(feed, articleId));
     const ideas = (await ctx.db.query("capturedIdeas").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(200))
@@ -186,15 +171,14 @@ export const options = query({
         .sort((a, b) => Number(a.told) - Number(b.told)),
       newer: newerArticles(feed, article).map(({ _id, title }) => ({ id: _id, title })),
       ideas: ideas.map((idea) => ({ id: idea._id, title: clip(idea.sourceTitle || idea.latestEntryPreview, 90) })).filter(({ title }) => title),
-      cost: { estimate: cost.estimate, used: cost.used, limit: cost.limit },
+      cost,
     };
   },
 });
 
 /** Who writes, and how. */
 const wayOf = ({ voice, service }: Awaited<ReturnType<typeof writer>>, brandId: BrandId) => ({
-  voice: voice.markdown, brandId, model: service.model,
-  structured: service.baseUrl === "https://api.openai.com" && service.model.startsWith("gpt-4o"),
+  voice: voice.markdown, brandId, ...modelOf(service),
 });
 type Request = Pick<Run, "brandId" | "articleId" | "start" | "note"> & { timezone?: string };
 /** All of it is read again for every step, so nothing is saved that was written from something else. */
@@ -233,21 +217,20 @@ export const claim = internalMutation({
     if (same?.status === "running" && same.leaseUntil > now) throw refuse("This draft is still being written. Try again in a minute.", { running: true });
     if (same) throw refuse(same.problem ?? interrupted);
     const runs = await recentRuns(ctx, userId);
-    if (runs.some((run) => run.status === "running" && run.leaseUntil > now)) throw refuse("Another draft is being written. Wait until it is done.");
+    assertFree(runs);
     const note = args.note.trim();
     if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
     const { feed, voice, service, from, snapshot } = await material(ctx, userId, { ...args, note });
     const place = args.day === undefined ? null : placeOn(feed, args.articleId, args.day);
     if (place && "problem" in place) throw refuse(place.problem);
-    const cost = spending(runs);
-    const over = overLimit(cost);
+    const over = overLimit(spending(runs, CALLS), COSTS);
     if (over) throw refuse(over);
     const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
     if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
-    for (const run of runs) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
+    for (const run of runs.drafts) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
     const { brandId, articleId, start, day, timezone, requestId } = args;
     const runId = await ctx.db.insert("articlePostRuns", {
-      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: cost.each, calls: 1,
+      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: oneCall(), calls: 1,
       ...(day === undefined ? {} : { day }), ...(timezone === undefined ? {} : { timezone }),
     });
     return { runId, body };
@@ -287,7 +270,7 @@ export const check = internalMutation({
     if (!checked.ok && last) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
     const findings = checked.ok ? detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note") : [];
     if (checked.ok && (last || !findings.length)) return { content: checked.content, edit: null };
-    await ctx.db.patch(runId, { spentCents: run.spentCents + spending([]).each, calls: run.calls + 1 });
+    await ctx.db.patch(runId, { spentCents: run.spentCents + oneCall(), calls: run.calls + 1 });
     if (!checked.ok) return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problemWords(checked) } }) };
     return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
   },
@@ -362,11 +345,6 @@ export const close = mutation({
   },
 });
 
-const failures: Partial<Record<DraftFailureCategory, string>> = {
-  auth: "The writing service refused the request. Its connection has to be checked. Nothing was saved.",
-  "rate-limit": "The writing service is busy. Nothing was saved. Try again in a minute.",
-  refusal: "The writing service would not write this. Nothing was saved. Start from something else.",
-};
 export const fail = internalMutation({
   args: { runId: v.id("articlePostRuns"), category: draftFailureCategory },
   returns: refusedValidator,
@@ -374,7 +352,8 @@ export const fail = internalMutation({
     const userId = await requireUserId(ctx);
     const run = await ctx.db.get(runId);
     if (!run || run.userId !== userId || run.status !== "running") return { refused: run?.problem ?? interrupted };
-    return end(ctx, run, failures[category] ?? "The draft could not be written. Nothing was saved. Try again.");
+    return end(ctx, run, failureWords(category, "The writing service would not write this. Nothing was saved. Start from something else.",
+      "The draft could not be written. Nothing was saved. Try again."));
   },
 });
 

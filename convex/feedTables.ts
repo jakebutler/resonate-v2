@@ -45,6 +45,38 @@ export const feedTables = {
     closed: v.optional(v.boolean()),
   }).index("by_user_and_start", ["userId", "startedAt"]).index("by_user_and_request", ["userId", "requestId"]),
 
+  /** Each time a saved voice was compared with published posts. What came of it belongs to that one version. */
+  voiceComparisons: defineTable({
+    userId: v.string(),
+    brandId: brandIdValidator,
+    profileId: v.id("voiceProfiles"),
+    version: v.number(),
+    requestId: v.string(),
+    /** What it was compared with, in the order the posts were numbered. */
+    posts: v.array(v.id("linkedInPosts")),
+    /** These posts and what they said then: a post can be edited on LinkedIn. */
+    sample: v.string(),
+    status: v.union(v.literal("running"), v.literal("ready"), v.literal("failed")),
+    startedAt: v.number(),
+    leaseUntil: v.number(),
+    spentCents: v.number(),
+    problem: v.optional(v.string()),
+    /** Only for the person who asked: these are their posts. */
+    suggestions: v.optional(v.array(v.object({
+      id: v.string(),
+      /** What stands in the voice now. Empty for something that is added. */
+      find: v.string(),
+      text: v.string(),
+      why: v.string(),
+      quotes: v.array(v.object({ postId: v.id("linkedInPosts"), text: v.string() })),
+    }))),
+    /** The owner wants none of it, or a newer one took its place. */
+    closed: v.optional(v.boolean()),
+  })
+    .index("by_user_and_start", ["userId", "startedAt"])
+    .index("by_user_and_request", ["userId", "requestId"])
+    .index("by_user_and_profile", ["userId", "profileId", "startedAt"]),
+
   /** How often one LinkedIn account should post. */
   feedCadences: defineTable({
     userId: v.string(),
