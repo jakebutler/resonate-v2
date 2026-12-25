@@ -8010,3 +8010,75 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/profile-article-posts
+
+## 12/24/2026 23:43:52 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedPage.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/feed/WritePanel.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	convex/__tests__/profilePosts.test.ts
+- M	convex/articleDependencies.ts
+- M	convex/articlePosts.ts
+- M	convex/campaignAccess.ts
+- M	convex/feed.ts
+- M	convex/feedModel.ts
+- M	convex/schema.ts
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- M	lib/feed/__tests__/suggest.test.ts
+- A	lib/feed/draftChecks.ts
+- M	lib/feed/email.ts
+- M	lib/feed/newPost.ts
+- M	lib/feed/suggest.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedPage.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/feed/WritePanel.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/profilePosts.test.ts
+- M  convex/articleDependencies.ts
+- M  convex/articlePosts.ts
+- M  convex/campaignAccess.ts
+- M  convex/feed.ts
+- M  convex/feedModel.ts
+- M  convex/schema.ts
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/__tests__/suggest.test.ts
+- A  lib/feed/draftChecks.ts
+- M  lib/feed/email.ts
+- M  lib/feed/newPost.ts
+- M  lib/feed/suggest.ts
+
+### Branch
+
+- feat/profile-article-posts
+
+## 12/24/2026 23:49:36 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	convex/__tests__/profilePosts.test.ts
+
+### Working Tree Snapshot
+
+- M  convex/__tests__/profilePosts.test.ts
+
+### Branch
+
+- feat/profile-article-posts

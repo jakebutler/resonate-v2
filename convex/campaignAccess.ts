@@ -42,6 +42,10 @@ export async function requireBrandAccess(
   return membership;
 }
 
+/** False for a brand this person left, or never joined. */
+export const isMember = async (ctx: QueryCtx | MutationCtx, userId: string, brandId: BrandId) =>
+  (await ctx.db.query("v2BrandMemberships").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).first()) !== null;
+
 export async function getOwnedCampaign(
   ctx: QueryCtx | MutationCtx,
   userId: string,

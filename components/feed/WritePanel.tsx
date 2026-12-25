@@ -68,7 +68,7 @@ function Choice({ name, value, checked, disabled, onPick, title, tag, children }
 
 const noArticles = (page: Overview) => (page.complete ? nothingMarked(page) ? "No article is marked for your profile yet. Close this, and mark your strongest ones on the page."
     : "None of this account’s articles is confirmed as live."
-  : "This account has more posts than can be checked at once, so it is not clear which articles were promoted lately. Try again later.");
+  : "There are more posts than can be checked at once, so it is not clear which articles were promoted lately. Try again later.");
 
 type FormProps = {
   brandId: BrandId; page: Overview; request: WriteRequest;
@@ -157,7 +157,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
 
   const cost = options?.cost;
   // What only the owner knows makes a post personal, so there it is asked for first.
-  const noteField = <FormField {...(personal ? { label: "Your side of it (optional)", hint: "What happened, how it felt, or who helped. A draft never makes these up, so it only has them when you say so here." }
+  const noteField = <FormField {...(personal ? { label: "Your side of it (optional)", hint: "What happened, how it felt, or who helped. Only you know that, so a draft can only get it right when you say it here." }
       : { label: "Something to add (optional)", hint: "A new insight, a result or a detail that is not in the article. The post is built around it." })}>
       <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={locked} value={note} onChange={(event) => { setNote(event.target.value); onChange(); }} />
     </FormField>;

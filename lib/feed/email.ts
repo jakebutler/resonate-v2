@@ -110,7 +110,7 @@ export function weekPart(page: Page, name: string, monday: string): MailPart | n
   return {
     title: name,
     text: [...(!asks ? [ended(sentence), ...(detail ? [detail] : [])] : ["Nothing is planned for the next two weeks."]),
-      ...(page.complete ? [] : ["This account has more posts than Resonate can check at once, so some may be missing here."]),
+      ...(page.complete ? [] : ["There are more posts than Resonate can check at once, so some may be missing here."]),
       ...(missed && answer.action.code !== "review-missed" ? [`${posts(missed)} missed ${missed === 1 ? "its" : "their"} date${answer.counts.open ? " and can still fill open days" : ""}.`] : [])],
     lists,
   };

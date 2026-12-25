@@ -1600,7 +1600,7 @@ describe("writing a new post", () => {
     fireEvent.change(panel.getByLabelText("Something to add (optional)"), { target: { value: "Half a thought" } });
     fx.answer = { ...base, complete: false, articles: [], writing: [] };
     ui.rerender(<FeedPage />);
-    expect(panel.getByText(/^This account has more posts than can be checked at once, so it is not clear which articles/)).toBeVisible();
+    expect(panel.getByText(/^There are more posts than can be checked at once, so it is not clear which articles/)).toBeVisible();
     expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
     expect(panel.getByLabelText("Something to add (optional)")).toHaveValue("Half a thought");
     fx.answer = base;
@@ -1928,7 +1928,7 @@ describe("writing a new post", () => {
       show();
       const panel = await start();
       expect(panel.getByLabelText("Your side of it (optional)")).toBeVisible();
-      expect(panel.getByText(/A draft never makes these up/)).toBeVisible();
+      expect(panel.getByText(/Only you know that/)).toBeVisible();
       expect(panel.getByText(/^In your own voice,/)).toBeVisible();
       expect(panel.queryByRole("checkbox")).toBeNull();
     });
@@ -1999,9 +1999,15 @@ describe("writing a new post", () => {
       const panel = within(await screen.findByRole("dialog"));
       expect(panel.getByRole("button", { name: "Copy the text" })).toBeVisible();
       expect(panel.getByText(/LinkedIn adds a preview card for the link\. Remove the card/)).toBeVisible();
-      fx.detail = detail({ ...row, text: "I kept a log." });
+      // What was typed by hand needs no check, and an older server does not say who wrote it.
+      expect(panel.queryByText("Before you post this")).toBeNull();
+      fx.detail = detail({ ...row, text: "I leveraged a log.", written: true });
       ui.rerender(<FeedPage initialBrandId="personal" />);
       expect(panel.queryByText(/preview card/)).toBeNull();
+      expect(panel.getByText("Before you post this")).toBeVisible();
+      expect(panel.getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual([
+        "Check that everything it says about you really happened.", "It still says “leveraged”, which you never use.", "It has 4 words. You want 120 to 200.",
+      ]);
     });
   });
 

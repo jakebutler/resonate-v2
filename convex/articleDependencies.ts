@@ -12,7 +12,7 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import { audit, requireUserId, requireBrandAccess } from "./campaignAccess";
+import { audit, isMember, requireUserId, requireBrandAccess } from "./campaignAccess";
 import { readEntry, seriesPost } from "./series";
 import { blogEditorialFingerprint } from "../lib/blogContract";
 import {
@@ -282,11 +282,14 @@ export const candidates = query({
       .order("desc")
       .take(501);
     const { blocked } = await archiveVisibility(ctx, userId, rows);
+    const brands = articleBrands(post.brandId);
+    const member = await Promise.all(brands.map((id) => isMember(ctx, userId, id)));
+    const open = brands.filter((_, index) => member[index]);
     return {
       posts: rows
         .slice(0, 500)
         .filter(
-          (p) => !blocked.has(p._id) && articleBrands(post.brandId).includes(p.brandId) && p.channelId === "corvo-blog",
+          (p) => !blocked.has(p._id) && open.includes(p.brandId) && p.channelId === "corvo-blog",
         ),
       partial: rows.length > 500,
     };

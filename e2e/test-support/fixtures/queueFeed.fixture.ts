@@ -118,11 +118,11 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     const toWrite = Object.entries(articles).filter(([id]) => !marking(args) || fixture.marked.includes(id)).map(([id, title], index) => {
       const candidate: Candidate = { id, kind: "promote", articleIds: [id], approved: true, at: at("2034-10-01") + index * DAY };
       const before = own.filter(({ articleId }) => articleId === id).map((p) => p.at);
-      const fits = (campaign: boolean) => openAt.filter((day) => restHold({ ...candidate, campaign }, day, promotions) === null);
-      const days = fits(false);
+      const fits = (near: Promotion[]) => openAt.filter((day) => restHold(candidate, day, near) === null);
+      const days = fits(promotions);
       return {
         candidate, id, title, lastAt: before.length ? Math.max(...before) : null,
-        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days, together: fits(true).filter((day) => !days.includes(day)),
+        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days, together: fits(own).filter((day) => !days.includes(day)),
       };
     });
     const all = suggestForDays({ openAt, promotions, now: QUEUE_NOW, candidates: [
@@ -156,7 +156,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,
       seen: post ? `seen:${id}` : null, version: post ? `${post.id}:${post.at}` : null, timezone: fixture.cadence.timezone,
       canEdit: fixture.role === "editor", text: post ? `${post.content}${fixture.sendable ? "\n\n#Harbor" : ""}` : found!.text,
-      firstComment: null, receipt: post?.receipt ?? null, articleUrl: key ? `https://example.com/${key}` : null,
+      firstComment: null, written: post?.id.startsWith("written") ?? false, receipt: post?.receipt ?? null, articleUrl: key ? `https://example.com/${key}` : null,
       others: key ? shown().filter((p) => p.article === key && p.id !== id).map(row) : [],
     };
   };

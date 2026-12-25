@@ -21,6 +21,10 @@ export type Material = {
   note: string;
 };
 
+/** How many words a post on a personal profile is meant to have, and how far off is close enough. */
+export const PERSON_WORDS = [120, 200] as const;
+const WORD_ROOM = 0.1;
+
 /** A company page and a person say things in another way, also about the same article. */
 const forCompany = [
   "Do not write a title, a link or a remark about a link. The address of the article is added below the text afterwards.",
@@ -30,7 +34,7 @@ const forPerson = [
   "The owner of the voice posts this on their own profile, as I, about work of their own. Where the article says we, write I, unless the material names who did it with them.",
   "Only ownerNote knows what the owner went through, felt or thought, and who helped. Without it, leave such things out. Never guess them from the article or from the voice.",
   "Do not write a title, a link or hashtags. The address of the article is added right below the text, so the last line may lead into it.",
-  "Write 120 to 200 words in short paragraphs. Open and close the way the voice does.",
+  `Write ${PERSON_WORDS.join(" to ")} words in short paragraphs. Open and close the way the voice does.`,
 ];
 const instructionsFor = (brandId: string) => [
   "Write one LinkedIn post in the supplied voice that makes people want to read the article.",
@@ -80,7 +84,13 @@ type Checked = { ok: true; content: string } | { ok: false; problem: PostProblem
 
 /** What a personal profile never shows, whatever the model makes of the voice: a dash that only machines type, and hashtags. */
 const asPerson = (text: string) => text.replace(/(\d)[ \t]*[–—][ \t]*(?=\d)/g, "$1-").replace(/[ \t]*[–—]+[ \t]*/g, " - ").replace(/^ - /gm, "- ")
-  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?<=^|[\s(])#(?=\p{L})/gu, "");
+  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?<![\p{L}\p{N}_&/#])#(?=[\p{N}_]*\p{L})/gu, "");
+/** How many words it has, when that is not what a personal profile wants. The address does not count. */
+export function wordsOff(content: string) {
+  const [least, most] = PERSON_WORDS;
+  const count = content.replace(LINK, " ").match(/[\p{L}\p{N}]\S*/gu)?.length ?? 0;
+  return count < least * (1 - WORD_ROOM) || count > most * (1 + WORD_ROOM) ? count : null;
+}
 
 /** What came back, checked against what it was made from. It is used as it is or not at all. */
 export function checkNewPost(value: unknown, { article, start, note, earlier, brandId }: Material & { earlier: readonly string[]; brandId: string }): Checked {

@@ -3,9 +3,9 @@ import { campaignDraftingCredential } from "../lib/campaignDrafting";
 import { otherAccounts } from "../lib/feed/accounts";
 import { articleSections, plainText, topicWords, usedShares } from "../lib/feed/angles";
 import {
-  checkNewPost, likeness, newPostBody, NOTE_LENGTH, problemWords, withArticleLink, type Start,
+  checkNewPost, likeness, newPostBody, NOTE_LENGTH, PERSON_WORDS, problemWords, withArticleLink, wordsOff, type Start,
 } from "../lib/feed/newPost";
-import { restHold } from "../lib/feed/suggest";
+import { restHold, type Promotion } from "../lib/feed/suggest";
 import { reviewRevision } from "../lib/humanizer/guard";
 import { detect } from "../lib/humanizer/patterns";
 import { revisionBody } from "../lib/humanizer/revision";
@@ -17,7 +17,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { hasGrant } from "./accessGrants";
-import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
+import { audit, brandIdValidator, isMember, requireUserId, type BrandId } from "./campaignAccess";
 import { feedDay, feedItems, loadFeed, promotions, promotionsElsewhere, wasSent, type Feed, type FeedEntry } from "./feedModel";
 import { startValidator } from "./feedTables";
 import { createCanonicalPost } from "./publishing";
@@ -99,7 +99,7 @@ const usable = (idea: Doc<"capturedIdeas">, userId: string, brandId: BrandId) =>
 /** The article, when a post about it can be written here. */
 function openArticle(feed: Feed, articleId: Id<"v2Posts">) {
   if (feed.membership.role === "viewer") throw refuse("Writing a post needs an editor.");
-  if (!feed.complete) throw refuse("This account has more posts than can be checked at once, so it is not known when an article was last promoted. Write this post in the editor.");
+  if (!feed.complete) throw refuse("There are more posts than can be checked at once, so it is not known when an article was last promoted. Write this post in the editor.");
   const article = feed.articles.get(articleId);
   const url = article?.blogArtifact?.canonicalUrl;
   if (!article || !url || !feed.live.has(articleId)) throw refuse("This article is not confirmed as live, so no post can send people to it.");
@@ -136,18 +136,26 @@ async function startOf(ctx: Reader, feed: Feed, article: Post, start: Run["start
   return { kind: "idea", title: idea!.sourceTitle ?? "", text };
 }
 
-/** Why this article gets no post on that day, or when exactly it would go out. */
-async function placeOn(ctx: Reader, feed: Feed, { articleId, campaign }: Pick<Run, "articleId" | "campaign">, day: string): Promise<{ at: number } | { problem: string }> {
+type Partners = NonNullable<Post["goesWith"]>;
+/** Why this article gets no post on that day, or when exactly it would go out, and the posts on the other account that it then goes together with. */
+async function placeOn(ctx: Reader, feed: Feed, { articleId, campaign }: Pick<Run, "articleId" | "campaign">, day: string): Promise<{ at: number; goesWith: Partners } | { problem: string; goesWith?: Partners }> {
   const at = dueAt({ scheduledDate: day, scheduledTime: feed.cadence.time, timezone: feed.cadence.timezone });
   if (at === null || at <= feed.now) return { problem: "This day has passed. Choose another one." };
+  const post = { kind: "promote" as const, articleIds: [articleId] };
+  const tooSoon = (list: readonly Promotion[]) => restHold(post, at, list) !== null;
+  const there = await promotionsElsewhere(ctx, feed);
+  const near = there.list.filter((one) => tooSoon([one]));
+  // Kept also when the draft gets no day after all: it still belongs with them.
+  const goesWith = campaign ? [...new Set(near.flatMap(({ ids }) => ids ?? []))] as Partners : [];
   if (feedItems(feed).some((item) => item.state !== "past" && feedDay(feed, item.at) === feedDay(feed, at)))
-    return { problem: "Another post already goes out on that day." };
-  const post = { kind: "promote" as const, articleIds: [articleId], campaign };
-  if (restHold(post, at, promotions(feed)) !== null)
-    return { problem: "Another post about this article is less than 60 days from that day." };
-  if (restHold(post, at, await promotionsElsewhere(ctx, feed)) !== null)
+    return { problem: "Another post already goes out on that day.", goesWith };
+  if (tooSoon(promotions(feed)))
+    return { problem: "Another post about this article is less than 60 days from that day.", goesWith };
+  if (!there.complete)
+    return { problem: `There are more posts on ${otherAccounts[feed.brandId]!.name} than can be checked at once, so one of them may be too close to that day. Write this post without a day.`, goesWith };
+  if (near.length && !campaign)
     return { problem: `There is a post about this article on ${otherAccounts[feed.brandId]!.name} less than two weeks from that day. Choose another day, or say that the two belong together.` };
-  return { at };
+  return { at, goesWith };
 }
 
 /** Everything the writing panel offers for one article. */
@@ -274,11 +282,15 @@ export const check = internalMutation({
     const checked = checkNewPost(value, { ...from, brandId: run.brandId });
     const last = run.calls >= CALLS;
     if (!checked.ok && last) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
+    // It is paid for, so after the last try a wrong length or word does not throw it away. The page points it out.
+    if (checked.ok && last) return { content: checked.content, edit: null };
+    const words = checked.ok && run.brandId === "personal" ? wordsOff(checked.content) : null;
+    const problem = !checked.ok ? problemWords(checked) : words === null ? null : `The draft has ${words} words. It has to have ${PERSON_WORDS.join(" to ")}.`;
     const findings = checked.ok ? detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note") : [];
-    if (checked.ok && (last || !findings.length)) return { content: checked.content, edit: null };
+    if (checked.ok && !problem && !findings.length) return { content: checked.content, edit: null };
     await ctx.db.patch(runId, { spentCents: run.spentCents + oneCall(), calls: run.calls + 1 });
-    if (!checked.ok) return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problemWords(checked) } }) };
-    return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
+    if (checked.ok && !problem) return { content: checked.content, edit: revisionBody(service.model, voice.markdown, checked.content, findings) };
+    return { again: newPostBody({ ...from, ...wayOf(now, run.brandId), again: { value, problem: problem! } }) };
   },
 });
 
@@ -297,7 +309,8 @@ export const store = internalMutation({
     const checked = checks.find((one) => one.ok);
     if (!checked?.ok) return end(ctx, run, "The draft could not be used. Nothing was saved. Try again.");
     // It is paid for, so a day that was taken meanwhile does not throw it away.
-    const dated = run.day !== undefined && "at" in (await placeOn(ctx, feed, run, run.day));
+    const place = run.day === undefined ? null : await placeOn(ctx, feed, run, run.day);
+    const dated = place !== null && "at" in place;
     const { postId } = await createCanonicalPost(ctx, userId, {
       brandId, channelId: "linkedin", title: firstLine(checked.content), content: withArticleLink(checked.content, url), timezone: feed.cadence.timezone,
       ...(dated ? { scheduledDate: run.day, scheduledTime: feed.cadence.time } : {}),
@@ -306,7 +319,7 @@ export const store = internalMutation({
     await ctx.db.patch(postId, {
       companionLink: { articlePostId: articleId, placement: "body", canonicalUrl: url, resolvedPlacement: "body" },
       repeatsArticle: true,
-      ...(run.campaign ? { joinsCampaign: true } : {}),
+      ...(place?.goesWith?.length ? { goesWith: place.goesWith } : {}),
       ...(checked === checks[0] ? { humanizer } : {}),
     });
     if (start.kind === "idea") {
@@ -336,7 +349,9 @@ export const orders = query({
       const { brandId, articleId, start, note, day, campaign, timezone, requestId } = run;
       const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
         : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };
-      return { args: { brandId, articleId, start, note, day, campaign, timezone, requestId }, title: (await ctx.db.get(articleId))?.title ?? "an article", ...outcome };
+      const article = await ctx.db.get(articleId);
+      const title = article && (await isMember(ctx, userId, article.brandId)) ? article.title : "an article";
+      return { args: { brandId, articleId, start, note, day, campaign, timezone, requestId }, title, ...outcome };
     }));
   },
 });

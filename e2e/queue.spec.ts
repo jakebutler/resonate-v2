@@ -287,6 +287,7 @@ for (const width of [1360, 390])
     await expect(dialog(page).getByText("The draft is written")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Copy the text" })).toBeVisible();
     await expect(dialog(page).getByText(/Remove the card, and leave the link in the text\./)).toBeVisible();
+    await expect(dialog(page).getByText("Check that everything it says about you really happened.")).toBeVisible();
     await still(page);
     await page.screenshot({ path: `test-results/queue-profile-written-${width}.png` });
     expect(sent(fx, "articlePosts:write")).toEqual([expect.objectContaining({ brandId: "personal", articleId: "gulls", day: "2035-02-07", campaign: true, note: "My kids asked why the gulls were so loud." })]);

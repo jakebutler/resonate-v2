@@ -40,14 +40,16 @@ describe("what goes on an open day", () => {
     expect(pick(days(6), list, [{ articleId: "a", at: now - 54 * DAY }])).toEqual(["a"]);
   });
   it("keeps two weeks to the other account, whatever kind of post it is, unless the two belong together", () => {
-    const there = [{ articleId: "a", at: now, elsewhere: true, repeat: true }];
+    const there = [{ articleId: "a", at: now, elsewhere: true, repeat: true, ids: ["post", "copy"] }];
     const about = candidate("a", { kind: "promote" });
     expect(restHold(about, now + 5 * DAY, there)).toBe(now + 14 * DAY);
     expect(restHold(about, now + 14 * DAY, there)).toBeNull();
-    expect(restHold({ ...about, campaign: true }, now, there)).toBeNull();
-    expect(restHold(about, now, [{ ...there[0], campaign: true }])).toBeNull();
-    // On one account the distance stays.
-    expect(restHold({ ...about, campaign: true }, now + 5 * DAY, [{ articleId: "a", at: now, campaign: true }])).toBe(now + 60 * DAY);
+    // Either of the two can be the one that was written for the other, and it can be known by its copy.
+    expect(restHold({ ...about, goesWith: ["copy"] }, now, there)).toBeNull();
+    expect(restHold({ ...about, id: "mine" }, now, [{ ...there[0], goesWith: ["mine"] }])).toBeNull();
+    // It says nothing about a third post, or about this account itself.
+    expect(restHold({ ...about, id: "mine", goesWith: ["another"] }, now, [{ ...there[0], goesWith: ["another"] }])).toBe(now + 14 * DAY);
+    expect(restHold({ ...about, goesWith: ["post"] }, now + 5 * DAY, [{ articleId: "a", at: now, ids: ["post"] }])).toBe(now + 60 * DAY);
   });
   it("does not call a post on the other account the last one about an article", () => {
     const promotions = [{ articleId: "a", at: now - 20 * DAY, elsewhere: true }, { articleId: "b", at: now - 90 * DAY }];
