@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 16:09:46 PST
+Last updated: 12/24/2026 16:17:14 PST
 
 ## State
 
@@ -16,34 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 25d2bb1 fix(queue): say what a day really waits for, and keep one main button in the panel
+- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
 
 ## Recent Commits
 
+- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
 - 25d2bb1 fix(queue): say what a day really waits for, and keep one main button in the panel
 - 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
 - 8f7ad73 fix(queue): also notice when a post that was just sent is edited in Buffer
 - 429d6d4 Merge feat/send-confirmations into feat/confirm-ahead-screen, with stronger tests for the article check
-- 031a2b1 Merge main into feat/send-confirmations
 
 ## Local Working Tree
 
-- M  components/feed/PostPanel.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  convex/__tests__/topUp.test.ts
-- M  convex/__tests__/topUpRuns.test.ts
-- M  convex/_generated/api.d.ts
-- M  convex/bufferLive.ts
-- M  convex/confirmationModel.ts
-- M  convex/feed.ts
-- M  convex/publicationHold.ts
-- M  convex/publishReadiness.ts
-- A  convex/queuedCopies.ts
-- M  convex/topUp.ts
-- M  convex/topUpRun.ts
-- M  lib/readBufferQueue.ts
-- M  plans/2026-12-24-queue-keep-the-feed-full.md
+- M  tests/setup.ts
+- M  vitest.config.ts
 
 ## Next Agent Pickup
 
