@@ -518,3 +518,9 @@ test("a note that was typed for a post is still there after the form was closed"
   await page.getByRole("button", { name: /^Write a post for/ }).first().click();
   await expect(note).toHaveValue("");
 });
+
+test("the LinkedIn history leads to the voice that can learn from it", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("link", { name: "Compare your voice with these posts" }))
+    .toHaveAttribute("href", "/settings/voice?brand=corvo&open=chosen&return=%2Fqueue%3FbrandId%3Dcorvo");
+});

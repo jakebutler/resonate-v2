@@ -6,13 +6,29 @@ type Profile = Revision & {profileId:string; brandId:string; chosen:boolean; ver
 export type VoiceFixture = {
   mode: "empty" | "none-chosen" | "chosen" | "no-grant" | "refused-save" | "error";
   writes: string[];
+  /** How the next comparison ends. "nothing" finds no change worth making. */
+  comparison: "suggestions" | "nothing" | "busy";
+  /** Why comparing is not possible at the moment. */
+  noComparing: string | null;
 };
+type Suggestion = { id:string; find:string; text:string; why:string; quotes:{text:string; sentAt:number; url:string|null}[] };
+type Run = { runId:string; version:number; suggestions:Suggestion[] };
+const sent = (month: number, day: number) => Date.UTC(2026, month - 1, day, 18);
+const suggestions = (version: number): Suggestion[] => [
+  {id:"1", find:"", text:"Open with where you stood and what you saw there, before any opinion.", why:"Six of the posts begin at a place, and the voice says nothing about openings.", quotes:[
+    {text:"I stood on the north pier at six and counted eleven boats.", sentAt:sent(11, 3), url:"https://www.linkedin.com/feed/update/one"},
+    {text:"The harbor office was empty when I walked in.", sentAt:sent(9, 22), url:"https://www.linkedin.com/feed/update/two"}]},
+  {id:"2", find:`Invented voice version ${version}. Write clear observations about paper boats and quiet harbors.`, text:`Invented voice version ${version}. Write clear observations about paper boats and quiet harbors, and end most posts with one question.`, why:"Most posts end with a question to the reader.", quotes:[
+    {text:"What does your log say?", sentAt:sent(10, 14), url:"https://www.linkedin.com/feed/update/three"},
+    {text:"Who checks yours?", sentAt:sent(8, 5), url:null}]},
+];
 const savedAt = Date.UTC(2026, 11, 12, 12);
 function revision(version: number): Revision {
   return {name:"Harbor notes", markdown:`# Harbor notes\n\nInvented voice version ${version}. Write clear observations about paper boats and quiet harbors.`, version, savedAt:savedAt + version * 86400000, savedBy:"fictional-writer"};
 }
 registerSyncFixture<VoiceFixture>("voice", () => {
-  const fixture: VoiceFixture = {mode:"empty", writes:[]};
+  const fixture: VoiceFixture = {mode:"empty", writes:[], comparison:"suggestions", noComparing:null};
+  let run: Run | undefined, used = 0;
   let profiles: Profile[] | undefined;
   let nextId = 1;
   function rows() {
@@ -39,6 +55,20 @@ registerSyncFixture<VoiceFixture>("voice", () => {
         if (!profile) return null;
         return fixture.mode === "no-grant" ? {...metadata(profile), versions:profile.versions.map(version => ({name:version.name, version:version.version, savedAt:version.savedAt, savedBy:version.savedBy}))} : profile;
       }
+      if (path === "voiceComparison:state") {
+        const profile = rows().find(row => row.profileId === args.profileId);
+        const mine = run && run.version === profile?.version ? run : undefined;
+        return {refusal:fixture.noComparing, posts:11, since:sent(2, 8), cost:{estimate:8, used, limit:100}, latest:null,
+          result:mine ? {runId:mine.runId, version:mine.version, comparedAt:savedAt, posts:11, from:sent(2, 8), to:sent(11, 3), suggestions:mine.suggestions, outdated:0} : null};
+      }
+      return null;
+    },
+    action(path, args) {
+      fixture.writes.push(path);
+      if (fixture.comparison === "busy") throw new SyncMutationFailure("refused", {code:"FEED_REFUSED", message:"The writing service is busy. Nothing was saved. Try again in a minute."} as {code:string});
+      const version = Number(args.version);
+      run = {runId:`fixture-run-${nextId++}`, version, suggestions:fixture.comparison === "nothing" ? [] : suggestions(version)};
+      used += 4;
       return null;
     },
     mutation(path, args) {
@@ -51,6 +81,16 @@ registerSyncFixture<VoiceFixture>("voice", () => {
         const first = {...value, version:1, savedAt, savedBy:"fictional-writer"};
         all.push({...first, profileId, brandId:String(args.brandId), chosen:false, versions:[first]});
         return profileId;
+      }
+      if (path === "voiceComparison:close") { run = undefined; return null; }
+      if (path === "voiceComparison:save") {
+        const voice = all.find(row => row.version === run!.version)!;
+        const chosen = run!.suggestions.filter(({id}) => (args.ids as string[]).includes(id));
+        let markdown = chosen.reduce((text, {find, text:into}) => find ? text.replace(find, into) : text, voice.markdown);
+        for (const {find, text:line} of chosen) if (!find) markdown += `\n\n## Seen in published posts\n\n- ${line}`;
+        const next = {name:voice.name, markdown, version:voice.version + 1, savedAt:savedAt + voice.version * 86400000, savedBy:"fictional-writer"};
+        Object.assign(voice, next, {versions:[...voice.versions, next].slice(-6)});
+        return {version:next.version};
       }
       const profile = all.find(row => row.profileId === args.profileId);
       if (!profile) throw new SyncMutationFailure("Voice not found.");

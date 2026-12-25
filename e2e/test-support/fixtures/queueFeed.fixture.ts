@@ -177,6 +177,8 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
         return { partial: false, posts: fixture.history.filter((f) => f.at >= Number(args.from) && f.at < Number(args.to)).map((f) => ({
           id: f.id, brandId: "corvo", text: f.text, sentAt: f.at, url: f.url, impressions: f.impressions,
         })) };
+      if (path === "accessGrants:myGrants") return { settingReadable: true, grants: [{ capability: "voice:edit", scope: "corvo" }] };
+      if (path === "voice:listForBrand") return [{ profileId: "voice", brandId: "corvo", name: "Harbor notes", version: 3, savedAt: QUEUE_NOW, savedBy: "writer", chosen: true }];
       if (path === "linkedInHistory:status")
         return { channelName: "Harbor team", kind: "page", running: false, completeAt: QUEUE_NOW - 5 * 3_600_000, problem: null };
       if (path === "publishReadiness:getPublishReadiness")

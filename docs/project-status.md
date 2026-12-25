@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:08:20 PST
+Last updated: 12/24/2026 17:49:44 PST
 
 ## State
 
@@ -12,26 +12,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Session Focus
 
-- Refreshed documentation for the current repository state.
+- Updated repository documentation and handoff records.
 
 ## Last Completed Task
 
-- b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
+- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
 
 ## Recent Commits
 
-- b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
-- 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
-- fafc113 feat(voice): compare a saved voice with published posts, on the server
-- 8c6131a Merge pull request #400 from jakebutler/feat/confirm-ahead-screen
-- 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
+- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
+- 5d74341 fix(voice): leave a failed comparison behind with its version
+- 27089d5 Merge pull request #401 from jakebutler/fix/standing-confirmation
+- b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
+- 62009e9 feat(voice): show what published posts suggest for a saved voice
 
 ## Local Working Tree
 
-- M  convex/__tests__/voiceComparison.test.ts
-- M  convex/voiceComparison.ts
-- M  lib/__tests__/voiceComparison.test.ts
-- M  lib/voiceComparison.ts
+- M  docs/ops-runbook.md
+- M  vercel.json
 
 ## Next Agent Pickup
 
@@ -40,4 +38,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/voice-suggestions
+- feat/voice-suggestions-screen

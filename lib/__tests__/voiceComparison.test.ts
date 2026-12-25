@@ -3,7 +3,7 @@ import { comparisonBody, OBSERVED, readSuggestions, samplePosts, withSuggestions
 
 /** A post of about 330 letters that has hardly a run of words in common with another one. */
 const post = (word: string, sentAt = 1, length = 40) =>
-  ({ text: `I stood on the ${word} pier. ${Array.from({ length }, (_, i) => `${word}${i}`).join(" ")}\nWhat would your “log” say?`, sentAt });
+  ({ text: `I stood on the ${word} pier. ${Array.from({ length }, (_, i) => `${word}${i}`).join(" ")}\nWhat would your “log” say? #HarborNotes`, sentAt });
 
 describe("samplePosts", () => {
   it("takes the newest of the owner's own posts, each once", () => {
@@ -37,7 +37,7 @@ it("sends the voice and the numbered posts as material, and asks for a form only
 });
 
 describe("readSuggestions", () => {
-  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n## Beliefs and all\n\nKeep sentences short.\n\nWe were founded by the pier in the first winter.";
+  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n## Beliefs and all\n\nKeep sentences short.\n\n  ## Stories and more\n\nWe were founded by the pier in the first winter.";
   const posts = [post("tide"), post("gull"), post("rope")];
   const quotes = [{ post: 1, text: "I stood on the tide pier." }, { post: 2, text: "I stood on the gull pier." }];
   const add = { find: "", text: "Open with where you stood.", why: "Posts begin at a place.", quotes };
@@ -83,6 +83,8 @@ describe("readSuggestions", () => {
     ["one that brings a heading along", { find: "Never ask a question at the end.", text: "Do.\n# Beliefs" }],
     ["a heading that came without its signs", { find: "Beliefs and all", text: "Do. And do." }],
     ["what it quotes itself", { text: "Close with: what would your log say?", quotes: [1, 2].map((post) => ({ post, text: "What would your “log” say?" })) }],
+    ["a hashtag it quotes", { text: "Close with #HarborNotes.", quotes: [1, 2].map((post) => ({ post, text: "#HarborNotes" })) }],
+    ["an indented heading without its signs", { find: "Stories and more", text: "Do. And do." }],
     ["words that only a post has", { text: "Open like this: rope3 rope4 rope5 rope6 rope7 rope8." }],
   ])("drops %s, and keeps the rest", (_, over) => {
     expect(read({ ...add, ...over }, { ...add, text: "Another one." })).toEqual([{ id: "1", ...add, text: "Another one." }]);

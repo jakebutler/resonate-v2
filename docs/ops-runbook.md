@@ -45,6 +45,11 @@ npm run typecheck
 Pushes to `main` trigger automatic deployment to `resonate.corvolabs.com` via Vercel.
 No manual deploy step required.
 
+Every other branch is off in `vercel.json`, because each preview keeps its function
+bundles in the plan's storage until retention deletes it. Review and test branches
+locally. For the rare check that needs a preview, add `"<branch>": true` to
+`git.deploymentEnabled` on that branch, and take it out before merging.
+
 ### Side-by-side v2 validation project
 Before cutover, v2 may also run as a separate Vercel project deployed from this repository while v1 remains attached to the existing production project. The first side-by-side project is `resonate-v2`, connected to `jakebutler/resonate-v2`, with production alias `https://resonate-v2-delta.vercel.app`.
 
@@ -67,7 +72,7 @@ When upgrading the Postiz fork dependency:
 1. Check the Postiz changelog for breaking changes to routes or API contracts.
 2. Run `npx vitest run` — all API route tests must remain green.
 3. Smoke-test `/v2` locally: ideas, variant generation, source review, claim map, outline, draft.
-4. Deploy to Vercel preview branch before merging to main.
+4. Turn on a Vercel preview for that one branch (see "Vercel auto-deploy") before merging to main.
 
 ---
 

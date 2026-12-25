@@ -20,6 +20,7 @@ import { List, ListRow } from "@/components/ui/list";
 import { Notice } from "@/components/ui/notice";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusPill } from "@/components/ui/status-pill";
+import { VoiceComparison } from "./VoiceComparison";
 
 const control = "min-h-11 h-auto max-w-full whitespace-normal text-left";
 export function safeReturnPath(value?: string) {
@@ -45,17 +46,19 @@ class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean;
     return this.state.failed ? <main><PageContainer width="narrow"><PageHeader title="Voice" /><Notice tone="danger" action={<Button className={control} onClick={() => this.setState(({attempt}) => ({ failed: false, attempt: attempt + 1 }))}>Try again</Button>}>Voices could not be loaded.</Notice></PageContainer></main> : <div key={this.state.attempt}>{this.props.children}</div>;
   }
 }
-export function VoiceWorkspace(props: { initialBrand?: string; returnTo?: string }) {
+type WorkspaceProps = { initialBrand?: string; returnTo?: string; openChosen?: boolean };
+export function VoiceWorkspace(props: WorkspaceProps) {
   return <LoadBoundary><Workspace {...props} /></LoadBoundary>;
 }
 function LoadingList() {
   return <div role="status" aria-label="Loading voices" className="space-y-3"><span className="sr-only">Loading voices</span>{[1,2,3].map(n => <div key={n} className="h-16 animate-pulse rounded-control bg-rs-sunken" />)}</div>;
 }
-function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo?: string }) {
+function Workspace({ initialBrand, returnTo, openChosen = false }: WorkspaceProps) {
   const router = useRouter();
   const [brandId, setBrandId] = useState<BrandId>(() => (BRANDS.find(b => b.id === initialBrand) ?? BRANDS[0]).id);
   const brand = BRANDS.find(b => b.id === brandId)!;
-  const [selected, setSelected] = useState<Id<"voiceProfiles"> | "new" | null>(null);
+  /** Undefined until something is picked, for a link that leads to the chosen voice. */
+  const [picked, setSelected] = useState<Id<"voiceProfiles"> | "new" | null | undefined>(openChosen ? undefined : null);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,6 +69,10 @@ function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo
   const canEdit = grants?.grants.some(g => g.capability === "voice:edit" && g.scope === brandId) ?? false;
   const addStarting = useMutation(api.voice.addStartingChoice);
   const chosen = rows?.find(row => row.chosen);
+  // The one that was chosen then: choosing another one somewhere else must not swap what is being edited here.
+  const [linked, setLinked] = useState<Id<"voiceProfiles"> | null>(null);
+  if (picked === undefined && !linked && chosen) setLinked(chosen.profileId);
+  const selected = picked === undefined ? linked : picked;
   const back = safeReturnPath(returnTo);
   const keepEditing = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (pending) keepEditing.current?.focus(); }, [pending]);
@@ -90,7 +97,7 @@ function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo
     finally { setBusy(false); }
   }
   return <main><PageContainer width="narrow"><div className="space-y-6 [&_a]:min-h-11 [&_a]:inline-flex [&_a]:items-center">
-    <PageHeader title="Voice" back={back ? {href:back, label:"Back to series setup"} : undefined} actions={
+    <PageHeader title="Voice" back={back ? {href:back, label:back.startsWith("/queue") ? "Back to Queue" : "Back to series setup"} : undefined} actions={
       <Select value={brandId} onValueChange={value => leave(() => { setBrandId(value as BrandId); setSelected(null); setDirty(false); setMessage(""); })}><FormField label="Brand"><SelectTrigger className="min-h-11 w-full sm:w-48"><SelectValue /></SelectTrigger></FormField><SelectContent onCloseAutoFocus={event => { if (keepEditing.current) { event.preventDefault(); keepEditing.current.focus(); } }}>{BRANDS.map(b => <SelectItem key={b.id} value={b.id} className="min-h-11">{b.name}</SelectItem>)}</SelectContent></Select>
     } />
     {pending && <Notice tone="attention" title="You have unsaved changes." action={<div className="flex flex-wrap gap-2"><Button ref={keepEditing} className={control} variant="secondary" onClick={() => setPending(null)}>Keep editing</Button><Button className={control} disabled={busy} onClick={() => { const action = pending; setPending(null); setDirty(false); action(); }}>Discard changes</Button></div>}>Keep editing or discard your changes before leaving.</Notice>}
@@ -105,7 +112,7 @@ function Workspace({ initialBrand, returnTo }: { initialBrand?: string; returnTo
         </Panel>
       </>}
       {canEdit && selected === "new" && <NewVoice key={brandId} brandId={brandId} onDirty={setDirty} onBusy={setBusy} onCreated={id => { setDirty(false); setSelected(id); }} onCancel={() => { setDirty(false); setSelected(null); }} />}
-      {canEdit && selected && selected !== "new" && <OpenVoice key={`${brandId}:${selected}`} profileId={selected} brandId={brandId} brandName={brand.name} chosen={chosen} onDirty={setDirty} onBusy={setBusy} />}
+      {canEdit && selected && selected !== "new" && <OpenVoice key={`${brandId}:${selected}`} profileId={selected} brandId={brandId} brandName={brand.name} chosen={chosen} toComparison={picked === undefined} onDirty={setDirty} onBusy={setBusy} />}
     </>}
   </div></PageContainer></main>;
 }
@@ -133,19 +140,21 @@ function NewVoice({brandId, onDirty, onBusy, onCreated, onCancel}: {brandId: Bra
     <div className="flex flex-wrap gap-2"><Button className={control} type="submit" disabled={busy || !name.trim() || !markdown.trim()}>Save</Button><Button className={control} type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button></div>
   </form></Panel>;
 }
-function OpenVoice(props: {profileId:Id<"voiceProfiles">; brandId:BrandId; brandName:string; chosen?: FunctionReturnType<typeof api.voice.listForBrand>[number]; onDirty:(value:boolean)=>void; onBusy:(value:boolean)=>void}) {
+function OpenVoice({toComparison, ...props}: {profileId:Id<"voiceProfiles">; brandId:BrandId; brandName:string; chosen?: FunctionReturnType<typeof api.voice.listForBrand>[number]; toComparison:boolean; onDirty:(value:boolean)=>void; onBusy:(value:boolean)=>void}) {
   const profile = useQuery(api.voice.getProfile, {profileId:props.profileId});
-  const [reload, setReload] = useState(0);
-  if (profile === undefined) return <LoadingList />;
+  /** Counts how often it was read again, and what was saved right before. */
+  const [reload, setReload] = useState<{ count: number; saved?: number }>({ count: 0 });
+  const readAgain = (saved?: number) => { props.onDirty(false); setReload(({ count }) => ({ count: count + 1, saved })); };
+  if (profile === undefined || (reload.saved !== undefined && profile.version < reload.saved)) return <LoadingList />;
   if (profile.markdown === undefined) return <Notice tone="attention">Reading or changing a voice needs access that is set on the server.</Notice>;
-  return <VoiceEditor key={reload} {...props} initial={profile} onReload={() => {props.onDirty(false); setReload(n => n + 1);}} />;
+  return <VoiceEditor key={reload.count} {...props} initial={profile} toComparison={toComparison && !reload.count} saved={reload.saved} onReload={readAgain} />;
 }
-function VoiceEditor({initial, brandId, brandName, chosen, onDirty, onBusy, onReload}: {initial:Profile; brandId:BrandId; brandName:string; chosen?:FunctionReturnType<typeof api.voice.listForBrand>[number]; onDirty:(value:boolean)=>void; onBusy:(value:boolean)=>void; onReload:()=>void}) {
+function VoiceEditor({initial, toComparison, saved, brandId, brandName, chosen, onDirty, onBusy, onReload}: {initial:Profile; toComparison:boolean; saved?:number; brandId:BrandId; brandName:string; chosen?:FunctionReturnType<typeof api.voice.listForBrand>[number]; onDirty:(value:boolean)=>void; onBusy:(value:boolean)=>void; onReload:(saved?:number)=>void}) {
   const saveProfile = useMutation(api.voice.saveProfile); const chooseVoice = useMutation(api.voice.chooseVoice);
   const [loaded, setLoaded] = useState(initial);
   const [name, setName] = useState(initial.name); const [markdown, setMarkdown] = useState(initial.markdown!);
   const [editing, setEditing] = useState(false); const [viewed, setViewed] = useState<Revision | null>(null);
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [success, setSuccess] = useState("");
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [success, setSuccess] = useState(saved === undefined ? "" : `Saved as version ${saved}. The version before it is in the list below.`);
   const changed = name !== loaded.name || markdown !== loaded.markdown;
   function cancel() { setName(loaded.name); setMarkdown(loaded.markdown!); setEditing(false); setError(""); onDirty(false); }
   async function save(restore?: Revision) {
@@ -166,8 +175,11 @@ function VoiceEditor({initial, brandId, brandName, chosen, onDirty, onBusy, onRe
     finally {setBusy(false); onBusy(false);}
   }
   const panel = useRef<HTMLDivElement>(null);
+  /** A link to the comparison starts there, until something else is looked at. */
+  const start = useRef(toComparison ? "h3" : "h2");
   useEffect(() => {
-    const target = panel.current?.querySelector<HTMLElement>(editing ? "input" : "h2");
+    if (editing || viewed) start.current = "h2";
+    const target = panel.current?.querySelector<HTMLElement>(editing ? "input" : start.current);
     if (!target) return;
     if (!editing) target.tabIndex = -1;
     target.focus();
@@ -175,12 +187,16 @@ function VoiceEditor({initial, brandId, brandName, chosen, onDirty, onBusy, onRe
   return <Panel ref={panel} title={viewed ? `Version ${viewed.version}` : loaded.name}>
     <div className="space-y-4">
       {success && <Notice tone="success">{success}</Notice>}
-      {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger" action={error === staleMessage ? <Button className={control} onClick={onReload}>Reload</Button> : undefined}>{error}</Notice>}
+      {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger" action={error === staleMessage ? <Button className={control} onClick={() => onReload()}>Reload</Button> : undefined}>{error}</Notice>}
       <EditorFields name={viewed?.name ?? name} markdown={viewed?.markdown ?? markdown} readOnly={!editing || busy || Boolean(viewed)} error={error} onName={value => {setName(value); onDirty(value !== loaded.name || markdown !== loaded.markdown);}} onMarkdown={value => {setMarkdown(value); onDirty(name !== loaded.name || value !== loaded.markdown);}} />
       <div className="flex flex-wrap gap-2">
         {viewed ? <><Button className={control} disabled={busy} onClick={() => void save(viewed)}>Restore this version</Button><Button className={control} variant="secondary" disabled={busy} onClick={() => setViewed(null)}>Back to current version</Button></> : editing ? <><Button className={control} disabled={!changed || busy} onClick={() => void save()}>Save</Button><Button className={control} variant="secondary" disabled={busy} onClick={cancel}>Cancel</Button></> : <Button className={control} variant="secondary" disabled={busy} onClick={() => {setEditing(true); setSuccess("");}}>Edit</Button>}
         {!viewed && chosen?.profileId !== loaded.profileId && <Button className={control} disabled={busy || editing} onClick={() => void choose()}>Use this voice for {brandName}{chosen ? ` instead of ${chosen.name}` : ""}</Button>}
       </div>
+      {initial.version > loaded.version && !busy
+        ? !viewed && !editing && <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleMessage}</Notice>
+        // Out of sight, so that what was ticked is still there afterwards.
+        : <div hidden={Boolean(viewed) || editing}><VoiceComparison key={loaded.version} profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} /></div>}
       <section aria-label="Versions" className="space-y-3"><h3 className="text-rs-lg font-semibold">Versions</h3><List>{[...loaded.versions].reverse().map(revision => <ListRow key={revision.version} title={`Version ${revision.version}`} secondary={`Saved ${date(revision.savedAt)}`} trailing={<Button className={control} variant="secondary" aria-label={`View version ${revision.version}`} disabled={busy || editing} onClick={() => setViewed(revision)}>View</Button>} />)}</List></section>
     </div>
   </Panel>;
