@@ -21,9 +21,8 @@ export type Material = {
   note: string;
 };
 
-/** How many words a post on a personal profile is meant to have, and how far off is close enough. */
+/** How many words a post on a personal profile is meant to have. */
 export const PERSON_WORDS = [120, 200] as const;
-const WORD_ROOM = 0.1;
 
 /** A company page and a person say things in another way, also about the same article. */
 const forCompany = [
@@ -84,14 +83,14 @@ type Checked = { ok: true; content: string } | { ok: false; problem: PostProblem
 
 /** What a personal profile never shows, whatever the model makes of the voice: a dash that only machines type, and hashtags. */
 const asPerson = (text: string) => text.replace(/(\d)[ \t]*[–—][ \t]*(?=\d)/g, "$1-").replace(/[ \t]*[–—]+[ \t]*/g, " - ").replace(/^ - /gm, "- ")
-  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?:\n\s*#[\p{L}\p{N}_]+(?:[ \t]+#[\p{L}\p{N}_]+)*)+\s*$/u, "").replace(/(?<![\p{L}\p{N}_&/#])#(?=[\p{N}_]*\p{L})/gu, "");
+  .replace(/(?:\s*#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)+\s*$/u, "").replace(/(?:\n\s*#[\p{L}\p{N}_]+(?:[ \t]*#[\p{L}\p{N}_]+)*)+\s*$/u, "").replace(/(?<![\p{L}\p{N}_&/#])#(?=[\p{N}_]*\p{L})/gu, "");
 /** What the owner says in it, without the address below. */
 export const withoutLinks = (text: string) => text.replace(LINK, " ");
-/** How many words it has, when that is not what a personal profile wants. The address does not count. */
-export function wordsOff(content: string) {
+/** How many words it has, when that is not what a personal profile wants, give or take a share of it. The address does not count. */
+export function wordsOff(content: string, room = 0) {
   const [least, most] = PERSON_WORDS;
   const count = withoutLinks(content).match(/[\p{L}\p{N}]\S*/gu)?.length ?? 0;
-  return count < least * (1 - WORD_ROOM) || count > most * (1 + WORD_ROOM) ? count : null;
+  return count < least * (1 - room) || count > most * (1 + room) ? count : null;
 }
 
 /** What came back, checked against what it was made from. It is used as it is or not at all. */

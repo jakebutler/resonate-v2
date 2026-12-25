@@ -126,6 +126,11 @@ describe("the queue of the personal profile", () => {
     for (const id of [foreign, post]) await expect(f.mark(id)).rejects.toEqual(refusal(/cannot be marked/));
     await expect(f.user.mutation(api.feed.markArticle, { brandId: "corvo", articleId: tide, marked: true })).rejects.toEqual(refusal(/cannot be marked/));
     await expect(f.mark(tide, true, f.t.withIdentity({ subject: "stranger" }))).rejects.toThrow(/Brand access denied/);
+    await f.t.run(async (ctx) => {
+      const { _id, _creationTime, ...row } = (await ctx.db.query("v2BrandMemberships").collect()).find(({ brandId }) => brandId === "corvo")!;
+      await ctx.db.insert("v2BrandMemberships", row);
+    });
+    expect(await f.overview()).toMatchObject({ marks: [], articles: [] });
     await f.leave("corvo");
     await expect(f.mark(tide)).rejects.toThrow(/Brand access denied/);
     expect(await f.overview()).toMatchObject({ marks: [], articles: [] });
@@ -145,6 +150,11 @@ describe("the queue of the personal profile", () => {
     page = await f.overview();
     expect(open(page)).toEqual(["2026-02-11", "2026-02-18"]);
     expect(page.weeks[0]).toMatchObject({ needsYou: 1, open: 0 });
+    // Posted by hand with the link added on LinkedIn: it counts for its article, whatever the draft says.
+    const copy = await f.publish("personal", "I wrote it down: https://example.com/tide", NOW - DAY / 2);
+    const byHand = await f.post("personal", null, undefined, { status: "published" });
+    await f.t.run((ctx) => ctx.db.insert("manualPublications", { userId: "owner", brandId: "personal", postId: byHand, text: "x", at: NOW - DAY / 2, publishedId: copy, previousStatus: "draft" }));
+    expect((await f.overview()).items.find(({ id }) => id === byHand)!.article!.id).toBe(tide);
     // Not linked, so nobody asked for a rhythm.
     await f.t.run(async (ctx) => { for (const row of await ctx.db.query("linkedInAccounts").collect()) await ctx.db.delete(row._id); });
     expect((await f.overview()).cadence.perWeek).toBe(0);

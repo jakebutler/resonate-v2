@@ -8130,3 +8130,35 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/profile-article-posts
+
+## 12/25/2026 00:06:51 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedPage.tsx
+- M	components/feed/__tests__/FeedPage.test.tsx
+- M	convex/__tests__/profilePosts.test.ts
+- M	convex/articlePosts.ts
+- M	convex/campaignAccess.ts
+- M	convex/feedModel.ts
+- M	lib/feed/__tests__/newPost.test.ts
+- M	lib/feed/newPost.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedPage.tsx
+- M  components/feed/__tests__/FeedPage.test.tsx
+- M  convex/__tests__/profilePosts.test.ts
+- M  convex/articlePosts.ts
+- M  convex/campaignAccess.ts
+- M  convex/feedModel.ts
+- M  lib/feed/__tests__/newPost.test.ts
+- M  lib/feed/newPost.ts
+
+### Branch
+
+- feat/profile-article-posts

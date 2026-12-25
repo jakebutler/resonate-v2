@@ -1998,6 +1998,15 @@ describe("writing a new post", () => {
       expect(panel.getByRole("button", { name: "Write a draft" })).toBeEnabled();
     });
 
+    it("does not take an order to another account when its own is gone", async () => {
+      fx.brands = [{ brandId: "corvo" }];
+      fx.answer = withArticles({ marks: null });
+      fx.orders = [{ args: { brandId: "personal", articleId: "tide", start: { kind: "section", key: "1:Keel" }, note: "Only for me.", timezone: "UTC", requestId: "r" }, title: "About tide", state: "failed", problem: "It did not work." }];
+      render(<FeedPage />);
+      expect(screen.getByText(/with your note “Only for me\.”/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Open it again" })).toBeNull();
+    });
+
     it("reminds the owner of the preview card, only when there is a link to paste", async () => {
       const row = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-06T09:00:00Z") };
       const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });

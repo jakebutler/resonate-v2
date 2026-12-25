@@ -150,14 +150,15 @@ it("keeps a personal post free of long dashes and hashtags, and leaves the page'
   expect(as("personal")).toEqual({ ok: true, content: `${body}\n\n- It took 10.5 minutes - no more. We tried 2-3 times, and tides are not in #3.` });
   expect(as("personal", `${body} That was #3`)).toEqual({ ok: true, content: `${body} That was #3` });
   // A line with nothing but tags goes, whatever they are, so that the address comes last.
-  expect(as("personal", `${body}\n\n#2026 #Harbor\n#7`)).toEqual({ ok: true, content: body });
+  expect(as("personal", `${body}\n\n#2026 #Harbor\n#7#8`)).toEqual({ ok: true, content: body });
   expect(as("personal", `${body} They call it “#SlowTides”, *#Harbor* or C#, and we did.`)).toEqual({ ok: true, content: `${body} They call it “SlowTides”, *Harbor* or C#, and we did.` });
   expect(as("corvo")).toEqual({ ok: true, content: raw.trim() });
 });
 
 it("tells the owner what a draft for their own profile got wrong", () => {
   const words = (count: number) => `${Array.from({ length: count }, () => "tide").join(" ")} -\n\nhttps://example.com/a-long-address`;
-  expect([107, 108, 150, 220, 221].map((count) => wordsOff(words(count)))).toEqual([107, null, null, null, 221]);
+  expect([119, 120, 150, 200, 201].map((count) => wordsOff(words(count)))).toEqual([119, null, null, null, 201]);
+  expect([107, 108, 220, 221].map((count) => wordsOff(words(count), 0.1))).toEqual([107, null, null, 221]);
   const always = "Check that everything it says about you really happened.";
   expect(draftChecks(words(150))).toEqual([always]);
   expect(draftChecks(`${words(150)}/landscape`)).toEqual([always]);

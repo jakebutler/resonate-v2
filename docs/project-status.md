@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 23:58:14 PST
+Last updated: 12/25/2026 00:06:51 PST
 
 ## State
 
@@ -16,34 +16,26 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 723c6bb fix(queue): keep the two accounts apart, except for the posts that were meant together
+- 0390441 fix(queue): tie posts that belong together to the posts that were shown
 
 ## Recent Commits
 
+- 0390441 fix(queue): tie posts that belong together to the posts that were shown
 - 723c6bb fix(queue): keep the two accounts apart, except for the posts that were meant together
 - 0814a60 feat(queue): write posts about live articles for the personal profile
 - a3cec23 Merge pull request #403 from jakebutler/feat/voice-suggestions-screen
 - 31abdb9 chore(vercel): build main only
-- 325ead0 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions-screen
 
 ## Local Working Tree
 
-- M  components/feed/PromoteArticles.tsx
-- M  components/feed/WritePanel.tsx
+- M  components/feed/FeedPage.tsx
 - M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/feed/useWriting.ts
 - M  convex/__tests__/profilePosts.test.ts
 - M  convex/articlePosts.ts
-- M  convex/feed.ts
+- M  convex/campaignAccess.ts
 - M  convex/feedModel.ts
-- M  convex/feedTables.ts
-- M  e2e/queue.spec.ts
-- M  e2e/test-support/fixtures/queueFeed.fixture.ts
 - M  lib/feed/__tests__/newPost.test.ts
-- M  lib/feed/__tests__/suggest.test.ts
-- M  lib/feed/draftChecks.ts
 - M  lib/feed/newPost.ts
-- M  lib/feed/suggest.ts
 
 ## Next Agent Pickup
 

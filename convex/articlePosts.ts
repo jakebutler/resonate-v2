@@ -284,7 +284,8 @@ export const check = internalMutation({
     if (!checked.ok && last) return kept ? { content: kept, edit: null } : end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
     // It is paid for, so after the last try a wrong length or word does not throw it away. The page points it out.
     if (checked.ok && last) return { content: checked.content, edit: null };
-    const words = checked.ok && run.brandId === "personal" ? wordsOff(checked.content) : null;
+    // A few words more or less are quickly changed by hand. The second call does more good as an edit then.
+    const words = checked.ok && run.brandId === "personal" ? wordsOff(checked.content, 0.1) : null;
     const problem = !checked.ok ? problemWords(checked) : words === null ? null : `The draft has ${words} words. It has to have ${PERSON_WORDS.join(" to ")}.`;
     const findings = checked.ok ? detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note") : [];
     if (checked.ok && !problem && !findings.length) return { content: checked.content, edit: null };

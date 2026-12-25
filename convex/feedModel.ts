@@ -139,11 +139,11 @@ export async function loadFeed(
 ) {
   const now = Date.now();
   const membership = await requireBrandAccess(ctx, userId, brandId);
-  const [{ articles, live, articlesFor }, { account, lapsed, foreign, route, destination }, saved, mine] = await Promise.all([
+  const [{ articles, live, articlesFor }, { account, lapsed, foreign, route, destination }, saved, all] = await Promise.all([
     near?.library ?? readArticles(ctx, userId, brandId),
     feedAccount(ctx, userId, brandId),
     readCadence(ctx, userId, brandId),
-    ctx.db.query("v2Posts").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).collect(),
+    ctx.db.query("v2Posts").withIndex("by_user_channel_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId).eq("channelId", "linkedin")).collect(),
   ]);
   const sendable = route.kind === "brand-route" && route.routable && !foreign;
   // The personal profile is posted to by hand, so there it is enough that the account is known.
@@ -159,8 +159,7 @@ export async function loadFeed(
   const out = account && !near ? [...recent, ...(await historyRows(ctx, account, 0, now - MATCH_MS).take(OLDER_ROWS))] : recent;
   // The newest one, should a post have gone out twice.
   const joined = new Map([...out].reverse().flatMap((row) => (row.postId ? [[row.postId, row] as const] : [])));
-  const [archive, confirmationOf] = await Promise.all([archiveVisibility(ctx, userId, mine), openConfirmations(ctx, userId, brandId)]);
-  const all = mine.filter((post) => post.channelId === "linkedin");
+  const [archive, confirmationOf] = await Promise.all([archiveVisibility(ctx, userId, all), openConfirmations(ctx, userId, brandId)]);
   const planned = (post: Post) => dueAt(post) ?? dayAt(post) ?? 0;
   // One that Buffer sent late, or that was posted by hand, can have an old date or none.
   const lately = new Set<string>();
@@ -221,7 +220,8 @@ export async function loadFeed(
         articles: [...new Set([
           ...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned,
           ...articlesFor(plainLinks(`${post.content}\n${post.linkedinFirstComment ?? ""}`).map((url) => linkKey(url))),
-          ...articlesFor(historyLinkKeys(joined.get(post._id) ?? { text: "", links: [] })),
+          // What is on LinkedIn can say more than the draft, also when the owner posted it by hand.
+          ...articlesFor(historyLinkKeys(published ?? { text: "", links: [] })),
         ])],
         place: classifyPost(facts), real: classifyPost({ ...facts, hidden: false }),
       };
@@ -294,7 +294,7 @@ export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): P
         ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, ids: [post._id, ...(published ? [published._id] : [])], goesWith: post.goesWith, unsure: at <= feed.now && status !== "live" })) : []),
     ...feed.out.flatMap((row) => {
       const articles = feed.articlesFor(historyLinkKeys(row));
-      const posts = articles.length ? feed.entries.flatMap(({ post, published }) => (published?._id === row._id || post._id === row.postId ? [post] : [])) : [];
+      const posts = articles.length ? feed.entries.flatMap(({ post, published }) => (published?._id === row._id ? [post] : [])) : [];
       return articles.map((articleId) => ({
         articleId, at: row.sentAt, ids: [row._id, ...posts.map(({ _id }) => _id)], goesWith: posts.flatMap(({ goesWith }) => goesWith ?? []),
       }));

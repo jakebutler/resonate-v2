@@ -146,7 +146,7 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
   const jobNotices = jobs.filter((job) => job !== own && (!writing || !["failed", "unsent"].includes(job.state))).map((job) => {
     const { brandId: owner, requestId } = job.args;
     const toOwner = () => { if (owner !== brandId) switchTo(owner); };
-    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => { if (job.state !== "unsent") void start(job); }} onForget={() => forget(job)} {...(!writing && {
+    return <JobNotice key={requestId} job={job} account={owner === brandId ? undefined : nameOf(owner)} onAgain={() => { if (job.state !== "unsent") void start(job); }} onForget={() => forget(job)} {...(!writing && mine.some(({ id }) => id === owner) && {
       onRead: () => { toOwner(); forget(job); if (job.state === "written") setPost({ id: job.postId, note: writtenWords({ wanted: job.args.day, dated: job.dated }) }); },
       onReopen: () => { toOwner(); setWriting(reopen(job)); },
     })} />;
