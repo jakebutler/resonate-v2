@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // The default of five seconds measures how busy the machine is. A long form test takes two alone, and
+    // more than five on GitHub's. One that hangs still fails.
+    testTimeout: 20_000,
     setupFiles: ['./tests/setup.ts'],
     include: ['**/__tests__/**/*.{ts,tsx}', '**/*.test.{ts,tsx}'],
     exclude: ['node_modules', '.next', '.worktrees/**', 'convex/_generated/**', 'coverage/**', 'e2e/**', '**/__tests__/helpers/**'],

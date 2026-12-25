@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterDateWords, answerWords, clockWords, excerptWords, needWords, statusFor, usualTime, viewsWords, weekLine, whenWords } from "../words";
+import { afterDateWords, answerWords, changedWords, clockWords, excerptWords, needWords, statusFor, usualTime, viewsWords, waitingWords, weekLine, whenWords } from "../words";
 
 const counts = { inBuffer: 0, live: 0, notConfirmed: 0, open: 0, problems: 0, missed: 0, sending: 0, confirmed: 0, held: 0, short: 0 };
 const say = (action: Parameters<typeof answerWords>[0]["action"], over = {}, account?: Parameters<typeof answerWords>[2]) =>
@@ -43,6 +43,25 @@ describe("words for the queue", () => {
     expect(say(through).detail).toBeNull();
     expect(say({ code: "none", through: null }, { short: 1 }).detail).toMatch(/1 post short/);
   });
+  it("tells of posts that wait for a place, and asks nothing for them", () => {
+    const through = { code: "none" as const, through: "2026-02-19" };
+    expect(say(through, { confirmed: 1 })).toEqual({
+      sentence: "Your feed is covered through Thursday, Feb 19", detail: "1 post waits for a free place in Buffer. You have nothing to do for it.", button: null,
+    });
+    expect(say(through, { confirmed: 3, sending: 1 }).detail)
+      .toBe("1 post is still being sent to Buffer. 3 posts wait for a free place in Buffer. You have nothing to do for them.");
+  });
+  it("does not call a post confirmed that will not go", () => {
+    expect([statusFor("confirmed", true).word, statusFor("confirmed", true, true, "held").word, statusFor("confirmed", true, true, "answer").word])
+      .toEqual(["Confirmed", "Cannot go out", "Confirmed"]);
+    expect(say({ code: "held", id: "a" }, { held: 1 })).toEqual({ sentence: "1 post cannot go out as it is", detail: "“A title”", button: "See why" });
+  });
+  it("says what changed after a post was confirmed", () => {
+    expect(changedWords(["text"])).toBe("It was confirmed, and then its text changed. It will not go out until you confirm it again.");
+    expect(changedWords(["media", "time", "firstComment"])).toBe("It was confirmed, and then its images, date or time, and first comment changed. It will not go out until you confirm it again.");
+    // Its article, its series or its approval.
+    expect(changedWords(["post"], false)).toBe("It was confirmed, and then something about it changed. It will not go out until an editor confirms it again.");
+  });
   it("says what a week misses, whatever the next step is", () => {
     const fill = { code: "fill" as const, day: "2026-02-19" };
     expect(say(fill, { open: 1 }).detail).toBe("Everything else in the next two weeks is covered.");
@@ -53,10 +72,36 @@ describe("words for the queue", () => {
       [{ code: "none", through: null }, { sending: 1 }],
     ] as const) for (const sendable of [true, false])
       expect(say(action as typeof fill, { ...over, short: 1 }, { sendable, perWeek: 3 }).detail).toMatch(/1 post short of your rhythm/);
-    expect(weekLine({ covered: 1, needsYou: 1, open: 0, short: 1 }, 3, { sendable: true })).toBe("1 of 3 posts going out · 1 not confirmed · no good day left for 1");
-    expect(weekLine({ covered: 0, needsYou: 0, open: 3, short: 0 }, 3, { sendable: true })).toBe("0 of 3 posts going out · 3 open");
-    expect(weekLine({ covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false })).toBe("1 posted · 2 for you to post");
-    expect(weekLine({ covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false, canEdit: false })).toBe("1 posted · 2 for an editor to post");
+    expect(weekLine({ days: [], covered: 1, needsYou: 1, open: 0, short: 1 }, 3, { sendable: true, items: [] })).toBe("1 of 3 posts going out · 1 not confirmed · no good day left for 1");
+    expect(weekLine({ days: [], covered: 0, needsYou: 0, open: 3, short: 0 }, 3, { sendable: true, items: [] })).toBe("0 of 3 posts going out · 3 open");
+    expect(weekLine({ days: [], covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false, items: [] })).toBe("1 posted · 2 for you to post");
+    expect(weekLine({ days: [], covered: 1, needsYou: 2, open: 0, short: 0 }, 0, { sendable: false, canEdit: false, items: [] })).toBe("1 posted · 2 for an editor to post");
+  });
+  it("says that a day is not confirmed only when that is what is missing", () => {
+    const at = 1;
+    const items = [
+      { id: "new", at, status: "not-confirmed", need: "send" }, { id: "held", at, status: "confirmed", need: "held" },
+      { id: "failed", at, status: "failed", need: "retry" }, { id: "check", at, status: "needs-check", need: "check" },
+      { id: "sure", at, status: "confirmed", need: null }, { id: "old", at, status: "missed", need: "new-date" },
+    ] as const;
+    const day = (...itemIds: string[]) => ({ state: "needs-you" as const, itemIds });
+    const page = { sendable: true, items };
+    expect(waitingWords([day("new")], page)).toBe("not confirmed");
+    expect(waitingWords([day("held")], page)).toBe("cannot go out");
+    expect(waitingWords([day("failed")], page)).toBe("failed");
+    expect(waitingWords([day("check")], page)).toBe("needs a check");
+    // What passed its time before says nothing about the post that still has to go.
+    expect(waitingWords([day("old", "new")], page)).toBe("not confirmed");
+    expect(waitingWords([day("new", "held")], page)).toBe("needs a look");
+    // A covered day does not count here, whatever else is on it.
+    expect(waitingWords([{ state: "covered", itemIds: ["failed", "sure"] }, day("new")], page, 1)).toBe("not confirmed");
+    expect(waitingWords([day("new"), day("held")], page, 2)).toBe("need a look");
+    expect(waitingWords([day("check"), day("check")], page, 2)).toBe("need a check");
+    expect(waitingWords([day("new")], { ...page, sendable: false })).toBe("you post this");
+    expect(waitingWords([day("new")], { ...page, sendable: false, canEdit: false })).toBe("an editor posts this");
+    expect(waitingWords([day("new")], { ...page, sendable: false }, 1)).toBe("for you to post");
+    expect(waitingWords([day("check")], { ...page, sendable: false }, 1)).toBe("needs a check");
+    expect(weekLine({ days: [day("held"), day("new")], covered: 1, needsYou: 2, open: 0, short: 0 }, 3, page)).toBe("1 of 3 posts going out · 2 need a look");
   });
   it("does not ask a reader to do what only an editor can", () => {
     const reader = { sendable: true, perWeek: 3, canEdit: false };

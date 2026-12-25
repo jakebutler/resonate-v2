@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { publicationHold, publicationHoldMessage } from "../publicationHold";
 import { day, DAY, HOUR, NOW, topUpFixture, zone } from "./helpers/topUp.fixture";
 
 type Fixture = Awaited<ReturnType<typeof topUpFixture>>;
@@ -145,6 +146,100 @@ describe("confirming while Buffer is full", () => {
     expect(await other.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "This post was not confirmed." });
     expect((await f.rowOf(f.postId))!.takenBackAt).toBeUndefined();
   });
+});
+
+describe("a post that is in Buffer already", () => {
+  const LOOKS = "Buffer already has a post that looks like this one, which did not come from Resonate. Change one of them, or take the other one out of Buffer.";
+  const found = async (f: Fixture, postId: PostId) => (await f.read(postId)).checks.find(({ id }) => id === "in-buffer");
+  const press = (f: Fixture, postId: PostId, reviewed: string) => f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed });
+
+  it("is not sent a second time by the button either, after automatic sending held it", async () => {
+    const f = await waiting();
+    f.buffer.posts.splice(0, 2);
+    const copy = f.buffer.byHand(await f.textOf(f.postId), "2035-05-01T17:00:00Z");
+    await f.run(NOW + DAY);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "held", hold: LOOKS.split(" Change")[0] });
+    // The owner opens the review, which asks Buffer once more.
+    expect(await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId })).toMatchObject({ ready: false, checks: expect.arrayContaining([
+      { id: "in-buffer", result: "fail", sentence: LOOKS, fix: { kind: "action", target: "bufferLive.refreshPostCapacity" } },
+    ]) });
+    expect(f.buffer.created).toEqual([]);
+    // Without the copy it goes, and only once.
+    f.buffer.posts = f.buffer.posts.filter(({ id }) => id !== copy);
+    const { ready, confirmed, reviewed } = await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId });
+    expect({ ready, confirmed }).toEqual({ ready: true, confirmed: true });
+    // That it goes by itself is only said while that is so.
+    vi.stubEnv("BUFFER_TOP_UPS", "");
+    expect((await f.read(f.postId)).confirmed).toBeUndefined();
+    vi.stubEnv("BUFFER_TOP_UPS", "on");
+    expect(await press(f, f.postId, reviewed!)).toMatchObject({ outcome: "scheduled" });
+    await f.run(NOW + 2 * DAY);
+    expect(f.buffer.created).toEqual([await f.textOf(f.postId)]);
+  });
+
+  it("stops one that was never confirmed, also when the copy came while it was being read", async () => {
+    const f = await topUpFixture({ on: false });
+    await f.check();
+    const postId = await f.add(day(9));
+    const { ready, reviewed, confirmed } = await f.read(postId);
+    expect({ ready, confirmed }).toEqual({ ready: true, confirmed: undefined });
+    f.buffer.byHand(`${await f.textOf(postId)} Really.`, "2035-05-01T17:00:00Z");
+    await f.check();
+    expect(await found(f, postId)).toMatchObject({ result: "fail", sentence: LOOKS });
+    // What was on the screen before does not count any more, and every step up to the request asks this itself.
+    expect(await press(f, postId, reviewed!)).toMatchObject({ outcome: "stale-review" });
+    const hold = await f.t.run(async (ctx) => publicationHold(ctx, (await ctx.db.get(postId))!));
+    expect(publicationHoldMessage(hold!)).toBe("Buffer already has a post that looks like this one. Review this one again.");
+    expect(f.buffer.created).toEqual([]);
+    expect(await f.attempts()).toEqual([]);
+  });
+
+  it("says nothing about other posts, other accounts and its own ones", async () => {
+    const f = await topUpFixture();
+    await f.check();
+    const [first, second] = [await f.add(day(8)), await f.add(day(9))];
+    f.buffer.byHand(await f.textOf(first), "2035-05-01T17:00:00Z", "scheduled", "other-page");
+    f.buffer.byHand(undefined, "2035-05-02T17:00:00Z");
+    f.buffer.byHand("Something about a quay that nobody has written about before, with its cranes and its cats.", "2035-05-03T17:00:00Z");
+    await f.check();
+    expect(await press(f, first, (await f.read(first)).reviewed!)).toMatchObject({ outcome: "scheduled" });
+    await f.check();
+    expect(await found(f, second)).toBeUndefined();
+    // One of ours that was made to say the same there is another matter.
+    f.buffer.posts.at(-1)!.text = await f.textOf(second);
+    await f.check();
+    expect(await found(f, second)).toMatchObject({ sentence: expect.stringMatching(/which was changed there\./) });
+    // What was counted for an account that was connected before says nothing about this one.
+    await f.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("queueObservations").collect()) await ctx.db.patch(row._id, { identity: "before" });
+    });
+    expect(await found(f, second)).toBeUndefined();
+  });
+});
+
+describe("the owner's own limit of 0", () => {
+  it("is no covered feed: what was confirmed is held for as long as it stands", async () => {
+    const f = await waiting();
+    const { identity } = (await f.t.run((ctx) => ctx.db.query("queueObservations").first()))!;
+    const limit = (channelLimit: number) => f.user.mutation(api.queuePlanning.confirmConstraint, { brandId: "corvo", identity, channelLimit, evidence: "Own choice" });
+    await limit(0);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: "held", hold: "Your own limit for this account is 0, so nothing goes to Buffer." });
+    expect((await f.overview()).answer.counts).toMatchObject({ confirmed: 0, held: 1 });
+    await f.room();
+    expect(f.buffer.created).toEqual([]);
+    await limit(10);
+    expect(await f.shown(f.postId)).toMatchObject({ status: "confirmed", need: null, hold: null });
+    await f.run(NOW + 2 * DAY);
+    expect(f.buffer.created).toHaveLength(1);
+  });
+});
+
+it("says when nothing but another date can help any more", async () => {
+  const f = await waiting();
+  const row = async () => (await f.overview()).items.find(({ id }) => id === f.postId) as { tooLate: boolean; hold: string | null };
+  expect(await row()).toMatchObject({ tooLate: false, hold: null });
+  vi.setSystemTime(Date.parse(`${day(9)}T17:00:00Z`) - 10 * 60_000);
+  expect(await row()).toMatchObject({ tooLate: true, hold: "Its time was too close to send it safely." });
 });
 
 describe("what ends a confirmation", () => {

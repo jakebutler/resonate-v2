@@ -386,11 +386,12 @@ describe("what goes out while it looks", () => {
   const twin = async () => {
     const f = await topUpFixture();
     const postId = await f.add(day(6));
-    f.fill(9);
-    f.buffer.byHand(await f.textOf(postId), new Date(NOON).toISOString());
+    f.fill(10);
     await f.check();
     await f.confirm(postId);
     await f.settle();
+    f.buffer.posts.shift();
+    f.buffer.byHand(await f.textOf(postId), new Date(NOON).toISOString());
     return { ...f, postId };
   };
   const once = async (f: Awaited<ReturnType<typeof twin>>) => {

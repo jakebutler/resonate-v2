@@ -51,7 +51,7 @@ function RhythmForm({ brandId, page, onDone }: { brandId: BrandId; page: Overvie
   </fieldset></form>;
 }
 
-/** How many posts Buffer holds for this account. Also shown where a review asks for it. */
+/** The most posts the owner wants in Buffer at once. Also shown where a review asks for it. */
 export function LimitForm({ brandId, buffer, onDone, onBusy, blocked = false }: {
   brandId: BrandId; buffer: NonNullable<Overview["buffer"]>; onDone: () => void; onBusy?: (busy: boolean) => void;
   /** Something else is being saved around it. */
@@ -59,17 +59,15 @@ export function LimitForm({ brandId, buffer, onDone, onBusy, blocked = false }: 
 }) {
   const confirmLimit = useMutation(api.queuePlanning.confirmConstraint);
   const { busy, problem, save } = useSave(onBusy);
-  // What is typed here was seen for this account in Buffer, and says nothing about another one.
+  // What is chosen here is for this account in Buffer, and says nothing about another one.
   const [identity] = useState(buffer.identity);
   const moved = buffer.identity !== identity;
-  const [limit, setLimit] = useState(buffer.limit ?? 10);
-  const [evidence, setEvidence] = useState("");
+  const [limit, setLimit] = useState(buffer.ownLimit ?? buffer.limit ?? 10);
   return <form className="space-y-3" onSubmit={(event) => {
     event.preventDefault();
-    void save(() => confirmLimit({ brandId, identity: identity!, channelLimit: limit, evidence: evidence.trim() })).then((ok) => ok && onDone());
+    void save(() => confirmLimit({ brandId, identity: identity!, channelLimit: limit, evidence: "Chosen on the Queue page." })).then((ok) => ok && onDone());
   }}><fieldset disabled={busy || blocked} className="min-w-0 space-y-3">
-    <FormField label="Posts Buffer can hold for this account" hint="The free plan holds 10. With 0, Resonate sends nothing."><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
-    <FormField label="Where you saw this number"><Input required maxLength={500} value={evidence} placeholder="Buffer’s plan page" onChange={(event) => setEvidence(event.target.value)} /></FormField>
+    <FormField label="The most posts to have in Buffer at once" hint={`${buffer.allowed === null ? "" : `Buffer allows ${buffer.allowed}. `}With 0, Resonate sends nothing.`}><Input type="number" autoFocus required min={0} max={5000} value={Number.isNaN(limit) ? "" : limit} onChange={(event) => setLimit(event.target.valueAsNumber)} /></FormField>
     {(moved || problem) && <p role="alert" className="text-rs-sm text-rs-danger">{moved ? "This brand now goes to another account in Buffer. Cancel, and set the limit for that one." : problem}</p>}
     <div className="flex gap-2"><Button type="submit" loading={busy} disabled={moved}>Save</Button><Button type="button" variant="secondary" disabled={busy} onClick={onDone}>Cancel</Button></div>
   </fieldset></form>;
@@ -114,6 +112,8 @@ export function FeedAccount({ brandId, page, form, onForm }: {
     return reason ?? (ok && !added ? "Nothing new on LinkedIn." : undefined);
   });
   const close = () => onForm(undefined);
+  /** What Buffer takes. The owner's own limit is told apart from it. */
+  const places = buffer && (buffer.allowed ?? buffer.limit);
   return <section aria-labelledby="this-account" className="space-y-2">
     <h2 id="this-account" className="text-rs-lg font-semibold break-words">{page.accountName ?? "This account"}</h2>
     <ul className="divide-y divide-rs-line overflow-hidden rounded-panel border border-rs-line bg-rs-surface">
@@ -124,12 +124,13 @@ export function FeedAccount({ brandId, page, form, onForm }: {
       {buffer ? <Row title="In Buffer" action={canEdit && <Button size="sm" variant="ghost" aria-label="Check the space in Buffer now" loading={capacity.busy} onClick={() => void capacity.check()}>Check now</Button>}>
         <p>{buffer.checkedAt === null ? "Not checked yet."
           : buffer.used === null ? `The last check, ${agoWords(buffer.checkedAt, now)}, did not finish. We do not know how many places are free.`
-          : `${buffer.used}${buffer.limit === null ? "" : ` of ${buffer.limit}`} places used. Checked ${agoWords(buffer.checkedAt, now)}.`}</p>
+          : `${buffer.used}${places === null ? "" : ` of ${places}`} places used. Checked ${agoWords(buffer.checkedAt, now)}.`}</p>
+        {buffer.ownLimit === 0 ? <p>You set your own limit to 0, so Resonate sends nothing.</p>
+          : buffer.ownLimit !== null && buffer.allowed !== null && buffer.ownLimit < buffer.allowed && <p>You set your own limit to {buffer.ownLimit}.</p>}
+        {buffer.topUps && buffer.ownLimit !== 0 && <p>While no place is free, a post you confirm waits here and goes to Buffer as soon as there is one.</p>}
         {capacity.answer && <p role="status">{capacity.answer}</p>}
         {form === "limit" && canEdit && buffer.identity ? <LimitForm brandId={brandId} buffer={buffer} onDone={close} />
-          : canEdit && buffer.identity && (buffer.limit === null || form === "limit"
-            ? <><p>Tell Resonate how many posts Buffer can hold before you send one.</p><Button size="sm" variant="secondary" onClick={() => onForm("limit")}>Set the limit</Button></>
-            : <Button size="sm" variant="link" className="px-0" onClick={() => onForm("limit")}>Change the limit</Button>)}
+          : canEdit && buffer.identity && <Button size="sm" variant="link" className="px-0" onClick={() => onForm("limit")}>{buffer.ownLimit === null ? "Set" : "Change"} your own limit</Button>}
       </Row> : <Row title="Sending"><p>Resonate does not send to this account. Copy a post from here and publish it yourself.</p></Row>}
       <Row title="LinkedIn history" action={history && canEdit && <Button size="sm" variant="ghost" aria-label="Check LinkedIn for new posts now" loading={reading.busy || history.running} onClick={() => void reading.check()}>Check now</Button>}>
         <p>{history === undefined ? "Reading…" : history === null ? "Not linked. Posts made outside Resonate are not counted here."

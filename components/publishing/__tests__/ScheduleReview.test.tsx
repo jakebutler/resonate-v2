@@ -4,11 +4,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { getFunctionName } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { PublishRecovery } from "@/lib/publishRecovery";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { barredPublishingCopy } from "../../../e2e/test-support/publishingWords";
 import { ScheduleReview, ScheduleReviewTrigger } from "../ScheduleReview";
 
-const fx = vi.hoisted(() => ({ query: vi.fn(), prepare: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), settle: vi.fn(), readiness: undefined as unknown }));
+const fx = vi.hoisted(() => ({ query: vi.fn(), prepare: vi.fn(), confirm: vi.fn(), refresh: vi.fn(), settle: vi.fn(), ahead: vi.fn(), back: vi.fn(), readiness: undefined as unknown }));
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: fx.query }),
   useQueries: vi.fn(() => ({ readiness: fx.readiness })),
@@ -17,7 +17,9 @@ vi.mock("convex/react", () => ({
     "bufferLive:confirmAndSchedule": fx.confirm,
     "bufferLive:refreshStatus": fx.refresh,
   })[getFunctionName(ref)],
-  useMutation: () => fx.settle,
+  useMutation: (ref: Parameters<typeof getFunctionName>[0]) => ({
+    "sendConfirmations:confirm": fx.ahead, "sendConfirmations:takeBack": fx.back,
+  })[getFunctionName(ref) as string] ?? fx.settle,
 }));
 const postId = "post-1" as Id<"v2Posts">;
 const preview = { text: "A line 🌱\n\nAnother line\n#Together #Harbor", firstComment: "A first comment", accountLabel: "Harbor team", date: "2035-01-23", time: "09:00", timezone: "America/Los_Angeles" };
@@ -50,7 +52,7 @@ it("shows checking then exact preview text, first comment, account and time", as
   await act(async () => finish(ready));
   expect(screen.getByTestId("schedule-review-text").textContent).toBe(preview.text);
   expect(screen.getByText(preview.firstComment)).toBeVisible(); expect(screen.getByText(preview.accountLabel)).toBeVisible();
-  expect(screen.getByText(/2035-01-23.*09:00.*America\/Los_Angeles/)).toBeVisible();
+  expect(screen.getByText("Tuesday, January 23, 2035 at 9:00 AM (Los Angeles time)")).toBeVisible();
 });
 it("lists every blocker, qualifies unknown causes and reaches first-comment and link choices", async () => {
   fx.readiness = blocked; fx.prepare.mockResolvedValue(blocked); const fix = vi.fn();
@@ -88,7 +90,7 @@ it.each([true, false])("restores pending, rechecks at the server deadline, unkno
   show(); expect(screen.getByText("Checking whether Buffer accepted this post")).toBeVisible();
   expect(fx.prepare).not.toHaveBeenCalled(); await act(async () => { await vi.advanceTimersByTimeAsync(1999); }); expect(fx.query).not.toHaveBeenCalled();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); }); expect(fx.query).toHaveBeenCalledOnce();
-  expect(screen.getByText("Original account")).toBeVisible(); expect(screen.getByText(/2030-10-07.*09:00.*UTC/)).toBeVisible();
+  expect(screen.getByText("Original account")).toBeVisible(); expect(screen.getByText("Monday, October 7, 2030 at 9:00 AM (UTC time)")).toBeVisible();
   expect(screen.getByRole("button", { name: withId ? "Refresh status" : "I checked: it is not there" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /retry|Confirm and schedule/i })).toBeNull(); expect(fx.confirm).not.toHaveBeenCalled();
 });
@@ -209,27 +211,105 @@ it('shows only the ordered readiness media and descriptions beside the exact tex
   expect(screen.getByTestId('schedule-review-text').textContent).toBe(preview.text);
   expect(screen.getByRole('list').textContent).toContain('Image 1A quiet harborImage 2Decorative, no description');
 });
-it("asks for the limit once when that is why the space is unknown, but keeps a problem with the space itself", async () => {
-  const fix = { kind: "action", target: "queuePlanning.confirmConstraint" };
-  const space = { id: "capacity", result: "unknown", sentence: "Queue space is unknown.", fix };
-  const show = async (checks: unknown[]) => {
-    fx.readiness = { ...blocked, checks };
-    fx.prepare.mockResolvedValue(fx.readiness);
-    const ui = render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={vi.fn()} />);
-    await screen.findByRole("button", { name: "Review again" });
-    const count = within(screen.getByRole("list")).getAllByRole("listitem").length;
-    ui.unmount();
-    return count;
-  };
-  expect(await show([space, { id: "plan-limit", result: "unknown", sentence: "The limit is unknown.", fix }])).toBe(1);
-  expect(await show([space])).toBe(1);
-  expect(await show([space, { id: "plan-limit", result: "fail", sentence: "The queue is full.", fix }])).toBe(2);
+it("says in the server's own words what is not known about the space", async () => {
+  fx.readiness = { ...blocked, checks: [{ id: "capacity", result: "unknown", sentence: "The last count of Buffer’s queue is too old.", fix: { kind: "action", target: "bufferLive.refreshPostCapacity" } }] };
+  fx.prepare.mockResolvedValue(fx.readiness); show();
+  expect(await screen.findByText("The last count of Buffer’s queue is too old.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Check free spaces" }));
+  await waitFor(() => expect(fx.prepare).toHaveBeenCalledTimes(2));
+});
+describe("a full queue", () => {
+  const full = { ...ready, ready: false, waits: true, confirmed: false, checks: [{ id: "capacity", result: "fail", sentence: "Buffer is full.", fix: { kind: "wait", target: "capacity" } }] };
+  const given = { ...full, confirmed: true };
+  const answer = "Confirmed for Tuesday, January 23, 2035 at 9:00 AM (Los Angeles time) on Harbor team. Resonate sends it to Buffer as soon as a place is free.";
+  const now = (readiness: unknown) => { fx.readiness = readiness; fx.query.mockResolvedValue(readiness); fx.prepare.mockResolvedValue(readiness); };
+  beforeEach(() => { now(full); fx.ahead.mockResolvedValue({ outcome: "waiting", sentence: "Confirmed." }); });
+
+  it("lets the owner confirm now, and sends nothing to Buffer itself", async () => {
+    const told = vi.fn();
+    render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onOutcome={told} />);
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    expect(screen.getByText("No place in Buffer is free now. Confirm this, and Resonate sends it there as soon as there is one. If none is free before its time, it will not go out.")).toBeVisible();
+    expect(screen.getByTestId("schedule-review-text").textContent).toBe(preview.text);
+    fireEvent.click(confirm); fireEvent.click(confirm);
+    expect(await screen.findByText(answer)).toBeVisible();
+    expect(fx.ahead).toHaveBeenCalledExactlyOnceWith({ postId, reviewed: full.reviewed });
+    expect(fx.confirm).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledExactlyOnceWith(answer);
+    expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
+  });
+  it("sends it right away when a place came free meanwhile", async () => {
+    const ui = show(); await screen.findByRole("button", { name: "Confirm" });
+    now(ready); ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
+    await screen.findByText(/^Scheduled for/);
+    expect(fx.ahead).not.toHaveBeenCalled();
+  });
+  it("offers to wait when the last place was taken meanwhile", async () => {
+    now(ready); const ui = show(); await screen.findByRole("button", { name: "Confirm and schedule" });
+    now(full); ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText(answer);
+    expect(fx.confirm).not.toHaveBeenCalled();
+  });
+  it("does not say that anything may have been sent when no answer came back", async () => {
+    fx.ahead.mockRejectedValue(new Error("offline")); show();
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("We could not check this post. Check again before scheduling.")).toBeVisible();
+    expect(screen.queryByText(/could not confirm this went out/)).toBeNull();
+    // It was written down after all.
+    now(given);
+    fireEvent.click(screen.getByRole("button", { name: "Check status" }));
+    expect(await screen.findByText("We could not check this post. Check again before scheduling.", {}, { timeout: 50 }).catch(() => null)).toBeNull();
+  });
+  it("says when it is confirmed already, and takes that back", async () => {
+    now(given); const ui = show();
+    expect(await screen.findByText("You confirmed this. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Confirm/ })).toBeNull();
+    fx.back.mockImplementation(async () => { now(full); return { sentence: "Taken back. It will not go out until you confirm it again." }; });
+    fireEvent.click(screen.getByRole("button", { name: "Take it back" }));
+    expect(await screen.findByText("Taken back. It will not go out until you confirm it again.")).toBeVisible();
+    ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    expect(fx.back).toHaveBeenCalledExactlyOnceWith({ postId });
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+  it("does not go on promising what was taken back in another tab", async () => {
+    fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });
+    const ui = show(); const again = () => ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(answer)).toBeVisible();
+    again();
+    expect(screen.getByText(answer)).toBeVisible();
+    now(full); again();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText("This is not confirmed any more, so it does not go out by itself.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+  it("says that it was confirmed when a place has just come free", async () => {
+    now({ ...ready, confirmed: true }); show();
+    expect(await screen.findByText("You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
+  });
+  it("shows why it is not taken, and lets the owner read it again", async () => {
+    fx.ahead.mockResolvedValue({ outcome: "stale-review", sentence: "", changed: ["text"] }); show();
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/This post changed after you reviewed it: text\. Review it again\./)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Review again" }));
+    expect(await screen.findByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
 });
 it('sends a failing media check through the existing fix target', async () => {
   const fix = vi.fn(); fx.readiness = { ...blocked, checks: [{ id:'media', result:'fail', sentence:'Add alt text or mark this image as decorative.', fix:{kind:'field',target:'media'} }] };
   fx.prepare.mockResolvedValue(fx.readiness);
   render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={fix} />);
   fireEvent.click(await screen.findByRole('button',{name:'Edit media'})); expect(fix).toHaveBeenCalledWith('media');
+});
+it("checks an article again right here, instead of sending the owner to the editor", async () => {
+  const fix = vi.fn(); fx.readiness = { ...blocked, checks: [{ id: "article", result: "unknown", sentence: "The article could not be verified as live.", fix: { kind: "action", target: "articlePublication.refresh" } }] };
+  fx.prepare.mockResolvedValue(fx.readiness);
+  render(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} onFix={fix} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check article" }));
+  await waitFor(() => expect(fx.prepare).toHaveBeenCalledTimes(2)); expect(fix).not.toHaveBeenCalled();
 });
 it("does not call a post scheduled when its time passed without an answer, and asks Buffer again", async () => {
   fx.readiness = { ...ready, recovery: recovery({ outcome: "scheduled", nextAction: "inspect", providerPostId: "sent-1" }) };

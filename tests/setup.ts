@@ -4,6 +4,9 @@ import { vi } from 'vitest' // explicit import — don't rely on globals: true i
 // Ordinary offline tests opt in explicitly; server code has no test-mode admission bypass.
 process.env.EDITORIAL_VISUALS_ENABLED = '1'
 
+// For the same reason as the time limit in vitest.config.ts. What is there already is found at once.
+if (typeof document !== 'undefined') (await import('@testing-library/dom')).configure({ asyncUtilTimeout: 4000 })
+
 // Mock browser APIs not available in jsdom
 if (typeof navigator !== 'undefined') {
   Object.defineProperty(navigator, 'clipboard', {

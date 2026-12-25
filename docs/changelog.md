@@ -7638,3 +7638,99 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/send-confirmations
+
+## 12/24/2026 15:53:46 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/FeedAnswer.tsx
+- M	components/feed/PostPanel.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	e2e/queue.spec.ts
+- M	lib/feed/__tests__/words.test.ts
+- M	lib/feed/words.ts
+
+### Working Tree Snapshot
+
+- M  components/feed/FeedAnswer.tsx
+- M  components/feed/PostPanel.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  e2e/queue.spec.ts
+- M  lib/feed/__tests__/words.test.ts
+- M  lib/feed/words.ts
+
+### Branch
+
+- feat/confirm-ahead-screen
+
+## 12/24/2026 16:09:46 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/feed/PostPanel.tsx
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	convex/__tests__/topUp.test.ts
+- M	convex/__tests__/topUpRuns.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/bufferLive.ts
+- M	convex/confirmationModel.ts
+- M	convex/feed.ts
+- M	convex/publicationHold.ts
+- M	convex/publishReadiness.ts
+- A	convex/queuedCopies.ts
+- M	convex/topUp.ts
+- M	convex/topUpRun.ts
+- M	lib/readBufferQueue.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Working Tree Snapshot
+
+- M  components/feed/PostPanel.tsx
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/topUp.test.ts
+- M  convex/__tests__/topUpRuns.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/bufferLive.ts
+- M  convex/confirmationModel.ts
+- M  convex/feed.ts
+- M  convex/publicationHold.ts
+- M  convex/publishReadiness.ts
+- A  convex/queuedCopies.ts
+- M  convex/topUp.ts
+- M  convex/topUpRun.ts
+- M  lib/readBufferQueue.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
+
+### Branch
+
+- feat/confirm-ahead-screen
+
+## 12/24/2026 16:17:14 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	tests/setup.ts
+- M	vitest.config.ts
+
+### Working Tree Snapshot
+
+- M  tests/setup.ts
+- M  vitest.config.ts
+
+### Branch
+
+- feat/confirm-ahead-screen

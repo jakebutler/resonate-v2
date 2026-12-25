@@ -49,10 +49,11 @@ export function JobNotice({ job, account, onAgain, onForget, onRead, onReopen }:
     default: {
       const unclear = job.state === "unclear";
       const { note } = job.args;
+      const edited = job.left?.note?.trim();
       return <Notice tone="attention" title={account} action={<>
         {unclear ? <Button size="sm" variant="secondary" onClick={onAgain}>Try again</Button>
           : onReopen && <Button size="sm" variant="secondary" onClick={onReopen}>Open it again</Button>}
-        <LetGo name="Leave it" title={job.title} note={job.left?.note?.trim() || note.trim()} onForget={onForget} />
+        <LetGo name="Leave it" title={edited ? job.leftTitle ?? "" : job.title} note={edited || note.trim()} onForget={onForget} />
       </>}>{draft}{note.trim() && `, with your note “${startOf(note)}”`}: {job.problem}
         {job.left?.changed && " You changed something in its form after that. It is kept until you leave this page."}</Notice>;
     }

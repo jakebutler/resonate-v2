@@ -310,8 +310,23 @@ describe("a post that links to an article", () => {
     const result = await f.prepare();
     expect(site.read).toHaveBeenCalledTimes(1);
     expect(check(result, "article")).toMatchObject({ result: "pass" });
+    expect(result.checks.filter(({ result }) => result === "fail" || result === "unknown")).toEqual([]);
     expect(f.calls()).toEqual(orderedReads);
     expect((await f.evidence()).attempts).toEqual([]);
+  });
+
+  it("waits for a slow site, while Buffer is asked at the same time", async () => {
+    const f = await linked(16);
+    const answer = await site.read();
+    let arrive = () => {};
+    site.read.mockReset().mockReturnValue(new Promise((resolve) => { arrive = () => resolve(answer); }));
+    f.serve(...success);
+    let over = false;
+    const prepared = f.prepare().finally(() => { over = true; });
+    await vi.waitFor(() => expect(f.calls()).toEqual(orderedReads));
+    expect(over).toBe(false);
+    arrive();
+    expect(check(await prepared, "article")).toMatchObject({ result: "pass" });
   });
 
   it("does not look at the article again within a few minutes", async () => {
@@ -333,6 +348,7 @@ describe("a post that links to an article", () => {
     const result = await f.prepare();
     expect(check(result, "article")).toMatchObject({ result: "fail", fix: { target: "articlePublication.refresh" } });
     // Buffer was asked all the same, and nothing private is written down.
+    expect(f.calls()).toEqual(orderedReads);
     expect(check(result, "capacity")).toMatchObject({ result: "pass" });
     expect(JSON.stringify(said.mock.calls)).not.toContain(secret);
   });

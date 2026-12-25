@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { nextFortnight } from "@/lib/feed/answer";
-import { answerWords, dayWords } from "@/lib/feed/words";
+import { answerWords, dayWords, waitingWords } from "@/lib/feed/words";
 import type { Overview } from "./types";
 
 type Day = Overview["weeks"][number]["days"][number];
@@ -13,11 +13,12 @@ const dayMark = {
   empty: "text-rs-ink-subtle",
 } as const;
 
-function Fortnight({ days, sendable, canEdit, onDay }: { days: Day[]; sendable: boolean; canEdit: boolean; onDay: (day: string) => void }) {
-  const words = {
-    covered: sendable ? "going out" : "posted", "needs-you": sendable ? "not confirmed" : canEdit ? "you post this" : "an editor posts this", open: "open", empty: "nothing planned",
-  };
-  const legend = (["covered", "needs-you", "open"] as const).map((state) => ({ state, count: days.filter((day) => day.state === state).length }));
+function Fortnight({ days, page, onDay }: { days: Day[]; page: Overview; onDay: (day: string) => void }) {
+  const words = { covered: page.sendable ? "going out" : "posted", open: "open", empty: "nothing planned" };
+  const legend = (["covered", "needs-you", "open"] as const).map((state) => {
+    const count = days.filter((day) => day.state === state).length;
+    return { state, count, word: state === "needs-you" ? waitingWords(days, page, count) : words[state] };
+  });
   return <div className="space-y-3">
     <ol aria-label="Next 14 days" className="grid grid-cols-7 gap-1.5 sm:grid-cols-14">
       {days.map((day, index) => {
@@ -28,7 +29,7 @@ function Fortnight({ days, sendable, canEdit, onDay }: { days: Day[]; sendable: 
             {day.state === "covered" ? <Check className="size-4" /> : Number(day.day.slice(8))}
           </span>
         </>;
-        const label = `${index ? "" : "Today, "}${dayWords(day.day, "long")}: ${words[day.state]}`;
+        const label = `${index ? "" : "Today, "}${dayWords(day.day, "long")}: ${day.state === "needs-you" ? waitingWords([day], page) : words[day.state]}`;
         return <li key={day.day} className="min-w-0">
           {day.state === "empty"
             ? <div aria-label={label} role="img" className="flex flex-col items-center gap-1">{cell}</div>
@@ -38,8 +39,8 @@ function Fortnight({ days, sendable, canEdit, onDay }: { days: Day[]; sendable: 
       })}
     </ol>
     <ul aria-label="These 14 days, counted" className="flex flex-wrap gap-x-4 gap-y-1 text-rs-xs text-rs-ink-muted">
-      {legend.map(({ state, count }) => <li key={state} className="flex items-center gap-1.5">
-        <span aria-hidden="true" className={cn("size-3 rounded-sm", dayMark[state])} />{count} {state === "needs-you" && !sendable ? `for ${canEdit ? "you" : "an editor"} to post` : words[state]}</li>)}
+      {legend.map(({ state, count, word }) => <li key={state} className="flex items-center gap-1.5">
+        <span aria-hidden="true" className={cn("size-3 rounded-sm", dayMark[state])} />{count} {word}</li>)}
     </ul>
   </div>;
 }
@@ -56,6 +57,6 @@ export function FeedAnswer({ page, onAct, onDay }: { page: Overview; onAct: () =
       </div>
       {words.button && <Button size="lg" className="self-start" onClick={onAct}>{words.button}</Button>}
     </div>
-    <Fortnight days={nextFortnight(page.weeks)} sendable={page.sendable} canEdit={page.canEdit} onDay={onDay} />
+    <Fortnight days={nextFortnight(page.weeks)} page={page} onDay={onDay} />
   </section>;
 }

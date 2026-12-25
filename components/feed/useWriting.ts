@@ -20,8 +20,8 @@ export type Order = {
   from?: WriteRequest;
   /** The failed ones it was filled in from. They are kept until the server has this one. */
   instead?: string[];
-  /** What the form held when it was closed, if that is not what was ordered. */
-  left?: WriteRequest;
+  /** What the form held when it was closed, if that is not what was ordered, and the article it was about by then. */
+  left?: WriteRequest; leftTitle?: string;
 };
 /** A form that was closed with a note in it that nothing was ordered with. Only this page knows it. */
 type Unsent = { state: "unsent"; args: Pick<Args, "brandId" | "requestId">; title: string; from: WriteRequest; left: WriteRequest };
@@ -121,7 +121,7 @@ export function useWriting(refreshKey: number) {
   function leave(from: WriteRequest, left: WriteRequest, brandId: Args["brandId"], title: string) {
     const own = jobs.find((job) => job.from === from);
     if (own?.state === "unsent" && !left.note?.trim()) forget(own);
-    else if (own) setGiven((old) => old.map((job) => (same(own.args.requestId)(job) ? { ...job, left, ...(job.state === "unsent" && { title }) } : job)));
+    else if (own) setGiven((old) => old.map((job) => (same(own.args.requestId)(job) ? { ...job, left, ...(job.state === "unsent" ? { title } : { leftTitle: title }) } : job)));
     else if (left.note?.trim()) setGiven((old) => put(old, { state: "unsent", args: { brandId, requestId: crypto.randomUUID() }, title, from, left }));
   }
   return { jobs, start, forget, reopen, leave };

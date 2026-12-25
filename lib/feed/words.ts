@@ -1,8 +1,8 @@
 import { localDay } from "../cadence";
 import type { MailProblem } from "../sendEmail";
 import type { FeedAnswer } from "./answer";
-import type { FeedNeed, FeedStatus } from "./classify";
-import { addDays, type FeedCadence, type FeedWeek } from "./schedule";
+import { feedState, type FeedNeed, type FeedStatus } from "./classify";
+import { addDays, type FeedCadence, type FeedDay, type FeedWeek } from "./schedule";
 import type { Suggestion } from "./suggest";
 
 /** Every word the Queue page uses for a state, in one place. */
@@ -21,9 +21,13 @@ export const statusWords: Record<Exclude<FeedStatus, "hidden" | "cancelled">, {
   failed: { word: "Failed", tone: "danger" },
 };
 
-/** An account Resonate cannot send to has nothing to confirm: its posts are the owner's to publish. */
-export const statusFor = (status: keyof typeof statusWords, sendable: boolean, canEdit = true) =>
-  sendable || status !== "not-confirmed" ? statusWords[status] : { word: canEdit ? "You post this" : "An editor posts this", tone: "yours" as const };
+/**
+ * An account Resonate cannot send to has nothing to confirm: its posts are the
+ * owner's to publish. And a confirmed post that is held will not go by itself.
+ */
+export const statusFor = (status: keyof typeof statusWords, sendable: boolean, canEdit = true, need: FeedNeed | null = null) =>
+  need === "held" ? { word: "Cannot go out", tone: "attention" as const }
+    : sendable || status !== "not-confirmed" ? statusWords[status] : { word: canEdit ? "You post this" : "An editor posts this", tone: "yours" as const };
 
 /** Who reads the words: can Resonate send to this account, and may this person change anything. */
 export type Reader = { sendable: boolean; canEdit?: boolean };
@@ -45,6 +49,14 @@ export function needWords(need: FeedNeed | null, sendable = true, canEdit = true
     case "held": return "It is confirmed, but it cannot go to Buffer as it is.";
     default: return null;
   }
+}
+const changeNames: Record<string, string> = {
+  text: "text", media: "images", hashtags: "hashtags", firstComment: "first comment", time: "date or time", timezone: "time zone", account: "account",
+};
+/** Why something that was confirmed waits for the owner again. */
+export function changedWords(changed: readonly string[], canEdit = true) {
+  const names = changed.flatMap((part) => changeNames[part] ?? []);
+  return `It was confirmed, and then ${names.length ? `its ${new Intl.ListFormat("en").format(names)}` : "something about it"} changed. It will not go out until ${canEdit ? "you confirm" : "an editor confirms"} it again.`;
 }
 /** What still has to happen after posts got a date. */
 export const afterDateWords = (count: number, sendable: boolean) =>
@@ -131,11 +143,29 @@ export const mailProblemWords: Record<MailProblem, string> = {
   unavailable: "The last email could not be sent just now. Resonate tries again every hour.",
 };
 
+/** The rows the days are about. Only a post of our own can need something. */
+type Rows = { items: readonly { id: string; at: number | null; status: FeedStatus; need?: FeedNeed | null }[] };
+/**
+ * What keeps days with a post on them from being covered, as the posts
+ * themselves say it: "not confirmed" is only true when that is all that is missing.
+ */
+export function waitingWords(days: readonly Pick<FeedDay, "state" | "itemIds">[], { sendable, canEdit = true, items }: Reader & Rows, counted?: number) {
+  const here = new Set(days.flatMap((day) => (day.state === "needs-you" ? day.itemIds : [])));
+  const said = new Set(items.flatMap(({ id, at, status, need = null }) =>
+    here.has(id) && status !== "hidden" && status !== "cancelled" && feedState({ at, status, need }) === "needs-you"
+      ? [statusFor(status, sendable, canEdit, need).word.toLowerCase()] : []));
+  const usual = statusFor("not-confirmed", sendable, canEdit).word.toLowerCase();
+  const word = said.size > 1 ? "needs a look" : [...said][0] ?? usual;
+  if (counted === undefined) return word;
+  return word === usual && !sendable ? `for ${canEdit ? "you" : "an editor"} to post` : counted === 1 ? word : word.replace(/^needs /, "need ");
+}
+
 /** One week in a line. It never leaves out what the week can no longer reach. */
-export function weekLine({ covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short">, perWeek: number, { sendable, canEdit = true }: Reader) {
+export function weekLine({ days, covered, needsYou, open, short }: Pick<FeedWeek, "covered" | "needsYou" | "open" | "short"> & { days: Parameters<typeof waitingWords>[0] }, perWeek: number, page: Reader & Rows) {
+  const { sendable } = page;
   return [
     sendable ? `${perWeek ? `${covered} of ${posts(perWeek)}` : posts(covered)} going out` : `${covered}${perWeek ? ` of ${perWeek}` : ""} posted`,
-    needsYou && `${needsYou} ${sendable ? "not confirmed" : `for ${canEdit ? "you" : "an editor"} to post`}`,
+    needsYou && `${needsYou} ${waitingWords(days, page, needsYou)}`,
     open && `${open} open`,
     short && `no good day left for ${short}`,
   ].filter(Boolean).join(" · ");
@@ -151,6 +181,8 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
   const { sendable, perWeek, canEdit = true } = account;
   const sending = counts.sending
     ? `${posts(counts.sending)} ${counts.sending === 1 ? "is" : "are"} still being sent to Buffer.` : null;
+  const ahead = counts.confirmed
+    ? `${posts(counts.confirmed)} ${counts.confirmed === 1 ? "waits" : "wait"} for a free place in Buffer. You have nothing to do for ${counts.confirmed === 1 ? "it" : "them"}.` : null;
   const short = counts.short
     ? `${posts(counts.short)} short of your rhythm, with no good days left for ${counts.short === 1 ? "it" : "them"}.` : null;
   const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(" ") || null;
@@ -193,7 +225,7 @@ export function answerWords(answer: FeedAnswer, title: (id: string) => string | 
         : { sentence: `${days(counts.open)} in the next two weeks are open`, detail: join(`The first one is ${dayWords(action.day, "long")}.`, short), button: canEdit ? "Fill open days" : null };
     case "none":
       return action.through
-        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, short), button: null }
+        ? { sentence: `Your feed is covered through ${dayWords(action.through, "long")}`, detail: join(sending, ahead, short), button: null }
         : sending
           ? { sentence: "Your next post is on its way to Buffer", detail: join("It counts as covered once Buffer accepts it.", short), button: null }
           : !perWeek ? { sentence: "How often should this account post?", detail: "Set a rhythm to see which days are open.", button: canEdit ? "Set a rhythm" : null }
