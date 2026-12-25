@@ -86,6 +86,16 @@ describe("while and after comparing", () => {
     next(idle);
     await waitFor(() => expect(screen.queryByText(problem)).toBeNull());
   });
+  it("does not call it failed when only its answer got lost", async () => {
+    const next = show();
+    fx.call.mockRejectedValueOnce(new Error("Connection lost while action was in flight"));
+    start();
+    expect(await screen.findByText(/did not work/)).toBeVisible();
+    next({ ...idle, result });
+    expect(screen.queryByText(/did not work/)).toBeNull();
+    next(idle);
+    expect(screen.queryByText(/did not work/)).toBeNull();
+  });
   it("says that nothing stood out, and lets that go", async () => {
     show({ ...idle, result: { ...result, suggestions: [] } });
     expect(screen.getByText("No changes stood out in 11 posts from Feb 8, 2026 to Apr 1, 2026.")).toBeVisible();
@@ -102,7 +112,7 @@ describe("the suggestions", () => {
     const [first, second] = screen.getAllByRole("checkbox");
     expect(first).toHaveAccessibleName("Add Open with where you stood.");
     expect(first).toHaveAccessibleDescription("Posts begin at a place.");
-    expect(second).toHaveAccessibleName("Change To End with one question.");
+    expect(second).toHaveAccessibleName("Change From Never ask a question at the end. To End with one question.");
     const row = within(screen.getAllByRole("listitem")[0]);
     expect(row.getByText(/“I stood on the tide pier\.”/)).toBeVisible();
     expect(row.getByRole("link", { name: "Post of Mar 2, 2026 on LinkedIn" })).toHaveAttribute("href", "https://example.com/1");

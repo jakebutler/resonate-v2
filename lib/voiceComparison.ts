@@ -72,6 +72,7 @@ export type Suggestion = { id: string; find: string; text: string; why: string; 
 /** One space for every gap, and one kind of quotation mark, letter for letter. */
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const plain = (text: string) => flat(text).replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+const literal = (text: string) => plain(text).toLowerCase();
 /** The quote as the post has it, or null when the post never says it. */
 export function quoted(quote: string, post: string) {
   const wanted = plain(quote).replace(/^["'…. ]+|["'… ]+$/g, "");
@@ -89,7 +90,7 @@ function borrows(text: string, voice: string, posts: readonly Row[]) {
 }
 const comparable = (text: string) => ` ${comparableWords(text).join(" ")} `;
 /** More than one paragraph, or a heading: what stands around it would lose its place. */
-const crosses = (text: string) => /\n\s*\n|^#{1,6}\s/m.test(text);
+const crosses = (text: string) => /\n\s*\n|^ {0,3}#{1,6}\s/m.test(text);
 const once = (text: string, part: string) => {
   const at = text.indexOf(part);
   return at >= 0 && text.indexOf(part, at + 1) < 0 ? at : null;
@@ -114,7 +115,7 @@ export function readSuggestions(value: unknown, voice: string, posts: readonly R
     if (find) {
       const at = find.length < SHORTEST.find || find.length > LONGEST.find || text.length > LONGEST.text ? null : once(voice, find);
       // Also a heading that came back without its signs.
-      if (at === null || /^#{1,6}\s/.test(voice.slice(voice.lastIndexOf("\n", at) + 1)) || taken.some(([from, to]) => at < to && from < at + find.length)) continue;
+      if (at === null || /^ {0,3}#{1,6}\s/.test(voice.slice(voice.lastIndexOf("\n", at) + 1)) || taken.some(([from, to]) => at < to && from < at + find.length)) continue;
       taken.push([at, at + find.length]);
     } else if (text.length > LONGEST.addition || /\n/.test(text) || flat(voice).includes(flat(text)) || kept.some((other) => other.text === text)) continue;
     const quotes = (Array.isArray(one?.quotes) ? one.quotes as ({ post?: unknown; text?: unknown } | null)[] : []).flatMap((quote) => {
@@ -122,7 +123,8 @@ export function readSuggestions(value: unknown, voice: string, posts: readonly R
       const said = posts[post - 1] && typeof quote?.text === "string" ? quoted(quote.text, posts[post - 1].text) : null;
       return said === null ? [] : [{ post, text: said }];
     }).filter((quote, index, all) => all.findIndex(({ post }) => post === quote.post) === index).slice(0, MOST_QUOTES);
-    const repeats = quotes.some((quote) => comparable(text).includes(comparable(quote.text)) && !comparable(voice).includes(comparable(quote.text)));
+    // Letter for letter as well, because a hashtag has no words to compare.
+    const repeats = quotes.some((quote) => [comparable, literal].some((form) => form(text).includes(form(quote.text)) && !form(voice).includes(form(quote.text))));
     // One post can always be the exception.
     if (quotes.length < 2 || repeats) {
       if (find) taken.pop();
@@ -148,7 +150,7 @@ export function withSuggestions(voice: string, chosen: readonly Pick<Suggestion,
     const heading = lines.findIndex((line) => line.trim() === OBSERVED);
     if (heading < 0) changes.push({ at: voice.length, length: 0, text: `\n\n${OBSERVED}\n\n${added.join("\n")}` });
     else {
-      const next = lines.findIndex((line, index) => index > heading && /^#{1,2}\s/.test(line));
+      const next = lines.findIndex((line, index) => index > heading && /^ {0,3}#{1,2}\s/.test(line));
       const section = lines.slice(0, next < 0 ? undefined : next).join("\n").trimEnd();
       const end = section.length;
       // Nothing can be put into the middle of a text that is replaced.

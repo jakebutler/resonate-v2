@@ -136,7 +136,7 @@ describe("Voice workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "View version 1" }));
     expect(screen.queryByRole("heading", { name: "Compare with your posts" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to current version" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Add Open with a place." }));
+    expect(screen.getByRole("checkbox", { name: "Add Open with a place." })).toBeChecked();
     const textArrives = () => {
       withVoice(4); state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: null };
       act(() => view.rerender(<VoiceWorkspace initialBrand="corvo" />));
@@ -187,6 +187,14 @@ describe("Voice workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save 1 change as version 4" }));
     expect(await screen.findByText(/^Saved as version 4/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Harbor notes" })).toHaveFocus();
+  });
+  it("keeps the voice that a link opened when another one is chosen somewhere else", () => {
+    withVoice(3, true); const view = render(<VoiceWorkspace initialBrand="corvo" openChosen />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    fireEvent.change(screen.getByLabelText("Voice text"), { target: { value: "Words of an afternoon" } });
+    state.rows = [{ ...state.rows[0], chosen: false }, { ...state.rows[0], profileId: "voice-two", name: "Meadow notes", chosen: true }];
+    view.rerender(<VoiceWorkspace initialBrand="corvo" openChosen />);
+    expect(screen.getByLabelText("Voice text")).toHaveValue("Words of an afternoon");
   });
   it("opens nothing by itself when no voice is chosen, or without such a link", () => {
     withVoice(3); const view = render(<VoiceWorkspace initialBrand="corvo" openChosen />);

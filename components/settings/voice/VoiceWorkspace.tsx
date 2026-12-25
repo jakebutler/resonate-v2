@@ -69,7 +69,10 @@ function Workspace({ initialBrand, returnTo, openChosen = false }: WorkspaceProp
   const canEdit = grants?.grants.some(g => g.capability === "voice:edit" && g.scope === brandId) ?? false;
   const addStarting = useMutation(api.voice.addStartingChoice);
   const chosen = rows?.find(row => row.chosen);
-  const selected = picked === undefined ? chosen?.profileId ?? null : picked;
+  // The one that was chosen then: choosing another one somewhere else must not swap what is being edited here.
+  const [linked, setLinked] = useState<Id<"voiceProfiles"> | null>(null);
+  if (picked === undefined && !linked && chosen) setLinked(chosen.profileId);
+  const selected = picked === undefined ? linked : picked;
   const back = safeReturnPath(returnTo);
   const keepEditing = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (pending) keepEditing.current?.focus(); }, [pending]);
@@ -190,9 +193,10 @@ function VoiceEditor({initial, toComparison, saved, brandId, brandName, chosen, 
         {viewed ? <><Button className={control} disabled={busy} onClick={() => void save(viewed)}>Restore this version</Button><Button className={control} variant="secondary" disabled={busy} onClick={() => setViewed(null)}>Back to current version</Button></> : editing ? <><Button className={control} disabled={!changed || busy} onClick={() => void save()}>Save</Button><Button className={control} variant="secondary" disabled={busy} onClick={cancel}>Cancel</Button></> : <Button className={control} variant="secondary" disabled={busy} onClick={() => {setEditing(true); setSuccess("");}}>Edit</Button>}
         {!viewed && chosen?.profileId !== loaded.profileId && <Button className={control} disabled={busy || editing} onClick={() => void choose()}>Use this voice for {brandName}{chosen ? ` instead of ${chosen.name}` : ""}</Button>}
       </div>
-      {!viewed && !editing && (initial.version > loaded.version && !busy
-        ? <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleMessage}</Notice>
-        : <VoiceComparison profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} />)}
+      {initial.version > loaded.version && !busy
+        ? !viewed && !editing && <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleMessage}</Notice>
+        // Out of sight, so that what was ticked is still there afterwards.
+        : <div hidden={Boolean(viewed) || editing}><VoiceComparison profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} /></div>}
       <section aria-label="Versions" className="space-y-3"><h3 className="text-rs-lg font-semibold">Versions</h3><List>{[...loaded.versions].reverse().map(revision => <ListRow key={revision.version} title={`Version ${revision.version}`} secondary={`Saved ${date(revision.savedAt)}`} trailing={<Button className={control} variant="secondary" aria-label={`View version ${revision.version}`} disabled={busy || editing} onClick={() => setViewed(revision)}>View</Button>} />)}</List></section>
     </div>
   </Panel>;

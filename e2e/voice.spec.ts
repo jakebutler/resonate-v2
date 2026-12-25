@@ -100,7 +100,7 @@ for (const width of [1360,390]) test(`Suggestions from published posts are read,
   await expect(section.getByRole("button", {name:"Save as version 4"})).toBeDisabled();
   // A row is ticked by its words as well as by its box.
   await section.getByText("Open with where you stood").click();
-  await section.getByRole("checkbox", {name:/^Change To Invented voice version 3/}).press("Space");
+  await section.getByRole("checkbox", {name:/^Change From Invented voice version 3.* To Invented voice version 3/}).press("Space");
   await page.screenshot({path:`test-results/voice-suggestions-${width}.png`, fullPage:true});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const button of await page.locator("main button, main input:not([type=checkbox]), main label:has(input[type=checkbox])").all()) {

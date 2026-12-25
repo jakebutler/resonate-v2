@@ -25,10 +25,10 @@ function SuggestionRow({ suggestion, ticked, disabled, onTick }: { suggestion: S
   return <li className="space-y-3 p-4">
     <label className="flex min-h-11 items-start gap-3">
       <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-rs-action" checked={ticked} disabled={disabled}
-        aria-labelledby={`${id}-kind ${find ? `${id}-to ` : ""}${id}-text`} aria-describedby={`${id}-why`} onChange={(event) => onTick(event.target.checked)} />
+        aria-labelledby={`${id}-kind ${find ? `${id}-from ${id}-find ${id}-to ` : ""}${id}-text`} aria-describedby={`${id}-why`} onChange={(event) => onTick(event.target.checked)} />
       <span className="min-w-0 space-y-2">
         <span id={`${id}-kind`} className="block text-rs-sm font-medium text-rs-ink-muted">{find ? "Change" : "Add"}</span>
-        {find && <span className="block break-words whitespace-pre-wrap text-rs-ink-muted"><span className="sr-only">From </span><del>{find}</del></span>}
+        {find && <span className="block break-words whitespace-pre-wrap text-rs-ink-muted"><span id={`${id}-from`} className="sr-only">From </span><del id={`${id}-find`}>{find}</del></span>}
         <span className="block break-words whitespace-pre-wrap font-medium">{find && <span id={`${id}-to`} className="sr-only">To </span>}<span id={`${id}-text`}>{text}</span></span>
       </span>
     </label>
@@ -97,6 +97,8 @@ export function VoiceComparison({ profileId, version, onSaved, onBusy }: {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
   const latest = state?.latest, result = state?.result;
+  // Its answer got lost on the way, but it worked.
+  if (result && problem) setProblem(undefined);
   const comparing = asking || latest?.state === "comparing";
   useEffect(() => {
     if (!comparing) return;
