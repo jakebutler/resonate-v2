@@ -54,6 +54,8 @@ export const feedTables = {
     requestId: v.string(),
     /** What it was compared with, in the order the posts were numbered. */
     posts: v.array(v.id("linkedInPosts")),
+    /** These posts and what they said then: a post can be edited on LinkedIn. */
+    sample: v.string(),
     status: v.union(v.literal("running"), v.literal("ready"), v.literal("failed")),
     startedAt: v.number(),
     leaseUntil: v.number(),

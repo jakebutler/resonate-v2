@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 16:40:56 PST
+Last updated: 12/24/2026 16:57:15 PST
 
 ## State
 
@@ -16,27 +16,24 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
+- 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
 
 ## Recent Commits
 
+- 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
+- fafc113 feat(voice): compare a saved voice with published posts, on the server
+- 8c6131a Merge pull request #400 from jakebutler/feat/confirm-ahead-screen
 - 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
 - 8935c25 Merge remote-tracking branch 'origin/main' into feat/confirm-ahead-screen
-- ff9e614 test: give slow form tests a time limit that fits GitHub's machines
-- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
-- f924574 Merge pull request #398 from jakebutler/feat/send-confirmations
 
 ## Local Working Tree
 
-- A  convex/__tests__/voiceComparison.test.ts
-- M  convex/_generated/api.d.ts
-- M  convex/articlePosts.ts
+- M  convex/__tests__/voiceComparison.test.ts
 - M  convex/feedTables.ts
-- M  convex/voice.ts
-- A  convex/voiceComparison.ts
-- A  convex/writingRuns.ts
-- A  lib/__tests__/voiceComparison.test.ts
-- A  lib/voiceComparison.ts
+- M  convex/voiceComparison.ts
+- M  lib/__tests__/voiceComparison.test.ts
+- M  lib/voiceComparison.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ## Next Agent Pickup
 

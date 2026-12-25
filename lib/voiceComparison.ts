@@ -1,5 +1,5 @@
 import { cleanInvisibles } from "./humanizer/invisible";
-import { samePost, textPrint } from "./feed/alreadyPosted";
+import { comparableWords, samePost, textPrint } from "./feed/alreadyPosted";
 
 /** Below this, a few posts say more about their day than about how someone writes. */
 export const LEAST_POSTS = 5;
@@ -11,6 +11,8 @@ const MOST_SUGGESTIONS = 5;
 const MOST_QUOTES = 3;
 const LONGEST = { find: 1_500, text: 1_500, addition: 400, why: 300, quote: 300 };
 const SHORTEST = { find: 10, quote: 12 };
+/** This many words in a row are not a coincidence any more. */
+const BORROWED = 6;
 /** Where observations go. What was said in an interview stays as it was said. */
 export const OBSERVED = "## Observed in published posts";
 
@@ -41,9 +43,10 @@ const instructions = [
   "Suggest only what the posts show clearly and the voice does not say yet, or what the voice asks for and the posts do not do. One to three strong suggestions are better than many. When nothing stands out, return an empty list.",
   "Write only about how the posts are written: openings, endings, sentences, words, structure, tone. Never add facts, subjects, claims about the business, numbers or how often something happens.",
   "For something the voice does not say, leave find empty and give one short observation in text, written as a note to a writer, in one paragraph.",
-  "Use find only for an existing writing instruction that the posts contradict. Copy that sentence or paragraph from the voice exactly, letter for letter, and give in text what should stand there instead. Never change what the person said about their beliefs, their history or their company.",
-  "Each suggestion needs a why of one sentence and quotes from at least two different posts that show the same habit. Copy each quote exactly from the post with that number. Keep quotes short.",
-  'Return only JSON: {"suggestions":[{"find":"","text":"...","why":"...","quotes":[{"post":1,"text":"..."}]}]}.',
+  `Use find only for an existing writing instruction that the posts contradict. Copy one unique instruction of ${SHORTEST.find} to ${LONGEST.find} characters from a single paragraph of the voice, letter for letter with its Markdown, and give in text what should stand there instead. Never cross a heading, and never rewrite an interview answer, an example, guidance for another channel, or what the person said about their beliefs, their history or their company.`,
+  `Each suggestion needs a why of one sentence and two or three exact excerpts from different numbered posts that show the same habit, each ${SHORTEST.quote} to ${LONGEST.quote} characters. Copy them letter for letter. Keep examples only in quotes, never in text or why.`,
+  `Keep additions under ${LONGEST.addition} characters and reasons under ${LONGEST.why}.`,
+  'Return only JSON: {"suggestions":[{"find":"","text":"...","why":"...","quotes":[{"post":1,"text":"..."},{"post":4,"text":"..."}]}]}.',
 ].join(" ");
 const string = { type: "string" };
 const strictObject = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -70,11 +73,23 @@ export type Suggestion = { id: string; find: string; text: string; why: string; 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const plain = (text: string) => flat(text).replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 /** The quote as the post has it, or null when the post never says it. */
-function quoted(quote: string, post: string) {
+export function quoted(quote: string, post: string) {
   const wanted = plain(quote).replace(/^["'…. ]+|["'… ]+$/g, "");
   const at = wanted.length < SHORTEST.quote || wanted.length > LONGEST.quote ? -1 : plain(post).indexOf(wanted);
   return at < 0 ? null : flat(post).slice(at, at + wanted.length);
 }
+/** What only a post says does not go into the voice, where everyone who may edit it can read it. */
+function borrows(text: string, voice: string, posts: readonly Row[]) {
+  const joined = (one: string) => ` ${comparableWords(one).join(" ")} `;
+  const [own, others] = [joined(voice), posts.map((post) => joined(post.text))];
+  const words = comparableWords(text);
+  return words.some((_, at) => {
+    const run = words.slice(at, at + BORROWED);
+    return run.length === BORROWED && !own.includes(` ${run.join(" ")} `) && others.some((other) => other.includes(` ${run.join(" ")} `));
+  });
+}
+/** More than one paragraph, or a heading: what stands around it would lose its place. */
+const crosses = (text: string) => /\n\s*\n|^#{1,6}\s/m.test(text);
 const once = (text: string, part: string) => {
   const at = text.indexOf(part);
   return at >= 0 && text.indexOf(part, at + 1) < 0 ? at : null;
@@ -95,7 +110,7 @@ export function readSuggestions(value: unknown, voice: string, posts: readonly R
     if (kept.length >= MOST_SUGGESTIONS) break;
     const find = typeof one?.find === "string" ? one.find.trim() : "";
     const text = texts(one?.text), why = flat(texts(one?.why));
-    if (!text || !why || why.length > LONGEST.why || text === find) continue;
+    if (!text || !why || why.length > LONGEST.why || text === find || crosses(find) || crosses(text) || borrows(text, voice, posts)) continue;
     if (find) {
       const at = find.length < SHORTEST.find || find.length > LONGEST.find || text.length > LONGEST.text ? null : once(voice, find);
       if (at === null || taken.some(([from, to]) => at < to && from < at + find.length)) continue;
@@ -133,8 +148,11 @@ export function withSuggestions(voice: string, chosen: readonly Pick<Suggestion,
     else {
       const next = lines.findIndex((line, index) => index > heading && /^#{1,2}\s/.test(line));
       const section = lines.slice(0, next < 0 ? undefined : next).join("\n").trimEnd();
+      const end = section.length;
+      // Nothing can be put into the middle of a text that is replaced.
+      if (changes.some(({ at, length }) => at < end && end < at + length)) return null;
       // Right below the heading when nothing stands there yet.
-      changes.push({ at: section.length, length: 0, text: `${section.endsWith(OBSERVED) ? "\n\n" : "\n"}${added.join("\n")}` });
+      changes.push({ at: end, length: 0, text: `${section.endsWith(OBSERVED) ? "\n\n" : "\n"}${added.join("\n")}` });
     }
   }
   // From the end, so that no change moves the place of another one.

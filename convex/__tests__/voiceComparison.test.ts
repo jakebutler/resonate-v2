@@ -77,7 +77,7 @@ describe("comparing a voice with published posts", () => {
     const result = await f.ready(add, change);
     expect(f.asked).toHaveLength(1);
     expect(JSON.parse(f.asked[0].messages[1].content)).toEqual({ voice: VOICE, posts: names.map((name, i) => ({ post: i + 1, text: words(name) })) });
-    expect(result).toMatchObject({ posts: 6, comparedAt: NOW, suggestions: [
+    expect(result).toMatchObject({ version: 3, posts: 6, from: NOW - 6 * DAY, to: NOW - DAY, comparedAt: NOW, outdated: 0, suggestions: [
       { id: "1", find: "", text: add.text, why: add.why, quotes: [
         { text: quotes[0].text, sentAt: NOW - DAY, url: "https://example.com/1" }, { text: quotes[1].text, sentAt: NOW - 2 * DAY, url: null }] },
       { id: "2", find: change.find, text: change.text },
@@ -118,6 +118,8 @@ describe("paying", () => {
     const f = await setup();
     f.answers.push(async () => {
       expect((await f.state()).latest).toEqual({ state: "comparing" });
+      await f.user.mutation(api.voiceComparison.close, { runId: (await f.runs())[0]._id });
+      expect((await f.state()).latest).toEqual({ state: "comparing" });
       await expect(f.compare({ requestId: "one" })).rejects.toEqual(refusal(/still running/));
       await expect(f.compare()).rejects.toEqual(refusal(/is being compared/));
       return f.say(add);
@@ -157,6 +159,8 @@ describe("paying", () => {
     vi.setSystemTime(NOW + 3 * 60_000);
     expect((await f.state()).latest).toEqual({ state: "failed", runId, problem: "The comparison was interrupted. Nothing was changed. Try again." });
     await expect(f.compare({ requestId: "gone" })).rejects.toEqual(refusal(/interrupted/));
+    await f.user.mutation(api.voiceComparison.close, { runId });
+    expect((await f.state()).latest).toBeNull();
     // An answer that comes after all does not count.
     expect(await f.user.mutation(internal.voiceComparison.store, { runId, value: { suggestions: [add] } })).toEqual({ refused: expect.stringMatching(/interrupted/) });
     await f.ready(add);
@@ -218,12 +222,38 @@ describe("saving suggestions", () => {
   it("refuses nothing, something unknown, and more than fits", async () => {
     const f = await setup();
     const { runId } = await f.ready(add, change);
-    for (const ids of [[], ["9"], ["1", "9"]]) await expect(f.save(runId, ids)).rejects.toEqual(refusal(/at least one/));
+    await expect(f.save(runId, [])).rejects.toEqual(refusal(/at least one/));
+    for (const ids of [["9"], ["1", "9"]]) await expect(f.save(runId, ids)).rejects.toEqual(refusal(/Look at what is left/));
     // The first alone would be too much, the second makes room for nothing.
     await f.t.run((ctx) => ctx.db.patch(f.profileId, { markdown: VOICE + "a".repeat(40_000 - VOICE.length) }));
     await expect(f.save(runId, ["1", "2"])).rejects.toEqual(refusal(/longer than 40,000 characters/));
     expect((await f.voice()).version).toBe(3);
     expect(await f.save(runId, ["2"])).toEqual({ version: 4 });
+  });
+
+  it("keeps the rest of the voice as it was, around everything that is saved", async () => {
+    const f = await setup();
+    const voice = (one: string, two: string) => `# Voice\n\n${one}\n\n## Observed in published posts\n\n${two}\n\n## Beliefs\n\nPiers matter.`;
+    await f.t.run((ctx) => ctx.db.patch(f.profileId, { markdown: voice(change.find, "- Short lines.") }));
+    const { runId } = await f.ready(add, change, { ...add, find: "- Short lines.", text: "- Short lines, one thought each." },
+      { ...add, find: "- Short lines.\n\n## Beliefs\n\nPiers matter.", text: "Nothing." });
+    await f.save(runId, ["1", "2", "3"]);
+    expect((await f.voice()).markdown).toBe(voice(change.text, `- Short lines, one thought each.\n- ${add.text}`));
+  });
+
+  it("does not hold on to a quote that a post does not say any more", async () => {
+    const f = await setup();
+    const { runId } = await f.ready(add, { ...change, quotes: [quotes[1], { post: 3, text: "I stood on the rope pier." }] });
+    // The owner rewrote it on LinkedIn, and the import brought that in.
+    await f.t.run((ctx) => ctx.db.patch(f.ids[0], { text: words("tide").replace("I stood", "We sat") }));
+    const { result } = await f.state();
+    expect(result).toMatchObject({ outdated: 1, suggestions: [{ id: "2" }] });
+    await expect(f.save(runId, ["1", "2"])).rejects.toEqual(refusal(/^A post that was quoted has changed since then/));
+    expect((await f.voice()).version).toBe(3);
+    // It is another question now.
+    await f.ready({ ...add, quotes: [quotes[1], { post: 1, text: "We sat on the tide pier." }] });
+    expect(f.asked).toHaveLength(2);
+    expect((await f.state()).result).toMatchObject({ outdated: 0, suggestions: [{ quotes: [{ text: quotes[1].text }, { text: "We sat on the tide pier." }] }] });
   });
 
   it("puts it away when the owner wants none", async () => {
@@ -267,6 +297,15 @@ describe("whose voice and whose posts", () => {
     await expect(f.compare()).rejects.toEqual(refusal(message));
     expect(f.asked).toHaveLength(2);
     expect((await f.voice()).version).toBe(3);
+  });
+
+  it("does not save what another account's posts said", async () => {
+    const f = await setup();
+    const { runId } = await f.ready(add);
+    await unlink(f);
+    await f.t.mutation(internal.linkedInHistory.bind, { userId: "owner", brandId: "corvo", organizationId: "org", channelId: "new", channelName: "fixture", kind: "page" });
+    expect((await f.state()).result).toMatchObject({ suggestions: [], outdated: 1 });
+    await expect(f.save(runId, ["1"])).rejects.toEqual(refusal(/has changed since then/));
   });
 
   it("does nothing without a writing service, and says so", async () => {

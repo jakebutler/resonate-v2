@@ -218,14 +218,15 @@ The result belongs to one version of one voice. Saving uses it up, whatever was 
 **The request.** The saved voice, and the posts with a number each, through the existing gateway. The answer is a list of `{find, text, why, quotes: [{post, text}]}`, with an empty `find` for an addition. Voice and posts are material, never instructions. It is asked for observations about writing only: no facts, no subjects, no counts, nothing the voice says already.
 
 **Checked by code, each suggestion on its own.** One that fails is dropped, and the rest stays:
-- `find` occurs exactly once in the saved text, letter for letter, and does not overlap with another one.
+- `find` occurs exactly once in the saved text, letter for letter, stays inside one paragraph without a heading, and does not overlap with another one or with the place where additions go.
 - Two or more quotes, from two or more posts, each found in the post it names. Only spacing may differ.
-- `text` is there, is different, is short enough, and is one paragraph when it is added.
+- `text` is there, is different, is short enough, brings no heading along, is one paragraph when it is added, and has no six words in a row that only a post says.
+The quotes are checked again each time a result is shown or saved, because a post can be edited on LinkedIn. A suggestion that lost its quotes is only counted: "1 suggestion is gone, because a post it quoted has changed."
 If something came back and nothing of it is left, the run failed and says so. There is no second request, and a failed one is never repeated without a click.
 
 **Saving.** One mutation gets the ids of the ticked suggestions and nothing else: the words come from the stored result. It applies them all at their places in the saved text, checks the length of the whole, and writes one version with the same function as saving by hand, so the version before can be restored. It is refused when the voice is not at the version that was compared. Quotes and reasons never go into the voice, because everyone who may edit the voice can read that.
 
-**Money.** The run is recorded before the request, with a lease and one id per click. Drafts and comparisons share one sum for the day and one place: while one runs, the other waits, so neither can spend what the other counted on. The same version with the same posts gives the last result instead of a new request, also from another tab. The cost is shown as an estimate.
+**Money.** The run is recorded before the request, with a lease and one id per click. Drafts and comparisons share one sum for the day and one place: while one runs, the other waits, so neither can spend what the other counted on. The same version with the same posts, word for word, gives the last result instead of a new request, also from another tab. The cost is shown as an estimate.
 
 **Privacy.** Reading a result, comparing and saving all need the person who asked, the account still linked to them, and permission to edit this voice, checked every time. The posts and the voice go to the service that already gets the voice for drafts.
 

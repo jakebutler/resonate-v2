@@ -37,7 +37,7 @@ it("sends the voice and the numbered posts as material, and asks for a form only
 });
 
 describe("readSuggestions", () => {
-  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n\nKeep sentences short.\n\nWe were founded by the pier in the first winter.";
+  const voice = "# Voice\n\nKeep sentences short.\nNever ask a question at the end.\n## Beliefs\n\nKeep sentences short.\n\nWe were founded by the pier in the first winter.";
   const posts = [post("tide"), post("gull"), post("rope")];
   const quotes = [{ post: 1, text: "I stood on the tide pier." }, { post: 2, text: "I stood on the gull pier." }];
   const add = { find: "", text: "Open with where you stood.", why: "Posts begin at a place.", quotes };
@@ -66,13 +66,23 @@ describe("readSuggestions", () => {
     ["no reason", { why: " " }],
     ["no text", { text: "" }],
     ["two paragraphs", { text: "Open with where you stood.\n\n## Beliefs" }],
+    ["two lines, which are no point in a list", { text: "Open with where you stood.\nClose there too." }],
     ["what the voice says already", { text: "Never ask a question at the end." }],
     ["a text that is not in the voice", { find: "Never ask a question at the start.", text: "Do." }],
     ["a text that is there twice", { find: "Keep sentences short.", text: "Mix them." }],
     ["the same again", { find: "Never ask a question at the end.", text: "Never ask a question at the end." }],
     ["very long ones", { text: "a".repeat(401) }],
+    ["one that reaches into the next paragraph", { find: "Never ask a question at the end.\n\nKeep sentences short.\n\nWe were founded", text: "Do." }],
+    ["one that takes a heading with it", { find: "Never ask a question at the end.\n## Beliefs", text: "Do." }],
+    ["one that brings a heading along", { find: "Never ask a question at the end.", text: "Do.\n# Beliefs" }],
+    ["words that only a post has", { text: "Open like this: rope3 rope4 rope5 rope6 rope7 rope8." }],
   ])("drops %s, and keeps the rest", (_, over) => {
     expect(read({ ...add, ...over }, { ...add, text: "Another one." })).toEqual([{ id: "1", ...add, text: "Another one." }]);
+  });
+  it("may repeat what the voice says itself, also when a post says it too", () => {
+    const said = "We were founded by the pier in the first winter.";
+    const change = { ...add, find: said, text: `${said} Say where.` };
+    expect(readSuggestions({ suggestions: [change] }, voice, posts.map((one) => ({ ...one, text: `${one.text} ${said}` })))).toHaveLength(1);
   });
   it("takes one change for each place, five in all, and lets a dropped one block nothing", () => {
     const change = { ...add, find: "Never ask a question at the end." };
@@ -101,5 +111,10 @@ describe("withSuggestions", () => {
     expect(withSuggestions(voice, [{ find: "Four.", text: "4" }, { find: "One.", text: "1" }])).toBeNull();
     expect(withSuggestions(`${voice} One.`, [{ find: "One.", text: "1" }])).toBeNull();
     expect(withSuggestions(voice, [{ find: "One.\nTwo.", text: "1" }, { find: "Two.\nThree.", text: "2" }])).toBeNull();
+    // An addition comes to stand between these two.
+    const observed = `# Voice\n\n${OBSERVED}\n\n- Open with a place.\n\n## Beliefs\n\nPiers matter.`;
+    expect(withSuggestions(observed, [{ find: "a place.\n\n## Beliefs", text: "1" }, { find: "", text: "2" }])).toBeNull();
+    expect(withSuggestions(observed, [{ find: "- Open with a place.", text: "- Open at a pier." }, { find: "", text: "Close briefly." }]))
+      .toBe(observed.replace("- Open with a place.", "- Open at a pier.\n- Close briefly."));
   });
 });

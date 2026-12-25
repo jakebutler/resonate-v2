@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { campaignDraftingCredential } from "../lib/campaignDrafting";
 import { callSeriesGateway, inputBudget } from "../lib/seriesDrafting";
 import { draftFailureCategory, SeriesDraftFailure } from "../lib/seriesDraftFailure";
-import { comparisonBody, LEAST_POSTS, readSuggestions, samplePosts, withSuggestions } from "../lib/voiceComparison";
+import { comparisonBody, LEAST_POSTS, quoted, readSuggestions, samplePosts, withSuggestions } from "../lib/voiceComparison";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -11,6 +11,7 @@ import { requireBrandAccess, requireUserId } from "./campaignAccess";
 import { historyRows } from "./linkedInHistory";
 import { linkedInAccountFor } from "./linkedInLink";
 import { sentText } from "./publicationHold";
+import { sha256 } from "./queueDispatch";
 import { LONGEST_VOICE, writeRevision } from "./voice";
 import { assertFree, failureWords, modelOf, oneCall, overLimit, recentRuns, refusalWords, refuse, spending } from "./writingRuns";
 
@@ -67,21 +68,31 @@ const runsOf = (ctx: Reader, userId: string, { _id, version }: Doc<"voiceProfile
   ctx.db.query("voiceComparisons").withIndex("by_user_and_profile", (q) => q.eq("userId", userId).eq("profileId", _id)).order("desc")
     .filter((q) => q.and(q.eq(q.field("version"), version), q.neq(q.field("closed"), true))).take(20);
 
-/** The suggestions with the posts they quote. One whose posts are gone cannot be shown with examples, so it is left out. */
+const sampleKey = (sample: readonly Pick<Doc<"linkedInPosts">, "_id" | "text">[]) => sha256(JSON.stringify(sample.map(({ _id, text }) => [_id, text])));
+
+/**
+ * The suggestions whose posts are there, on this account, and still say what is
+ * quoted. The others have nothing to stand on any more, so they are only counted.
+ */
 async function shownOf(ctx: Reader, account: Doc<"linkedInAccounts">, run: Run) {
   const posts = new Map<string, Doc<"linkedInPosts">>();
   for (const id of run.posts) {
     const post = await ctx.db.get(id);
     if (post?.userId === run.userId && post.channelId === account.channelId && post.organizationId === account.organizationId) posts.set(id, post);
   }
+  const all = run.suggestions ?? [];
+  const suggestions = all.map(({ quotes, ...one }) => ({
+    ...one, quotes: quotes.flatMap(({ postId, text }) => {
+      const post = posts.get(postId);
+      return post && quoted(text, post.text) !== null ? [{ text, sentAt: post.sentAt, url: post.url ?? null }] : [];
+    }),
+  })).filter(({ quotes }) => quotes.length > 1);
+  const times = [...posts.values()].map(({ sentAt }) => sentAt);
   return {
-    runId: run._id, posts: run.posts.length, comparedAt: run.startedAt,
-    suggestions: (run.suggestions ?? []).map(({ quotes, ...one }) => ({
-      ...one, quotes: quotes.flatMap(({ postId, text }) => {
-        const post = posts.get(postId);
-        return post ? [{ text, sentAt: post.sentAt, url: post.url ?? null }] : [];
-      }),
-    })).filter(({ quotes }) => quotes.length > 1),
+    runId: run._id, version: run.version, comparedAt: run.startedAt, posts: run.posts.length,
+    /** When the first and the last of these posts went out. */
+    from: times.length ? Math.min(...times) : null, to: times.length ? Math.max(...times) : null,
+    suggestions, outdated: all.length - suggestions.length,
   };
 }
 
@@ -146,9 +157,9 @@ export const claim = internalMutation({
     if (profile.version !== version) throw refuse("This voice was changed somewhere else. Reload to see the latest version.");
     const sample = await sampleOf(ctx, userId, opened);
     enough(sample);
-    const posts = sample.map(({ _id }) => _id);
+    const key = await sampleKey(sample);
     // The same question again, also from another tab. The answer to it is still open.
-    if ((await runsOf(ctx, userId, profile)).some((run) => run.status === "ready" && run.posts.join() === posts.join())) return null;
+    if ((await runsOf(ctx, userId, profile)).some((run) => run.status === "ready" && run.sample === key)) return null;
     const runs = await recentRuns(ctx, userId);
     assertFree(runs);
     const over = overLimit(spending(runs, CALLS), COSTS);
@@ -156,7 +167,7 @@ export const claim = internalMutation({
     const body = comparisonBody({ ...modelOf(service()), voice: profile.markdown, posts: sample });
     if (inputBudget([{ body }]).tooLarge) throw refuse("This voice is too long to compare.");
     const runId = await ctx.db.insert("voiceComparisons", {
-      userId, brandId: profile.brandId, profileId, version, requestId, posts, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: CALLS * oneCall(),
+      userId, brandId: profile.brandId, profileId, version, requestId, posts: sample.map(({ _id }) => _id), sample: key, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: CALLS * oneCall(),
     });
     return { runId, body };
   },
@@ -234,10 +245,11 @@ export const save = mutation({
     const userId = await requireUserId(ctx);
     const run = await ctx.db.get(runId);
     if (!run || run.userId !== userId || run.status !== "ready") throw refuse("These suggestions are not there any more. Compare again.");
-    const { profile } = await open(ctx, userId, run.profileId);
+    const { profile, account } = await open(ctx, userId, run.profileId);
     if (run.closed || profile.version !== run.version) throw refuse(changed);
-    const chosen = (run.suggestions ?? []).filter(({ id }) => ids.includes(id));
-    if (!chosen.length || chosen.length !== new Set(ids).size) throw refuse("Choose at least one of the suggestions.");
+    if (!ids.length) throw refuse("Choose at least one of the suggestions.");
+    const chosen = (await shownOf(ctx, account, run)).suggestions.filter(({ id }) => ids.includes(id));
+    if (chosen.length !== new Set(ids).size) throw refuse("A post that was quoted has changed since then. Look at what is left, or compare again.");
     const markdown = withSuggestions(profile.markdown, chosen);
     if (markdown === null) throw refuse(changed);
     if (markdown.length > LONGEST_VOICE)
@@ -253,7 +265,7 @@ export const close = mutation({
   returns: v.null(),
   handler: async (ctx, { runId }) => {
     const run = await ctx.db.get(runId);
-    if (run?.userId === (await requireUserId(ctx)) && run.status !== "running") await ctx.db.patch(runId, { closed: true });
+    if (run?.userId === (await requireUserId(ctx)) && !(run.status === "running" && run.leaseUntil > Date.now())) await ctx.db.patch(runId, { closed: true });
     return null;
   },
 });
