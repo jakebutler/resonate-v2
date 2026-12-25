@@ -29,6 +29,7 @@ export type ScheduleReviewProps = {
   saveDisabled?: boolean;
   onClose: () => void;
   onFix?: (target: string) => void;
+  /** What is said here stays on the screen below, so it is only what cannot stop being true. */
   onOutcome?: (sentence: string) => void;
   /** No references or setting names. For screens that are not for finding faults. */
   plain?: boolean;
@@ -81,6 +82,8 @@ function whenThere({ date, time, timezone }: Place) {
 }
 const whenAndWhere = (preview: Place) => `${whenThere(preview)} on ${preview.accountLabel}`;
 const PLACE_FREE = "Resonate sends it to Buffer as soon as a place is free.";
+/** A confirmation can end with any change of the post, and then nobody takes back what another screen says about it. */
+const CONFIRMED = "You confirmed a post. Until it goes out, the Queue page shows where it stands.";
 const heldWords = ({ stands, sentence }: Standing) => (stands && sentence ? `${sentence} Resonate keeps checking, and sends it once this is solved.` : null);
 /** What was confirmed, and what comes next. */
 export const standingWords = (standing: Standing, start = "You confirmed this") =>
@@ -211,7 +214,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       if (!mounted.current) return;
       received = answer;
       setResult(answer);
-      onOutcome?.(outcomeSentence(answer, prepared.preview));
+      onOutcome?.(answer.outcome === "waiting" ? CONFIRMED : outcomeSentence(answer, prepared.preview));
       if (answer.outcome === "refused") {
         const status = await readStatus();
         if (!status.recovery) { const next = await prepare({ postId }) as Readiness; setPrepared(next); setRead({ base: liveRef.current, result: next }); }
@@ -300,6 +303,10 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
         {cancel}
       </>}
     </>;
+  } else if (told?.outcome === "waiting" && standing?.used) {
+    // The attempt says the rest, as soon as it is read.
+    body = <Notice>Resonate handed this on to Buffer. Checking what came of it…</Notice>;
+    controls = <Button onClick={onClose}>Done</Button>;
   } else if (told && told.outcome !== "refused") {
     const done = told.outcome === "scheduled" || told.outcome === "waiting";
     body = <><Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, (told.outcome === "waiting" && standing?.given) || prepared?.preview)}</Notice>

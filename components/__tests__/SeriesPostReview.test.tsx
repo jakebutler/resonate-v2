@@ -12,7 +12,7 @@ vi.mock("convex/react", () => ({
 
 function show(options: {
   detached?: boolean; otherCampaign?: boolean; channel?: string; disabled?: boolean;
-  prior?: "unknown" | "scheduled"; blocked?: boolean | "account"; noSetup?: boolean; confirmation?: Record<string, unknown>; reading?: boolean;
+  prior?: "unknown" | "scheduled" | "rejected"; full?: boolean; blocked?: boolean | "account"; noSetup?: boolean; confirmation?: Record<string, unknown>; reading?: boolean;
 } = {}) {
   const schedule = { scheduledDate: "2035-01-22", scheduledTime: "15:30", timezone: "UTC" };
   const post = {
@@ -29,12 +29,12 @@ function show(options: {
     basics: { brandId: "corvo", partCount: 5 } };
   const readiness = {
     confirmation: options.confirmation,
-    ready: !options.prior && !options.blocked, reviewed: "reviewed-v1",
+    ready: !options.prior && !options.blocked, ...(options.full ? { waits: true } : {}), reviewed: "reviewed-v1",
     checks: options.blocked === "account"
       ? [{ result: "fail", id: "account", sentence: "Check the account.", fix: { kind: "action", target: "bufferLive.refreshPostDestination" } }]
       : options.blocked ? [{ result: "fail", id: "time", sentence: "Change the time.", fix: { kind: "field", target: "scheduledTime" } }] : [],
     preview: { text: post.content, accountLabel: "Harbor team", date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone },
-    recovery: options.prior ? { outcome: options.prior, nextAction: "inspect", sentence: "Check the earlier post.", accountLabel: "Harbor team",
+    recovery: options.prior ? { outcome: options.prior, nextAction: options.prior === "rejected" ? "review" : "inspect", attemptId: "earlier", sentence: "Check the earlier post.", accountLabel: "Harbor team",
       date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } : undefined,
   };
   const save = vi.fn().mockImplementation(async args => {
@@ -44,8 +44,10 @@ function show(options: {
   });
   const prepare = vi.fn().mockResolvedValue(readiness);
   const confirm = vi.fn().mockResolvedValue({ outcome: "scheduled", sentence: "Confirmed." });
-  const other = vi.fn();
-  vi.mocked(useMutation).mockImplementation(ref => getFunctionName(ref) === "publishing:updateContent" ? save : other);
+  const other = vi.fn(), ahead = vi.fn();
+  vi.mocked(useMutation).mockImplementation(ref => ({
+    "publishing:updateContent": save, "sendConfirmations:confirm": ahead,
+  })[getFunctionName(ref)] ?? other);
   vi.mocked(useAction).mockImplementation(ref => ({
     "prepareForPublish:prepareForPublish": prepare,
     "bufferLive:confirmAndSchedule": confirm,
@@ -68,7 +70,7 @@ function show(options: {
     readiness.confirmation = confirmation;
     ui.rerender(<SeriesPostReview seriesId="series-one" postId="part-post" />);
   };
-  return { prepare, save, confirm, other, post, say };
+  return { prepare, save, confirm, ahead, other, post, say };
 }
 
 it("lands directly on the draft with no automatic side effects, unrelated panels or inferred scheduling", () => {
@@ -168,15 +170,19 @@ it("says that a confirmed part goes out by itself, for as long as that is so", (
   expect(screen.queryByText(/only a plan/)).toBeNull();
 });
 
-it("does not go on showing what the review said once that is over", async () => {
-  const fx = show();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule…" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Confirm and schedule" }));
-  await screen.findByText(/^Scheduled for .* on Harbor team\.$/, { selector: '[data-tone="success"] *' });
-  expect(screen.getAllByText(/^Scheduled for/)).toHaveLength(2);
-  fx.say({ stands: false, sentence: "You took this confirmation back." });
-  expect(screen.getAllByText(/^Scheduled for/)).toHaveLength(1);
-  expect(screen.getByText("This date is only a plan. You took this confirmation back.")).toBeVisible();
+it("does not go on promising what a later change ended", async () => {
+  const given = { accountLabel: "Harbor team", date: "2035-01-22", time: "15:30", timezone: "UTC" };
+  const fx = show({ prior: "rejected", full: true });
+  fireEvent.click(screen.getByRole("button", { name: "View status" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review again" }));
+  fx.ahead.mockImplementation(async () => { fx.say({ stands: true, given }); return { outcome: "waiting", sentence: "Confirmed." }; });
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  expect(screen.getByText(/^You confirmed this for Monday, January 22, 2035/)).toBeVisible();
+  // It is moved to another day, and the earlier try stays.
+  fx.say({ stands: false, sentence: "The post changed after you confirmed it. Review it again." });
+  expect(screen.queryByText(/as soon as a place is free/)).toBeNull();
+  expect(screen.queryByText(/January 22/)).toBeNull();
 });
 
 it("opens the optional account controls only when a blocked review needs them", async () => {

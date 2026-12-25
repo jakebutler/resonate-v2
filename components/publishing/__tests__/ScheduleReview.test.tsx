@@ -239,7 +239,8 @@ describe("a full queue", () => {
     expect(await screen.findByText(answer)).toBeVisible();
     expect(fx.ahead).toHaveBeenCalledExactlyOnceWith({ postId, reviewed: full.reviewed });
     expect(fx.confirm).not.toHaveBeenCalled();
-    expect(told).toHaveBeenCalledExactlyOnceWith(answer);
+    // The screen below keeps this one, so it does not say what a later change can end.
+    expect(told).toHaveBeenCalledExactlyOnceWith("You confirmed a post. Until it goes out, the Queue page shows where it stands.");
     expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
   });
   it("sends it right away when a place came free meanwhile", async () => {
@@ -322,6 +323,8 @@ describe("a full queue", () => {
     expect(screen.getByText(/^Scheduled for Tuesday/)).toBeVisible();
     now(undefined); again();
     expect(screen.queryByText(/any more/)).toBeNull();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText("Resonate handed this on to Buffer. Checking what came of it…")).toBeVisible();
   });
   it("does not call a confirmation over because a check is out of date", async () => {
     fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });

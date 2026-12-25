@@ -621,8 +621,7 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
                 />
               </>}
           </div>
-          {/* What was said about a confirmation is said above, as it is now. */}
-          {outcome && !dirty && !waits && !(standing && !attempted) && <Notice className="mt-4">{outcome}</Notice>}
+          {outcome && !dirty && <Notice className="mt-4">{outcome}</Notice>}
         </Panel>
         <details className="space-y-3 text-rs-md" open={accountOpen} onToggle={event => setAccountOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer font-medium text-rs-action">LinkedIn account and queue limits</summary>
