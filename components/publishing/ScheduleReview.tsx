@@ -18,6 +18,8 @@ import { AlreadyPosted } from "@/components/feed/AlreadyPosted";
 // Keep the optional recovery contract shared with UX-19c as it lands.
 type Readiness = PublishReadiness & { recovery?: PublishRecovery };
 type Preview = NonNullable<Readiness["preview"]>;
+type Place = Pick<Preview, "accountLabel" | "date" | "time" | "timezone">;
+type Standing = NonNullable<Readiness["confirmation"]>;
 type Confirmation = { outcome: "scheduled" | "waiting" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown"; sentence: string; changed?: string[]; attemptId?: string; providerPostId?: string };
 export type ScheduleEditorState = { postId: Id<"v2Posts">; unsavedChanges: boolean; canSave?: boolean; save: () => void };
 export type ScheduleReviewProps = {
@@ -27,6 +29,7 @@ export type ScheduleReviewProps = {
   saveDisabled?: boolean;
   onClose: () => void;
   onFix?: (target: string) => void;
+  /** What is said here stays on the screen below, so it is only what cannot stop being true. */
   onOutcome?: (sentence: string) => void;
   /** No references or setting names. For screens that are not for finding faults. */
   plain?: boolean;
@@ -70,18 +73,25 @@ function accountUrl(channelId?: string) {
   return channelId ? `https://publish.buffer.com/channels/${encodeURIComponent(channelId)}` : "https://publish.buffer.com/";
 }
 /** Dates are calendar dates in the reviewed timezone, not browser instants. */
-function whenThere({ date, time, timezone }: Preview) {
+function whenThere({ date, time, timezone }: Place) {
   const at = new Date(`${date}T${time}:00Z`);
   // Whatever is saved is shown, also when it is no date.
   if (Number.isNaN(at.getTime())) return `${date} ${time} ${timezone}`.trim();
   const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(at);
   return `${format({ weekday: "long", month: "long", day: "numeric", year: "numeric" })} at ${format({ hour: "numeric", minute: "2-digit" })} (${timezone.split("/").pop()!.replaceAll("_", " ")} time)`;
 }
-const whenAndWhere = (preview: Preview) => `${whenThere(preview)} on ${preview.accountLabel}`;
-function outcomeSentence(result: Confirmation, preview?: Preview) {
+const whenAndWhere = (preview: Place) => `${whenThere(preview)} on ${preview.accountLabel}`;
+const PLACE_FREE = "Resonate sends it to Buffer as soon as a place is free.";
+/** A confirmation can end with any change of the post, and then nobody takes back what another screen says about it. */
+const CONFIRMED = "You confirmed a post. Until it goes out, the Queue page shows where it stands.";
+const heldWords = ({ stands, sentence }: Standing) => (stands && sentence ? `${sentence} Resonate keeps checking, and sends it once this is solved.` : null);
+/** What was confirmed, and what comes next. */
+export const standingWords = (standing: Standing, start = "You confirmed this") =>
+  `${start}${standing.given ? ` for ${whenAndWhere(standing.given)}` : ""}. ${heldWords(standing) ?? PLACE_FREE}`;
+function outcomeSentence(result: Confirmation, preview?: Place) {
   switch (result.outcome) {
     case "scheduled": return preview ? `Scheduled for ${whenAndWhere(preview)}.` : result.sentence;
-    case "waiting": return preview ? `Confirmed for ${whenAndWhere(preview)}. Resonate sends it to Buffer as soon as a place is free.` : result.sentence;
+    case "waiting": return preview ? `Confirmed for ${whenAndWhere(preview)}. ${PLACE_FREE}` : result.sentence;
     case "stale-review": return `This post changed after you reviewed it: ${(result.changed ?? ["post"]).map(field => changeNames[field] ?? "post").join(", ")}. Review it again.`;
     case "cancelled-before-send": return `Nothing was sent. ${result.sentence}`;
     case "rejected": return `Buffer did not accept this post: ${result.sentence} Nothing was sent.`;
@@ -125,8 +135,8 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const [taken, setTaken] = useState<string>();
-  /** The confirmation from this review was seen to stand. It can be taken back elsewhere, or end with a change. */
-  const [stood, setStood] = useState(false);
+  /** The last thing the server said about the owner's yes. Loading, or a check that did not work, says nothing about it. */
+  const [standing, setStanding] = useState<Standing>();
   const preparing = useRef(false);
   const preparedOnce = useRef(false);
   const inFlight = useRef(false);
@@ -187,11 +197,11 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
   const currentAvailable = current && !(current instanceof Error);
   const reviewCurrent = Boolean(currentAvailable && confirmable(current) && current.reviewed && prepared?.reviewed === current.reviewed && !recovery);
-  const standing = Boolean(currentAvailable && current.confirmed);
-  if (currentAvailable && standing !== stood && result?.outcome === "waiting" && !busy) {
-    setStood(standing);
-    if (stood) setResult({ outcome: "refused", sentence: "This is not confirmed any more, so it does not go out by itself." });
-  }
+  if (currentAvailable && current.confirmation && current.confirmation !== standing) setStanding(current.confirmation);
+  const told: Confirmation | undefined = result?.outcome === "waiting" && !busy && standing?.stands === false && !standing.used
+    ? { outcome: "refused", sentence: `This does not go out by itself any more. ${standing.sentence ?? ""}`.trim() } : result;
+  const stands = Boolean(standing?.stands);
+  const held = standing ? heldWords(standing) : null;
   // As things are now: a place can have come free, or have been taken, since this was opened.
   const waits = reviewCurrent && currentAvailable && !current.ready;
   const confirmName = waits ? "Confirm" : "Confirm and schedule";
@@ -204,7 +214,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
       if (!mounted.current) return;
       received = answer;
       setResult(answer);
-      onOutcome?.(outcomeSentence(answer, prepared.preview));
+      onOutcome?.(answer.outcome === "waiting" ? CONFIRMED : outcomeSentence(answer, prepared.preview));
       if (answer.outcome === "refused") {
         const status = await readStatus();
         if (!status.recovery) { const next = await prepare({ postId }) as Readiness; setPrepared(next); setRead({ base: liveRef.current, result: next }); }
@@ -248,7 +258,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     inFlight.current = true; setBusy(true);
     try {
       const { sentence } = await takeBack({ postId });
-      if (mounted.current) setTaken(sentence);
+      if (mounted.current) { setTaken(sentence); setStanding({ stands: false }); }
       onOutcome?.(sentence);
       await readStatus();
     } catch { if (mounted.current) setError(true); }
@@ -273,11 +283,13 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     body = <ReviewText preview={prepared.preview} />;
     controls = <><Button disabled>{confirmName}</Button>{cancel}</>;
   } else if (recovery) {
-    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, recovery) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" && !late ? "success" : "attention"}>{sentence}</Notice>
       {asked === "no-answer" && <p role="alert" className="text-rs-danger">Buffer gave no new answer just now. Try again in a few minutes.</p>}
+      {standing?.stands && <Notice>{standingWords(standing, "After that, you confirmed it again")}</Notice>}
       {published && <AlreadyPosted postId={postId} sentence={published.sentence} />}
-      <ReviewAccount preview={{ ...recovery, text: "" }} />
+      {stands && <p className="font-medium">The earlier try</p>}
+      <ReviewAccount preview={recovery} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">{plain ? "Open it in Buffer" : "Open original account"}</a>
       {!plain && <details><summary>Send details</summary><dl className="space-y-2"><dt>Send reference</dt><dd>{recovery.attemptId}</dd><dt>Account reference</dt><dd>{recovery.channelId}</dd><dt>Organization reference</dt><dd>{recovery.organizationId}</dd>{recovery.checkedAt && <><dt>Last checked</dt><dd>{new Date(recovery.checkedAt).toLocaleString()}</dd></>}</dl></details>}
       {settlement && recovery.nextAction === "settle" && recovery.attemptId === settlement.attemptId && !recovery.providerPostId && <Notice tone="attention"><p>Check drafts, scheduled and published posts in {settlement.accountLabel} for {settlement.date} at {settlement.time} {settlement.timezone}. Confirm only if this post is not in any of them.</p><div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy} onClick={() => void confirmSettlement()}>Confirm it is not there</Button><Button variant="secondary" onClick={() => setSettlement(undefined)}>Go back</Button></div></Notice>}
@@ -291,35 +303,42 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
         {cancel}
       </>}
     </>;
-  } else if (result && result.outcome !== "refused") {
-    const done = result.outcome === "scheduled" || result.outcome === "waiting";
-    body = <Notice tone={done ? "success" : "attention"}>{outcomeSentence(result, prepared?.preview)}</Notice>;
+  } else if (told?.outcome === "waiting" && standing?.used) {
+    // The attempt says the rest, as soon as it is read.
+    body = <Notice>Resonate handed this on to Buffer. Checking what came of it…</Notice>;
+    controls = <Button onClick={onClose}>Done</Button>;
+  } else if (told && told.outcome !== "refused") {
+    const done = told.outcome === "scheduled" || told.outcome === "waiting";
+    // While something holds it, a free place alone does not send it.
+    body = told.outcome === "waiting" && standing && held ? <Notice tone="attention">{standingWords(standing)}</Notice>
+      : <Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, (told.outcome === "waiting" && standing?.given) || prepared?.preview)}</Notice>;
     controls = done ? <Button onClick={onClose}>Done</Button> : <>
-      {result.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
-      {result.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
-      {(["cancelled-before-send", "rejected"].includes(result.outcome)) && currentAvailable && confirmable(current) && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
-      {result.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
+      {told.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
+      {told.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {(["cancelled-before-send", "rejected"].includes(told.outcome)) && currentAvailable && confirmable(current) && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}
+      {told.outcome === "unknown" && <Button disabled={busy} onClick={() => void checkStatus()}>Check status</Button>}{cancel}
     </>;
   } else if (prepared && !reviewCurrent) {
-    const held = [currentAvailable ? current : undefined, prepared].find(readiness => readiness && !confirmable(readiness));
-    const checks = held?.checks.filter(check => check.result === "fail" || check.result === "unknown") ?? [];
-    body = checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>;
+    const blocked = [currentAvailable ? current : undefined, prepared].find(readiness => readiness && !confirmable(readiness));
+    const checks = blocked?.checks.filter(check => check.result === "fail" || check.result === "unknown") ?? [];
+    body = <>{stands && <Notice>You confirmed this, and that still counts.</Notice>}
+      {checks.length ? <ReadinessBlockers plain={plain} postId={postId} checks={checks} onFix={target => onFix?.(target)} onRecheck={() => void reviewAgain()} /> : <Notice tone="attention">The post or its checks changed. Review it again before scheduling.</Notice>}</>;
     controls = <><Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>{cancel}</>;
-  } else if (prepared && waits && currentAvailable && current.confirmed) {
-    body = <><Notice tone="success">You confirmed this. Resonate sends it to Buffer as soon as a place is free.</Notice><ReviewText preview={prepared.preview} given /></>;
+  } else if (prepared && waits && stands) {
+    body = <><Notice tone={held ? "attention" : "success"}>You confirmed this. {held ?? PLACE_FREE}</Notice><ReviewText preview={prepared.preview} given /></>;
     controls = <><Button onClick={onClose}>Done</Button><Button variant="secondary" disabled={busy} onClick={() => void changeMind()}>Take it back</Button></>;
   } else if (prepared) {
     body = <>{waits && <Notice>No place in Buffer is free now. Confirm this, and Resonate sends it there as soon as there is one. If none is free before its time, it will not go out.</Notice>}
-      {!waits && standing && <Notice>You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.</Notice>}
+      {!waits && stands && <Notice>You confirmed this already. {held ?? "A place in Buffer is free now, and Resonate sends it there by itself if nothing else is in the way."} You can also do it yourself now.</Notice>}
       <ReviewText preview={prepared.preview} /></>;
     controls = <><Button disabled={busy || !prepared.preview} onClick={() => void confirmReview()}>{confirmName}</Button>{cancel}</>;
   } else {
     body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;
   }
   return <ScheduleReviewPanel footer={controls}>
-    {result?.outcome === "refused" && !recovery && !unsavedChanges && !inFlight.current &&
-      <Notice tone="attention">{result.sentence}</Notice>}
-    {taken && !result && !recovery && !unsavedChanges && !(currentAvailable && current.confirmed) && <Notice>{taken}</Notice>}
+    {told?.outcome === "refused" && !recovery && !unsavedChanges && !inFlight.current &&
+      <Notice tone="attention">{told.sentence}</Notice>}
+    {taken && !result && !recovery && !unsavedChanges && !stands && <Notice>{taken}</Notice>}
     {body}
   </ScheduleReviewPanel>;
 }
@@ -340,7 +359,7 @@ export function ScheduleReviewPanel({ children, footer, autoFocus = true }: { ch
     </Panel>
   </div>;
 }
-function ReviewAccount({ preview }: { preview: Preview }) {
+function ReviewAccount({ preview }: { preview: Place }) {
   return <div className="space-y-3"><Field><FieldTitle>Account</FieldTitle><p>{preview.accountLabel}</p></Field><Field><FieldTitle>Date and time</FieldTitle><p>{whenThere(preview)}</p></Field></div>;
 }
 export function ReviewText({ preview, given = false }: { preview?: Preview; /** Confirmed already. */ given?: boolean }) {

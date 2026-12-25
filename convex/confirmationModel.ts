@@ -110,6 +110,30 @@ const over: Record<ConfirmationState["code"], string | null> = {
   used: "This confirmation was already used.",
 };
 
+/** Whether a confirmation still counts, whatever else stops the post at this moment. */
+export type Standing = {
+  stands: boolean;
+  /** What ended it, or why the post does not go out by itself for now. */
+  sentence?: string;
+  /** What was confirmed, while it stands: it can be another day than a screen that was left open remembers. */
+  given?: { accountLabel: string; date: string; time: string; timezone: string };
+  /** It ended because the post was handed on. What came of that is told with the attempt. */
+  used?: boolean;
+};
+export async function standingOf(ctx: Reader, row: Confirmation, post: Post, inputs?: Awaited<ReturnType<typeof reviewInputs>>): Promise<Standing> {
+  const state = confirmationState(row, await confirmedVersion(ctx, post, inputs), Date.now());
+  if (state.code === "used") return { stands: false, used: true };
+  const ended = over[state.code];
+  if (ended) return { stands: false, sentence: ended };
+  const sentence = (await waitProblem(ctx, row.userId, post)) ?? (inputs?.capacity?.constraint?.channelLimit === 0 ? PAUSED : row.held?.sentence);
+  const { displayName } = inputs?.row?.destination ?? {};
+  return {
+    stands: true, ...(sentence ? { sentence } : {}),
+    // A post that changed since then does not get this far.
+    ...(displayName ? { given: { accountLabel: displayName, date: post.scheduledDate!, time: post.scheduledTime!, timezone: post.timezone } } : {}),
+  };
+}
+
 /** What the page tells about a post that was confirmed and is not sent yet. */
 export type OpenConfirmation = {
   row: Confirmation;

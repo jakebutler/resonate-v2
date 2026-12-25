@@ -40,10 +40,10 @@ describe("confirming while Buffer is full", () => {
     const asked = f.buffer.asked.length;
     const { ready, waits, preview } = await f.read(postId);
     expect({ ready, waits, text: preview?.text }).toEqual({ ready: false, waits: true, text: await f.textOf(postId) });
-    expect((await f.read(postId)).confirmed).toBe(false);
+    expect((await f.read(postId)).confirmation).toBeUndefined();
     await f.confirm(postId);
     await f.settle();
-    expect(await f.read(postId)).toMatchObject({ ready: false, waits: true, confirmed: true });
+    expect(await f.read(postId)).toMatchObject({ ready: false, waits: true, confirmation: { stands: true } });
     expect(await f.shown(postId)).toEqual({ status: "confirmed", need: null, hold: null, changed: null });
     const { answer, weeks, buffer } = await f.overview();
     expect(answer.counts).toMatchObject({ confirmed: 1, held: 0, notConfirmed: 0 });
@@ -166,11 +166,11 @@ describe("a post that is in Buffer already", () => {
     expect(f.buffer.created).toEqual([]);
     // Without the copy it goes, and only once.
     f.buffer.posts = f.buffer.posts.filter(({ id }) => id !== copy);
-    const { ready, confirmed, reviewed } = await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId });
-    expect({ ready, confirmed }).toEqual({ ready: true, confirmed: true });
-    // That it goes by itself is only said while that is so.
+    const { ready, confirmation, reviewed } = await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId });
+    // Automatic sending has not looked again, so it is still held.
+    expect({ ready, confirmation }).toMatchObject({ ready: true, confirmation: { stands: true, sentence: LOOKS.split(" Change")[0] } });
     vi.stubEnv("BUFFER_TOP_UPS", "");
-    expect((await f.read(f.postId)).confirmed).toBeUndefined();
+    expect((await f.read(f.postId)).confirmation).toMatchObject({ stands: true, sentence: "Resonate does not send by itself at the moment." });
     vi.stubEnv("BUFFER_TOP_UPS", "on");
     expect(await press(f, f.postId, reviewed!)).toMatchObject({ outcome: "scheduled" });
     await f.run(NOW + 2 * DAY);
@@ -181,8 +181,8 @@ describe("a post that is in Buffer already", () => {
     const f = await topUpFixture({ on: false });
     await f.check();
     const postId = await f.add(day(9));
-    const { ready, reviewed, confirmed } = await f.read(postId);
-    expect({ ready, confirmed }).toEqual({ ready: true, confirmed: undefined });
+    const { ready, reviewed, confirmation } = await f.read(postId);
+    expect({ ready, confirmation }).toEqual({ ready: true, confirmation: undefined });
     f.buffer.byHand(`${await f.textOf(postId)} Really.`, "2035-05-01T17:00:00Z");
     await f.check();
     expect(await found(f, postId)).toMatchObject({ result: "fail", sentence: LOOKS });
@@ -214,6 +214,76 @@ describe("a post that is in Buffer already", () => {
       for (const row of await ctx.db.query("queueObservations").collect()) await ctx.db.patch(row._id, { identity: "before" });
     });
     expect(await found(f, second)).toBeUndefined();
+  });
+});
+
+describe("what the review says about an earlier yes", () => {
+  const said = async (f: Pick<Fixture, "read" | "t">, postId: PostId) => {
+    const { ready, waits = false, confirmation } = await f.read(postId);
+    const { given, ...rest } = confirmation ?? { stands: null };
+    // Whatever is in the way, it says what was confirmed for as long as that counts.
+    const at = (await f.t.run((ctx) => ctx.db.get(postId)))!;
+    expect(given).toEqual(rest.stands ? { accountLabel: "Fixture", date: at.scheduledDate, time: at.scheduledTime, timezone: at.timezone } : undefined);
+    return { ready, waits, confirmation: rest };
+  };
+
+  it("lets it stand while the count of the queue is too old, or did not come through", async () => {
+    const f = await waiting();
+    const stands = { ready: false, waits: false, confirmation: { stands: true } };
+    vi.setSystemTime(NOW + 6 * 60_000);
+    expect(await said(f, f.postId)).toEqual(stands);
+    // Buffer does not answer when it is asked again.
+    f.buffer.broken = { BufferQueue: () => new Response("no", { status: 500 }) };
+    expect(await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId })).toMatchObject({ ready: false, confirmation: { stands: true } });
+    f.buffer.broken = {};
+    await f.room();
+    expect(f.buffer.created).toEqual([await f.textOf(f.postId)]);
+  });
+
+  it("says why it stays here while there is a place", async () => {
+    const f = await waiting();
+    f.buffer.posts.splice(0, 2);
+    f.buffer.byHand("Something about a quay that nobody has written about before, with its cranes and its cats.", `${day(9)}T21:00:00Z`);
+    await f.run(NOW + DAY);
+    const sentence = "Buffer already has another post for that day, which did not come from Resonate.";
+    const held = { ready: true, waits: false, confirmation: { stands: true, sentence } };
+    expect(await said(f, f.postId)).toEqual(held);
+    await f.run(NOW + 2 * DAY);
+    expect(await said(f, f.postId)).toMatchObject({ confirmation: held.confirmation });
+    expect(f.buffer.created).toEqual([]);
+  });
+
+  it("says so when it ended, whatever else is in the way", async () => {
+    const f = await waiting();
+    await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId });
+    const back = { stands: false, sentence: "You took this confirmation back." };
+    expect(await said(f, f.postId)).toEqual({ ready: false, waits: true, confirmation: back });
+    vi.setSystemTime(NOW + 6 * 60_000);
+    expect(await said(f, f.postId)).toEqual({ ready: false, waits: false, confirmation: back });
+    await f.check();
+    await f.confirm(f.postId);
+    expect(await said(f, f.postId)).toMatchObject({ confirmation: { stands: true } });
+    await f.user.mutation(api.postArchive.archive, { postId: f.postId });
+    expect(await said(f, f.postId)).toMatchObject({ ready: false, confirmation: { stands: false, sentence: "The post changed after you confirmed it. Review it again." } });
+  });
+
+  it("leaves the rest to the attempt once it was handed on", async () => {
+    const f = await waiting();
+    await f.room();
+    expect(f.buffer.created).toHaveLength(1);
+    expect(await f.read(f.postId)).toMatchObject({ ready: false, confirmation: { stands: false, used: true }, recovery: { outcome: "scheduled" } });
+  });
+
+  it("does not promise a place to an account that lost its link, or that is limited to 0", async () => {
+    const f = await waiting();
+    const { identity } = (await f.t.run((ctx) => ctx.db.query("queueObservations").first()))!;
+    const limit = (channelLimit: number) => f.user.mutation(api.queuePlanning.confirmConstraint, { brandId: "corvo", identity, channelLimit, evidence: "Own choice" });
+    await limit(0);
+    expect((await said(f, f.postId)).confirmation).toEqual({ stands: true, sentence: "Your own limit for this account is 0, so nothing goes to Buffer." });
+    await limit(10);
+    expect((await said(f, f.postId)).confirmation).toEqual({ stands: true });
+    await f.t.run(async (ctx) => { for (const row of await ctx.db.query("linkedInAccounts").collect()) await ctx.db.delete(row._id); });
+    expect((await said(f, f.postId)).confirmation).toEqual({ stands: true, sentence: "This LinkedIn account is not linked to you, so nothing can wait in line for it." });
   });
 });
 
@@ -317,7 +387,7 @@ describe("what ends a confirmation", () => {
       await approval("approved")(f, f.postId);
       // The button is there again.
       await f.check();
-      expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmed: false });
+      expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmation: { stands: false, sentence: "The post changed after you confirmed it. Review it again." } });
     }
     await f.room();
     expect(f.buffer.created).toEqual([]);
@@ -389,7 +459,7 @@ describe("what ends a confirmation", () => {
     const f = await waiting();
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "Taken back. It will not go out until you confirm it again." });
     expect(await f.shown(f.postId)).toEqual({ status: "not-confirmed", need: "send", hold: null, changed: null });
-    expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmed: false });
+    expect(await f.read(f.postId)).toMatchObject({ waits: true, confirmation: { stands: false, sentence: "You took this confirmation back." } });
     await f.room();
     expect(f.buffer.created).toEqual([]);
     expect(await f.user.mutation(api.sendConfirmations.takeBack, { postId: f.postId })).toEqual({ sentence: "This post was not confirmed." });
