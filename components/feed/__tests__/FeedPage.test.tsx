@@ -11,7 +11,7 @@ const fx = vi.hoisted(() => ({
   brands: undefined as unknown, answer: undefined as unknown, detail: undefined as unknown,
   asked: [] as Record<string, unknown>[], accept: vi.fn(), mark: vi.fn(), undo: vi.fn(), other: vi.fn(),
   waiting: undefined as unknown, settings: null as unknown, count: vi.fn(), settle: vi.fn(), archive: vi.fn(), restore: vi.fn(),
-  readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(), options: undefined as unknown, write: vi.fn(), orders: undefined as unknown, close: vi.fn(), back: vi.fn(), ahead: vi.fn(),
+  readiness: undefined as unknown, limit: vi.fn(), keep: vi.fn(), options: undefined as unknown, write: vi.fn(), orders: undefined as unknown, close: vi.fn(), back: vi.fn(), ahead: vi.fn(), choose: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: async () => fx.readiness }),
@@ -26,7 +26,7 @@ vi.mock("convex/react", () => ({
     fx.asked.push(args);
     return [key, typeof fx.answer === "function" ? fx.answer(args) : fx.answer];
   })),
-  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:undoPosted": fx.undo, "feedWatch:count": fx.count, "feedWatch:saveSettings": fx.settle,
+  useMutation: (ref: Ref) => ({ "feed:acceptDates": fx.accept, "feed:markPosted": fx.mark, "feed:markArticle": fx.choose, "feed:undoPosted": fx.undo, "feedWatch:count": fx.count, "feedWatch:saveSettings": fx.settle,
     "postArchive:archive": fx.archive, "postArchive:restore": fx.restore,
     "queuePlanning:confirmConstraint": fx.limit, "feed:keepSeparate": fx.keep, "articlePosts:close": fx.close,
     "sendConfirmations:takeBack": fx.back, "sendConfirmations:confirm": fx.ahead })[getFunctionName(ref) as string] ?? fx.other,
@@ -1873,6 +1873,136 @@ describe("writing a new post", () => {
     expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
     fireEvent.change(day, { target: { value: "" } });
     expect(panel.getByRole("button", { name: "Write a draft" })).toBeEnabled();
+  });
+
+  describe("for the personal profile", () => {
+    const titles = ["Keel", "Sail", "Rope"];
+    const marks = (...on: string[]) => titles.map((title) => ({ id: title.toLowerCase(), title: `About the ${title}`, marked: on.includes(title) }));
+    const mine = (over: Record<string, unknown> = {}) => ({ ...withArticles(), sendable: false, marks: marks("Keel"), ...over });
+    const show = () => render(<FeedPage initialBrandId="personal" />);
+
+    it("lets the owner mark the articles that may be suggested, one after another", async () => {
+      fx.answer = mine({ articles: [], writing: [], marks: marks() });
+      const ui = show();
+      const list = within(screen.getByRole("region", { name: "Articles for your profile" }));
+      expect(list.getByText("Mark your strongest articles").closest("details")).toHaveAttribute("open");
+      let done!: (value: null) => void;
+      fx.choose.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+      fireEvent.click(list.getByRole("checkbox", { name: "About the Sail" }));
+      expect(fx.choose).toHaveBeenCalledExactlyOnceWith({ brandId: "personal", articleId: "sail", marked: true });
+      expect(list.getByRole("checkbox", { name: "About the Sail" })).toBeChecked();
+      expect(list.getByRole("checkbox", { name: "About the Keel" })).toBeDisabled();
+      fx.answer = mine({ marks: marks("Sail") });
+      await act(async () => done(null));
+      ui.rerender(<FeedPage initialBrandId="personal" />);
+      expect(list.getByText("1 of 3 marked").closest("details")).toHaveAttribute("open");
+      fx.choose.mockRejectedValueOnce({ data: { code: "FEED_REFUSED", message: "This article cannot be marked for this account." } });
+      fireEvent.click(list.getByRole("checkbox", { name: "About the Rope" }));
+      expect(await list.findByRole("alert")).toHaveTextContent("This article cannot be marked for this account.");
+      expect(list.getByRole("checkbox", { name: "About the Rope" })).not.toBeChecked();
+    });
+
+    it("says what to do when nothing is marked, and shows no list where every article counts", async () => {
+      fx.answer = mine({ articles: [], writing: [], marks: marks() });
+      const ui = show();
+      press("Fill open days");
+      expect(within(await screen.findByRole("dialog")).getByText(/Close this and mark the articles you would like to post about/)).toBeVisible();
+      ui.unmount();
+      // The last one can lose its mark in another tab while its form is open.
+      fx.answer = mine();
+      const again = show();
+      const panel = await start();
+      fireEvent.change(panel.getByLabelText("Your side of it (optional)"), { target: { value: "We were cold." } });
+      fx.answer = mine({ articles: [], writing: [], marks: marks() });
+      again.rerender(<FeedPage initialBrandId="personal" />);
+      expect(panel.getByText(/^No article is marked for your profile yet\./)).toBeVisible();
+      expect(panel.getByLabelText("Your side of it (optional)")).toHaveValue("We were cold.");
+      again.unmount();
+      fx.answer = withArticles({ marks: null });
+      render(<FeedPage />);
+      expect(screen.queryByRole("region", { name: "Articles for your profile" })).toBeNull();
+    });
+
+    it("asks for what only the owner knows", async () => {
+      fx.answer = mine();
+      show();
+      const panel = await start();
+      expect(panel.getByLabelText("Your side of it (optional)")).toBeVisible();
+      expect(panel.getByText(/A draft never makes these up/)).toBeVisible();
+      expect(panel.getByText(/^In your own voice,/)).toBeVisible();
+      expect(panel.queryByRole("checkbox")).toBeNull();
+    });
+
+    it("keeps two weeks to the other account, unless the owner says the posts belong together", async () => {
+      const base = mine();
+      const [first, second, ...rest] = base.articles[0].days;
+      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [first, second] }], writing: [] };
+      show();
+      const panel = await start("Write a post about About tide");
+      const day = panel.getByLabelText("Day") as HTMLSelectElement;
+      expect([...day.options].slice(1, 4).map(({ textContent, disabled }) => [textContent, disabled])).toEqual([
+        ["Tuesday, Feb 6 (near a post on the Corvo Labs page)", false], ["Wednesday, Feb 7 (near a post on the Corvo Labs page)", false], ["Thursday, Feb 8", false],
+      ]);
+      expect(day).toHaveValue("2035-02-08");
+      expect(panel.queryByRole("checkbox")).toBeNull();
+      fireEvent.change(day, { target: { value: "2035-02-07" } });
+      expect(panel.getByText(/^There is a post about this article on the Corvo Labs page less than two weeks from this day\./)).toBeVisible();
+      expect(panel.getByRole("button", { name: "Write a draft" })).toBeDisabled();
+      fireEvent.click(panel.getByRole("checkbox", { name: /^The two posts belong together/ }));
+      expect(panel.queryByText(/less than two weeks from this day/)).toBeNull();
+      fx.write.mockRejectedValueOnce(refused("The service is busy."));
+      press("Write a draft", panel);
+      expect(await panel.findByRole("alert")).toHaveTextContent("The service is busy.");
+      expect(fx.write.mock.calls[0][0]).toMatchObject({ brandId: "personal", day: "2035-02-07", campaign: true });
+      // It says nothing about another day.
+      fireEvent.change(day, { target: { value: "2035-02-08" } });
+      fx.write.mockRejectedValueOnce(refused("The service is busy."));
+      press("Write a draft", panel);
+      expect(await panel.findByRole("alert")).toHaveTextContent("The service is busy.");
+      expect(fx.write.mock.calls[1][0]).not.toHaveProperty("campaign");
+    });
+
+    it("offers an article whose only days are near a post on the other account, or further away than the page shows", async () => {
+      const base = mine();
+      const { days } = base.articles[0];
+      fx.answer = { ...base, writing: [{ ...base.writing[0], candidateId: "lamp", at: days.at(-1)! }],
+        articles: [{ ...base.articles[0], days: [], together: days }, { ...base.articles[1], days: days.slice(-1) }] };
+      const ui = show();
+      const list = () => within(screen.getByRole("region", { name: "Articles to promote" })).getAllByRole("listitem").map(({ textContent }) => textContent);
+      expect(list()).toEqual(["About tideNo known post yet. Every open day is near a post on the Corvo Labs pageWrite a post", "About lampLast known post Dec 10Write a post"]);
+      // Once the page shows that day, the article is offered there.
+      press("Show more weeks");
+      ui.rerender(<FeedPage initialBrandId="personal" />);
+      expect(list()).toHaveLength(1);
+      expect((await start("Write a post about About tide")).getByLabelText("Day")).toHaveValue("");
+    });
+
+    it("finds that answer again in an order that failed", async () => {
+      const base = mine();
+      const [first, ...rest] = base.articles[0].days;
+      fx.answer = { ...base, articles: [{ ...base.articles[0], days: rest, together: [first] }] };
+      fx.orders = [{ args: { brandId: "personal", articleId: "tide", start: { kind: "section", key: "1:Keel" }, note: "", day: "2035-02-06", campaign: true, timezone: "UTC", requestId: "r" }, title: "About tide", state: "failed", problem: "It did not work." }];
+      show();
+      press("Open it again");
+      const panel = within(await screen.findByRole("dialog"));
+      expect(panel.getByRole("checkbox")).toBeChecked();
+      expect(panel.getByRole("button", { name: "Write a draft" })).toBeEnabled();
+    });
+
+    it("reminds the owner of the preview card, only when there is a link to paste", async () => {
+      const row = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-06T09:00:00Z") };
+      const weeks = feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] });
+      fx.answer = mine({ weeks, items: [row], articles: [], writing: [] });
+      fx.detail = detail({ ...row, text: "I kept a log.\n\nhttps://example.com/log" });
+      const ui = show();
+      press(/Three questions/);
+      const panel = within(await screen.findByRole("dialog"));
+      expect(panel.getByRole("button", { name: "Copy the text" })).toBeVisible();
+      expect(panel.getByText(/LinkedIn adds a preview card for the link\. Remove the card/)).toBeVisible();
+      fx.detail = detail({ ...row, text: "I kept a log." });
+      ui.rerender(<FeedPage initialBrandId="personal" />);
+      expect(panel.queryByText(/preview card/)).toBeNull();
+    });
   });
 
   const choices = (panel: ReturnType<typeof within>) => panel.getAllByRole("radio").map((radio) => radio.closest("label")!.textContent);

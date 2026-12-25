@@ -7,12 +7,18 @@ export type FeedCadence = {
   weekdays: number[];
   time: string;
   timezone: string;
+  /** Weekdays that are never proposed in place of a usual one. */
+  avoid?: readonly number[];
 };
 /**
  * covered: live, or on its way without anything left to do.
  * needs-you: something is dated here, but it will not go out by itself.
  */
-export type FeedItem = { id: string; at: number; state: "covered" | "needs-you" | "past" };
+export type FeedItem = {
+  id: string; at: number; state: "covered" | "needs-you" | "past";
+  /** It takes its day, but the rhythm is not about posts like this one. */
+  aside?: boolean;
+};
 export type FeedDay = {
   day: string;
   weekday: number;
@@ -96,6 +102,10 @@ export function holidayOn(day: string): string | null {
   return fixed[day.slice(5)] ?? moving[day] ?? null;
 }
 
+/** One post that needs attention does not undo a covered day. */
+const stateOf = (items: readonly FeedItem[]) =>
+  (["covered", "needs-you"] as const).find((state) => items.some((item) => item.state === state)) ?? "empty";
+
 function instant(day: string, cadence: FeedCadence) {
   try {
     return Date.parse(
@@ -136,18 +146,14 @@ export function feedWeeks(input: {
         weekday: offset + 1,
         past: day < today,
         holiday: holidayOn(day),
-        // One post that needs attention does not undo a covered day.
-        state: here.some((item) => item.state === "covered")
-          ? "covered"
-          : here.some((item) => item.state === "needs-you")
-            ? "needs-you"
-            : "empty",
+        state: stateOf(here),
         itemIds: here.map((item) => item.id),
         at: null,
       };
     });
-    const covered = days.filter((day) => day.state === "covered").length;
-    const needsYou = days.filter((day) => day.state === "needs-you").length;
+    const counted = days.map(({ day }) => stateOf((byDay.get(day) ?? []).filter((item) => !item.aside)));
+    const covered = counted.filter((state) => state === "covered").length;
+    const needsYou = counted.filter((state) => state === "needs-you").length;
     let wanted = Math.max(0, cadence.perWeek - covered - needsYou);
     const taken = () => days.filter((day) => day.state !== "empty").map((day) => day.weekday);
     const usable = (day: FeedDay) => {
@@ -167,7 +173,7 @@ export function feedWeeks(input: {
     // post: three posts squeezed into the end of a week are not a cadence.
     for (const day of days) {
       if (wanted <= 0) break;
-      if (cadence.weekdays.includes(day.weekday) || day.weekday > 5) continue;
+      if (cadence.weekdays.includes(day.weekday) || day.weekday > 5 || cadence.avoid?.includes(day.weekday)) continue;
       if (taken().some((weekday) => Math.abs(weekday - day.weekday) < 2)) continue;
       const at = usable(day);
       if (at !== null) open(day, at);

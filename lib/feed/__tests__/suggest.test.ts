@@ -39,6 +39,22 @@ describe("what goes on an open day", () => {
     expect(pick(days(5), list, [{ articleId: "a", at: now - 54 * DAY }])).toEqual([]);
     expect(pick(days(6), list, [{ articleId: "a", at: now - 54 * DAY }])).toEqual(["a"]);
   });
+  it("keeps two weeks to the other account, whatever kind of post it is, unless the two belong together", () => {
+    const there = [{ articleId: "a", at: now, elsewhere: true, repeat: true }];
+    const about = candidate("a", { kind: "promote" });
+    expect(restHold(about, now + 5 * DAY, there)).toBe(now + 14 * DAY);
+    expect(restHold(about, now + 14 * DAY, there)).toBeNull();
+    expect(restHold({ ...about, campaign: true }, now, there)).toBeNull();
+    expect(restHold(about, now, [{ ...there[0], campaign: true }])).toBeNull();
+    // On one account the distance stays.
+    expect(restHold({ ...about, campaign: true }, now + 5 * DAY, [{ articleId: "a", at: now, campaign: true }])).toBe(now + 60 * DAY);
+  });
+  it("does not call a post on the other account the last one about an article", () => {
+    const promotions = [{ articleId: "a", at: now - 20 * DAY, elsewhere: true }, { articleId: "b", at: now - 90 * DAY }];
+    const list = orderCandidates([candidate("b", { kind: "promote" }), candidate("a", { kind: "promote" })], promotions, now);
+    expect(suggestForDays({ openAt: days(1, 2), candidates: list, promotions, now }).map(({ candidateId, reason }) => [candidateId, reason.code]))
+      .toEqual([["a", "no-known-post"], ["b", "last-promoted"]]);
+  });
   it("also looks ahead: a post dated for next week blocks its article this week", () => {
     const dated = [{ articleId: "a", at: now + 9 * DAY }];
     expect(pick(days(2), [candidate("p", { articleIds: ["a"] })], dated)).toEqual([]);

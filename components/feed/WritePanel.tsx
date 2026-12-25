@@ -11,10 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { NOTE_LENGTH } from "@/lib/feed/newPost";
+import { marksArticles, otherAccounts } from "@/lib/feed/accounts";
 import { MOST_DATES } from "@/lib/feed/schedule";
 import { dayWords, dollarWords, lastWords, posts, weekWords } from "@/lib/feed/words";
 import { cn } from "@/lib/utils";
-import type { Article, BrandId, Overview } from "./types";
+import { nothingMarked, type Article, type BrandId, type Overview } from "./types";
 import { useReturnFocus } from "./useReturnFocus";
 import type { Job, Order, WriteRequest } from "./useWriting";
 
@@ -65,7 +66,8 @@ function Choice({ name, value, checked, disabled, onPick, title, tag, children }
   </label>;
 }
 
-const noArticles = ({ complete }: Overview) => (complete ? "None of this account’s articles is confirmed as live."
+const noArticles = (page: Overview) => (page.complete ? nothingMarked(page) ? "No article is marked for your profile yet. Close this, and mark your strongest ones on the page."
+    : "None of this account’s articles is confirmed as live."
   : "This account has more posts than can be checked at once, so it is not clear which articles were promoted lately. Try again later.");
 
 type FormProps = {
@@ -85,6 +87,7 @@ type FormProps = {
 type Left = { request: WriteRequest; title: string };
 
 function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen, onClose, onFill }: FormProps) {
+  const personal = marksArticles(brandId);
   const articles = byRest(page.articles);
   const find = (id: string) => page.articles.find((article) => article.id === id);
   const [articleId, setArticleId] = useState(() =>
@@ -94,6 +97,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const [ideaId, setIdeaId] = useState(request.ideaId ?? "");
   const [ideaTitle, setIdeaTitle] = useState("");
   const [note, setNote] = useState(request.note ?? "");
+  const [campaign, setCampaign] = useState(request.campaign ?? false);
   const [all, setAll] = useState(false);
   /** The order that something else was chosen after. What was said about it does not go for that. */
   const [changed, setChanged] = useState(() => (request.changed ? own?.args.requestId : undefined));
@@ -106,7 +110,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const locked = busy || unclear;
 
   const article = find(articleId);
-  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note, changed: own !== undefined && changed === own.args.requestId }, title: article?.title ?? "" }));
+  useEffect(() => onFill({ request: { articleId, day, picked, ideaId, note, campaign, changed: own !== undefined && changed === own.args.requestId }, title: article?.title ?? "" }));
   const open = openDays(page);
   const at = open.find((d) => d.day === day)?.at;
   const sections = options?.sections ?? [];
@@ -114,8 +118,12 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
   const start = picked ?? choices[0];
   const idea = start === "idea" ? options?.ideas.find(({ id }) => id === ideaId) : undefined;
   const ready = start !== undefined && choices.includes(start) && (start !== "idea" || idea);
+  /** The other account has a post about this article near this day. An older server knows of no such days. */
+  const near = (at?: number) => at !== undefined && Boolean(article?.together?.includes(at));
+  const other = otherAccounts[brandId]?.name;
   // A draft that was ordered can have taken its day itself.
   const dayProblem = !day || locked ? undefined : at === undefined ? "This day is not open any more. Choose another one."
+    : near(at) ? campaign ? undefined : `There is a post about this article on ${other} less than two weeks from this day. Choose another day, or say that the two belong together.`
     : article && !article.days.includes(at) ? "Another post about this article is less than 60 days from this day. Choose another day." : undefined;
   const waiting = page.candidates.filter((candidate) => candidate.articleIds.includes(articleId));
   // What was picked stays in sight when only a few are shown.
@@ -126,6 +134,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
     setArticleId(id);
     setPicked(undefined);
     setAll(false);
+    setCampaign(false);
     onChange();
     if (day && !(at !== undefined && next?.days.includes(at))) setDay(firstDay(page, next));
   };
@@ -140,13 +149,18 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
     onWrite({
       args: {
         brandId, articleId: article.id, start: from, note, requestId: crypto.randomUUID(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(day ? { day } : {}), ...(campaign && near(at) ? { campaign } : {}),
       },
       title: article.title, from: request,
     });
   }
 
   const cost = options?.cost;
+  // What only the owner knows makes a post personal, so there it is asked for first.
+  const noteField = <FormField {...(personal ? { label: "Your side of it (optional)", hint: "What happened, how it felt, or who helped. A draft never makes these up, so it only has them when you say so here." }
+      : { label: "Something to add (optional)", hint: "A new insight, a result or a detail that is not in the article. The post is built around it." })}>
+      <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={locked} value={note} onChange={(event) => { setNote(event.target.value); onChange(); }} />
+    </FormField>;
   return <>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       {notices}
@@ -160,19 +174,25 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
       </FormField>
       {waiting.length > 0 && <Notice action={<Button size="sm" variant="secondary" disabled={busy} onClick={() => onOpen(waiting[0].id)}>Read {waiting.length === 1 ? "it" : "the first one"}</Button>}>
         {posts(waiting.length)} about this article {waiting.length === 1 ? "is" : "are"} already waiting for a day. Using {waiting.length === 1 ? "it" : "one of them"} costs nothing.</Notice>}
-      <FormField label="Day" error={dayProblem} hint={article && !article.days.length && open.length > 0 && article.lastAt !== null
+      <FormField label="Day" error={dayProblem} hint={article && !article.days.length && !article.together?.length && open.length > 0 && article.lastAt !== null
         ? `${lastWords(article, page.now, page.cadence.timezone)}. No open day is 60 days away from that, so the draft waits without a date.` : undefined}>
         <select className={select} disabled={locked} value={day} onChange={(event) => { setDay(event.target.value); onChange(); }}>
           <option value="">No date yet</option>
           {day && at === undefined && <option value={day}>{dayWords(day, "long")}</option>}
           {[...new Set(open.map(({ week }) => week))].map((week) => <optgroup key={week} label={week}>
             {open.filter((d) => d.week === week).map((d) => {
-              const tooSoon = !article?.days.includes(d.at);
-              return <option key={d.day} value={d.day} disabled={tooSoon}>{dayWords(d.day, "long")}{tooSoon ? " (too soon for this article)" : ""}</option>;
+              const tooSoon = !article?.days.includes(d.at) && !near(d.at);
+              return <option key={d.day} value={d.day} disabled={tooSoon}>{dayWords(d.day, "long")}{tooSoon ? " (too soon for this article)" : near(d.at) ? ` (near a post on ${other})` : ""}</option>;
             })}
           </optgroup>)}
         </select>
       </FormField>
+      {(near(at) || (locked && campaign)) && <label className="flex cursor-pointer items-start gap-3">
+        <input type="checkbox" className="mt-1 accent-rs-action" disabled={locked} checked={campaign} onChange={(event) => { setCampaign(event.target.checked); onChange(); }} />
+        <span className="min-w-0"><span className="block font-medium">The two posts belong together</span>
+          <span className="block text-rs-sm text-rs-ink-muted">They promote the article at the same time, so they can go out close together, even on one day.</span></span>
+      </label>}
+      {personal && noteField}
       {!articleId ? null : !options ? failed ? <Notice tone="danger">The article could not be read. Close this and open it again. Your note is kept.</Notice>
           : <p role="status" className="text-rs-ink-muted">Reading the article…</p>
         : !choices.length && !locked ? options.refusal ? null : <Notice action={<Button asChild size="sm" variant="secondary"><Link href="/ideas" target="_blank" rel="noreferrer">Save an idea</Link></Button>}>
@@ -199,9 +219,7 @@ function WriteForm({ brandId, page, request, own, notices, wait, onWrite, onOpen
             </FormField>}
           </>}
         </fieldset>}
-      <FormField label="Something to add (optional)" hint="A new insight, a result or a detail that is not in the article. The post is built around it.">
-        <Textarea rows={3} maxLength={NOTE_LENGTH} disabled={locked} value={note} onChange={(event) => { setNote(event.target.value); onChange(); }} />
-      </FormField>
+      {!personal && noteField}
     </div>
     <SheetFooter className="border-t border-rs-line">
       {busy ? <p role="status" className="text-rs-sm text-rs-ink-muted">Writing. This can take a minute or two.</p>
@@ -233,7 +251,8 @@ export function WritePanel({ page, failed, home, onClose, ...form }: Omit<FormPr
     <SheetContent onCloseAutoFocus={returnFocus} className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
       <SheetHeader className="gap-1 border-b border-rs-line pr-12">
         <SheetTitle className="text-rs-xl font-semibold">Write a post about an article</SheetTitle>
-        <SheetDescription className="text-rs-ink-muted">In your account’s voice, with the article’s link in it. You get a draft to read. Nothing is sent.</SheetDescription>
+        <SheetDescription className="text-rs-ink-muted">{marksArticles(form.brandId) ? "In your own voice, with the article’s link in it. You get a draft to read, change and post yourself."
+          : "In your account’s voice, with the article’s link in it. You get a draft to read. Nothing is sent."}</SheetDescription>
         {page?.accountName && <p className="text-rs-sm break-words text-rs-ink-muted">{page.accountName}</p>}
       </SheetHeader>
       {page ? begun ? <WriteForm {...form} page={page} onClose={close} onFill={(now) => { left.current = now; }} />

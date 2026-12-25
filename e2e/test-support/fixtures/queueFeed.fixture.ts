@@ -1,7 +1,7 @@
 import { feedAnswer } from "../../../lib/feed/answer";
 import { feedState, type FeedNeed, type FeedStatus } from "../../../lib/feed/classify";
 import { feedWeeks, MOST_DATES, type FeedCadence } from "../../../lib/feed/schedule";
-import { orderCandidates, restHold, suggestForDays, type Candidate } from "../../../lib/feed/suggest";
+import { orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../../../lib/feed/suggest";
 import { scheduleToUtcIso } from "../../../lib/schedules";
 import { SyncMutationFailure } from "../mockConvexSync";
 import { effectiveLimit } from "../../../lib/queueCapacity";
@@ -21,6 +21,7 @@ type Post = {
   hold?: string; changed?: string[];
   archivedAt?: number;
 };
+const marking = (args: Record<string, unknown>) => args.brandId === "personal";
 type Published = { id: string; text: string; at: number; url: string; impressions: number; article?: string };
 export type QueueFeedFixture = {
   calls: { path: string; args: Record<string, unknown> }[];
@@ -42,6 +43,9 @@ export type QueueFeedFixture = {
   orders: Record<string, unknown>[];
   /** Why nothing can be written now. */
   noWriting: string | null;
+  /** The articles the owner marked for the personal profile, and what the company page posts about them. */
+  marked: string[];
+  elsewhere: { articleId: string; at: number }[];
   refuse?: { message: string; postId?: string };
   push: () => void;
 };
@@ -76,7 +80,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     cadence: { perWeek: 3, weekdays: [2, 3, 4], time: "09:00", timezone: zone, saved: true },
     buffer: { used: 1, allowed: 10, ownLimit: null, topUps: true },
     role: "editor", sendable: true, linkAgain: false, complete: true, counted: 9, countOld: false,
-    noWriting: null,
+    noWriting: null, marked: [], elsewhere: [],
     orders: [],
     emails: { ready: true, on: false, address: null, sentAt: null, problem: null },
     push: () => {},
@@ -103,19 +107,22 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
         ...fixture.history.map((found) => ({ id: found.id, at: found.at, state: "covered" as const })),
       ],
     });
-    const promotions = shown().flatMap((post) =>
+    const own = shown().flatMap((post) =>
       post.article && post.at !== null && !["missed", "draft"].includes(post.status) ? [{ articleId: post.article, at: post.at }] : []);
+    const promotions: Promotion[] = [...own, ...(marking(args) ? fixture.elsewhere.map((there) => ({ ...there, elsewhere: true })) : [])];
     const candidates = orderCandidates(shown().filter((post) => ["missed", "draft"].includes(post.status) && !post.asks).map((post): Candidate => ({
       id: post.id, kind: post.status === "missed" ? "missed" : "undated", articleIds: post.article ? [post.article] : [],
       approved: Boolean(post.approved), at: post.at ?? QUEUE_NOW - DAY,
     })), promotions, QUEUE_NOW).map((candidate) => ({ ...candidate, hold: null }));
     const openAt = weeks.flatMap((week) => week.days.flatMap((day) => (day.at === null ? [] : [day.at]))).slice(0, MOST_DATES);
-    const toWrite = Object.entries(articles).map(([id, title], index) => {
+    const toWrite = Object.entries(articles).filter(([id]) => !marking(args) || fixture.marked.includes(id)).map(([id, title], index) => {
       const candidate: Candidate = { id, kind: "promote", articleIds: [id], approved: true, at: at("2034-10-01") + index * DAY };
-      const before = promotions.filter(({ articleId }) => articleId === id).map((p) => p.at);
+      const before = own.filter(({ articleId }) => articleId === id).map((p) => p.at);
+      const fits = (campaign: boolean) => openAt.filter((day) => restHold({ ...candidate, campaign }, day, promotions) === null);
+      const days = fits(false);
       return {
         candidate, id, title, lastAt: before.length ? Math.max(...before) : null,
-        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days: openAt.filter((day) => restHold(candidate, day, promotions) === null),
+        waiting: candidates.filter(({ articleIds }) => articleIds.includes(id)).length, days, together: fits(true).filter((day) => !days.includes(day)),
       };
     });
     const all = suggestForDays({ openAt, promotions, now: QUEUE_NOW, candidates: [
@@ -129,6 +136,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       cadence: fixture.cadence, weeks, items, candidates,
       answer: feedAnswer({ now: QUEUE_NOW, items: items as never, weeks, sendable: fixture.sendable }),
       suggestions: all.filter(({ kind }) => kind !== "promote"), writing: all.filter(({ kind }) => kind === "promote"),
+      marks: marking(args) ? Object.entries(articles).map(([id, title]) => ({ id, title, marked: fixture.marked.includes(id) })) : null,
       articles: fixture.role === "viewer" ? [] : toWrite.map(({ candidate, ...article }) => ({ ...article, id: candidate.id })),
       buffer: fixture.sendable ? { identity: "harbor-org:harbor-page", ...fixture.buffer, limit: places(), checkedAt: QUEUE_NOW - 12 * 60_000, certain: true } : null,
     };
@@ -147,7 +155,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       canArchive: Boolean(post) && fixture.role === "editor" && !post!.archivedAt && !post!.receipt && !post!.series && ["missed", "draft", "not-confirmed", "confirmed", "failed"].includes(post!.status),
       question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,
       seen: post ? `seen:${id}` : null, version: post ? `${post.id}:${post.at}` : null, timezone: fixture.cadence.timezone,
-      canEdit: fixture.role === "editor", text: post ? `${post.content}\n\n#Harbor` : found!.text,
+      canEdit: fixture.role === "editor", text: post ? `${post.content}${fixture.sendable ? "\n\n#Harbor" : ""}` : found!.text,
       firstComment: null, receipt: post?.receipt ?? null, articleUrl: key ? `https://example.com/${key}` : null,
       others: key ? shown().filter((p) => p.article === key && p.id !== id).map(row) : [],
     };
@@ -201,7 +209,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
           const id = `written-${fixture.posts.length}`;
           const day = args.day as string | undefined;
           fixture.posts = [...fixture.posts, {
-            id, title: "Nobody read the log until the storm", content: words("Nobody read the log until the storm"), article: String(args.articleId),
+            id, title: "Nobody read the log until the storm", content: `${words("Nobody read the log until the storm")}\n\nhttps://example.com/${args.articleId}`, article: String(args.articleId),
             ...(day ? { status: "not-confirmed" as const, need: "approve" as const, at: at(day) } : { status: "draft" as const, need: "date" as const, at: null }),
           }];
           return { postId: id, dated: Boolean(day) };
@@ -214,6 +222,10 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     mutation(path, args) {
       fixture.calls.push({ path, args });
       if (fixture.refuse) throw new SyncMutationFailure("refused", { code: "FEED_REFUSED", ...fixture.refuse } as { code: string });
+      if (path === "feed:markArticle") {
+        fixture.marked = [...fixture.marked.filter((id) => id !== args.articleId), ...(args.marked ? [String(args.articleId)] : [])];
+        return null;
+      }
       if (path === "feed:acceptDates") {
         const moves = args.moves as { postId: string; scheduledDate: string; scheduledTime: string }[];
         for (const move of moves) {

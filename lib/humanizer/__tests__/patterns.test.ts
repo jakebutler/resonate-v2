@@ -33,7 +33,7 @@ it.each([
   ["corvo-jargon", "We built a robust loom.", "We built a strong loom."],
   ["corvo-hype", "A game changer.", "A game of chess."],
 ])("%s stays specific and highlights exact spans", (id, positive, negative) => {
-  const options = { brand: id.startsWith("corvo") ? "corvo" : "personal" };
+  const options = { brand: id.startsWith("corvo") ? "corvo" : "lower-db" };
   const hits = detect(positive, options).filter(f => f.ruleId === id);
   expect(hits.length).toBeGreaterThan(0);
   for (const f of hits) expect(positive.slice(f.start, f.end)).toEqual(f.excerpt);

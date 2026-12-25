@@ -19,6 +19,7 @@ import { FeedAnswer } from "./FeedAnswer";
 import { dayId, FeedWeeks } from "./FeedWeeks";
 import { FillPanel } from "./FillPanel";
 import { JobNotice } from "./JobNotice";
+import { MarkedArticles } from "./MarkedArticles";
 import { NeedsYou } from "./NeedsYou";
 import { PostPanel } from "./PostPanel";
 import { PromoteArticles } from "./PromoteArticles";
@@ -202,7 +203,8 @@ export function FeedPage({ initialBrandId, initialSeriesId, showLimits = false }
           onMore={weeks < FILL_WEEKS ? () => setWeeks(Math.min(FILL_WEEKS, weeks + 2)) : undefined} />
       </div>
       <div className="min-w-0 space-y-6 lg:col-start-2 lg:row-start-2">
-        <PromoteArticles page={page} onWrite={(articleId) => openWriting({ articleId })} />
+        <MarkedArticles key={`marks ${brandId}`} brandId={brandId} page={page} />
+        <PromoteArticles brandId={brandId} page={page} more={weeks > 3} onWrite={(articleId) => openWriting({ articleId })} />
         <PublishedList page={page} onOpen={openPost} />
         <ArchivedList page={page} onOpen={openPost} />
         <FeedAccount key={brandId} brandId={brandId} page={page} form={form} onForm={setForm} />

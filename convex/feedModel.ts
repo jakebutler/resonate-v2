@@ -1,4 +1,5 @@
 import { localDay } from "../lib/cadence";
+import { articleBrands, marksArticles, otherAccounts } from "../lib/feed/accounts";
 import { classifyPost, feedState, type FeedFacts, type FeedPlace } from "../lib/feed/classify";
 import { defaultCadence, type FeedCadence, type FeedItem } from "../lib/feed/schedule";
 import type { Promotion } from "../lib/feed/suggest";
@@ -36,7 +37,11 @@ function distance(post: Post, now: number) {
 const MOST_SERIES = 20;
 const OLDER_ROWS = 1000;
 /** How often to post until the owner saves a rhythm. The page asks for one on every other account. */
-const FIRST_RHYTHM: Partial<Record<BrandId, number>> = { corvo: defaultCadence.perWeek };
+const FIRST_RHYTHM: Partial<Record<BrandId, Pick<FeedCadence, "perWeek" | "weekdays">>> = {
+  corvo: defaultCadence, personal: { perWeek: 1, weekdays: [3, 4] },
+};
+/** Tuesdays are taken on the personal profile, by posts that have nothing to do with an article. */
+const AVOID: Partial<Record<BrandId, number[]>> = { personal: [2] };
 
 export type FeedEntry = {
   post: Post;
@@ -75,6 +80,29 @@ async function articleLive(ctx: Reader, article: Post) {
     publicationEvidenceHold(evidence, evidence!.editorialVersion, evidence!.artifactVersion, evidence!.checkedAt) === null;
 }
 
+/** False for a brand this person left, or never joined. */
+const isMember = async (ctx: Reader, userId: string, brandId: BrandId) =>
+  (await ctx.db.query("v2BrandMemberships").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).first()) !== null;
+
+/** Every article an account can post about, which of them are live, and how to know one by its address. */
+async function readArticles(ctx: Reader, userId: string, brandId: BrandId) {
+  const brands = articleBrands(brandId);
+  const member = await Promise.all(brands.map((id) => isMember(ctx, userId, id)));
+  const rows = (await Promise.all(brands.filter((_, index) => member[index]).map((id) => ctx.db.query("v2Posts")
+    .withIndex("by_user_channel_and_change", (q) => q.eq("userId", userId).eq("brandId", id).eq("channelId", "corvo-blog")).collect()))).flat();
+  const articles = new Map(rows.map((post) => [post._id, post]));
+  const live = new Set<string>();
+  const articleByLink = new Map<string, Id<"v2Posts">>();
+  for (const article of articles.values()) {
+    if (await articleLive(ctx, article)) live.add(article._id);
+    const key = linkKey(article.blogArtifact?.canonicalUrl);
+    if (key) articleByLink.set(key, article._id);
+  }
+  const articlesFor = (keys: (string | null)[]) => [...new Set(keys.flatMap((key) => (key && articleByLink.get(key)) || []))];
+  return { articles, live, articlesFor };
+}
+type Library = Awaited<ReturnType<typeof readArticles>>;
+
 async function seriesPlaces(ctx: Reader, post: Post) {
   const links = await ctx.db
     .query("seriesPostLinks")
@@ -108,27 +136,24 @@ export async function loadFeed(
   ctx: Reader, userId: string, brandId: BrandId, timezone?: string,
   /** Read this post too, however old it is. */
   also?: Id<"v2Posts"> | null,
+  /** The articles to look for, when they are known already. */
+  library?: Library,
 ) {
   const now = Date.now();
   const membership = await requireBrandAccess(ctx, userId, brandId);
-  const [{ account, lapsed, foreign, route, destination }, saved, mine] = await Promise.all([
+  const [{ articles, live, articlesFor }, { account, lapsed, foreign, route, destination }, saved, mine] = await Promise.all([
+    library ?? readArticles(ctx, userId, brandId),
     feedAccount(ctx, userId, brandId),
     readCadence(ctx, userId, brandId),
     ctx.db.query("v2Posts").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).collect(),
   ]);
   const sendable = route.kind === "brand-route" && route.routable && !foreign;
-  const cadence: FeedCadence = saved?.cadence ?? {
-    ...defaultCadence, perWeek: sendable ? FIRST_RHYTHM[brandId] ?? 0 : 0, timezone: timezone ?? "UTC",
+  // The personal profile is posted to by hand, so there it is enough that the account is known.
+  const ready = marksArticles(brandId) ? account !== null : sendable;
+  const cadence: FeedCadence = {
+    ...(saved?.cadence ?? { ...defaultCadence, ...((ready && FIRST_RHYTHM[brandId]) || { perWeek: 0 }), timezone: timezone ?? "UTC" }),
+    ...(AVOID[brandId] ? { avoid: AVOID[brandId] } : {}),
   };
-  const articles = new Map(mine.filter((post) => post.channelId === "corvo-blog").map((post) => [post._id, post]));
-  const live = new Set<string>();
-  const articleByLink = new Map<string, Id<"v2Posts">>();
-  for (const article of articles.values()) {
-    if (await articleLive(ctx, article)) live.add(article._id);
-    const key = linkKey(article.blogArtifact?.canonicalUrl);
-    if (key) articleByLink.set(key, article._id);
-  }
-  const articlesFor = (keys: (string | null)[]) => [...new Set(keys.flatMap((key) => (key && articleByLink.get(key)) || []))];
 
   const { rows: recent, receipts, copies, complete: compared } = await recentCopies(ctx, userId, brandId, account);
   const known = await matchMarked(ctx, receipts, recent, account, cadence.timezone);
@@ -231,12 +256,13 @@ export const moveVersion = (feed: Feed, { post, intent, series, articles }: Feed
 
 /** What holds a day, as marks on the calendar. */
 export function feedItems(feed: Feed, skip: ReadonlySet<string> = new Set()): FeedItem[] {
+  const aside = (articles: readonly unknown[]) => (marksArticles(feed.brandId) && !articles.length ? { aside: true } : {});
   return [
-    ...feed.entries.flatMap(({ post, place }) => {
+    ...feed.entries.flatMap(({ post, place, articles }) => {
       const state = skip.has(post._id) ? null : feedState(place);
-      return state ? [{ id: post._id as string, at: place.at!, state }] : [];
+      return state ? [{ id: post._id as string, at: place.at!, state, ...aside(articles) }] : [];
     }),
-    ...feed.history.map((row) => ({ id: row._id as string, at: row.sentAt, state: "covered" as const })),
+    ...feed.history.map((row) => ({ id: row._id as string, at: row.sentAt, state: "covered" as const, ...aside(feed.articlesFor(historyLinkKeys(row))) })),
   ];
 }
 
@@ -256,9 +282,21 @@ export function promotions(feed: Feed, skip: ReadonlySet<string> = new Set()): P
       at !== null && !skip.has(post._id) && (wasSent(status) ||
         // What the list hides gets no date any more, but it can be out all the same.
         (place.status !== "hidden" && (status === "not-confirmed" || status === "confirmed" || (status === "failed" && at > feed.now))))
-        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, unsure: at <= feed.now && status !== "live" })) : []),
+        ? articles.map((articleId) => ({ articleId, at, repeat: post.repeatsArticle, campaign: post.joinsCampaign, unsure: at <= feed.now && status !== "live" })) : []),
     ...feed.out.flatMap((row) => feed.articlesFor(historyLinkKeys(row)).map((articleId) => ({ articleId, at: row.sentAt }))),
   ];
+}
+
+/**
+ * The same, for this person's other account that posts about the same articles.
+ * That account can hold more posts than are read at once. The ones nearest to
+ * now are read first, and only those are close to a day that gets planned.
+ */
+export async function promotionsElsewhere(ctx: Reader, feed: Feed): Promise<Promotion[]> {
+  const other = otherAccounts[feed.brandId]?.brandId;
+  if (!other || !(await isMember(ctx, feed.userId, other))) return [];
+  const there = await loadFeed(ctx, feed.userId, other, feed.cadence.timezone, null, feed);
+  return promotions(there).map(({ articleId, at, campaign }) => ({ articleId, at, campaign, elsewhere: true }));
 }
 
 export const feedDay = (feed: Feed, at: number) => localDay(at, feed.cadence.timezone);

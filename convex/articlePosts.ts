@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { campaignDraftingCredential } from "../lib/campaignDrafting";
+import { otherAccounts } from "../lib/feed/accounts";
 import { articleSections, plainText, topicWords, usedShares } from "../lib/feed/angles";
 import {
   checkNewPost, likeness, newPostBody, NOTE_LENGTH, problemWords, withArticleLink, type Start,
@@ -17,7 +18,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { hasGrant } from "./accessGrants";
 import { audit, brandIdValidator, requireUserId, type BrandId } from "./campaignAccess";
-import { feedDay, feedItems, loadFeed, promotions, wasSent, type Feed, type FeedEntry } from "./feedModel";
+import { feedDay, feedItems, loadFeed, promotions, promotionsElsewhere, wasSent, type Feed, type FeedEntry } from "./feedModel";
 import { startValidator } from "./feedTables";
 import { createCanonicalPost } from "./publishing";
 import { sha256 } from "./queueDispatch";
@@ -136,13 +137,16 @@ async function startOf(ctx: Reader, feed: Feed, article: Post, start: Run["start
 }
 
 /** Why this article gets no post on that day, or when exactly it would go out. */
-function placeOn(feed: Feed, articleId: Id<"v2Posts">, day: string): { at: number } | { problem: string } {
+async function placeOn(ctx: Reader, feed: Feed, { articleId, campaign }: Pick<Run, "articleId" | "campaign">, day: string): Promise<{ at: number } | { problem: string }> {
   const at = dueAt({ scheduledDate: day, scheduledTime: feed.cadence.time, timezone: feed.cadence.timezone });
   if (at === null || at <= feed.now) return { problem: "This day has passed. Choose another one." };
   if (feedItems(feed).some((item) => item.state !== "past" && feedDay(feed, item.at) === feedDay(feed, at)))
     return { problem: "Another post already goes out on that day." };
-  if (restHold({ kind: "promote", articleIds: [articleId] }, at, promotions(feed)) !== null)
+  const post = { kind: "promote" as const, articleIds: [articleId], campaign };
+  if (restHold(post, at, promotions(feed)) !== null)
     return { problem: "Another post about this article is less than 60 days from that day." };
+  if (restHold(post, at, await promotionsElsewhere(ctx, feed)) !== null)
+    return { problem: `There is a post about this article on ${otherAccounts[feed.brandId]!.name} less than two weeks from that day. Choose another day, or say that the two belong together.` };
   return { at };
 }
 
@@ -198,6 +202,8 @@ const requestArgs = {
   brandId: brandIdValidator, articleId: v.id("v2Posts"), start: startValidator, note: v.string(),
   /** Without one, the draft waits for a day. */
   day: v.optional(v.string()),
+  /** It goes together with a post about the same article on the owner's other account. */
+  campaign: v.optional(v.boolean()),
   timezone: v.optional(v.string()),
   /** One click, for good. Asking again with it gives the same result and is never paid for twice. */
   requestId: v.string(),
@@ -221,17 +227,17 @@ export const claim = internalMutation({
     const note = args.note.trim();
     if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
     const { feed, voice, service, from, snapshot } = await material(ctx, userId, { ...args, note });
-    const place = args.day === undefined ? null : placeOn(feed, args.articleId, args.day);
+    const place = args.day === undefined ? null : await placeOn(ctx, feed, args, args.day);
     if (place && "problem" in place) throw refuse(place.problem);
     const over = overLimit(spending(runs, CALLS), COSTS);
     if (over) throw refuse(over);
     const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
     if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
     for (const run of runs.drafts) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
-    const { brandId, articleId, start, day, timezone, requestId } = args;
+    const { brandId, articleId, start, day, campaign, timezone, requestId } = args;
     const runId = await ctx.db.insert("articlePostRuns", {
       userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: oneCall(), calls: 1,
-      ...(day === undefined ? {} : { day }), ...(timezone === undefined ? {} : { timezone }),
+      ...(day === undefined ? {} : { day }), ...(campaign ? { campaign } : {}), ...(timezone === undefined ? {} : { timezone }),
     });
     return { runId, body };
   },
@@ -265,7 +271,7 @@ export const check = internalMutation({
     const now = await current(ctx, runId);
     if (now.refused !== undefined) return end(ctx, now.run, now.refused);
     const { run, from, voice, service } = now;
-    const checked = checkNewPost(value, from);
+    const checked = checkNewPost(value, { ...from, brandId: run.brandId });
     const last = run.calls >= CALLS;
     if (!checked.ok && last) return end(ctx, run, `${problemWords(checked)} Nothing was saved. Try again.`);
     const findings = checked.ok ? detect(checked.content, { brand: run.brandId }).filter(({ severity }) => severity !== "note") : [];
@@ -287,10 +293,11 @@ export const store = internalMutation({
     const { userId, brandId, articleId, start } = run;
     const { content: revised, humanizer } = reviewRevision({ content, citations: [] }, edited, brandId, []);
     // An edit that breaks a rule is dropped. The draft before it was already good.
-    const checked = [checkNewPost({ content: revised }, from), checkNewPost({ content }, from)].find((one) => one.ok);
+    const checks = [revised, content].map((text) => checkNewPost({ content: text }, { ...from, brandId }));
+    const checked = checks.find((one) => one.ok);
     if (!checked?.ok) return end(ctx, run, "The draft could not be used. Nothing was saved. Try again.");
     // It is paid for, so a day that was taken meanwhile does not throw it away.
-    const dated = run.day !== undefined && "at" in placeOn(feed, articleId, run.day);
+    const dated = run.day !== undefined && "at" in (await placeOn(ctx, feed, run, run.day));
     const { postId } = await createCanonicalPost(ctx, userId, {
       brandId, channelId: "linkedin", title: firstLine(checked.content), content: withArticleLink(checked.content, url), timezone: feed.cadence.timezone,
       ...(dated ? { scheduledDate: run.day, scheduledTime: feed.cadence.time } : {}),
@@ -299,7 +306,8 @@ export const store = internalMutation({
     await ctx.db.patch(postId, {
       companionLink: { articlePostId: articleId, placement: "body", canonicalUrl: url, resolvedPlacement: "body" },
       repeatsArticle: true,
-      ...(checked.content === revised ? { humanizer } : {}),
+      ...(run.campaign ? { joinsCampaign: true } : {}),
+      ...(checked === checks[0] ? { humanizer } : {}),
     });
     if (start.kind === "idea") {
       await ctx.db.insert("capturedIdeaV2PostLinks", { ideaId: start.ideaId, postId, userId, brandId, channelId: "linkedin", createdAt: feed.now });
@@ -325,10 +333,10 @@ export const orders = query({
     const runs = await ctx.db.query("articlePostRuns").withIndex("by_user_and_start", (q) => q.eq("userId", userId).gte("startedAt", now - TOLD_FOR))
       .order("desc").filter((q) => q.neq(q.field("closed"), true)).take(50);
     return Promise.all(runs.map(async (run) => {
-      const { brandId, articleId, start, note, day, timezone, requestId } = run;
+      const { brandId, articleId, start, note, day, campaign, timezone, requestId } = run;
       const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
         : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };
-      return { args: { brandId, articleId, start, note, day, timezone, requestId }, title: (await ctx.db.get(articleId))?.title ?? "an article", ...outcome };
+      return { args: { brandId, articleId, start, note, day, campaign, timezone, requestId }, title: (await ctx.db.get(articleId))?.title ?? "an article", ...outcome };
     }));
   },
 });

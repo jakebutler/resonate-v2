@@ -35,8 +35,21 @@ it.each(["Here's the kicker: the cache was cold.", "Here's the thing. Builds wer
 it("makes inflated significance, promotion and chatbot artifacts must-remove for Corvo only", () => {
   for (const text of ["It plays a pivotal role.", "A revolutionary runner.", "Great question! Builds lag."]) {
     expect(detect(text, corvo).some(f => f.strict)).toBe(true);
-    expect(detect(text, { brand: "personal" }).some(f => f.strict)).toBe(false);
+    expect(detect(text, { brand: "lower-db" }).some(f => f.strict)).toBe(false);
   }
+});
+
+it("keeps the banned words out of drafts for the personal profile too, and stops nothing its author types", () => {
+  const personal = { brand: "personal" };
+  for (const text of ["We leverage queues.", "A pivotal sprint.", "A game-changer for the harbor."]) {
+    expect(detect(text, personal).filter(f => f.strict)).toHaveLength(1);
+    expect(corvoWritingIssue("personal", text)).toMatchObject({ blocks: false });
+  }
+  expect(detect("A robust cache. Here's the kicker: it was cold.", personal).some(f => f.strict)).toBe(false);
+  const draft = { content: "We leverage queues at the harbor, and the boats leave on time.", citations: [] };
+  const edit = (text: string, before: string, after: string) => reviewRevision(draft, { text, changes: [{ ruleId: "personal-banned", before, after }] }, "personal", []).content;
+  expect(edit("We rely on queues at the harbor, and the boats leave on time.", "leverage", "rely on")).toBe("We rely on queues at the harbor, and the boats leave on time.");
+  expect(edit("We delve in queues at the harbor, and the boats leave on time.", "leverage", "delve in")).toBe(draft.content);
 });
 
 it("flags a contrastive reframe as an opener but only notes it mid-piece", () => {

@@ -277,6 +277,7 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
+      {byHand && /https?:\/\//.test(found.text) && <p className="text-rs-sm text-rs-ink-muted">Once you paste this, LinkedIn adds a preview card for the link. Remove the card, and leave the link in the text.</p>}
       {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel}

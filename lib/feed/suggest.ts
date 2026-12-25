@@ -9,6 +9,10 @@ export type Promotion = {
   repeat?: boolean;
   /** It was sent, but nobody has seen it published. It keeps its distance and is never called the last post. */
   unsure?: boolean;
+  /** On the same person's other account. It keeps two weeks, and says nothing about when this account last did it. */
+  elsewhere?: boolean;
+  /** The owner said that it goes together with what the other account posts about the article. */
+  campaign?: boolean;
 };
 export type Candidate = {
   id: string;
@@ -19,6 +23,8 @@ export type Candidate = {
   approved: boolean;
   /** Written to promote an article once more, so it keeps the long distance to its other posts. */
   repeat?: boolean;
+  /** It goes together with what the other account posts about the article, so the two need no distance. */
+  campaign?: boolean;
   /** The missed date, the day an undated post was written, or the day the article went live. */
   at: number;
 };
@@ -38,23 +44,26 @@ const rank = { missed: 0, undated: 1, promote: 2 } as const;
 
 function lastBefore(promotions: readonly Promotion[], { articleIds }: Pick<Candidate, "articleIds">, at: number) {
   return promotions
-    .filter((p) => !p.unsure && articleIds.includes(p.articleId) && p.at <= at)
+    .filter((p) => !p.unsure && !p.elsewhere && articleIds.includes(p.articleId) && p.at <= at)
     .reduce<number | null>((latest, p) => (latest === null || p.at > latest ? p.at : latest), null);
 }
 
 /**
  * Null when its articles are rested enough on that day, otherwise the first day
- * they will be. The long rest counts when either of two posts is a repeat.
+ * they will be. The long rest counts when either of two posts is a repeat on
+ * the same account. Two accounts keep the short one, unless their posts belong together.
  */
 export function restHold(
-  candidate: Pick<Candidate, "kind" | "articleIds" | "repeat">,
+  candidate: Pick<Candidate, "kind" | "articleIds" | "repeat" | "campaign">,
   at: number,
   promotions: readonly Promotion[],
 ): number | null {
-  const rest = ({ repeat }: Promotion) => (repeat || candidate.kind === "promote" || candidate.repeat ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
+  const rest = ({ repeat, elsewhere }: Promotion) =>
+    (!elsewhere && (repeat || candidate.kind === "promote" || candidate.repeat) ? REPEAT_REST_DAYS : ORIGINAL_REST_DAYS) * DAY;
+  const together = (p: Promotion) => p.elsewhere && (p.campaign || candidate.campaign);
   // Look both ways: a post already dated for next week counts too. The half day
   // of slack keeps another time of day, or a clock change, from adding a day.
-  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && Math.abs(p.at - at) < rest(p) - DAY / 2);
+  const near = promotions.filter((p) => candidate.articleIds.includes(p.articleId) && !together(p) && Math.abs(p.at - at) < rest(p) - DAY / 2);
   return near.length ? Math.max(...near.map((p) => p.at + rest(p))) : null;
 }
 

@@ -33,3 +33,14 @@ it.each<[string, object, object?]>([
   Object.assign(fx.answers, answers);
   expect(link(over)).toBeNull();
 });
+
+it("says what counts for the rhythm of the personal profile", () => {
+  const rhythm = (brandId: "corvo" | "personal") => {
+    const ui = render(<FeedAccount brandId={brandId} page={{ ...page, cadence: { ...page.cadence, perWeek: 1, weekdays: [3, 4] } }} onForm={() => {}} />);
+    const text = screen.getByText(/^1 post a week/).textContent;
+    ui.unmount();
+    return text;
+  };
+  expect(rhythm("personal")).toBe("1 post a week, on Wednesday or Thursday at 9:00 AM (UTC time). Only posts about an article count here. Whatever else you post is extra.");
+  expect(rhythm("corvo")).toBe("1 post a week, on Wednesday or Thursday at 9:00 AM (UTC time).");
+});

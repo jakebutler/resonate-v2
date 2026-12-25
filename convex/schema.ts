@@ -301,6 +301,8 @@ export default defineSchema({
     companionLink:v.optional(companionLinkValidator),
     /** Written to promote an article once more. It keeps 60 days to every other post about it. */
     repeatsArticle:v.optional(v.boolean()),
+    /** The owner said it goes together with what their other account posts about its article. */
+    joinsCampaign:v.optional(v.boolean()),
     destinationReview:v.optional(v.object({identity:v.string(),fingerprint:v.string(),schedule:v.string(),checkedAt:v.number(),actor:v.string()})),
     status: v2PostStatus,
     approvalState: v2ApprovalState,
