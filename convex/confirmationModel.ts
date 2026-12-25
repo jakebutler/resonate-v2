@@ -91,6 +91,7 @@ async function linkedForSending(ctx: Reader, userId: string, post: Post) {
 }
 
 const OFF = "Resonate does not send by itself at the moment.";
+const PAUSED = "Your own limit for this account is 0, so nothing goes to Buffer.";
 /** Why this post cannot wait in line for a free place, or null. Everything else about it was checked before. */
 export async function waitProblem(ctx: Reader, userId: string, post: Post): Promise<string | null> {
   if (!topUpsOn()) return OFF;
@@ -128,7 +129,7 @@ export async function openConfirmations(ctx: Reader, userId: string, brandId: Br
     if (!row) return null;
     const state = confirmationState(row, await confirmedVersion(ctx, post, await reviewInputs(ctx, post, capacity)), Date.now());
     if (state.code === "changed") return { row, hold: null, changed: state.what };
-    const sentence = topUpsOn() ? over[state.code] : OFF;
+    const sentence = topUpsOn() ? over[state.code] ?? (capacity?.constraint?.channelLimit === 0 ? PAUSED : null) : OFF;
     return { row, changed: null, hold: sentence ? { check: state.code, sentence } : row.held ?? null };
   };
 }

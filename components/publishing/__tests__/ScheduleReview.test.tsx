@@ -273,6 +273,23 @@ describe("a full queue", () => {
     expect(fx.back).toHaveBeenCalledExactlyOnceWith({ postId });
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
+  it("does not go on promising what was taken back in another tab", async () => {
+    fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });
+    const ui = show(); const again = () => ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(answer)).toBeVisible();
+    again();
+    expect(screen.getByText(answer)).toBeVisible();
+    now(full); again();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText("This is not confirmed any more, so it does not go out by itself.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+  it("says that it was confirmed when a place has just come free", async () => {
+    now({ ...ready, confirmed: true }); show();
+    expect(await screen.findByText("You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm and schedule" })).toBeEnabled();
+  });
   it("shows why it is not taken, and lets the owner read it again", async () => {
     fx.ahead.mockResolvedValue({ outcome: "stale-review", sentence: "", changed: ["text"] }); show();
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));

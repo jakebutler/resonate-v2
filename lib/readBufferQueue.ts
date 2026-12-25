@@ -4,12 +4,13 @@ import {
 } from "./providerAdapters";
 import { destinationIdentity, type BufferDestination } from "./bufferContracts";
 import type { QueueObservation } from "./queueCapacity";
-/** Organization-wide pagination includes manual/external posts and other channels. */
+/**
+ * Organization-wide pagination includes manual/external posts and other channels.
+ * Of this one account it also keeps what the posts say, so that none is sent twice.
+ */
 export async function readBufferQueue(
   destination: BufferDestination,
   context: ProviderAdapterContext,
-  /** Also what the posts of this one account say. */
-  withTexts = false,
 ): Promise<QueueObservation> {
   const observation: QueueObservation = {
     identity: destinationIdentity(destination),
@@ -50,7 +51,7 @@ export async function readBufferQueue(
     const seen = new Set<string>();
     for (let page = 0; page < 20; page++) {
       const result = await client.graphql(
-        `query BufferQueue($input: PostsInput!, $after:String) { posts(first:50,after:$after,input:$input) { edges { node { id channelId status dueAt${withTexts ? " text" : ""} } } pageInfo { hasNextPage endCursor } } }`,
+        `query BufferQueue($input: PostsInput!, $after:String) { posts(first:50,after:$after,input:$input) { edges { node { id channelId status dueAt text } } pageInfo { hasNextPage endCursor } } }`,
         {
           input: {
             organizationId: destination.organizationId,
@@ -100,7 +101,7 @@ export async function readBufferQueue(
           status: String(node.status),
           ...(typeof node.dueAt === "string" ? { dueAt: node.dueAt } : {}),
           // One with only an image has no text, and that is known too.
-          ...(withTexts && node.channelId === destination.channelId && (typeof node.text === "string" || node.text === null) ? { text: node.text ?? "" } : {}),
+          ...(node.channelId === destination.channelId && (typeof node.text === "string" || node.text === null) ? { text: node.text ?? "" } : {}),
         });
       }
       if (!posts.pageInfo.hasNextPage) {

@@ -75,7 +75,7 @@ async function send(ctx: ActionCtx, { accountId, userId }: Account, progress: Pr
     let moved = false, stopped = false;
     const beforeClaim = async () => {
       // The import and other posts came after the count. Whatever the owner did in Buffer meanwhile counts too.
-      const now = await readBufferQueue(destination, bufferAdapterContext(budget), true);
+      const now = await readBufferQueue(destination, bufferAdapterContext(budget));
       // What this run sent is no surprise, as long as it still says the same.
       for (const post of now.providerPosts)
         if (!known.has(post.id) && sent.has(post.id) && sameWriting(post.text, sent.get(post.id))) known.set(post.id, print(post));

@@ -169,7 +169,8 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 - Taking a confirmation back also stops a sending that the owner started by hand and that is still uploading images: what they reviewed no longer holds, and they read it again. A second tab that still shows the review from before cannot confirm it either.
 - A post that Buffer refused once and that was confirmed again counts as missed when its time passes without another try. The owner hears about that too, because the first email was about something else.
 - A post that went out with only an image has no words. It is known to have none, and it stops nothing.
-- What the waiting posts say is only read in these runs, and only kept for the account itself.
+- What the waiting posts say is read with every count, in the same request, and only kept for the account itself. So a post that looks like one in Buffer is not sent by hand either: the review names it, and the same question is asked again up to the last step before the request. Automatic sending held such a post before, and "Review it again" could still send it.
+- With an own limit of 0, confirmed posts are shown as held and cover no day.
 - A reservation takes a place from others, but does not count as a free one for its own post any more when the queue is full. With a reservation of its own a post only needs one free place in Buffer, whatever others have reserved.
 - An image that Buffer refused is tried again once a day, because the refusal can be about Buffer and not about the image.
 - An email about a confirmed post that cannot go comes two days before, and once more on its last day.

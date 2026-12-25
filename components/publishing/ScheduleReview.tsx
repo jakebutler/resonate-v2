@@ -125,6 +125,8 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const [taken, setTaken] = useState<string>();
+  /** The confirmation from this review was seen to stand. It can be taken back elsewhere, or end with a change. */
+  const [stood, setStood] = useState(false);
   const preparing = useRef(false);
   const preparedOnce = useRef(false);
   const inFlight = useRef(false);
@@ -185,6 +187,11 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
   const currentAvailable = current && !(current instanceof Error);
   const reviewCurrent = Boolean(currentAvailable && confirmable(current) && current.reviewed && prepared?.reviewed === current.reviewed && !recovery);
+  const standing = Boolean(currentAvailable && current.confirmed);
+  if (currentAvailable && standing !== stood && result?.outcome === "waiting" && !busy) {
+    setStood(standing);
+    if (stood) setResult({ outcome: "refused", sentence: "This is not confirmed any more, so it does not go out by itself." });
+  }
   // As things are now: a place can have come free, or have been taken, since this was opened.
   const waits = reviewCurrent && currentAvailable && !current.ready;
   const confirmName = waits ? "Confirm" : "Confirm and schedule";
@@ -302,7 +309,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     body = <><Notice tone="success">You confirmed this. Resonate sends it to Buffer as soon as a place is free.</Notice><ReviewText preview={prepared.preview} given /></>;
     controls = <><Button onClick={onClose}>Done</Button><Button variant="secondary" disabled={busy} onClick={() => void changeMind()}>Take it back</Button></>;
   } else if (prepared) {
-    body = <>{waits && <Notice>No place in Buffer is free now. Confirm this, and Resonate sends it there as soon as there is one. If none is free before its time, it will not go out.</Notice>}<ReviewText preview={prepared.preview} /></>;
+    body = <>{waits && <Notice>No place in Buffer is free now. Confirm this, and Resonate sends it there as soon as there is one. If none is free before its time, it will not go out.</Notice>}
+      {!waits && standing && <Notice>You confirmed this already, and a place in Buffer is free now. Resonate sends it there soon. You can also do it yourself now.</Notice>}
+      <ReviewText preview={prepared.preview} /></>;
     controls = <><Button disabled={busy || !prepared.preview} onClick={() => void confirmReview()}>{confirmName}</Button>{cancel}</>;
   } else {
     body = <Notice>Checking the account and its free slots…</Notice>; controls = cancel;

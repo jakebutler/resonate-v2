@@ -67,6 +67,8 @@ function postRow(feed: Feed, entry: FeedEntry) {
     question: question?.id ?? null,
     /** Why a confirmed post cannot go out as it is. */
     hold: place.status === "confirmed" ? entry.confirmation?.hold?.sentence ?? null : null,
+    /** Nothing can solve that any more, but another date. */
+    tooLate: place.status === "confirmed" && entry.confirmation?.hold?.check === "too-late",
     /** What changed after it was confirmed, so that it has to be confirmed again. */
     changed: place.status === "confirmed" ? null : entry.confirmation?.changed as string[] | undefined ?? null,
     canMove: feed.membership.role !== "viewer" && moveHold(entry) === null,
