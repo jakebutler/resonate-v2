@@ -451,7 +451,7 @@ export async function refreshDestinationFor(
 /** Read-only capacity observation. The same provider budget/backoff applies. */
 export async function refreshCapacityFor(
   ctx: ActionCtx, target: RefreshTarget, userId: string, budget: BufferRequestBudget = { remaining: 22 },
-  /** For a run that has just checked the account. It also reads what the waiting posts say, to compare them. */
+  /** For a run that has just checked the account, and goes on with what was counted. */
   topUp = false,
 ): Promise<CapacityResult> {
   const { route, row } = await ctx.runQuery(internal.bufferDestinations.authorized, { ...target, userId });
@@ -491,7 +491,7 @@ export async function refreshCapacityFor(
         return { complete: false, reason: hold };
       }
     }
-    const observation = await readBufferQueue(row.destination, context, topUp);
+    const observation = await readBufferQueue(row.destination, context);
     if (!observation.complete) return { complete: false, reason: failure };
     if (observation.organizationLimit === undefined) {
       await ctx.runMutation(internal.queuePlanning.record, {

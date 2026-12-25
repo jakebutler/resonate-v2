@@ -1,11 +1,10 @@
 import { v } from "convex/values";
 import { localDay } from "../lib/cadence";
-import { samePost, sameWriting, textPrint } from "../lib/feed/alreadyPosted";
-import { likelyFree, type QueueObservation } from "../lib/queueCapacity";
+import { likelyFree } from "../lib/queueCapacity";
 import { dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { brandTarget, readPublishRoute } from "./bufferDestinations";
+import { brandTarget } from "./bufferDestinations";
 import { topUpsOn } from "./bufferLiveChecks";
 import { brandIdValidator } from "./campaignAccess";
 import { confirmationState, confirmedVersion, MOST_OPEN, waitProblem, type Confirmation } from "./confirmationModel";
@@ -13,6 +12,7 @@ import { stillLinked } from "./linkedInLink";
 import { loadComparison, sentText } from "./publicationHold";
 import { readPublishReadiness } from "./publishReadiness";
 import { reviewInputs } from "./publishReview";
+import { lastCount, queuedIn, twinIn } from "./queuedCopies";
 import { queueCapacity } from "./queuePlanning";
 
 type Reader = QueryCtx | MutationCtx;
@@ -35,38 +35,18 @@ const ACCOUNT_CHECKS: ReadonlySet<string> = new Set([
 /** Only Buffer can say that these are over. Until it is asked again they stay. */
 const FROM_BUFFER: ReadonlySet<string> = new Set(["same-day", "in-buffer", "capacity", "image"]);
 
-/**
- * What waits in Buffer on this account, as it reads there now. `ours` came from
- * Resonate. One that was not changed in Buffer is compared with the other posts
- * already, with what the owner said about it, so that is not done again here.
- * Another link or hashtag is a change too: two posts can differ in nothing else.
- */
-async function queuedNow(ctx: Reader, row: QueueObservation["providerPosts"][number]) {
-  const state = await ctx.db.query("v2ProviderStates").withIndex("by_provider_post", (q) =>
-    q.eq("providerId", "buffer").eq("providerPostId", row.id)).first();
-  const attempt = state?.lastAttemptId ? await ctx.db.get(state.lastAttemptId) : null;
-  return {
-    dueAt: row.dueAt, ours: state !== null, print: row.text === undefined ? null : textPrint(row.text),
-    compared: attempt !== null && sameWriting(row.text, attempt.submissionSnapshot.content),
-  };
-}
-
 /** Everything that is the same for all posts of one account. Read once, because the comparison is large. */
 async function accountNow(ctx: Reader, account: Doc<"linkedInAccounts">) {
   const { userId, brandId } = account;
-  const [capacity, comparison, counts, rows, { row: destination }] = await Promise.all([
+  const [capacity, comparison, rows, { count, destination }] = await Promise.all([
     queueCapacity(ctx, brandTarget(userId, brandId)),
     loadComparison(ctx, userId, brandId),
-    ctx.db.query("queueObservations").withIndex("by_user_and_brand", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").take(10),
     ctx.db.query("sendConfirmations").withIndex("by_account_and_time", (q) =>
       q.eq("userId", userId).eq("brandId", brandId).gt("dueAt", Date.now())).take(MOST_OPEN),
-    readPublishRoute(ctx, brandTarget(userId, brandId)),
+    lastCount(ctx, userId, brandId),
   ]);
-  const count = counts.find(({ identity, observation }) => observation.complete && identity === capacity.snapshot?.identity)?.observation;
-  const queued = await Promise.all((count?.providerPosts ?? [])
-    .filter(({ channelId }) => channelId === account.channelId).map((row) => queuedNow(ctx, row)));
   return {
-    capacity, comparison, count, queued, destination,
+    capacity, comparison, count, destination, queued: await queuedIn(ctx, count, account.channelId),
     open: rows.filter((row) => row.attemptId === undefined && row.takenBackAt === undefined),
     usable: !comparison.foreign && !comparison.lapsed && comparison.complete,
   };
@@ -80,11 +60,10 @@ function inBuffer(post: Post, { count, queued }: AccountNow, before: Held | null
   const day = localDay(dueAt(post)!, post.timezone);
   if (queued.some((row) => !row.ours && row.dueAt && localDay(Date.parse(row.dueAt), post.timezone) === day))
     return { check: "same-day", sentence: "Buffer already has another post for that day, which did not come from Resonate." };
-  // A count that somebody asked for on the page does not say what the posts are about.
+  // An older count does not say what the posts are about.
   if (queued.some(({ print }) => !print)) return still("in-buffer");
-  const print = textPrint(sentText(post));
-  const twin = queued.find((row) => !row.compared && samePost(print, row.print!));
-  return twin ? { check: "in-buffer", sentence: `Buffer already has a post that looks like this one, which ${twin.ours ? "was changed there" : "did not come from Resonate"}.` } : null;
+  const sentence = twinIn(post, queued);
+  return sentence ? { check: "in-buffer", sentence } : null;
 }
 
 type Judgement =

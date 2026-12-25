@@ -8,6 +8,7 @@ import { brandTarget, readPublishRoute } from "./bufferDestinations";
 import { historyRows } from "./linkedInHistory";
 import { linkedInLink, OTHER_ACCOUNT } from "./linkedInLink";
 import { manualPublication, resolveReceipt, type Receipt } from "./markedByHand";
+import { lastCount, queuedIn, twinIn } from "./queuedCopies";
 import { sha256 } from "./queueDispatch";
 import { provenStop } from "./sendRecovery";
 
@@ -37,6 +38,7 @@ const YEAR_MS = 365 * 86_400_000;
 export type PublicationHold =
   | { code: "published"; at: number; url?: string }
   | { code: "asked"; match: PublishedCopy }
+  | { code: "in-buffer"; sentence: string }
   | { code: "link-again" }
   | { code: "other-account" }
   | { code: "too-many" };
@@ -194,12 +196,18 @@ export async function publicationHold(ctx: Reader, post: Post, shared?: Comparis
   if (lapsed) return { code: "link-again" };
   if (!complete) return { code: "too-many" };
   const match = await unansweredMatch(ctx, post, copies);
-  return match ? { code: "asked", match } : null;
+  if (match) return { code: "asked", match };
+  // Automatic sending looks at this itself, for all of its posts at once.
+  if (shared) return null;
+  const { count, destination } = await lastCount(ctx, post.userId, post.brandId);
+  const sentence = twinIn(post, await queuedIn(ctx, count, destination?.destination?.channelId));
+  return sentence ? { code: "in-buffer", sentence: `${sentence} Change one of them, or take the other one out of Buffer.` } : null;
 }
 
 const messages = {
   published: "This post is marked as already published on LinkedIn.",
   asked: "This looks like a post that is already out or on its way. Open its schedule review and say whether it is the same one.",
+  "in-buffer": "Buffer already has a post that looks like this one. Review this one again.",
   "too-many": "There are too many recent posts on this account to check this one for repeats, so it cannot be sent.",
   "other-account": OTHER_ACCOUNT,
   "link-again": "The LinkedIn account behind this brand changed. It has to be linked again before anything can be sent.",

@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 15:53:46 PST
+Last updated: 12/24/2026 16:17:14 PST
 
 ## State
 
@@ -16,24 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
+- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
 
 ## Recent Commits
 
+- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
+- 25d2bb1 fix(queue): say what a day really waits for, and keep one main button in the panel
 - 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
 - 8f7ad73 fix(queue): also notice when a post that was just sent is edited in Buffer
 - 429d6d4 Merge feat/send-confirmations into feat/confirm-ahead-screen, with stronger tests for the article check
-- 031a2b1 Merge main into feat/send-confirmations
-- b54639d Merge pull request #399 from jakebutler/fix/check-article-in-review
 
 ## Local Working Tree
 
-- M  components/feed/FeedAnswer.tsx
-- M  components/feed/PostPanel.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  e2e/queue.spec.ts
-- M  lib/feed/__tests__/words.test.ts
-- M  lib/feed/words.ts
+- M  tests/setup.ts
+- M  vitest.config.ts
 
 ## Next Agent Pickup
 

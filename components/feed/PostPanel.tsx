@@ -176,7 +176,7 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
       action={post.canEdit && <>
         <Button size="sm" variant="secondary" loading={back.busy} disabled={busy} onClick={undo}>Take it back</Button>
         {back.problem && <p role="alert" className="text-rs-sm text-rs-danger">{back.problem}</p>}</>}>
-      {held ? `${post.hold} Resonate keeps checking, and sends it once this is solved.`
+      {held ? `${post.hold} ${post.tooLate ? "Give it another date." : "Resonate keeps checking, and sends it once this is solved."}`
         : page.buffer?.topUps ? "This is confirmed. Resonate sends it to Buffer as soon as a place is free."
           : "This is confirmed, but Resonate does not send confirmed posts by itself now. Review it again once Buffer has room."}</Notice>}
     {/* Stays when there is nothing to compare, so that it knows what was compared before. */}

@@ -48,6 +48,7 @@ type CheckId =
   | "article"
   | "earlier-send"
   | "already-published"
+  | "in-buffer"
   | "service-wait"
   | "approval"
   | "account-review";
@@ -71,7 +72,7 @@ export type PublishReadiness = {
   ready: boolean;
   /** A full queue is the only thing in the way, and the post can wait for a free place. */
   waits?: boolean;
-  /** The owner confirmed exactly this already, and it waits. */
+  /** The owner confirmed exactly this already, and it waits. It can still do so when a place has just come free. */
   confirmed?: boolean;
   route: ShownRoute;
   checks: ReadinessCheck[];
@@ -385,7 +386,7 @@ export async function readPublishReadiness(
     capacityCheck(allocation, account, time),
     ...(post.companionLink || article ? [articleCheck(article)] : []),
     earlierCheck(earlier),
-    ...(published ? [fail(
+    ...(published?.code === "in-buffer" ? [fail("in-buffer", published.sentence, refreshCapacity)] : published ? [fail(
       "already-published",
       published.code === "asked" ? "This looks like a post that is already out or on its way." : publicationHoldMessage(published),
       action("feed.answer"),
@@ -421,15 +422,17 @@ export async function readPublishReadiness(
           },
   ];
   const open = checks.filter((c) => c.result === "fail" || c.result === "unknown");
-  const waits = !retry && open.length === 1 && open[0].id === "capacity" && allocation.full && !allocation.besides &&
-    (await waitProblem(ctx, person, post)) === null;
-  if (open.length && !waits) return { ready: false, route: shown, checks, recovery };
+  const full = !retry && open.length === 1 && open[0].id === "capacity" && allocation.full && !allocation.besides;
+  if (open.length && !full) return { ready: false, route: shown, checks, recovery };
+  const given = retry ? null : await confirmationFor(ctx, postId);
+  const waiting = (full || given !== null) && (await waitProblem(ctx, person, post)) === null;
+  if (full && !waiting) return { ready: false, route: shown, checks, recovery };
   const inputs = { intent, route, row, capacity, attempt: earlier.attempt };
-  const given = waits ? await confirmationFor(ctx, postId) : null;
-  const confirmed = given !== null && confirmationState(given, await confirmedVersion(ctx, post, inputs), Date.now()).code === "waiting";
+  const confirmed = waiting && given !== null && confirmationState(given, await confirmedVersion(ctx, post, inputs), Date.now()).code === "waiting";
   return {
-    ready: !waits,
-    ...(waits ? { waits, confirmed } : {}),
+    ready: !full,
+    ...(full ? { waits: true } : {}),
+    ...(full || confirmed ? { confirmed } : {}),
     recovery,
     route: shown,
     checks,
