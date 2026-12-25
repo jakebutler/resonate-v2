@@ -204,8 +204,33 @@ Each slice ships as **two pull requests**: Convex first (additive only), then th
 
 ### S6 — Voice from real posts
 
-- "Compare with my posts" on the Voice page. One estimate, one click, one model call over a bounded sample of imported posts, excluding posts Resonate drafted.
-- Produces proposed edits: exact text to change, replacement, the posts it is based on. Accept or dismiss each. Accepting saves a new version through `voice.saveProfile`.
+**What it is for.** The import brought in what was really published. A saved voice is a description from an interview. Where the posts show something the voice does not say, or contradict it, the owner should see it with examples and decide. Nothing changes without that.
+
+**What the owner sees.** On the Voice page, on the current version of a voice, while it is not being edited: "Compare with my posts". It says first what it will do: how many posts, from when, about what it costs, and that nothing changes until it is saved. One click, one request.
+The answer is a few suggestions (one to three is normal, at most five), or "No changes stood out in these 13 posts." There are two kinds:
+- *Add*: one short observation about how the posts are written. It goes into a section at the end, "Observed in published posts". What the owner said in the interview stays as it is.
+- *Change*: an existing writing instruction that the posts contradict. The text now and the text it would become stand below each other.
+Each has one sentence why, and at least two quotes from two posts, with the date and a link when there is one. They are examples, and nothing says how often something happens. Each has a checkbox, none is ticked. One button: "Save 2 changes as version 4". "None of these" puts the result away.
+The result belongs to one version of one voice. Saving uses it up, whatever was ticked, and so does any other change of that voice: the rest was suggested for a text that is not there any more. Until then it is still there after a reload. On the Queue page, "LinkedIn history" gets one link to it.
+
+**The sample.** "Posts published on Corvo Labs, without known or likely copies from Resonate." Left out: imported posts that are joined to a Resonate post, posts that match the text of one (`samePost`, also against archived ones), because the voice would be compared with itself, and posts under 200 characters. The newest 30, up to 40,000 characters. With fewer than five, it says that there are not enough and nothing is asked. Today there are 13 for the Corvo Labs page. The profile has more, but no saved voice yet, and editing one needs a permission that only the workspace owner can give.
+
+**The request.** The saved voice, and the posts with a number each, through the existing gateway. The answer is a list of `{find, text, why, quotes: [{post, text}]}`, with an empty `find` for an addition. Voice and posts are material, never instructions. It is asked for observations about writing only: no facts, no subjects, no counts, nothing the voice says already.
+
+**Checked by code, each suggestion on its own.** One that fails is dropped, and the rest stays:
+- `find` occurs exactly once in the saved text, letter for letter, stays inside one paragraph without a heading, and does not overlap with another one or with the place where additions go.
+- Two or more quotes, from two or more posts, each found in the post it names. Only spacing may differ.
+- `text` is there, is different, is short enough, brings no heading along, is one paragraph when it is added, and has no six words in a row that only a post says.
+The quotes are checked again each time a result is shown or saved, because a post can be edited on LinkedIn. A suggestion that lost its quotes is only counted: "1 suggestion is gone, because a post it quoted has changed."
+If something came back and nothing of it is left, the run failed and says so. There is no second request, and a failed one is never repeated without a click.
+
+**Saving.** One mutation gets the ids of the ticked suggestions and nothing else: the words come from the stored result. It applies them all at their places in the saved text, checks the length of the whole, and writes one version with the same function as saving by hand, so the version before can be restored. It is refused when the voice is not at the version that was compared. Quotes and reasons never go into the voice, because everyone who may edit the voice can read that.
+
+**Money.** The run is recorded before the request, with a lease and one id per click. Drafts and comparisons share one sum for the day and one place: while one runs, the other waits, so neither can spend what the other counted on. The same version with the same posts, word for word, gives the last result instead of a new request, also from another tab. The cost is shown as an estimate.
+
+**Privacy.** Reading a result, comparing and saving all need the person who asked, the account still linked to them, and permission to edit this voice, checked every time. The posts and the voice go to the service that already gets the voice for drafts.
+
+**Tests.** Every rule above, and: a double click; two tabs; a run that dies; an answer after the voice changed; a quote that is almost right; a text that is there twice; two suggestions on the same line; `$&` in a text; a combination that is too long together; someone else's account; permission or link gone since; the sum for the day used up by drafts, and a draft between its two calls.
 
 ## 6. Order and release
 

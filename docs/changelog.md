@@ -7735,7 +7735,7 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 - feat/confirm-ahead-screen
 
-## 12/24/2026 16:29:13 PST
+## 12/24/2026 16:40:56 PST
 
 ### Summary
 
@@ -7743,27 +7743,33 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/feed/__tests__/FeedPage.test.tsx
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-- M	convex/__tests__/topUp.test.ts
-- M	convex/confirmationModel.ts
-- M	convex/publishReadiness.ts
+- A	convex/__tests__/voiceComparison.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/articlePosts.ts
+- M	convex/feedTables.ts
+- M	convex/voice.ts
+- A	convex/voiceComparison.ts
+- A	convex/writingRuns.ts
+- A	lib/__tests__/voiceComparison.test.ts
+- A	lib/voiceComparison.ts
 
 ### Working Tree Snapshot
 
-- M  components/feed/__tests__/FeedPage.test.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  convex/__tests__/topUp.test.ts
-- M  convex/confirmationModel.ts
-- M  convex/publishReadiness.ts
+- A  convex/__tests__/voiceComparison.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
+- M  convex/voice.ts
+- A  convex/voiceComparison.ts
+- A  convex/writingRuns.ts
+- A  lib/__tests__/voiceComparison.test.ts
+- A  lib/voiceComparison.ts
 
 ### Branch
 
-- fix/standing-confirmation
+- feat/voice-suggestions
 
-## 12/24/2026 16:40:28 PST
+## 12/24/2026 16:57:15 PST
 
 ### Summary
 
@@ -7771,23 +7777,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-- M	convex/__tests__/topUp.test.ts
-- M	convex/confirmationModel.ts
+- M	convex/__tests__/voiceComparison.test.ts
+- M	convex/feedTables.ts
+- M	convex/voiceComparison.ts
+- M	lib/__tests__/voiceComparison.test.ts
+- M	lib/voiceComparison.ts
+- M	plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Working Tree Snapshot
 
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  convex/__tests__/topUp.test.ts
-- M  convex/confirmationModel.ts
+- M  convex/__tests__/voiceComparison.test.ts
+- M  convex/feedTables.ts
+- M  convex/voiceComparison.ts
+- M  lib/__tests__/voiceComparison.test.ts
+- M  lib/voiceComparison.ts
+- M  plans/2026-12-24-queue-keep-the-feed-full.md
 
 ### Branch
 
-- fix/standing-confirmation
+- feat/voice-suggestions
 
-## 12/24/2026 16:52:11 PST
+## 12/24/2026 17:08:20 PST
 
 ### Summary
 
@@ -7795,70 +7805,18 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 
 ### Staged Changes
 
-- M	components/__tests__/SeriesPostReview.test.tsx
-- M	components/publishing/PostDetail.tsx
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-- M	convex/__tests__/topUp.test.ts
-- M	convex/confirmationModel.ts
+- M	convex/__tests__/voiceComparison.test.ts
+- M	convex/voiceComparison.ts
+- M	lib/__tests__/voiceComparison.test.ts
+- M	lib/voiceComparison.ts
 
 ### Working Tree Snapshot
 
-- M  components/__tests__/SeriesPostReview.test.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-- M  convex/__tests__/topUp.test.ts
-- M  convex/confirmationModel.ts
+- M  convex/__tests__/voiceComparison.test.ts
+- M  convex/voiceComparison.ts
+- M  lib/__tests__/voiceComparison.test.ts
+- M  lib/voiceComparison.ts
 
 ### Branch
 
-- fix/standing-confirmation
-
-## 12/24/2026 17:04:35 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/__tests__/SeriesPostReview.test.tsx
-- M	components/publishing/PostDetail.tsx
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-
-### Working Tree Snapshot
-
-- M  components/__tests__/SeriesPostReview.test.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-
-### Branch
-
-- fix/standing-confirmation
-
-## 12/24/2026 17:17:16 PST
-
-### Summary
-
-- Refreshed documentation for the current repository state.
-
-### Staged Changes
-
-- M	components/__tests__/SeriesPostReview.test.tsx
-- M	components/publishing/PostDetail.tsx
-- M	components/publishing/ScheduleReview.tsx
-- M	components/publishing/__tests__/ScheduleReview.test.tsx
-
-### Working Tree Snapshot
-
-- M  components/__tests__/SeriesPostReview.test.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
-
-### Branch
-
-- fix/standing-confirmation
+- feat/voice-suggestions

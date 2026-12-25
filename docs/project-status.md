@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:17:16 PST
+Last updated: 12/24/2026 17:08:20 PST
 
 ## State
 
@@ -16,22 +16,22 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 4eefe74 fix(review): hand on only what cannot stop being true
+- b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
 
 ## Recent Commits
 
-- 4eefe74 fix(review): hand on only what cannot stop being true
-- 138785a fix(series): say in the series editor that a confirmed part goes out by itself
-- e7c64d7 fix(queue): keep the server's last word on a confirmation, with its day
-- bc2db5a fix(queue): a confirmation counts until the server says that it ended
-- 8935c25 Merge remote-tracking branch 'origin/main' into feat/confirm-ahead-screen
+- b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
+- 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
+- fafc113 feat(voice): compare a saved voice with published posts, on the server
+- 8c6131a Merge pull request #400 from jakebutler/feat/confirm-ahead-screen
+- 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
 
 ## Local Working Tree
 
-- M  components/__tests__/SeriesPostReview.test.tsx
-- M  components/publishing/PostDetail.tsx
-- M  components/publishing/ScheduleReview.tsx
-- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/voiceComparison.test.ts
+- M  convex/voiceComparison.ts
+- M  lib/__tests__/voiceComparison.test.ts
+- M  lib/voiceComparison.ts
 
 ## Next Agent Pickup
 
@@ -40,4 +40,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- fix/standing-confirmation
+- feat/voice-suggestions
