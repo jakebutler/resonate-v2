@@ -521,6 +521,22 @@ export function KeyValue(props: { label: string; value: string }) {
   );
 }
 
+/** What the server says about sending this post. Time alone ends a confirmation, so one that stands is asked about again. */
+function useSending(postId: Id<"v2Posts">, asks: boolean) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const read = useQuery(api.publishReadiness.getPublishReadiness, asks ? { postId, refreshKey } : "skip");
+  const [last, setLast] = useState(read);
+  if (read !== undefined && read !== last) setLast(read);
+  const known = asks ? read ?? last : undefined;
+  const stands = Boolean(known?.confirmation?.stands);
+  useEffect(() => {
+    if (!stands) return;
+    const timer = window.setInterval(() => setRefreshKey(key => key + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [stands]);
+  return known;
+}
+
 export function SeriesPostEditor({ item, series, position, count, live }: {
   item: PersistedCalendarItem;
   series: Doc<"postSeries">;
@@ -551,7 +567,7 @@ export function SeriesPostEditor({ item, series, position, count, live }: {
   const attempted = item.attemptCount > 0 || Boolean(providerState?.providerPostId) ||
     Boolean(providerState?.status && providerState.status !== "not-submitted");
   const asks = attempted || Boolean(live);
-  const prior = useQuery(api.publishReadiness.getPublishReadiness, asks ? { postId: post._id } : "skip");
+  const prior = useSending(post._id, asks);
   const confirmed = prior?.recovery?.outcome === "scheduled";
   const posted = Boolean(item.postedAt);
   const standing = prior?.confirmation;

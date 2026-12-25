@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:04:35 PST
+Last updated: 12/24/2026 17:17:16 PST
 
 ## State
 
@@ -16,15 +16,15 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 138785a fix(series): say in the series editor that a confirmed part goes out by itself
+- 4eefe74 fix(review): hand on only what cannot stop being true
 
 ## Recent Commits
 
+- 4eefe74 fix(review): hand on only what cannot stop being true
 - 138785a fix(series): say in the series editor that a confirmed part goes out by itself
 - e7c64d7 fix(queue): keep the server's last word on a confirmation, with its day
 - bc2db5a fix(queue): a confirmation counts until the server says that it ended
 - 8935c25 Merge remote-tracking branch 'origin/main' into feat/confirm-ahead-screen
-- ff9e614 test: give slow form tests a time limit that fits GitHub's machines
 
 ## Local Working Tree
 

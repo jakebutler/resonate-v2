@@ -339,8 +339,9 @@ describe("a full queue", () => {
     }
     // Buffer got another post for that day meanwhile.
     now({ ...given, confirmation: { stands: true, sentence: notToday } }); again();
-    expect(screen.getByText(answer)).toBeVisible();
-    expect(screen.getByText(keeps)).toBeVisible();
+    expect(screen.getByText(`You confirmed this. ${keeps}`)).toBeVisible();
+    expect(screen.queryByText(/as soon as a place is free/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
   });
   it("says that the yes still counts while something has to be checked again", async () => {
     now({ ...old, confirmation: { stands: true } }); show();

@@ -309,8 +309,9 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     controls = <Button onClick={onClose}>Done</Button>;
   } else if (told && told.outcome !== "refused") {
     const done = told.outcome === "scheduled" || told.outcome === "waiting";
-    body = <><Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, (told.outcome === "waiting" && standing?.given) || prepared?.preview)}</Notice>
-      {told.outcome === "waiting" && held && <Notice tone="attention">{held}</Notice>}</>;
+    // While something holds it, a free place alone does not send it.
+    body = told.outcome === "waiting" && standing && held ? <Notice tone="attention">{standingWords(standing)}</Notice>
+      : <Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, (told.outcome === "waiting" && standing?.given) || prepared?.preview)}</Notice>;
     controls = done ? <Button onClick={onClose}>Done</Button> : <>
       {told.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}
       {told.outcome === "stale-review" && <Button disabled={busy} onClick={() => void reviewAgain()}>Review again</Button>}

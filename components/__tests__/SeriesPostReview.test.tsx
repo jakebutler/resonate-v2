@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { expect, it, vi } from "vitest";
@@ -37,6 +37,7 @@ function show(options: {
     recovery: options.prior ? { outcome: options.prior, nextAction: options.prior === "rejected" ? "review" : "inspect", attemptId: "earlier", sentence: "Check the earlier post.", accountLabel: "Harbor team",
       date: schedule.scheduledDate, time: schedule.scheduledTime, timezone: schedule.timezone } : undefined,
   };
+  const asked: number[] = [];
   const save = vi.fn().mockImplementation(async args => {
     Object.assign(post, { content: args.content });
     readiness.preview.text = post.content;
@@ -59,7 +60,9 @@ function show(options: {
       case "series:entries": return { page: options.detached ? [] : [{ kind: "sequence", sequence: 1, posts: [row] }] };
       case "publishing:getCalendarItem": return row;
       case "publishing:bufferLiveSubmissionEnabled": return { enabled: !options.disabled };
-      case "publishReadiness:getPublishReadiness": return options.reading ? undefined : readiness;
+      case "publishReadiness:getPublishReadiness":
+        asked.push((args as { refreshKey: number }).refreshKey);
+        return options.reading ? undefined : readiness;
       case "articleDependencies:details": return { post, hold: null, article: null };
     }
   });
@@ -70,7 +73,7 @@ function show(options: {
     readiness.confirmation = confirmation;
     ui.rerender(<SeriesPostReview seriesId="series-one" postId="part-post" />);
   };
-  return { prepare, save, confirm, ahead, other, post, say };
+  return { prepare, save, confirm, ahead, other, post, say, asked, options };
 }
 
 it("lands directly on the draft with no automatic side effects, unrelated panels or inferred scheduling", () => {
@@ -168,6 +171,24 @@ it("says that a confirmed part goes out by itself, for as long as that is so", (
   show({ reading: true });
   expect(screen.queryByText("Draft")).toBeNull();
   expect(screen.queryByText(/only a plan/)).toBeNull();
+});
+
+it("asks again while a confirmation stands, because time alone ends it", () => {
+  vi.useFakeTimers();
+  try {
+    const fx = show({ confirmation: { stands: true } });
+    expect(screen.getByText("Confirmed")).toBeVisible();
+    // The new answer takes a moment, and says nothing until then.
+    fx.options.reading = true;
+    act(() => { vi.advanceTimersByTime(30_000); });
+    expect(fx.asked.at(-1)).toBe(1);
+    expect(screen.getByText("Confirmed")).toBeVisible();
+    fx.options.reading = false;
+    fx.say({ stands: false, sentence: "Its time was too close to send it safely." });
+    expect(screen.getByText("This date is only a plan. Its time was too close to send it safely.")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(90_000); });
+    expect(fx.asked.at(-1)).toBe(1);
+  } finally { vi.useRealTimers(); }
 });
 
 it("does not go on promising what a later change ended", async () => {
