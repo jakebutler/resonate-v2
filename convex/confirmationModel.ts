@@ -115,13 +115,20 @@ export type Standing = {
   stands: boolean;
   /** What ended it, or why the post does not go out by itself for now. */
   sentence?: string;
+  /** What was confirmed, while it stands: it can be another day than a screen that was left open remembers. */
+  given?: { accountLabel: string; date: string; time: string; timezone: string };
 };
-export async function standingOf(ctx: Reader, row: Confirmation, post: Post, inputs?: Parameters<typeof buildReviewed>[2]): Promise<Standing> {
+export async function standingOf(ctx: Reader, row: Confirmation, post: Post, inputs?: Awaited<ReturnType<typeof reviewInputs>>): Promise<Standing> {
   const state = confirmationState(row, await confirmedVersion(ctx, post, inputs), Date.now());
   const ended = over[state.code];
   if (ended) return { stands: false, sentence: ended };
   const sentence = (await waitProblem(ctx, row.userId, post)) ?? (inputs?.capacity?.constraint?.channelLimit === 0 ? PAUSED : row.held?.sentence);
-  return { stands: true, ...(sentence ? { sentence } : {}) };
+  const { displayName } = inputs?.row?.destination ?? {};
+  return {
+    stands: true, ...(sentence ? { sentence } : {}),
+    // A post that changed since then does not get this far.
+    ...(displayName ? { given: { accountLabel: displayName, date: post.scheduledDate!, time: post.scheduledTime!, timezone: post.timezone } } : {}),
+  };
 }
 
 /** What the page tells about a post that was confirmed and is not sent yet. */

@@ -288,10 +288,25 @@ describe("a full queue", () => {
     expect(screen.queryByText(answer)).toBeNull();
     expect(screen.getByText("This does not go out by itself any more. You took this confirmation back.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
-    // Confirmed there once more, it counts here too.
-    now(given); again();
-    expect(screen.getByText(answer)).toBeVisible();
+    // Every half a minute it is read again. Until that answers, what was said last counts.
+    now(undefined); again();
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.getByText(/any more\. You took this confirmation back\./)).toBeVisible();
+    // Confirmed there once more, it counts here too, for the day it has now.
+    now({ ...given, confirmation: { stands: true, given: { ...preview, date: "2035-01-24" } } }); again();
+    const other = answer.replace("Tuesday, January 23", "Wednesday, January 24");
+    expect(screen.getByText(other)).toBeVisible();
     expect(screen.queryByText(/any more/)).toBeNull();
+    now(undefined); again();
+    expect(screen.getByText(other)).toBeVisible();
+  });
+  it("tells after an earlier refusal by Buffer that it was confirmed again", async () => {
+    const recovery = { attemptId: "a", outcome: "rejected", nextAction: "review", sentence: "Buffer did not accept this post.", date: preview.date, time: preview.time, timezone: preview.timezone, accountLabel: preview.accountLabel, channelId: "c", organizationId: "o" };
+    now({ ...full, recovery }); const ui = show();
+    expect(await screen.findByText("Buffer did not accept this post.")).toBeVisible();
+    expect(screen.queryByText(/You confirmed this again/)).toBeNull();
+    now({ ...given, recovery }); ui.rerender(<ScheduleReview postId={postId} unsavedChanges={false} onClose={vi.fn()} />);
+    expect(screen.getByText("You confirmed this again after that. Resonate sends it to Buffer as soon as a place is free.")).toBeVisible();
   });
   it("does not call a confirmation over because a check is out of date", async () => {
     fx.ahead.mockImplementation(async () => { now(given); return { outcome: "waiting", sentence: "Confirmed." }; });

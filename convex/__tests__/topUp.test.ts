@@ -168,9 +168,9 @@ describe("a post that is in Buffer already", () => {
     f.buffer.posts = f.buffer.posts.filter(({ id }) => id !== copy);
     const { ready, confirmation, reviewed } = await f.user.action(api.prepareForPublish.prepareForPublish, { postId: f.postId });
     // Automatic sending has not looked again, so it is still held.
-    expect({ ready, confirmation }).toEqual({ ready: true, confirmation: { stands: true, sentence: LOOKS.split(" Change")[0] } });
+    expect({ ready, confirmation }).toMatchObject({ ready: true, confirmation: { stands: true, sentence: LOOKS.split(" Change")[0] } });
     vi.stubEnv("BUFFER_TOP_UPS", "");
-    expect((await f.read(f.postId)).confirmation).toEqual({ stands: true, sentence: "Resonate does not send by itself at the moment." });
+    expect((await f.read(f.postId)).confirmation).toMatchObject({ stands: true, sentence: "Resonate does not send by itself at the moment." });
     vi.stubEnv("BUFFER_TOP_UPS", "on");
     expect(await press(f, f.postId, reviewed!)).toMatchObject({ outcome: "scheduled" });
     await f.run(NOW + 2 * DAY);
@@ -218,9 +218,13 @@ describe("a post that is in Buffer already", () => {
 });
 
 describe("what the review says about an earlier yes", () => {
-  const said = async (f: Pick<Fixture, "read">, postId: PostId) => {
+  const said = async (f: Pick<Fixture, "read" | "t">, postId: PostId) => {
     const { ready, waits = false, confirmation } = await f.read(postId);
-    return { ready, waits, confirmation };
+    const { given, ...rest } = confirmation ?? { stands: null };
+    // Whatever is in the way, it says what was confirmed for as long as that counts.
+    const at = (await f.t.run((ctx) => ctx.db.get(postId)))!;
+    expect(given).toEqual(rest.stands ? { accountLabel: "Fixture", date: at.scheduledDate, time: at.scheduledTime, timezone: at.timezone } : undefined);
+    return { ready, waits, confirmation: rest };
   };
 
   it("lets it stand while the count of the queue is too old, or did not come through", async () => {

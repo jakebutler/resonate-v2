@@ -18,6 +18,7 @@ import { AlreadyPosted } from "@/components/feed/AlreadyPosted";
 // Keep the optional recovery contract shared with UX-19c as it lands.
 type Readiness = PublishReadiness & { recovery?: PublishRecovery };
 type Preview = NonNullable<Readiness["preview"]>;
+type Place = Pick<Preview, "accountLabel" | "date" | "time" | "timezone">;
 type Confirmation = { outcome: "scheduled" | "waiting" | "stale-review" | "refused" | "cancelled-before-send" | "rejected" | "held-as-draft" | "unknown"; sentence: string; changed?: string[]; attemptId?: string; providerPostId?: string };
 export type ScheduleEditorState = { postId: Id<"v2Posts">; unsavedChanges: boolean; canSave?: boolean; save: () => void };
 export type ScheduleReviewProps = {
@@ -70,15 +71,15 @@ function accountUrl(channelId?: string) {
   return channelId ? `https://publish.buffer.com/channels/${encodeURIComponent(channelId)}` : "https://publish.buffer.com/";
 }
 /** Dates are calendar dates in the reviewed timezone, not browser instants. */
-function whenThere({ date, time, timezone }: Preview) {
+function whenThere({ date, time, timezone }: Place) {
   const at = new Date(`${date}T${time}:00Z`);
   // Whatever is saved is shown, also when it is no date.
   if (Number.isNaN(at.getTime())) return `${date} ${time} ${timezone}`.trim();
   const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(at);
   return `${format({ weekday: "long", month: "long", day: "numeric", year: "numeric" })} at ${format({ hour: "numeric", minute: "2-digit" })} (${timezone.split("/").pop()!.replaceAll("_", " ")} time)`;
 }
-const whenAndWhere = (preview: Preview) => `${whenThere(preview)} on ${preview.accountLabel}`;
-function outcomeSentence(result: Confirmation, preview?: Preview) {
+const whenAndWhere = (preview: Place) => `${whenThere(preview)} on ${preview.accountLabel}`;
+function outcomeSentence(result: Confirmation, preview?: Place) {
   switch (result.outcome) {
     case "scheduled": return preview ? `Scheduled for ${whenAndWhere(preview)}.` : result.sentence;
     case "waiting": return preview ? `Confirmed for ${whenAndWhere(preview)}. Resonate sends it to Buffer as soon as a place is free.` : result.sentence;
@@ -125,6 +126,8 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
   const [settlement, setSettlement] = useState<PublishRecovery>();
   const [reviewedAttempt, setReviewedAttempt] = useState<string>();
   const [taken, setTaken] = useState<string>();
+  /** The last thing the server said about the owner's yes. Loading, or a check that did not work, says nothing about it. */
+  const [standing, setStanding] = useState<Readiness["confirmation"]>();
   const preparing = useRef(false);
   const preparedOnce = useRef(false);
   const inFlight = useRef(false);
@@ -185,13 +188,11 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
 
   const currentAvailable = current && !(current instanceof Error);
   const reviewCurrent = Boolean(currentAvailable && confirmable(current) && current.reviewed && prepared?.reviewed === current.reviewed && !recovery);
-  // Only the server says that a confirmation ended. A check that is out of date or did not work says nothing about it.
-  const confirmation = currentAvailable ? current.confirmation : undefined;
-  const ended = result?.outcome === "waiting" && !busy && confirmation?.stands === false;
-  const told: Confirmation | undefined = ended
-    ? { outcome: "refused", sentence: `This does not go out by itself any more. ${confirmation.sentence ?? ""}`.trim() } : result;
-  const stands = Boolean(confirmation?.stands);
-  const held = stands && confirmation?.sentence ? `${confirmation.sentence} Resonate keeps checking, and sends it once this is solved.` : null;
+  if (currentAvailable && current.confirmation && current.confirmation !== standing) setStanding(current.confirmation);
+  const told: Confirmation | undefined = result?.outcome === "waiting" && !busy && standing?.stands === false
+    ? { outcome: "refused", sentence: `This does not go out by itself any more. ${standing.sentence ?? ""}`.trim() } : result;
+  const stands = Boolean(standing?.stands);
+  const held = stands && standing?.sentence ? `${standing.sentence} Resonate keeps checking, and sends it once this is solved.` : null;
   // As things are now: a place can have come free, or have been taken, since this was opened.
   const waits = reviewCurrent && currentAvailable && !current.ready;
   const confirmName = waits ? "Confirm" : "Confirm and schedule";
@@ -248,7 +249,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     inFlight.current = true; setBusy(true);
     try {
       const { sentence } = await takeBack({ postId });
-      if (mounted.current) setTaken(sentence);
+      if (mounted.current) { setTaken(sentence); setStanding({ stands: false }); }
       onOutcome?.(sentence);
       await readStatus();
     } catch { if (mounted.current) setError(true); }
@@ -273,9 +274,10 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     body = <ReviewText preview={prepared.preview} />;
     controls = <><Button disabled>{confirmName}</Button>{cancel}</>;
   } else if (recovery) {
-    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, { ...recovery, text: "" }) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
+    const sentence = late ? `Buffer accepted this post, but ${asked === "answered" ? "still has" : "has"} not said that it went out. Look for it on LinkedIn or in Buffer.` : recovery.outcome === "scheduled" ? outcomeSentence({ outcome: "scheduled", sentence: recovery.sentence }, recovery) : recovery.outcome === "pending" ? "Checking whether Buffer accepted this post" : recovery.outcome === "unknown" && ["settle", "refresh"].includes(recovery.nextAction) ? unknownSentence : recovery.outcome === "held-as-draft" ? "Buffer holds this as a draft. It is not scheduled." : recovery.sentence;
     body = <div className="space-y-4"><Notice tone={recovery.outcome === "scheduled" && !late ? "success" : "attention"}>{sentence}</Notice>
       {asked === "no-answer" && <p role="alert" className="text-rs-danger">Buffer gave no new answer just now. Try again in a few minutes.</p>}
+      {stands && <Notice>You confirmed this again after that. {held ?? "Resonate sends it to Buffer as soon as a place is free."}</Notice>}
       {published && <AlreadyPosted postId={postId} sentence={published.sentence} />}
       <ReviewAccount preview={{ ...recovery, text: "" }} />
       <a className="text-rs-action underline" href={accountUrl(recovery.channelId)} target="_blank" rel="noreferrer">{plain ? "Open it in Buffer" : "Open original account"}</a>
@@ -293,7 +295,7 @@ export function ScheduleReview({ postId, unsavedChanges, onSave, saveDisabled = 
     </>;
   } else if (told && told.outcome !== "refused") {
     const done = told.outcome === "scheduled" || told.outcome === "waiting";
-    body = <><Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, prepared?.preview)}</Notice>
+    body = <><Notice tone={done ? "success" : "attention"}>{outcomeSentence(told, (told.outcome === "waiting" && standing?.given) || prepared?.preview)}</Notice>
       {told.outcome === "waiting" && held && <Notice tone="attention">{held}</Notice>}</>;
     controls = done ? <Button onClick={onClose}>Done</Button> : <>
       {told.outcome === "held-as-draft" && <Button asChild variant="secondary"><a href={accountUrl()} target="_blank" rel="noreferrer">Open account</a></Button>}

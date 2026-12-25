@@ -7762,3 +7762,27 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - fix/standing-confirmation
+
+## 12/24/2026 16:40:28 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	components/publishing/ScheduleReview.tsx
+- M	components/publishing/__tests__/ScheduleReview.test.tsx
+- M	convex/__tests__/topUp.test.ts
+- M	convex/confirmationModel.ts
+
+### Working Tree Snapshot
+
+- M  components/publishing/ScheduleReview.tsx
+- M  components/publishing/__tests__/ScheduleReview.test.tsx
+- M  convex/__tests__/topUp.test.ts
+- M  convex/confirmationModel.ts
+
+### Branch
+
+- fix/standing-confirmation
