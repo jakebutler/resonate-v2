@@ -196,7 +196,7 @@ function VoiceEditor({initial, toComparison, saved, brandId, brandName, chosen, 
       {initial.version > loaded.version && !busy
         ? !viewed && !editing && <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleMessage}</Notice>
         // Out of sight, so that what was ticked is still there afterwards.
-        : <div hidden={Boolean(viewed) || editing}><VoiceComparison profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} /></div>}
+        : <div hidden={Boolean(viewed) || editing}><VoiceComparison key={loaded.version} profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} /></div>}
       <section aria-label="Versions" className="space-y-3"><h3 className="text-rs-lg font-semibold">Versions</h3><List>{[...loaded.versions].reverse().map(revision => <ListRow key={revision.version} title={`Version ${revision.version}`} secondary={`Saved ${date(revision.savedAt)}`} trailing={<Button className={control} variant="secondary" aria-label={`View version ${revision.version}`} disabled={busy || editing} onClick={() => setViewed(revision)}>View</Button>} />)}</List></section>
     </div>
   </Panel>;

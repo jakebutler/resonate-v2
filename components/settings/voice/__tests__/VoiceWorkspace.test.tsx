@@ -196,6 +196,20 @@ describe("Voice workspace", () => {
     view.rerender(<VoiceWorkspace initialBrand="corvo" openChosen />);
     expect(screen.getByLabelText("Voice text")).toHaveValue("Words of an afternoon");
   });
+  it("leaves a failed comparison behind with the version it was for", async () => {
+    withVoice(1, true); state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: null };
+    render(<VoiceWorkspace initialBrand="corvo" openChosen />);
+    state.mutate.mockRejectedValueOnce(new Error("private diagnostic"));
+    fireEvent.click(screen.getByRole("button", { name: "Compare with my posts" }));
+    expect(await screen.findByText(/^That did not work/)).toBeInTheDocument();
+    state.mutate.mockResolvedValue(2);
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    fireEvent.change(screen.getByLabelText("Voice text"), { target: { value: "Words of an afternoon" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+    expect(await screen.findByText("Saved as version 2.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Compare with your posts" })).toBeVisible();
+    expect(screen.queryByText(/^That did not work/)).toBeNull();
+  });
   it("opens nothing by itself when no voice is chosen, or without such a link", () => {
     withVoice(3); const view = render(<VoiceWorkspace initialBrand="corvo" openChosen />);
     expect(screen.queryByRole("heading", { name: "Harbor notes" })).toBeNull();

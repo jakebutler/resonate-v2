@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 17:28:21 PST
+Last updated: 12/24/2026 17:34:12 PST
 
 ## State
 
@@ -16,25 +16,20 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 62009e9 feat(voice): show what published posts suggest for a saved voice
+- b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
 
 ## Recent Commits
 
+- b1e8aeb fix(voice): keep ticks and drafts, and close the last gaps in the checks
 - 62009e9 feat(voice): show what published posts suggest for a saved voice
 - 9ffe6c8 fix(voice): refuse bare headings, repeated quotes and an answer to older posts
 - b299c88 fix(voice): suggestions keep to one paragraph, and quotes are checked again
 - 79e05b4 Merge remote-tracking branch 'origin/main' into feat/voice-suggestions
-- fafc113 feat(voice): compare a saved voice with published posts, on the server
 
 ## Local Working Tree
 
-- M  components/settings/voice/VoiceComparison.tsx
 - M  components/settings/voice/VoiceWorkspace.tsx
-- M  components/settings/voice/__tests__/VoiceComparison.test.tsx
 - M  components/settings/voice/__tests__/VoiceWorkspace.test.tsx
-- M  e2e/voice.spec.ts
-- M  lib/__tests__/voiceComparison.test.ts
-- M  lib/voiceComparison.ts
 
 ## Next Agent Pickup
 
