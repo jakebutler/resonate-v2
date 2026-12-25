@@ -1,7 +1,8 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { FormField } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
@@ -80,6 +81,15 @@ function Row({ title, children, action }: { title: string; children: ReactNode; 
   </li>;
 }
 
+/** The way to the chosen voice and what these posts could change in it. Not there when it would lead to nothing. */
+function VoiceLink({ brandId }: { brandId: BrandId }) {
+  const grants = useQuery(api.accessGrants.myGrants, {});
+  const voices = useQuery(api.voice.listForBrand, { brandId });
+  if (!voices?.some(({ chosen }) => chosen) || !grants?.grants.some(({ capability, scope }) => capability === "voice:edit" && scope === brandId)) return null;
+  return <Link className={cn(buttonVariants({ size: "sm", variant: "link" }), "px-0")}
+    href={`/settings/voice?brand=${brandId}&open=chosen&return=${encodeURIComponent(`/queue?brandId=${brandId}`)}`}>Compare your voice with these posts</Link>;
+}
+
 /** A check that runs outside the page's own data, with its answer in words. */
 function useCheck(run: () => Promise<string | undefined>) {
   const [busy, setBusy] = useState(false);
@@ -138,6 +148,7 @@ export function FeedAccount({ brandId, page, form, onForm }: {
           : history.completeAt === null ? "No complete check yet." : `Checked ${agoWords(history.completeAt, now)}. Runs every day.`}</p>
         {history?.problem && !history.running && <p>{importProblems[history.problem]}</p>}
         {reading.answer && <p role="status">{reading.answer}</p>}
+        {history && canEdit && <VoiceLink brandId={brandId} />}
       </Row>
     </ul>
   </section>;

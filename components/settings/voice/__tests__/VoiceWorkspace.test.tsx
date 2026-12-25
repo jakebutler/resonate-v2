@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { getFunctionName } from "convex/server";
@@ -8,12 +8,14 @@ const state = vi.hoisted(() => ({
   granted: true, loading: false, failLoad: false,
   rows: [] as Record<string, unknown>[],
   profile: null as Record<string, unknown> | null,
-  mutate: vi.fn(), push: vi.fn(),
+  mutate: vi.fn(), push: vi.fn(), compared: undefined as unknown,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: state.push }) }));
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) => (args: unknown) => state.mutate(getFunctionName(ref), args),
+  useAction: (ref: Parameters<typeof getFunctionName>[0]) => (args: unknown) => state.mutate(getFunctionName(ref), args),
+  useQueries: () => ({ state: state.compared }),
   useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
     if (args === "skip" || state.loading) return undefined;
     const path = getFunctionName(ref);
@@ -29,13 +31,17 @@ function withVoice(version = 1, chosen = false) {
   state.rows = [{ profileId: "voice-one", brandId: "corvo", name: "Harbor notes", version, chosen, savedAt: 1797033600000 }];
   state.profile = { ...state.rows[0], markdown: revision(version).markdown, versions: Array.from({length: version}, (_, i) => revision(i + 1)) };
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  return { promise: new Promise<T>((done) => { resolve = done; }), resolve: (value: T) => resolve(value) };
+}
 async function open() { fireEvent.click(screen.getByRole("button", { name: "Harbor notes", exact: true })); }
 beforeEach(() => {
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.setPointerCapture = () => {};
   HTMLElement.prototype.releasePointerCapture = () => {};
   HTMLElement.prototype.scrollIntoView = () => {};
-  state.granted = true; state.loading = false; state.failLoad = false; state.rows = []; state.profile = null; state.mutate.mockReset(); state.push.mockReset(); });
+  state.granted = true; state.loading = false; state.failLoad = false; state.rows = []; state.profile = null; state.compared = undefined; state.mutate.mockReset(); state.push.mockReset(); });
 describe("Voice workspace", () => {
   it("has a safe return path and defaults to the first brand", () => {
     expect(safeReturnPath("/series/new?id=abc")).toBe("/series/new?id=abc");
@@ -116,6 +122,77 @@ describe("Voice workspace", () => {
     fireEvent.click(screen.getByRole("button", {name:"Restore this version"}));
     await waitFor(() => expect(state.mutate).toHaveBeenCalledWith("voice:saveProfile", {profileId:"voice-one", expectedVersion:3, name:"Harbor notes", markdown:"Invented harbor text 1"}));
     expect(await screen.findByText("Saved as version 4.")).toBeInTheDocument();
+  });
+  it.each(["the text", "the answer"])("shows the version that suggestions were saved as when %s comes first, and keeps comparing away from other texts", async (first) => {
+    withVoice(3);
+    const quotes = [1, 2].map((day) => ({ text: "I stood on the pier.", sentAt: Date.UTC(2026, 0, day, 18), url: null }));
+    state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: {
+      runId: "run", version: 3, comparedAt: 1, posts: 6, from: 1, to: 2, outdated: 0, suggestions: [{ id: "1", find: "", text: "Open with a place.", why: "Posts do.", quotes }] } };
+    const view = render(<VoiceWorkspace initialBrand="corvo" />); await open();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Add Open with a place." }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    expect(screen.queryByRole("heading", { name: "Compare with your posts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "View version 1" }));
+    expect(screen.queryByRole("heading", { name: "Compare with your posts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to current version" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Add Open with a place." }));
+    const textArrives = () => {
+      withVoice(4); state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: null };
+      act(() => view.rerender(<VoiceWorkspace initialBrand="corvo" />));
+    };
+    const answer = deferred<{ version: number }>(); state.mutate.mockReturnValue(answer.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 change as version 4" }));
+    expect(state.mutate).toHaveBeenCalledWith("voiceComparison:save", { runId: "run", ids: ["1"] });
+    expect(screen.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+    if (first === "the text") {
+      textArrives();
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    }
+    await act(async () => answer.resolve({ version: 4 }));
+    if (first === "the answer") {
+      expect(screen.getByRole("status", { name: "Loading voices" })).toBeInTheDocument();
+      textArrives();
+    }
+    expect(screen.getByText("Saved as version 4. The version before it is in the list below.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Voice text")).toHaveValue("Invented harbor text 4");
+    // Changed in another tab: what is compared would not be what stands here.
+    withVoice(5); view.rerender(<VoiceWorkspace initialBrand="corvo" />);
+    expect(screen.queryByRole("heading", { name: "Compare with your posts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(screen.getByLabelText("Voice text")).toHaveValue("Invented harbor text 5");
+    expect(screen.queryByText(/^Saved as version/)).toBeNull();
+  });
+  it("starts at the comparison of the chosen voice when a link leads there", async () => {
+    withVoice(3, true); state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: null };
+    render(<VoiceWorkspace initialBrand="corvo" openChosen returnTo="/queue?brandId=corvo" />);
+    expect(screen.getByRole("link", { name: "Back to Queue" })).toHaveAttribute("href", "/queue?brandId=corvo");
+    expect(screen.getByRole("heading", { name: "Compare with your posts" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    expect(screen.getByLabelText("Name")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(screen.getByRole("heading", { name: "Harbor notes" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Write a voice" }));
+    expect(screen.queryByRole("heading", { name: "Harbor notes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(screen.queryByRole("heading", { name: "Harbor notes" })).toBeNull();
+  });
+  it("shows the top of the voice after a save, also when a link led to the comparison", async () => {
+    withVoice(3, true);
+    state.compared = { refusal: null, posts: 6, since: 1, cost: null, latest: null, result: {
+      runId: "run", version: 3, comparedAt: 1, posts: 6, from: 1, to: 2, outdated: 0, suggestions: [{ id: "1", find: "", text: "Open with a place.", why: "Posts do.", quotes: [] }] } };
+    render(<VoiceWorkspace initialBrand="corvo" openChosen />);
+    state.mutate.mockImplementation(async () => { withVoice(4, true); return { version: 4 }; });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 change as version 4" }));
+    expect(await screen.findByText(/^Saved as version 4/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Harbor notes" })).toHaveFocus();
+  });
+  it("opens nothing by itself when no voice is chosen, or without such a link", () => {
+    withVoice(3); const view = render(<VoiceWorkspace initialBrand="corvo" openChosen />);
+    expect(screen.queryByRole("heading", { name: "Harbor notes" })).toBeNull();
+    view.unmount(); withVoice(3, true); render(<VoiceWorkspace initialBrand="corvo" />);
+    expect(screen.queryByRole("heading", { name: "Harbor notes" })).toBeNull();
   });
   it("without the grant shows metadata only even if a cached profile contains text", () => {
     withVoice(3, true); state.granted = false;

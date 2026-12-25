@@ -7820,3 +7820,41 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/voice-suggestions
+
+## 12/24/2026 17:21:21 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- M	app/settings/voice/page.tsx
+- M	components/feed/FeedAccount.tsx
+- A	components/feed/__tests__/FeedAccount.test.tsx
+- A	components/settings/voice/VoiceComparison.tsx
+- M	components/settings/voice/VoiceWorkspace.tsx
+- A	components/settings/voice/__tests__/VoiceComparison.test.tsx
+- M	components/settings/voice/__tests__/VoiceWorkspace.test.tsx
+- M	e2e/queue.spec.ts
+- M	e2e/test-support/fixtures/queueFeed.fixture.ts
+- M	e2e/test-support/fixtures/voice.fixture.ts
+- M	e2e/voice.spec.ts
+
+### Working Tree Snapshot
+
+- M  app/settings/voice/page.tsx
+- M  components/feed/FeedAccount.tsx
+- A  components/feed/__tests__/FeedAccount.test.tsx
+- A  components/settings/voice/VoiceComparison.tsx
+- M  components/settings/voice/VoiceWorkspace.tsx
+- A  components/settings/voice/__tests__/VoiceComparison.test.tsx
+- M  components/settings/voice/__tests__/VoiceWorkspace.test.tsx
+- M  e2e/queue.spec.ts
+- M  e2e/test-support/fixtures/queueFeed.fixture.ts
+- M  e2e/test-support/fixtures/voice.fixture.ts
+- M  e2e/voice.spec.ts
+
+### Branch
+
+- feat/voice-suggestions-screen
