@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 12/24/2026 16:17:14 PST
+Last updated: 12/24/2026 16:40:56 PST
 
 ## State
 
@@ -16,20 +16,27 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Last Completed Task
 
-- 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
+- 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
 
 ## Recent Commits
 
+- 569afd3 Merge branch 'feat/confirm-ahead-screen' into feat/voice-suggestions
+- 8935c25 Merge remote-tracking branch 'origin/main' into feat/confirm-ahead-screen
+- ff9e614 test: give slow form tests a time limit that fits GitHub's machines
 - 3cafe20 fix(queue): send nothing that Buffer already has, and promise nothing while sending is paused
-- 25d2bb1 fix(queue): say what a day really waits for, and keep one main button in the panel
-- 5145dcd Merge feat/send-confirmations into feat/confirm-ahead-screen
-- 8f7ad73 fix(queue): also notice when a post that was just sent is edited in Buffer
-- 429d6d4 Merge feat/send-confirmations into feat/confirm-ahead-screen, with stronger tests for the article check
+- f924574 Merge pull request #398 from jakebutler/feat/send-confirmations
 
 ## Local Working Tree
 
-- M  tests/setup.ts
-- M  vitest.config.ts
+- A  convex/__tests__/voiceComparison.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
+- M  convex/voice.ts
+- A  convex/voiceComparison.ts
+- A  convex/writingRuns.ts
+- A  lib/__tests__/voiceComparison.test.ts
+- A  lib/voiceComparison.ts
 
 ## Next Agent Pickup
 
@@ -38,4 +45,4 @@ Maintain the living documentation and preserve a handoff-quality snapshot of the
 
 ## Branch
 
-- feat/confirm-ahead-screen
+- feat/voice-suggestions

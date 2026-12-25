@@ -7734,3 +7734,37 @@ Legacy hero compatibility: accept only the exact dated or undated directory deri
 ### Branch
 
 - feat/confirm-ahead-screen
+
+## 12/24/2026 16:40:56 PST
+
+### Summary
+
+- Refreshed documentation for the current repository state.
+
+### Staged Changes
+
+- A	convex/__tests__/voiceComparison.test.ts
+- M	convex/_generated/api.d.ts
+- M	convex/articlePosts.ts
+- M	convex/feedTables.ts
+- M	convex/voice.ts
+- A	convex/voiceComparison.ts
+- A	convex/writingRuns.ts
+- A	lib/__tests__/voiceComparison.test.ts
+- A	lib/voiceComparison.ts
+
+### Working Tree Snapshot
+
+- A  convex/__tests__/voiceComparison.test.ts
+- M  convex/_generated/api.d.ts
+- M  convex/articlePosts.ts
+- M  convex/feedTables.ts
+- M  convex/voice.ts
+- A  convex/voiceComparison.ts
+- A  convex/writingRuns.ts
+- A  lib/__tests__/voiceComparison.test.ts
+- A  lib/voiceComparison.ts
+
+### Branch
+
+- feat/voice-suggestions

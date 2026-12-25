@@ -22,13 +22,14 @@ export const resolveForBrand = internalQuery({
   handler: (ctx, { brandId }) => voiceForBrand(ctx, brandId),
 });
 
+export const LONGEST_VOICE = 40_000;
 function validateText(nameInput: string, markdownInput: string) {
   const name = nameInput.trim();
   const markdown = markdownInput.trim();
   if (!name) throw new Error("Give this voice a name.");
   if (name.length > 80) throw new Error("Use a name of 80 characters or fewer.");
   if (!markdown) throw new Error("Add some text for this voice.");
-  if (markdown.length > 40000) throw new Error("Use 40,000 characters or fewer for this voice.");
+  if (markdown.length > LONGEST_VOICE) throw new Error("Use 40,000 characters or fewer for this voice.");
   return { name, markdown };
 }
 
@@ -121,6 +122,13 @@ export const addStartingChoice = mutation({
   },
 });
 
+/** Every change of a voice goes through here, so that the version before it can be restored. */
+export async function writeRevision(ctx: MutationCtx, profile: Doc<"voiceProfiles">, { name, markdown }: { name: string; markdown: string }, userId: string) {
+  const revision = { name, markdown, version: profile.version + 1, savedAt: Date.now(), savedBy: userId };
+  await ctx.db.patch(profile._id, { ...revision, versions: [...profile.versions, revision].slice(-6) });
+  return revision.version;
+}
+
 export const saveProfile = mutation({
   args: { profileId: v.id("voiceProfiles"), name: v.string(), markdown: v.string(), expectedVersion: v.number() },
   handler: async (ctx, { profileId, name: nameInput, markdown: markdownInput, expectedVersion }) => {
@@ -131,9 +139,7 @@ export const saveProfile = mutation({
     }
     const { name, markdown } = validateText(nameInput, markdownInput);
     await checkName(ctx, profile.brandId, name, profileId);
-    const revision = { name, markdown, version: expectedVersion + 1, savedAt: Date.now(), savedBy: userId };
-    await ctx.db.patch(profileId, { ...revision, versions: [...profile.versions, revision].slice(-6) });
-    return revision.version;
+    return writeRevision(ctx, profile, { name, markdown }, userId);
   },
 });
 
