@@ -82,7 +82,11 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
   useEffect(() => {
     // A save that was refused while nothing could be changed gets another try once it can.
     if (editable) declined.current = "";
-    else uploadsRef.current.forEach(item => item.controller.abort());
+    else for (const item of uploadsRef.current) {
+      item.controller.abort();
+      // One that is uploading says so itself. One that waits would wait forever, and count as an image.
+      if (item.state === "queued") updateUpload(item.key, { state: "cancelled", error: "Image upload cancelled." });
+    }
   }, [editable]);
   const latest = useRef({ settleDrafts, flush });
   latest.current = { settleDrafts, flush };

@@ -102,6 +102,19 @@ it('saves a typed description by itself once an archived post is back', async ()
   await act(async () => { await vi.advanceTimersByTimeAsync(800); }); expect(descriptions()).toEqual(['A quiet harbor']); expect(screen.queryByText(/not saved yet/)).toBeNull();
   ui.unmount(); vi.useRealTimers();
 });
+it('stops every upload of a post that is archived, also those that wait, and offers each of them again', async () => {
+  fx.upload.mockImplementation((args: any) => new Promise((_, reject) => args.signal.addEventListener('abort', () => reject(new Error('Image upload cancelled.')))));
+  const one = queue(), ui = render(editor({ run: one }));
+  fireEvent.change(screen.getByLabelText('Add images'), { target: { files: ['one.png', 'two.png'].map(name => new File(['x'], name, { type: 'image/png' })) } });
+  await waitFor(() => expect(fx.upload).toHaveBeenCalledOnce());
+  expect(screen.getByText('Waiting to upload')).toBeVisible();
+  ui.rerender(editor({ run: one, readOnly: true }));
+  await waitFor(() => expect(screen.getAllByRole('alert').map(item => item.textContent)).toEqual(['Image upload cancelled.', 'Image upload cancelled.']));
+  fx.upload.mockClear(); fx.upload.mockResolvedValue({ changed: true, saveVersion: 'v2' });
+  ui.rerender(editor({ run: one })); fireEvent.click(screen.getByRole('button', { name: 'Retry two.png' }));
+  await waitFor(() => expect(screen.queryByText('two.png')).toBeNull());
+  expect(fx.upload.mock.calls.map(([args]) => args.file.name)).toEqual(['two.png']);
+});
 it('says an image was not added when the person keeps the approval, and lets them dismiss it', async () => {
   const { ConvexError } = await import('convex/values'); fx.upload.mockRejectedValue(new ConvexError({ code: 'SAVE_NEEDS_ACKNOWLEDGEMENT' }));
   render(editor({ run: queue(async edits => { await edits[0]({ expectedSaveVersion: 'v' }).catch(() => {}); return false; }) }));

@@ -96,6 +96,17 @@ it("gives the file and the description to someone who posts by hand", async () =
   click.mockRestore();
 });
 
+it("says that something is copied at one button only, the last one", async () => {
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText: vi.fn(async () => {}) } }));
+  show([image(1), image(2)], { byHand: true });
+  const [first, second] = screen.getAllByRole("listitem").map((item) => within(item));
+  fireEvent.click(first.getByRole("button", { name: "Copy the description" }));
+  await waitFor(() => expect(first.getByRole("button", { name: "Copied" })).toBeVisible());
+  fireEvent.click(second.getByRole("button", { name: "Copy the description" }));
+  await waitFor(() => expect(second.getByRole("button", { name: "Copied" })).toBeVisible());
+  expect(first.getByRole("button", { name: "Copy the description" })).toBeVisible();
+});
+
 it("says what to do with the images of a post that is posted by hand", () => {
   const words = (...urls: (string | null)[]) => takeImagesWords(urls.map((url) => ({ url })));
   expect(words()).toBeNull();
