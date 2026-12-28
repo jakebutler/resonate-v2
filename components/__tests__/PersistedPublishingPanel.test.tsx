@@ -9,6 +9,7 @@ vi.mock("@/components/BufferDestinationPanel",()=>({BufferDestinationPanel:()=>n
 vi.mock("@/components/ArticleDependencyPanel",()=>({ArticleDependencyPanel:()=>null}));
 vi.mock("@/components/DeliveryReceiptPanel",()=>({DeliveryReceiptPanel:()=>null}));
 vi.mock("convex/react", () => ({
+  useQueries: () => ({}),
   useAction: vi.fn(),
   useMutation: vi.fn(),
   useQuery: vi.fn(),

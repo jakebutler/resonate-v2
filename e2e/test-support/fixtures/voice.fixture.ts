@@ -11,6 +11,8 @@ export type VoiceFixture = {
   /** Why comparing is not possible at the moment. */
   noComparing: string | null;
 };
+/** As production answers: the text of the error is taken away, and only its data arrives. */
+const refused = (message: string) => new SyncMutationFailure("[Request ID: fixture] Server Error", {code:"FEED_REFUSED", message});
 type Suggestion = { id:string; find:string; text:string; why:string; quotes:{text:string; sentAt:number; url:string|null}[] };
 type Run = { runId:string; version:number; suggestions:Suggestion[] };
 const sent = (month: number, day: number) => Date.UTC(2026, month - 1, day, 18);
@@ -39,10 +41,10 @@ registerSyncFixture<VoiceFixture>("voice", () => {
     return {profileId:profile.profileId, brandId:profile.brandId, name:profile.name, version:profile.version, savedAt:profile.savedAt, savedBy:profile.savedBy, chosen:profile.chosen};
   }
   function text(name: string, markdown: string) {
-    if (!name.trim()) throw new SyncMutationFailure("Give this voice a name.");
-    if (name.trim().length > 80) throw new SyncMutationFailure("Use a name of 80 characters or fewer.");
-    if (!markdown.trim()) throw new SyncMutationFailure("Add some text for this voice.");
-    if (markdown.trim().length > 40000) throw new SyncMutationFailure("Use 40,000 characters or fewer for this voice.");
+    if (!name.trim()) throw refused("Give this voice a name.");
+    if (name.trim().length > 80) throw refused("Use a name of 80 characters or fewer.");
+    if (!markdown.trim()) throw refused("Add some text for this voice.");
+    if (markdown.trim().length > 40000) throw refused("Use 40,000 characters or fewer for this voice.");
     return {name:name.trim(), markdown:markdown.trim()};
   }
   return {fixture, handlers:{
@@ -65,7 +67,7 @@ registerSyncFixture<VoiceFixture>("voice", () => {
     },
     action(path, args) {
       fixture.writes.push(path);
-      if (fixture.comparison === "busy") throw new SyncMutationFailure("refused", {code:"FEED_REFUSED", message:"The writing service is busy. Nothing was saved. Try again in a minute."} as {code:string});
+      if (fixture.comparison === "busy") throw refused("The writing service is busy. Nothing was saved. Try again in a minute.");
       const version = Number(args.version);
       run = {runId:`fixture-run-${nextId++}`, version, suggestions:fixture.comparison === "nothing" ? [] : suggestions(version)};
       used += 4;
@@ -93,10 +95,10 @@ registerSyncFixture<VoiceFixture>("voice", () => {
         return {version:next.version};
       }
       const profile = all.find(row => row.profileId === args.profileId);
-      if (!profile) throw new SyncMutationFailure("Voice not found.");
+      if (!profile) throw refused("Voice not found.");
       if (path === "voice:chooseVoice") { for (const row of all) if (row.brandId === args.brandId) row.chosen = row === profile; return null; }
       if (path === "voice:saveProfile") {
-        if (fixture.mode === "refused-save" || args.expectedVersion !== profile.version) throw new SyncMutationFailure("This voice was changed somewhere else. Reload to see the latest version.");
+        if (fixture.mode === "refused-save" || args.expectedVersion !== profile.version) throw refused("This voice was changed somewhere else. Reload to see the latest version.");
         const next = {...text(String(args.name), String(args.markdown)), version:profile.version + 1, savedAt:savedAt + profile.version * 86400000, savedBy:"fictional-writer"};
         Object.assign(profile, next, {versions:[...profile.versions, next].slice(-6)});
         return next.version;

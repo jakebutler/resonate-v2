@@ -5,8 +5,8 @@ const refusal = (error: unknown) => {
 };
 
 /** A refusal is written for the owner. Any other fault gets a sentence of our own, never its own text. */
-export const refusalText = (error: unknown) =>
-  refusal(error)?.message ?? "That did not work. Nothing was changed. Try again.";
+export const refusalText = (error: unknown, otherwise = "That did not work. Nothing was changed. Try again.") =>
+  refusal(error)?.message ?? otherwise;
 /**
  * Writing takes long enough to lose the connection. Then nobody knows yet what
  * came of it, so the same order has to be repeated and not a new one.

@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PersistedPublishingPanel } from "../PersistedPublishingPanel";
 
 vi.mock("convex/react", () => ({
+  useQueries: () => ({}),
   useQuery: vi.fn(), useAction: vi.fn(), useMutation: () => vi.fn(),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
 }));

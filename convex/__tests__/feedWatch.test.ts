@@ -502,6 +502,196 @@ describe("emails about problems", () => {
     expect(f.sent).toEqual([]);
   });
 
+  it("shows a post as missed without an email, when its date passed while it was archived", async () => {
+    const f = await setup();
+    const alone = await f.add("Alone", "2026-03-05");
+    const part = await f.add("Part", "2026-03-05", { time: "10:00" });
+    const later = await f.add("Later", "2026-03-07");
+    const seriesId = await f.seriesOf(part);
+    for (const postId of [alone, later]) await f.user.mutation(api.postArchive.archive, { postId });
+    await f.t.run((ctx) => ctx.db.patch(part, { status: "draft" }));
+    await f.user.mutation(api.series.archive, { seriesId });
+    // No look falls between the date and the way back.
+    vi.setSystemTime(la("2026-03-06", "10:26"));
+    for (const postId of [alone, later]) await f.user.mutation(api.postArchive.restore, { postId });
+    await f.user.mutation(api.series.restore, { seriesId });
+    await f.run(la("2026-03-06", "11:25"));
+    const missed = async () => (await f.user.query(api.feed.overview, { brandId: "corvo" })).items.flatMap(({ title, status }) => (status === "missed" ? [title] : []));
+    expect(await missed()).toEqual(["Alone", "Part"]);
+    expect(f.sent).toEqual([]);
+    // A date that passes after it came back is news like any other.
+    await f.run(la("2026-03-07", "09:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Later” missed its date"]);
+  });
+
+  it("does not tell about a day without a time that was over before the post came back", async () => {
+    const f = await setup();
+    const [over, open] = [await f.add("Over", "2026-03-04", { time: "" }), await f.add("Still open", "2026-03-05", { time: "" })];
+    vi.setSystemTime(la("2026-03-04", "20:00"));
+    for (const postId of [over, open]) await f.user.mutation(api.postArchive.archive, { postId });
+    vi.setSystemTime(la("2026-03-05", "00:05"));
+    for (const postId of [over, open]) await f.user.mutation(api.postArchive.restore, { postId });
+    await f.run(la("2026-03-05", "00:25"));
+    expect(f.sent).toEqual([]);
+    await f.run(la("2026-03-06", "00:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Still open” missed its date"]);
+  });
+
+  it("tells about the end of a day, also when its noon was the time that passed in the archive", async () => {
+    for (const away of [true, false]) {
+      const f = await setup();
+      const postId = await f.add("Noon", "2026-03-05", { time: "12:00" });
+      vi.setSystemTime(la("2026-03-05", "11:55"));
+      if (away) await f.user.mutation(api.postArchive.archive, { postId });
+      vi.setSystemTime(la("2026-03-05", "12:05"));
+      if (away) await f.user.mutation(api.postArchive.restore, { postId });
+      await f.run(la("2026-03-05", "12:25"));
+      expect(f.sent.map((mail) => mail.subject)).toEqual(away ? [] : ["“Noon” missed its date"]);
+      const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
+      await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-05", expectedSaveVersion: saveVersion });
+      await f.run(la("2026-03-06", "00:25"));
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: postId, status: "missed", noTime: true }]);
+      expect(f.sent.map((mail) => mail.subject)).toEqual(["“Noon” missed its date"]);
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("tells about a date in the past that the owner sets by hand, also when it passed in the archive before", async () => {
+    for (const away of [true, false]) {
+      const f = await setup();
+      const postId = await f.add("Back again", "2026-03-05");
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      if (away) await f.user.mutation(api.postArchive.archive, { postId });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      if (away) await f.user.mutation(api.postArchive.restore, { postId });
+      for (const [scheduledDate, sent] of [["2026-03-07", 0], ["2026-03-05", 1]] as const) {
+        const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
+        await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate, scheduledTime: "09:00", expectedSaveVersion: saveVersion });
+        // Without a deadline in between, the daily look finds it.
+        await f.run(la(sent ? "2026-03-06" : "2026-03-05", "09:25"));
+        expect(f.sent.map((mail) => mail.subject)).toEqual(Array(sent).fill("“Back again” missed its date"));
+      }
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("knows about every time it was away, also when no look came in between", async () => {
+    const f = await setup();
+    const alone = await f.add("Alone", "2026-03-05");
+    const [first, second] = [await f.add("First part", "2026-03-05"), await f.add("Second part", "2026-03-05", { time: "09:12" })];
+    const seriesId = await f.seriesOf(first);
+    await f.t.run(async (ctx) => {
+      const { entryId } = (await ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", first)).first())!;
+      await ctx.db.insert("seriesPostLinks", { seriesId, entryId, postId: second });
+      for (const postId of [first, second]) await ctx.db.patch(postId, { status: "draft" });
+    });
+    // Away from 08:55 to 09:05, over the first two dates, and again from 09:10 to 09:15.
+    for (const [time, change] of [["08:55", "archive"], ["09:05", "restore"], ["09:10", "archive"], ["09:15", "restore"]] as const) {
+      vi.setSystemTime(la("2026-03-05", time));
+      await f.user.mutation(api.postArchive[change], { postId: alone });
+      await f.user.mutation(api.series[change], { seriesId });
+    }
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems).toEqual(Array(3).fill(expect.objectContaining({ status: "missed", told: true })));
+    expect(f.sent).toEqual([]);
+  });
+
+  it("still knows that a post was away with its series after it left that series", async () => {
+    const f = await setup();
+    const part = await f.add("Part", "2026-03-05");
+    await f.add("Alone", "2026-03-05", { time: "09:12" });
+    const seriesId = await f.seriesOf(part);
+    await f.t.run((ctx) => ctx.db.patch(part, { status: "draft" }));
+    const at = (time: string) => vi.setSystemTime(la("2026-03-05", time));
+    at("08:55");
+    await f.user.mutation(api.series.archive, { seriesId });
+    at("09:05");
+    await f.user.mutation(api.series.restore, { seriesId });
+    const { entryId } = (await f.t.run((ctx) => ctx.db.query("seriesPostLinks").first()))!;
+    await f.user.mutation(api.series.detach, { seriesId, entryId });
+    expect(await f.t.run((ctx) => ctx.db.query("seriesPostLinks").collect())).toEqual([]);
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems.map(({ title, told }) => [title, told])).toEqual([["Part", true], ["Alone", true]]);
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Alone” missed its date"]);
+  });
+
+  it("tells about a date that passed while only one series of the post was away, because it stayed on the page", async () => {
+    // Before the check: nothing more, the series comes back, and then the post also leaves it.
+    for (const steps of [0, 1, 2]) {
+      const f = await setup();
+      const shared = await f.add("Shared", "2026-03-05");
+      await f.t.run((ctx) => ctx.db.patch(shared, { status: "draft" }));
+      const [seriesId] = [await f.seriesOf(shared), await f.seriesOf(shared)];
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      await f.user.mutation(api.series.archive, { seriesId });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      if (steps > 0) await f.user.mutation(api.series.restore, { seriesId });
+      if (steps > 1) {
+        const { entryId } = (await f.t.run((ctx) => ctx.db.query("seriesPostLinks").withIndex("by_series", (q) => q.eq("seriesId", seriesId)).first()))!;
+        await f.user.mutation(api.series.detach, { seriesId, entryId });
+      }
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: shared, status: "missed" }]);
+      await f.run(la("2026-03-05", "09:25"));
+      expect(f.sent.map((mail) => mail.subject)).toEqual(["“Shared” missed its date"]);
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("remembers where a post was on its date, also when it leaves its series before the others come back", async () => {
+    // It leaves the series that kept it on the page, or the one that came back first.
+    for (const seen of [true, false]) {
+      const f = await setup();
+      const shared = await f.add("Shared", "2026-03-05");
+      await f.t.run((ctx) => ctx.db.patch(shared, { status: "draft" }));
+      const [away, other] = [await f.seriesOf(shared), await f.seriesOf(shared)];
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      await f.user.mutation(api.series.archive, { seriesId: away });
+      if (!seen) await f.user.mutation(api.series.archive, { seriesId: other });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      if (!seen) await f.user.mutation(api.series.restore, { seriesId: other });
+      const { entryId } = (await f.t.run((ctx) => ctx.db.query("seriesPostLinks").withIndex("by_series", (q) => q.eq("seriesId", other)).first()))!;
+      await f.user.mutation(api.series.detach, { seriesId: other, entryId });
+      await f.user.mutation(api.series.restore, { seriesId: away });
+      await f.run(la("2026-03-05", "09:25"));
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: shared, status: "missed" }]);
+      expect(f.sent.map((mail) => mail.subject)).toEqual(seen ? ["“Shared” missed its date"] : []);
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("tells about a date that passed before the post was put into a series that was away then, also after it left", async () => {
+    for (const leaves of [false, true]) {
+      const f = await setup();
+      const late = await f.add("Late", "2026-03-05");
+      const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title: "Articles", kind: "article" }) as Id<"postSeries">;
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      await f.user.mutation(api.series.archive, { seriesId });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      await f.user.mutation(api.series.restore, { seriesId });
+      vi.setSystemTime(la("2026-03-05", "09:10"));
+      const articlePostId = await f.add("Article", undefined, { blog: true });
+      const entryId = await f.user.mutation(api.series.attach, { seriesId, key: "one", articlePostId, companionPostIds: [late] });
+      if (leaves) await f.user.mutation(api.series.detach, { seriesId, entryId, postId: late });
+      await f.run(la("2026-03-05", "09:25"));
+      expect(f.sent.map((mail) => mail.subject)).toEqual(["“Late” missed its date"]);
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("still tells about a date that passed before the post was put away, or after it came back", async () => {
+    const f = await setup();
+    const before = await f.add("Before", "2026-03-05");
+    const after = await f.add("After", "2026-03-05", { time: "09:20" });
+    // Both are put away for a few minutes, and no look falls in between.
+    vi.setSystemTime(la("2026-03-05", "09:05"));
+    for (const postId of [before, after]) await f.user.mutation(api.postArchive.archive, { postId });
+    vi.setSystemTime(la("2026-03-05", "09:10"));
+    for (const postId of [before, after]) await f.user.mutation(api.postArchive.restore, { postId });
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems.map(({ status }) => status)).toEqual(["missed", "missed"]);
+    expect(f.sent.map((mail) => mail.subject)).toEqual([expect.stringContaining("2 posts")]);
+  });
+
   it("remembers what it told about a post that was put away while the email was on its way", async () => {
     const f = await setup();
     const postId = await f.add("Today", "2026-03-04");

@@ -63,6 +63,12 @@ export const afterDateWords = (count: number, sendable: boolean) =>
   sendable ? `Nothing goes out until you confirm ${count === 1 ? "it" : "each one"}.`
     : `On ${count === 1 ? "that day" : "each day"}, copy the text, post it on LinkedIn and mark it as posted.`;
 
+/** Another post about the same article is too close to a day. The same sentence wherever a post gets its date. */
+export const closeWords = ({ at, within, account }: { at: number; within: string; account?: string }, timezone: string) =>
+  `${account ? `There is a post about the same article on ${account}` : "Another post promotes the same article"} within ${within} of that day, on ${dayWords(localDay(at, timezone), "long")}.`;
+/** Said where the owner chose the day by hand. */
+export const keepWords = "You can keep this date.";
+
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 export const dayWords = (day: string, style: "short" | "long" = "short") =>
   new Intl.DateTimeFormat("en-US", { weekday: style, month: "short", day: "numeric", timeZone: "UTC" }).format(noon(day));
@@ -73,8 +79,8 @@ export const timeWords = (at: number, timezone: string) =>
 /** Some posts only have a day. Their moment is never shown as a time. */
 type When = { at: number; noTime?: boolean };
 /** The last post about an article, or the one that is planned. Something posted by hand can be unknown. */
-export const lastWords = ({ lastAt }: { lastAt: number | null }, now: number, timezone: string) =>
-  lastAt === null ? "No known post yet" : `${lastAt > now ? "Last post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
+export const lastWords = ({ lastAt, outSince }: { lastAt: number | null; outSince?: number | null }, now: number, timezone: string) =>
+  lastAt === null ? (outSince ? `No known post since ${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: timezone }).format(outSince)}` : "No known post yet") : `${lastAt > now ? "Last post planned for" : "Last known post"} ${dateWords(lastAt, timezone)}`;
 /** About a draft that was just written. Its day can be gone by then. */
 const takenWords = (wanted?: string, dated?: boolean) =>
   wanted && !dated ? `It could not get ${dayWords(wanted, "long")} any more.` : null;

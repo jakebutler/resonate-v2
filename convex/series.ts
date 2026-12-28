@@ -1,4 +1,4 @@
-import { archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
+import { archiveVisibility, assertArchivable, bringSeriesBack, requireActiveSeries, requireActivePost, settleMissed } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { postedByHand } from "./markedByHand";
 import { v } from "convex/values";
@@ -256,11 +256,8 @@ function changeArchive(archive: boolean) {
       if (archive) await assertArchivable(ctx, series);
       const now = Date.now();
       // Never reactivate a review packet prepared before an archive.
-      await ctx.db.patch(seriesId, {
-        archivedAt: archive ? now : undefined,
-        updatedAt: now,
-        revision: series.revision + 1,
-      });
+      if (archive) await ctx.db.patch(seriesId, { archivedAt: now, updatedAt: now, revision: series.revision + 1 });
+      else await bringSeriesBack(ctx, series, now);
       await audit(ctx, {
         userId, brandId: series.brandId, action: archive ? "series.archive" : "series.restore",
         summary: archive ? "Archived the series and retained its drafts." : "Restored the series.",
@@ -461,6 +458,7 @@ export const detach = mutation({
     const ids = args.postId ? [args.postId] : parsed.postIds;
     if (parsed.kind === "article" && args.postId === parsed.articlePostId)
       throw new Error("Detach the article entry with its links");
+    const now = Date.now();
     for (const id of ids) {
       const link = await ctx.db
         .query("seriesPostLinks")
@@ -470,6 +468,8 @@ export const detach = mutation({
         .first();
       if (!link || link.entryId !== entry._id)
         throw new Error("Link not found");
+      const post = await ctx.db.get(id);
+      if (post) await settleMissed(ctx, post, now);
       await ctx.db.delete(link._id);
     }
     if (parsed.kind === "article" && args.postId)
@@ -481,7 +481,7 @@ export const detach = mutation({
     else await ctx.db.delete(entry._id);
     await ctx.db.patch(series._id, {
       revision: series.revision + 1,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
     await audit(ctx, {
       userId,

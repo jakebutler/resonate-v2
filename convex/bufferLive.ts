@@ -497,7 +497,7 @@ export async function refreshCapacityFor(
       await ctx.runMutation(internal.queuePlanning.record, {
         ...args, pendingId, observation: { ...observation, complete: false, error: "missing-organization-limit" },
       });
-      return { complete: false, reason: "Buffer did not report the organisation’s queue limit." };
+      return { complete: false, reason: "Buffer did not report the organization’s queue limit." };
     }
     await ctx.runMutation(internal.queuePlanning.record, { ...args, pendingId, observation });
     return { complete: true, ...(topUp && { counted: { destination: row.destination, queue: observation.providerPosts } }) };

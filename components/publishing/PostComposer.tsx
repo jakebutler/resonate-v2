@@ -1,5 +1,6 @@
 import { PostMediaEditor } from "./PostMediaEditor";
 import { ConvexError } from "convex/values";
+import { DateRemark } from "@/components/feed/DateRemark";
 import { WritingFindings } from "@/components/WritingFindings";
 import type { ScheduleEditorState } from "./ScheduleReview";
 import { type ComposerValues, type MediaEdit, saveErrorCode } from "./usePublishingActions";
@@ -358,6 +359,9 @@ export function PersistedPostComposer(props: {
     finally { if (mounted.current) setSaving(false); }
   }
 
+  const dateRemark = post.channelId === "linkedin" && !readOnly && post.archivedAt === undefined &&
+    <DateRemark postId={post._id} date={scheduledDate} time={scheduledTime} timezone={timezone} text={`${content}\n${linkedinFirstComment}`} />;
+
   return (
     <section
       className={
@@ -402,6 +406,7 @@ export function PersistedPostComposer(props: {
                 onChange={event => setTimezone(event.target.value)} />
             </FormField>
           </div>
+          {dateRemark}
           <details className="space-y-3 text-rs-md" open={Boolean(post.linkedinFirstComment?.trim())}>
             <summary className="cursor-pointer font-medium text-rs-action">
               {post.linkedinFirstComment?.trim() ? "First comment and title" : "Edit title or add a first comment"}
@@ -473,6 +478,7 @@ export function PersistedPostComposer(props: {
               value={scheduledDate}
             />
           </label>
+          {dateRemark}
           <label className="block text-xs font-semibold text-gray-600">
             Time
             <input
@@ -531,7 +537,7 @@ export function PersistedPostComposer(props: {
       </div>}
 
       </fieldset>
-      {post.channelId === "linkedin" && <PostMediaEditor postId={post._id} readOnly={readOnly || externalConflict || refusal === "stale"} canEdit={canEditMedia}
+      {post.channelId === "linkedin" && <PostMediaEditor postId={post._id} readOnly={readOnly || externalConflict || refusal === "stale" || post.archivedAt !== undefined} canEdit={canEditMedia}
         onBeginEdit={beginEdit} run={queueSave} reloads={mediaReloads} onDirty={setMediaDirty} registerFlush={flush => { mediaFlush.current = flush; }} />}
 
       {visualPanelsEnabled() && post.channelId === "corvo-blog" && <div className="mt-4">

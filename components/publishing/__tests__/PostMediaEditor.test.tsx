@@ -92,6 +92,29 @@ it('asks about approval once per description and not again after the person keep
   expect(ask).toHaveBeenCalledTimes(1); expect(alt(1)).toHaveValue('harbor');
   fireEvent.change(alt(1), { target: { value: 'harbor wall' } }); await act(async () => { await vi.advanceTimersByTimeAsync(10000); }); expect(ask).toHaveBeenCalledTimes(2); ui.unmount(); vi.useRealTimers();
 });
+it('saves a typed description by itself once an archived post is back', async () => {
+  vi.useFakeTimers(); fx.rows = [row(1)]; let archived = false; const save = queue(async edits => { if (archived) return false; for (const edit of edits) await edit({ expectedSaveVersion: 'v' }); return true; });
+  const ui = render(editor({ run: save })); fireEvent.change(alt(1), { target: { value: 'A quiet harbor' } });
+  // It is archived elsewhere, and the refusal comes before this page knows.
+  archived = true; await act(async () => { await vi.advanceTimersByTimeAsync(800); }); expect(save).toHaveBeenCalledTimes(1);
+  ui.rerender(editor({ run: save, readOnly: true })); await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(save).toHaveBeenCalledTimes(1);
+  archived = false; ui.rerender(editor({ run: save })); expect(alt(1)).toHaveValue('A quiet harbor');
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); }); expect(descriptions()).toEqual(['A quiet harbor']); expect(screen.queryByText(/not saved yet/)).toBeNull();
+  ui.unmount(); vi.useRealTimers();
+});
+it('stops every upload of a post that is archived, also those that wait, and offers each of them again', async () => {
+  fx.upload.mockImplementation((args: any) => new Promise((_, reject) => args.signal.addEventListener('abort', () => reject(new Error('Image upload cancelled.')))));
+  const one = queue(), ui = render(editor({ run: one }));
+  fireEvent.change(screen.getByLabelText('Add images'), { target: { files: ['one.png', 'two.png'].map(name => new File(['x'], name, { type: 'image/png' })) } });
+  await waitFor(() => expect(fx.upload).toHaveBeenCalledOnce());
+  expect(screen.getByText('Waiting to upload')).toBeVisible();
+  ui.rerender(editor({ run: one, readOnly: true }));
+  await waitFor(() => expect(screen.getAllByRole('alert').map(item => item.textContent)).toEqual(['Image upload cancelled.', 'Image upload cancelled.']));
+  fx.upload.mockClear(); fx.upload.mockResolvedValue({ changed: true, saveVersion: 'v2' });
+  ui.rerender(editor({ run: one })); fireEvent.click(screen.getByRole('button', { name: 'Retry two.png' }));
+  await waitFor(() => expect(screen.queryByText('two.png')).toBeNull());
+  expect(fx.upload.mock.calls.map(([args]) => args.file.name)).toEqual(['two.png']);
+});
 it('says an image was not added when the person keeps the approval, and lets them dismiss it', async () => {
   const { ConvexError } = await import('convex/values'); fx.upload.mockRejectedValue(new ConvexError({ code: 'SAVE_NEEDS_ACKNOWLEDGEMENT' }));
   render(editor({ run: queue(async edits => { await edits[0]({ expectedSaveVersion: 'v' }).catch(() => {}); return false; }) }));

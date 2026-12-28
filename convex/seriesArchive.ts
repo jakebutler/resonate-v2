@@ -1,7 +1,8 @@
 import { ConvexError } from "convex/values";
 import { dispatchClass } from "../lib/postDispatchState";
+import { lateFrom } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
 
 type Series = Doc<"postSeries">;
@@ -59,6 +60,46 @@ export async function archiveHold(ctx: QueryCtx, post: Post) {
 export async function requireActivePost(ctx: QueryCtx, post: Post) {
   const hold = await archiveHold(ctx, post);
   if (hold) throw new ConvexError(hold);
+}
+
+/**
+ * Asked before a post comes back from the archive or leaves a series, because
+ * after that nobody can tell: was it out of sight when its date passed? One
+ * that is also in an active series stays on the page. The first answer stays.
+ */
+export async function settleMissed(ctx: MutationCtx, post: Post, now: number) {
+  const at = lateFrom(post);
+  if (at === null || at > now || post.missed?.at === at) return;
+  const away = (row: Post | Series | null) => row?.archivedAt !== undefined && row.archivedAt <= at;
+  const [links, drafted] = await Promise.all([
+    ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", post._id)).collect(),
+    post.sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) =>
+      q.eq("userId", post.userId).eq("campaignId", post.sourceCampaignId)).collect() : [],
+  ]);
+  const homes = [...drafted, ...await Promise.all(links.map(({ seriesId }) => ctx.db.get(seriesId)))];
+  // What is put away after the date can never have hidden it, so then there is nothing to keep.
+  if (away(post) || homes.some(away)) await ctx.db.patch(post._id, { missed: { at, inArchive: away(post) || homes.every(away) } });
+}
+
+export async function bringPostBack(ctx: MutationCtx, post: Post, now: number) {
+  await settleMissed(ctx, post, now);
+  await ctx.db.patch(post._id, { archivedAt: undefined, updatedAt: now });
+}
+
+export async function bringSeriesBack(ctx: MutationCtx, series: Series, now: number) {
+  const { _id, userId, campaignId } = series;
+  // An archived series never has more than 200 posts, and gets no new ones.
+  const [links, drafts] = await Promise.all([
+    ctx.db.query("seriesPostLinks").withIndex("by_series", (q) => q.eq("seriesId", _id)).collect(),
+    campaignId ? ctx.db.query("v2Posts").withIndex("by_user_and_campaign", (q) => q.eq("userId", userId).eq("sourceCampaignId", campaignId)).collect() : [],
+  ]);
+  const posts = new Map(drafts.map((post) => [post._id, post]));
+  for (const { postId } of links) {
+    const post = posts.get(postId) ?? await ctx.db.get(postId);
+    if (post) posts.set(postId, post);
+  }
+  for (const post of posts.values()) await settleMissed(ctx, post, now);
+  await ctx.db.patch(_id, { archivedAt: undefined, updatedAt: now, revision: series.revision + 1 });
 }
 
 /** The archived series of each post that is held, or null for a post that was archived by itself. */

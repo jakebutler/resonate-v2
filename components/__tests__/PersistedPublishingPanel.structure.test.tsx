@@ -31,6 +31,7 @@ vi.mock("@/components/shell/tokens", () => ({ tokens: {
 } }));
 vi.mock("@/components/ui/button", () => import("./helpers/publishingStructureButton"));
 vi.mock("convex/react", () => ({
+  useQueries: () => ({}),
   useQuery: vi.fn(),
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
