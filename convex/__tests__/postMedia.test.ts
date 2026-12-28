@@ -475,9 +475,10 @@ it("invalidates a stored destination review, persisted queue pin and series pack
   expect(packet.stale).toBe(true);
   expect(packet.rows[0].staleReason).toMatch(/Content or editorial metadata changed/);
 });
-it("marks a ready persisted Queue release stale after an image upload", async () => {
+it("makes a review of a ready post out of date after an image upload", async () => {
   const { seedCapacity } = await import("../../test-support/queueCapacityFixture");
   const { destinationIdentity } = await import("../../lib/bufferContracts");
+  const { buildReviewed } = await import("../publishReview");
   const f = await fixture("linkedin", true);
   const destination = { channelId: "invented-page", organizationId: "invented-org", displayName: "Corvo Labs", handle: "corvo-labs-us", accountType: "page", disconnected: false, locked: false, queuePaused: false, flagsVerified: true, firstComment: { value: "supported" as const, source: "operator-confirmed" as const, checkedAt: Date.now(), evidence: "Invented" }, checkedAt: Date.now() };
   await f.t.mutation(internal.bufferDestinations.record, { userId: "media-editor", brandId: "corvo", destination });
@@ -485,14 +486,14 @@ it("marks a ready persisted Queue release stale after an image upload", async ()
   await f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState: "approved" });
   const post = (await f.t.run(ctx => ctx.db.get(f.postId)))!;
   await f.user.mutation(api.bufferDestinations.pin, { postId: f.postId, expectedVersion: socialReleaseVersion(post), identity: destinationIdentity(destination) });
-  await f.user.mutation(api.queueRelease.prepare, { brandId: "corvo", postIds: [f.postId] });
-  const before = await f.user.query(api.queueRelease.latest, { brandId: "corvo" });
-  expect(before.stale).toBe(false);
-  expect(before.rows[0].status).toBe("ready");
+  const send = () => f.t.query(internal.publishing.getBufferSubmissionContext, { postId: f.postId, userId: "media-editor" });
+  const review = () => f.t.run(async (ctx) => buildReviewed(ctx, (await ctx.db.get(f.postId))!));
+  expect(await send()).toMatchObject({ eligible: true });
+  const before = await review();
   await f.add();
-  const after = await f.user.query(api.queueRelease.latest, { brandId: "corvo" });
-  expect(after.stale).toBe(true);
-  expect(after.rows[0].staleReason).toMatch(/media/i);
+  expect(await send()).toMatchObject({ eligible: false, reason: expect.stringMatching(/Schedule review/) });
+  const after = await review();
+  expect(Object.keys(JSON.parse(after)).filter((part) => JSON.parse(before)[part] !== JSON.parse(after)[part])).toContain("media");
 });
 it("names the archive as the reason when an archived post gets an image", async () => {
   const f = await fixture();

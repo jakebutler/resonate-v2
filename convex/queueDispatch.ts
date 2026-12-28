@@ -166,11 +166,8 @@ export async function releasePin(
     // Only there when it was withdrawn, so reviews of other posts stay valid.
     ...(post.approvalWithdrawnAt === undefined ? {} : { approvalWithdrawnAt: post.approvalWithdrawnAt }),
   };
-  const version = await sha256(JSON.stringify(facts));
   return {
-    version,
-    // What a queue review keeps. Those from before a withdrawn approval counted have no 2, and are made again.
-    reviewVersion: `2:${version}`,
+    version: await sha256(JSON.stringify(facts)),
     payloadHash: await sha256(
       JSON.stringify({
         media: post.mediaVersion,
@@ -247,45 +244,4 @@ export async function reconcileAllocation(
       updatedAt: Date.now(),
     });
   return claim;
-}
-
-/** Permit only this batch's confirmed consumption of the displayed reservation set. */
-export async function reviewReservationsHold(
-  ctx: QueryCtx | MutationCtx,
-  review: Doc<"queueReleaseReviews">,
-  capacity: Awaited<ReturnType<typeof queueCapacity>>,
-) {
-  const rows = await ctx.db
-    .query("queueReleaseRows")
-    .withIndex("by_review", (q) => q.eq("reviewId", review._id))
-    .take(21);
-  const ownConsumed = new Set(
-    rows
-      .filter(
-        (r) =>
-          r.status === "queued" &&
-          r.providerPostId &&
-          !r.providerPostId.startsWith("mock-"),
-      )
-      .map((r) => String(r.postId)),
-  );
-  const normalize = (
-    rows: {
-      id?: string;
-      _id?: string;
-      postId: string;
-      identity: string;
-      updatedAt: number;
-    }[],
-  ) =>
-    JSON.stringify(
-      rows
-        .filter((r) => !ownConsumed.has(String(r.postId)))
-        .map((r) => [r.id ?? r._id, r.postId, r.identity, r.updatedAt])
-        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    );
-  return normalize(review.reservations ?? []) !==
-    normalize(capacity.reservations.filter((r) => r.status === "reserved"))
-    ? "Reviewed launch reservations changed; prepare a new queue review."
-    : null;
 }

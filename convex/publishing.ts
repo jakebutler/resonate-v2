@@ -18,7 +18,7 @@ import { approvalCleared, assertCurrentSave, assertPostTransition, editorialSave
 import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
-import {dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation, reviewReservationsHold} from "./queueDispatch";
+import {dispatchCapacity, releasePin, allocateDispatch, reconcileAllocation} from "./queueDispatch";
 import { bufferAccess, bufferChannelHold, bufferSubmissionFacts, bufferTextReason, savedScheduleHold } from "./bufferSubmissionChecks";
 import {activeClaimHold, earlierSend, priorBufferAttempts, providerScheduleHold} from "./bufferAttempts";
 import {companionSubmissionHold,latestPublication} from "./articleDependencies";
@@ -59,7 +59,7 @@ import { assertEditorialStorageAccess } from "./visualStorageAccess";
 import { buildPublicationFigures, onFigureArticleChange, publicationFigureValidator } from "./visualFigures";
 import { manualPublication, postedByHand } from "./markedByHand";
 import { confirmationFor, confirmationHold } from "./confirmationModel";
-import { publicationHold, publicationHoldMessage, type Comparison } from "./publicationHold";
+import { publicationHold, publicationHoldMessage } from "./publicationHold";
 import { hashVisualBytes } from "../lib/visualProfile";
 import { stableInputSignature } from "../lib/visualWorkflow";
 import { approvalArticleSignature, publicationMetadataSignature, resolvePublicationSchedule, publicationTransitionRequired } from "../lib/publicationReview";
@@ -2165,8 +2165,7 @@ export const bufferLiveSubmissionEnabled = query({
 
 export async function bufferSubmissionContext(
   ctx: QueryCtx | MutationCtx,
-  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean; comparison?: Comparison },
-  sharedCapacity?: Awaited<ReturnType<typeof dispatchCapacity>>["capacity"],
+  args: { postId: Id<"v2Posts">; userId: string; retry?: boolean },
   confirming = false,
   uploads?: { organizationId: string; media: SnapshotMedia },
 ) {
@@ -2174,7 +2173,7 @@ export async function bufferSubmissionContext(
   if (!post || reason) return { eligible: false as const, reason: reason ?? "Post not found" };
   const archived = await archiveHold(ctx, post);
   if (archived) return { eligible: false as const, reason: archived };
-  const published = await publicationHold(ctx, post, args.comparison);
+  const published = await publicationHold(ctx, post);
   if (published) return { eligible: false as const, brandId: post.brandId, reason: publicationHoldMessage(published) };
   const rows = await mediaRows(ctx, post);
   const { route, row } = await readPublishRoute(ctx, post);
@@ -2283,7 +2282,7 @@ export async function bufferSubmissionContext(
       intentId: intent._id,
       reason: textReason,
     };
-  const allocation = await dispatchCapacity(ctx, post, sharedCapacity);
+  const allocation = await dispatchCapacity(ctx, post);
   if (allocation.reason)
     return {
       eligible: false as const,
@@ -2423,8 +2422,6 @@ export const claimBufferSubmission = internalMutation({
     /** The owner confirmed this before there was a place. Nothing is approved here then. */
     confirmationId: v.optional(v.id("sendConfirmations")),
     uploads: v.optional(v.object({ organizationId: v.string(), media: snapshotMedia })),
-    reviewRowId: v.optional(v.id("queueReleaseRows")),
-    runId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
@@ -2479,7 +2476,7 @@ export const claimBufferSubmission = internalMutation({
         return { eligible: false as const, outcome: "stale-review" as const, changed, reason: reviewAgainWords(changed) };
       }
       if (access) return refused(access);
-      if (args.retry || args.reviewRowId || args.runId) return refused("Review this post on its own.");
+      if (args.retry) return refused("Review this post on its own.");
       const gate = bufferLiveRefusal();
       if (gate) return refused(gate);
       if (bufferWaitUntil(await readBufferControl(ctx))) return refused("Buffer asked us to wait.");
@@ -2489,7 +2486,7 @@ export const claimBufferSubmission = internalMutation({
       }
     }
     if (args.confirmationId && !confirming) return refused("Review this post on its own.");
-    const context = await bufferSubmissionContext(ctx, args, undefined, confirming, args.uploads);
+    const context = await bufferSubmissionContext(ctx, args, confirming, args.uploads);
     if (!context.eligible) return confirming ? refused(context.reason) : context;
     const post = (await ctx.db.get(args.postId))!;
     const intent = (await ctx.db.get(context.intentId))!;
@@ -2497,44 +2494,6 @@ export const claimBufferSubmission = internalMutation({
     const reviewedDestination = context.submission.expectedDestination;
     const allocation = await dispatchCapacity(ctx, post);
     const pin = await releasePin(ctx, post, allocation.capacity);
-    let reviewRow: Doc<"queueReleaseRows"> | null = null;
-    if (args.reviewRowId) {
-      reviewRow = await ctx.db.get(args.reviewRowId);
-      const review = reviewRow ? await ctx.db.get(reviewRow.reviewId) : null;
-      const series = review?.seriesId
-        ? await ctx.db.get(review.seriesId)
-        : null;
-      if (
-        !reviewRow ||
-        reviewRow.postId !== post._id ||
-        review?.userId !== args.userId ||
-        review.status !== "running" ||
-        review.runId !== args.runId ||
-        Date.now() - review.createdAt > 300000 ||
-        reviewRow.status !== "ready" ||
-        Boolean(reviewRow.retry) !== Boolean(args.retry) ||
-        reviewRow.reviewVersion !== pin.reviewVersion ||
-        (series && series.revision !== review?.seriesRevision)
-      )
-        return {
-          eligible: false as const,
-          brandId: post.brandId,
-          intentId: intent._id,
-          reason: "Queue review changed or expired; prepare a new review.",
-        };
-      const reservationReason = await reviewReservationsHold(
-        ctx,
-        review,
-        allocation.capacity,
-      );
-      if (reservationReason)
-        return {
-          eligible: false as const,
-          brandId: post.brandId,
-          intentId: intent._id,
-          reason: reservationReason,
-        };
-    }
     // Serialize concurrent claims by patching the intent document.
     const active = activeClaimHold(intent, idempotencyKey, args.retry);
     if (active && confirming) return refused(active);
@@ -2610,15 +2569,6 @@ export const claimBufferSubmission = internalMutation({
       const binding = await claimBinding((await ctx.db.get(attemptId))!, (await ctx.db.get(claimId))!);
       await ctx.db.patch(attemptId,{claimBinding:binding});
     }
-    if (reviewRow) {
-      await ctx.db.patch(claimId, { reviewRowId: reviewRow._id });
-      await ctx.db.patch(reviewRow._id, {
-        status: "executing",
-        attemptId,
-        updatedAt: now,
-      });
-    }
-
     return {
       eligible: true as const,
       brandId: post.brandId,
@@ -2818,27 +2768,6 @@ export const recordBufferSubmitResult = internalMutation({
         args.providerPostId,
         allocation?.identity,
       );
-    if (allocation?.reviewRowId)
-      await ctx.db.patch(allocation.reviewRowId, {
-        status:
-          args.ok &&
-          args.providerPostId &&
-          !args.providerPostId.startsWith("mock-") &&
-          ["queued", "publishing", "published"].includes(
-            args.providerStateStatus,
-          )
-            ? "queued"
-            : args.status === "ambiguous" || args.providerPostId
-              ? "needs-review"
-              : args.sanitizedResponse?.capacityHold ||
-                  args.sanitizedResponse?.phase === "preflight"
-                ? "held"
-                : "failed",
-        providerPostId: args.providerPostId,
-        deliveryStatus: args.providerStateStatus,
-        reason: args.reason,
-        updatedAt: now,
-      });
     if (args.sanitizedResponse?.firstCommentUnsupported === true) {
       const { row: destination } = await readPublishRoute(ctx, post);
       if (destination?.destination && attempt.submissionSnapshot.firstComment)
@@ -2896,12 +2825,6 @@ export const recordBufferSubmitResult = internalMutation({
     const effectiveProviderStatus = !intentStillValid && !neverSent && !result?.dispatchProof
       ? ("needs-review" as const)
       : neverSent ? ("failed" as const) : args.providerStateStatus;
-    if (!intentStillValid && allocation?.reviewRowId)
-      await ctx.db.patch(allocation.reviewRowId, {
-        status: "needs-review",
-        reason:
-          "Editorial version changed during submission; the known provider receipt is retained.",
-      });
     const staleReason =
       "Approval or content changed while Buffer submission was in flight; provider receipt retained and post held for review.";
 
@@ -3263,27 +3186,6 @@ export const revalidateBufferClaim = internalMutation({
     const pin = await releasePin(ctx, post, capacity);
     if (pin.version !== claim.reviewVersion)
       return "Payload, schedule, destination, article evidence, reservation or capacity changed after the claim.";
-    if (claim.reviewRowId) {
-      const row = await ctx.db.get(claim.reviewRowId);
-      const review = row ? await ctx.db.get(row.reviewId) : null;
-      if (
-        !review ||
-        review.status !== "running" ||
-        Date.now() - review.createdAt > 300000
-      )
-        return "Queue review expired or stopped.";
-      const reservationReason = await reviewReservationsHold(
-        ctx,
-        review,
-        capacity,
-      );
-      if (reservationReason) return reservationReason;
-      if (review.seriesId) {
-        const series = await ctx.db.get(review.seriesId);
-        if (!series || series.revision !== review.seriesRevision)
-          return "Series membership changed.";
-      }
-    }
     return null;
   },
 });
@@ -3360,14 +3262,6 @@ export const markDispatchUncertain = internalMutation({
           createdAt: Date.now(),
         });
     }
-    if (claim?.reviewRowId)
-      await ctx.db.patch(claim.reviewRowId, {
-        status: "needs-review",
-        providerPostId: args.providerPostId,
-        reason:
-          "Provider result could not be durably reconciled; inspect this attempt before any new review.",
-        updatedAt: Date.now(),
-      });
     return null;
   },
 });

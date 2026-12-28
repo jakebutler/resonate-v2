@@ -4,7 +4,8 @@ import { getFunctionName } from "convex/server";
 import schema from "../schema";
 import { api, internal } from "../_generated/api";
 import { executeBufferSubmit } from "../bufferLive";
-import { seedCapacity } from "../../test-support/queueCapacityFixture";
+import { queueCapacity } from "../queuePlanning";
+import { reservePlace, seedCapacity } from "../../test-support/queueCapacityFixture";
 import { destinationIdentity } from "../../lib/bufferContracts";
 import { socialReleaseVersion } from "../../lib/socialPayload";
 import { blogEditorialFingerprint } from "../../lib/blogContract";
@@ -19,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-async function fixture(count = 10, limit = 10, transactionLimits = false) {
+async function fixture(count = 10, limit = 10, { transactionLimits = false, reserved = 2 } = {}) {
   const t = convexTest({ schema, modules, transactionLimits });
   const user = t.withIdentity({ subject: "editor" });
   await user.mutation(api.publishing.seedMvpWorkspace, {});
@@ -135,11 +136,12 @@ async function fixture(count = 10, limit = 10, transactionLimits = false) {
     });
   }
   const reservations = [];
-  for (const postId of posts.slice(0, Math.min(2, count)))
-    reservations.push(
-      await user.mutation(api.queuePlanning.reserve, { postId, seriesId }),
-    );
-  return { t, user, destination, seriesId, article, posts, reservations };
+  for (const postId of posts.slice(0, reserved))
+    reservations.push(await reservePlace(t, { userId: "editor", brandId: "corvo", seriesId, postId, destination }));
+  const submit = (postId: (typeof posts)[number], retry?: boolean) => user.action(internal.bufferLive.submit, { postId, retry });
+  const places = () => t.run(async (ctx) => (await queueCapacity(ctx, { userId: "editor", brandId: "corvo", channelId: "linkedin" })).projection);
+  const claims = () => t.run((ctx) => ctx.db.query("queueDispatchClaims").collect());
+  return { t, user, destination, seriesId, article, posts, reservations, submit, places, claims };
 }
 function gates() {
   vi.stubEnv("BUFFER_LIVE_SUBMISSION", "approved");
@@ -208,57 +210,19 @@ function provider(
   vi.stubGlobal("fetch", fetch);
   return { fetch, payloads, creates: () => creates };
 }
-async function review(
-  f: Awaited<ReturnType<typeof fixture>>,
-  ids = f.posts.slice(2),
-) {
-  return f.user.mutation(api.queueRelease.prepare, {
-    brandId: "corvo",
-    seriesId: f.seriesId,
-    postIds: ids,
-  });
-}
-describe("explicit reviewed queue execution", () => {
-  it("queues eight reviewed backlog posts once, retaining two launch reservations and exact payload/account/dates", async () => {
+describe("sending approved posts to Buffer", () => {
+  it("sends eight posts once, with their exact text, account and dates, and leaves the two reserved places alone", async () => {
     const f = await fixture();
     gates();
     const p = provider();
-    const reviewId = await review(f);
-    expect(p.fetch).not.toHaveBeenCalled();
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.rows.every((r) => r.status === "ready")).toBe(true);
-    expect(packet.rows[0].payloadHash).toMatch(/^[a-f0-9]{64}$/);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    for (const postId of f.posts.slice(2)) expect(await f.submit(postId)).toMatchObject({ submitted: true });
     expect(p.creates()).toBe(8);
-    expect(
-      p.payloads.every(
-        (p) => p.channelId === "fixture-page" && String(p.text).includes("42%"),
-      ),
-    ).toBe(true);
+    expect(p.payloads.every((p) => p.channelId === "fixture-page" && String(p.text).includes("42%"))).toBe(true);
     expect(p.payloads.map((p) => p.dueAt)).toEqual(
-      f.posts
-        .slice(2)
-        .map(
-          (_, n) => `2030-10-07T16:${String(n + 2).padStart(2, "0")}:00.000Z`,
-        ),
+      f.posts.slice(2).map((_, n) => `2030-10-07T16:${String(n + 2).padStart(2, "0")}:00.000Z`),
     );
-    const final = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(final.review.status).toBe("complete");
-    expect(
-      final.rows.every((r) => r.status === "queued" && r.providerPostId),
-    ).toBe(true);
-    expect(
-      (
-        await f.t.run((ctx) => ctx.db.query("queueReservations").collect())
-      ).every((r) => r.status === "reserved"),
-    ).toBe(true);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    expect((await f.t.run((ctx) => ctx.db.query("queueReservations").collect())).every((r) => r.status === "reserved")).toBe(true);
+    for (const postId of f.posts.slice(2)) expect(await f.submit(postId)).toMatchObject({ submitted: false });
     expect(p.creates()).toBe(8);
     await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.posts[2],
@@ -267,16 +231,12 @@ describe("explicit reviewed queue execution", () => {
     })).rejects.toThrow("SAVE_REFUSED_SENT");
     // Reproduce out-of-band drift to exercise the independent downstream check.
     await f.t.run(ctx => ctx.db.patch(f.posts[2], { content: "Edited after receipt" }));
-    await f.user.mutation(api.publishing.setApproval, {
-      postId: f.posts[2],
-      approvalState: "approved",
-    });
-    const changed = await review(f, [f.posts[2]]);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: changed });
+    await f.user.mutation(api.publishing.setApproval, { postId: f.posts[2], approvalState: "approved" });
+    for (const retry of [undefined, true]) await f.submit(f.posts[2], retry);
     expect(p.creates()).toBe(8);
   });
-  it("reviews and sends eight posts beside a long history without reading it again for each", async () => {
-    const f = await fixture(10, 10, true);
+  it("sends beside a long history, within what may be read at once", async () => {
+    const f = await fixture(3, 10, { transactionLimits: true });
     gates();
     const p = provider();
     // Two hundred sends of about ten kilobytes each, to be compared with every post.
@@ -293,11 +253,8 @@ describe("explicit reviewed queue execution", () => {
             sanitizedResponse: { filler: "x".repeat(10_000) },
           });
       });
-    const reviewId = await review(f);
-    const read = () => f.user.query(api.queueRelease.latest, { brandId: "corvo", seriesId: f.seriesId });
-    expect((await read()).rows.every((r) => r.status === "ready" && !r.staleReason)).toBe(true);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
-    expect(p.creates()).toBe(8);
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: true });
+    expect(p.creates()).toBe(1);
   });
   it.each([
     ["with both a post and an error", (created: object) => ({ ...created, errors: [{ message: "sanitized field error" }] })],
@@ -340,18 +297,20 @@ describe("explicit reviewed queue execution", () => {
     expect(await f.user.action(internal.bufferLive.submit, { postId: second })).toMatchObject({ submitted: false, reason: expect.stringMatching(/already out or on its way/) });
     expect(p.creates()).toBe(1);
   });
-  it("gives no place in the queue to a post that was published by hand", async () => {
+  it("does not send a post that was published by hand, also when it has a reserved place", async () => {
     const f = await fixture(3);
+    gates();
+    const p = provider();
     const [postId] = f.posts;
     const { seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
     await f.user.mutation(api.feed.markPosted, { postId, seen: seen!, at: Date.now() - 60_000 });
-    await expect(f.user.mutation(api.queuePlanning.reserve, { postId, seriesId: f.seriesId })).rejects.toThrow(/already published/);
-    const plan = await f.user.query(api.queuePlanning.plan, { brandId: "corvo" });
-    expect(plan.reservations.filter((row: { postId: string; status: string }) => row.postId === postId && row.status === "reserved")).toEqual([]);
+    expect(await f.submit(postId)).toMatchObject({ submitted: false, reason: expect.stringMatching(/already published/) });
+    expect(p.fetch).not.toHaveBeenCalled();
   });
-  it("lets nobody reserve places on an account that is linked for someone else", async () => {
+  it("sends nothing through an account that is linked for someone else", async () => {
     const f = await fixture(3);
-    const reserve = () => f.user.mutation(api.queuePlanning.reserve, { postId: f.posts[2], seriesId: f.seriesId });
+    gates();
+    const p = provider();
     const { organizationId, channelId } = f.destination;
     const other = f.t.withIdentity({ subject: "other" });
     await other.mutation(api.publishing.seedMvpWorkspace, {});
@@ -359,64 +318,34 @@ describe("explicit reviewed queue execution", () => {
       userId, brandId: "corvo", organizationId, channelId, channelName: "fixture", kind: "page",
     });
     await bind("other");
-    await expect(reserve()).rejects.toThrow(/Verify the destination/);
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: false, reason: expect.stringMatching(/another workspace/) });
+    expect(p.fetch).not.toHaveBeenCalled();
     await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query("linkedInAccounts").first())!._id));
-    expect(await reserve()).toBeTruthy();
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: true });
   });
-  it("stops on an external queue-full race and holds untouched rows without retrying successful posts", async () => {
+  it("sends nothing more after Buffer says its queue is full, until the places are counted again", async () => {
     const f = await fixture(5, 10);
     gates();
     const p = provider({ fullAt: 2 });
-    const reviewId = await review(f);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    const [first, second, third] = f.posts.slice(2);
+    const sent = async (postId: typeof first, retry?: boolean) => (await f.submit(postId, retry)).submitted;
+    expect([await sent(first), await sent(second), await sent(third)]).toEqual([true, false, false]);
     expect(p.creates()).toBe(2);
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.rows.map((r) => r.status)).toEqual([
-      "queued",
-      "held",
-      "held",
-    ]);
-    expect(packet.review.status).toBe("stopped");
-    const claims = await f.t.run((ctx) =>
-      ctx.db.query("queueDispatchClaims").collect(),
-    );
-    expect(claims.map((c) => c.status)).toEqual(["confirmed", "released"]);
-    expect(
-      (await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }))
-        .projection.unknown,
-    ).toBeTruthy();
-    const remainingReview = await review(f, [f.posts[4]]);
-    await f.user.action(internal.bufferLive.queueSelected, {
-      reviewId: remainingReview,
-    });
-    expect(p.creates()).toBe(2);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    expect((await f.claims()).map((c) => c.status)).toEqual(["confirmed", "released"]);
+    expect((await f.places()).unknown).toBeTruthy();
+    // Neither once more, nor as a retry.
+    for (const retry of [undefined, true]) for (const postId of [first, second, third]) expect(await sent(postId, retry)).toBe(false);
     expect(p.creates()).toBe(2);
     await seedCapacity(f.t, "editor", "corvo", f.destination, 10);
-    const freshReview = await review(f, f.posts.slice(3));
-    const freshPacket = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(freshPacket.rows.map((r) => r.retry)).toEqual([true, false]);
-    expect(freshPacket.rows.every((r) => r.status === "ready")).toBe(true);
-    expect(p.creates()).toBe(2); // A fresh review alone never retries.
-    await f.user.action(internal.bufferLive.queueSelected, {
-      reviewId: freshReview,
-    });
-    expect(p.creates()).toBe(4);
+    // The one that failed goes again only when that is asked for.
+    expect([await sent(first), await sent(second), await sent(second, true), await sent(third)]).toEqual([false, false, true, true]);
     expect(p.payloads.map((payload) => payload.text)).toEqual([
       expect.stringContaining("Exact 42% body 2"),
       expect.stringContaining("Exact 42% body 3"),
       expect.stringContaining("Exact 42% body 3"),
       expect.stringContaining("Exact 42% body 4"),
     ]);
-    await f.user.action(internal.bufferLive.queueSelected, {
-      reviewId: freshReview,
-    });
+    for (const postId of [first, second, third]) expect([await sent(postId), await sent(postId, true)]).toEqual([false, false]);
     expect(p.creates()).toBe(4);
   });
   it.each([
@@ -425,15 +354,11 @@ describe("explicit reviewed queue execution", () => {
     "destination",
     "approval",
     "article",
-    "capacity",
-    "age",
     "expiry",
-    "reservation",
-  ])("rejects %s drift before any provider call", async (kind) => {
+  ])("refuses a post after a change of its %s, before any provider call", async (kind) => {
     const f = await fixture(3, 10);
     gates();
     const p = provider();
-    const reviewId = await review(f);
     const postId = f.posts[2];
     if (kind === "content")
       await f.user.mutation(api.publishing.updateContent, {
@@ -463,16 +388,6 @@ describe("explicit reviewed queue execution", () => {
       await f.t.run((ctx) =>
         ctx.db.patch(f.article, { content: "Changed source article" }),
       );
-    if (kind === "capacity")
-      await seedCapacity(f.t, "editor", "corvo", f.destination);
-    if (kind === "age")
-      await f.t.run((ctx) =>
-        ctx.db.patch(reviewId, { createdAt: Date.now() - 300001 }),
-      );
-    if (kind === "reservation")
-      await f.user.mutation(api.queuePlanning.release, {
-        reservationId: f.reservations[0],
-      });
     if (kind === "expiry")
       await f.user.mutation(api.publishing.reschedule, {
         postId,
@@ -480,12 +395,7 @@ describe("explicit reviewed queue execution", () => {
         scheduledDate: "2000-01-01",
         scheduledTime: "09:00",
       });
-    const displayed = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(displayed?.stale).toBe(true);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    for (const retry of [undefined, true]) expect(await f.submit(postId, retry)).toMatchObject({ submitted: false });
     expect(p.fetch).not.toHaveBeenCalled();
     expect(
       await f.t.run((ctx) => ctx.db.query("v2PublishAttempts").collect()),
@@ -509,53 +419,31 @@ describe("explicit reviewed queue execution", () => {
         }
       },
     });
-    const reviewId = await review(f);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: false });
+    expect(changed).toBe(true);
     expect(p.creates()).toBe(0);
     expect(
       (await f.t.run((ctx) => ctx.db.query("queueDispatchClaims").collect()))[0]
         .status,
     ).toBe("released");
   });
-  it("does not send a row whose approval was withdrawn while the batch ran, also when it was approved again", async () => {
-    const f = await fixture(5);
+  it("does not send a post whose approval was withdrawn while it was being sent, also when it was approved again", async () => {
+    const f = await fixture(3);
     gates();
-    const [first, second] = f.posts.slice(2);
+    const postId = f.posts[2];
     let done = false;
     const p = provider({
       beforeChannels: async () => {
         if (done) return;
         done = true;
         for (const approvalState of ["unapproved", "approved"] as const)
-          await f.user.mutation(api.publishing.setApproval, { postId: second, approvalState });
+          await f.user.mutation(api.publishing.setApproval, { postId, approvalState });
       },
     });
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
-    const rows = await f.t.run((ctx) => ctx.db.query("queueReleaseRows").collect());
-    expect(rows.find((row) => row.postId === first)).toMatchObject({ status: "queued" });
-    expect(rows.find((row) => row.postId === second)?.status).not.toBe("queued");
-    expect(p.payloads.map(({ text }) => text)).not.toContainEqual(expect.stringContaining("Exact 42% body 3."));
-    // Reviewed again, with its account, it goes.
-    const sent = p.creates();
-    await f.user.mutation(api.bufferDestinations.pin, { postId: second, expectedVersion: socialReleaseVersion((await f.t.run((ctx) => ctx.db.get(second)))!), identity: destinationIdentity(f.destination) });
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f, [second]) });
-    expect(p.creates()).toBe(sent + 1);
+    expect(await f.submit(postId)).toMatchObject({ submitted: false });
+    expect([done, p.creates()]).toEqual([true, 0]);
   });
-
-  it("does not send from a review that was made before withdrawals were kept", async () => {
-    const f = await fixture(3);
-    gates();
-    const p = provider();
-    const reviewId = await review(f);
-    await f.t.run(async (ctx) => {
-      for (const row of await ctx.db.query("queueReleaseRows").collect())
-        await ctx.db.patch(row._id, { reviewVersion: row.reviewVersion.replace(/^2:/, "") });
-    });
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
-    expect(p.creates()).toBe(0);
-  });
-
-  it("can release a post again after a look-alike stopped it and the owner said it is another post", async () => {
+  it("can send a post again after a look-alike stopped it and the owner said it is another post", async () => {
     const f = await fixture(3);
     gates();
     await f.t.mutation(internal.linkedInHistory.bind, {
@@ -575,55 +463,31 @@ describe("explicit reviewed queue execution", () => {
         }));
       },
     });
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.submit(postId);
     expect(p.creates()).toBe(0);
     const { question, status, need } = (await f.user.query(api.feed.detail, { id: postId }))!;
     expect([status, need]).toEqual(["failed", "answer"]);
     // Still stopped until somebody answers.
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
+    for (const retry of [undefined, true]) await f.submit(postId, retry);
     expect(p.creates()).toBe(0);
     await f.user.mutation(api.feed.keepSeparate, { postId, publishedId: question!.id, seen: question!.seen });
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.submit(postId, true);
     expect(p.creates()).toBe(1);
     expect(await f.user.query(api.feed.detail, { id: postId })).toMatchObject({ status: "in-buffer" });
   });
-  it("serializes concurrent single/batch allocation and cannot borrow unselected reserved slots", async () => {
+  it("gives the last free place to one of two sends at once, and does not borrow the reserved ones", async () => {
     const f = await fixture(4, 3);
-    const reviewId = await review(f, [f.posts[2]]);
-    const begin = await f.t.mutation(internal.queueRelease.begin, {
-      reviewId,
-      userId: "editor",
-      runId: "fixture-run",
-    });
-    expect(begin.execute).toBe(true);
-    const rowId = begin.rowIds[0];
-    const results = await Promise.all([
-      f.t.mutation(internal.publishing.claimBufferSubmission, {
-        postId: f.posts[2],
-        userId: "editor",
-        reviewRowId: rowId,
-        runId: "fixture-run",
-      }),
-      f.t.mutation(internal.publishing.claimBufferSubmission, {
-        postId: f.posts[3],
-        userId: "editor",
-      }),
-    ]);
+    const results = await Promise.all(f.posts.slice(2).map((postId) =>
+      f.t.mutation(internal.publishing.claimBufferSubmission, { postId, userId: "editor" })));
     expect(results.filter((r) => r.eligible)).toHaveLength(1);
-    expect(
-      await f.t.run((ctx) => ctx.db.query("queueDispatchClaims").collect()),
-    ).toHaveLength(1);
-    expect(
-      (await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }))
-        .projection.availableForBacklog,
-    ).toBe(0);
+    expect(await f.claims()).toHaveLength(1);
+    expect((await f.places()).availableForBacklog).toBe(0);
   });
-  it("retains ambiguous allocation, blocks edited-intent retry, and recovers read-only confirmed IDs without another create", async () => {
+  it("retains ambiguous allocation, blocks edited-intent retry", async () => {
     const f = await fixture(4);
     gates();
     const p = provider({ ambiguousAt: 1 });
-    const reviewId = await review(f);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
+    await f.submit(f.posts[2]);
     expect(p.creates()).toBe(1);
     const claims = await f.t.run((ctx) =>
       ctx.db.query("queueDispatchClaims").collect(),
@@ -645,16 +509,7 @@ describe("explicit reviewed queue execution", () => {
       retry: true,
     });
     expect(p.creates()).toBe(1);
-    const newReview = await review(f, [f.posts[2]]);
-    expect(
-      (
-        await f.user.query(api.queueRelease.latest, {
-          brandId: "corvo",
-          seriesId: f.seriesId,
-        })
-      ).rows[0].status,
-    ).toBe("held");
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: newReview });
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: false });
     expect(p.creates()).toBe(1);
   });
   it("retains accepted ID when persistence fails and never replays createPost", async () => {
@@ -730,28 +585,18 @@ describe("explicit reviewed queue execution", () => {
     );
     expect(p.creates()).toBe(1);
   });
-  it("uses only explicitly selected launch reservations and keeps the rest reserved", async () => {
+  it("uses the place that was reserved for the post itself", async () => {
     const f = await fixture(3, 3);
     gates();
     const p = provider();
-    const id = await review(f, [...f.posts]);
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
+    const reserved = () => f.t.run(async (ctx) => Promise.all(f.reservations.map(async (id) => (await ctx.db.get(id))!.status)));
+    expect(await f.submit(f.posts[0])).toMatchObject({ submitted: true });
+    expect(await reserved()).toEqual(["consumed", "reserved"]);
+    for (const postId of f.posts.slice(1)) expect(await f.submit(postId)).toMatchObject({ submitted: true });
+    expect(await reserved()).toEqual(["consumed", "consumed"]);
     expect(p.creates()).toBe(3);
-    expect(
-      (
-        await f.t.run((ctx) => ctx.db.query("queueReservations").collect())
-      ).every((r) => r.status === "consumed"),
-    ).toBe(true);
-    expect(
-      (
-        await f.user.query(api.queueRelease.latest, {
-          brandId: "corvo",
-          seriesId: f.seriesId,
-        })
-      ).review.status,
-    ).toBe("complete");
   });
-  it("honors a confirmed per-day ceiling and exposes dated/unknown evidence without sends", async () => {
+  it("honors a confirmed per-day ceiling without a call to Buffer", async () => {
     const f = await fixture(3);
     gates();
     const p = provider();
@@ -763,69 +608,30 @@ describe("explicit reviewed queue execution", () => {
       dailyLimit: 2,
       evidence: "Sanitized confirmed daily ceiling",
     });
-    const id = await review(f);
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.rows[0].reason).toContain("daily");
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
+    expect(await f.submit(f.posts[2])).toMatchObject({ submitted: false, reason: expect.stringContaining("daily") });
     expect(p.fetch).not.toHaveBeenCalled();
   });
-  it("recovers an interrupted pending claim with no blind create, and rejects foreign release IDs", async () => {
+  it("does not send again after a send that was interrupted, nor for somebody else", async () => {
     const f = await fixture(3);
     gates();
     const p = provider();
-    const id = await review(f);
-    const start = await f.t.mutation(internal.queueRelease.begin, {
-      reviewId: id,
-      userId: "editor",
-      runId: "first-run",
-    });
-    const claimed = await f.t.mutation(
-      internal.publishing.claimBufferSubmission,
-      {
-        postId: f.posts[2],
-        userId: "editor",
-        reviewRowId: start.rowIds[0],
-        runId: "first-run",
-      },
-    );
-    expect(claimed.eligible).toBe(true);
-    await f.t.run((ctx) => ctx.db.patch(id, { claimedUntil: Date.now() - 1 }));
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
-    expect(p.fetch).not.toHaveBeenCalled();
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.rows[0].status).toBe("needs-review");
-    expect(
-      (await f.t.run((ctx) => ctx.db.query("queueDispatchClaims").collect()))[0]
-        .status,
-    ).toBe("active");
+    expect(await f.t.mutation(internal.publishing.claimBufferSubmission, { postId: f.posts[2], userId: "editor" })).toMatchObject({ eligible: true });
+    for (const retry of [undefined, true]) expect(await f.submit(f.posts[2], retry)).toMatchObject({ submitted: false });
     const other = f.t.withIdentity({ subject: "other" });
-    await expect(
-      other.action(internal.bufferLive.queueSelected, { reviewId: id }),
-    ).rejects.toThrow(/not found/);
+    expect(await other.action(internal.bufferLive.submit, { postId: f.posts[1] }).catch(({ message }) => ({ submitted: false, reason: message })))
+      .toMatchObject({ submitted: false, reason: expect.stringMatching(/not found/) });
+    expect(p.fetch).not.toHaveBeenCalled();
+    expect((await f.claims()).map(({ status }) => status)).toEqual(["active"]);
   });
-  it("resumes from confirmed receipts and dispatches only untouched reviewed rows", async () => {
+  it("does not send what Buffer already confirmed, and goes on with the next post", async () => {
     const f = await fixture(4);
     gates();
     const p = provider();
-    const id = await review(f);
-    const begin = await f.t.mutation(internal.queueRelease.begin, {
-      reviewId: id,
-      userId: "editor",
-      runId: "interrupted-run",
-    });
     const claimed = await f.t.mutation(
       internal.publishing.claimBufferSubmission,
       {
         postId: f.posts[2],
         userId: "editor",
-        reviewRowId: begin.rowIds[0],
-        runId: "interrupted-run",
       },
     );
     if (!claimed.eligible) throw new Error("fixture claim held");
@@ -848,26 +654,15 @@ describe("explicit reviewed queue execution", () => {
       providerPostId: "external-before-crash",
       sanitizedResponse: { status: "scheduled" },
     });
-    await f.t.run((ctx) => ctx.db.patch(id, { claimedUntil: Date.now() - 1 }));
-    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
+    expect([(await f.submit(f.posts[2])).submitted, (await f.submit(f.posts[3])).submitted]).toEqual([false, true]);
     expect(p.creates()).toBe(1);
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.rows.map((r) => r.providerPostId)).toEqual([
-      "external-before-crash",
-      "external-fixture-1",
-    ]);
-    expect(packet.review.status).toBe("complete");
+    expect((await f.claims()).map(({ status, providerPostId }) => [status, providerPostId]))
+      .toEqual([["confirmed", "external-before-crash"], ["confirmed", "external-fixture-1"]]);
   });
   it.each(["shared", "independent"])(
     "coordinates %s organization capacity across users and different channels",
     async (isolation) => {
-      const f = await fixture(1, 1);
-      await f.user.mutation(api.queuePlanning.release, {
-        reservationId: f.reservations[0],
-      });
+      const f = await fixture(1, 1, { reserved: 0 });
       const other = f.t.withIdentity({ subject: "second" });
       await other.mutation(api.publishing.seedMvpWorkspace, {});
       const d = {
@@ -920,12 +715,10 @@ describe("explicit reviewed queue execution", () => {
         isolation === "shared" ? 1 : 2,
       );
       if (isolation === "independent") {
-        for (const u of [f.user, other]) {
-          const plan = await u.query(api.queuePlanning.plan, {
-            brandId: "corvo",
-          });
-          expect(plan.projection.unknown).toBeFalsy();
-          expect(plan.projection.availableForBacklog).toBe(0);
+        for (const userId of ["editor", "second"]) {
+          const { projection } = await f.t.run((ctx) => queueCapacity(ctx, { userId, brandId: "corvo", channelId: "linkedin" }));
+          expect(projection.unknown).toBeFalsy();
+          expect(projection.availableForBacklog).toBe(0);
         }
       }
     },
@@ -939,13 +732,9 @@ describe("explicit reviewed queue execution", () => {
       if (kind === "validation")
         vi.stubEnv("LIVE_PROVIDER_VALIDATION_APPROVED", "off");
       const p = provider({ mockId: kind === "mock", draft: kind === "draft" });
-      const reviewId = await review(f);
-      await f.user.action(internal.bufferLive.queueSelected, { reviewId });
-      const packet = await f.user.query(api.queueRelease.latest, {
-        brandId: "corvo",
-        seriesId: f.seriesId,
-      });
-      expect(packet.rows[0].status).not.toBe("queued");
+      // A draft in Buffer is there, but it does not go out.
+      expect(await f.submit(f.posts[2])).toMatchObject({ submitted: kind === "draft" });
+      expect((await f.t.run((ctx) => ctx.db.query("v2ProviderStates").collect())).filter(({ status }) => status === "queued")).toEqual([]);
       if (kind === "gate" || kind === "validation")
         expect(p.fetch).not.toHaveBeenCalled();
       else expect(p.creates()).toBe(1);
@@ -953,22 +742,14 @@ describe("explicit reviewed queue execution", () => {
   );
 });
 
-it("preparing a packet never silently reviews a destination", async () => {
+it("never reviews an account by itself", async () => {
   const f = await fixture(1);
-  await f.t.run((ctx) =>
-    ctx.db.patch(f.posts[0], { destinationReview: undefined }),
-  );
-  await f.user.mutation(api.queueRelease.prepare, {
-    brandId: "corvo",
-    postIds: f.posts,
-  });
-  const packet = await f.user.query(api.queueRelease.latest, {
-    brandId: "corvo",
-  });
-  expect(packet.rows[0]).toMatchObject({ status: "held" });
-  expect(
-    (await f.t.run((ctx) => ctx.db.get(f.posts[0])))!.destinationReview,
-  ).toBeUndefined();
+  gates();
+  const p = provider();
+  await f.t.run((ctx) => ctx.db.patch(f.posts[0], { destinationReview: undefined }));
+  expect(await f.submit(f.posts[0])).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(p.creates()).toBe(0);
+  expect((await f.t.run((ctx) => ctx.db.get(f.posts[0])))!.destinationReview).toBeUndefined();
 });
 it("retains uncertain Buffer receipts even when an identifier resembles a mock", async () => {
   const f = await fixture(1);
@@ -1008,51 +789,6 @@ it("rejects rescheduling after a pending dispatch without changing dates or appr
   expect(await f.t.run((ctx) => ctx.db.get(f.posts[0]))).toEqual(before);
 });
 
-it.each(["needs-review", "executing"] as const)(
-  "recovers only executing receipts while preserving an explicit %s hold",
-  async (status) => {
-    const f = await fixture(1);
-    const reviewId = await review(f, f.posts);
-    const begin = await f.t.mutation(internal.queueRelease.begin, {
-      reviewId,
-      userId: "editor",
-      runId: "interrupted",
-    });
-    const claim = await f.t.mutation(
-      internal.publishing.claimBufferSubmission,
-      {
-        postId: f.posts[0],
-        userId: "editor",
-        reviewRowId: begin.rowIds[0],
-        runId: "interrupted",
-      },
-    );
-    if (!claim.eligible) throw new Error("Fixture held");
-    await f.t.run(async (ctx) => {
-      await ctx.db.patch(claim.attemptId, {
-        status: "success",
-        providerPostId: "accepted-before-interruption",
-        observedDeliveryStatus: "queued",
-      });
-      await ctx.db.patch(begin.rowIds[0], {
-        status,
-        reason:
-          status === "needs-review" ? "Changed while in flight" : undefined,
-      });
-      await ctx.db.patch(reviewId, { claimedUntil: 1 });
-    });
-    const next = await f.t.mutation(internal.queueRelease.begin, {
-      reviewId,
-      userId: "editor",
-      runId: "resume",
-    });
-    const row = await f.t.run((ctx) => ctx.db.get(begin.rowIds[0]));
-    expect(row!.status).toBe(
-      status === "executing" ? "queued" : "needs-review",
-    );
-    expect(next.execute).toBe(status === "executing");
-  },
-);
 it.each([
   { scheduledDate: "2000-01-01", scheduledTime: "09:00", timezone: "UTC" },
   { scheduledDate: "2030-02-30", scheduledTime: "09:00", timezone: "UTC" },
@@ -1062,13 +798,7 @@ it.each([
   async (schedule) => {
     const f = await fixture(1);
     await f.t.run((ctx) => ctx.db.patch(f.posts[0], schedule));
-    const packetId = await review(f, f.posts);
-    const packet = await f.user.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: f.seriesId,
-    });
-    expect(packet.review._id).toBe(packetId);
-    expect(packet.rows[0].status).toBe("held");
+    expect(await f.submit(f.posts[0])).toMatchObject({ submitted: false });
     expect(
       await f.t.run((ctx) => ctx.db.query("v2PublishAttempts").collect()),
     ).toHaveLength(0);
@@ -1109,42 +839,6 @@ it.each([1, 2, 3])(
     expect(attempts[0].sanitizedResponse.dispatched).toBe(false);
   },
 );
-
-it("keeps an in-flight editorial hold during subsequent read-only receipt refresh", async () => {
-  const f = await fixture(1);
-  gates();
-  const p = provider();
-  const reviewId = await review(f, f.posts);
-  await f.user.action(internal.bufferLive.queueSelected, { reviewId });
-  const packet = await f.user.query(api.queueRelease.latest, {
-    brandId: "corvo",
-    seriesId: f.seriesId,
-  });
-  const row = packet.rows[0];
-  await f.t.run((ctx) =>
-    ctx.db.patch(row._id, {
-      status: "needs-review",
-      reason: "Editorial drift requires operator review",
-    }),
-  );
-  const state = await f.t.query(internal.bufferDelivery.refreshContext, {
-    postId: f.posts[0],
-    userId: "editor",
-  });
-  await f.t.mutation(internal.publishing.recordBufferStatusRefresh, {
-    providerStateId: state._id,
-    postId: f.posts[0],
-    providerStateStatus: "queued",
-    providerPostId: row.providerPostId,
-    ok: true,
-  });
-  expect(await f.t.run((ctx) => ctx.db.get(row._id))).toMatchObject({
-    status: "needs-review",
-    reason: "Editorial drift requires operator review",
-    providerPostId: row.providerPostId,
-  });
-  expect(p.creates()).toBe(1);
-});
 
 it("reviews five independent LinkedIn parts and sends only the first to mocked Buffer", async () => {
   const { t, user, destination } = await fixture(0);
@@ -1187,11 +881,6 @@ it("reviews five independent LinkedIn parts and sends only the first to mocked B
       (await user.query(api.articleDependencies.details, { postId })).hold,
     ).toBeNull();
   }
-  const plan = await user.query(api.queuePlanning.plan, {
-    brandId: "corvo",
-    seriesId,
-  });
-  expect(plan.candidates.map((row) => row.hold)).toEqual(Array(5).fill(null));
   await user.mutation(api.seriesReview.select, {
     seriesId,
     postIds,
@@ -1204,17 +893,9 @@ it("reviews five independent LinkedIn parts and sends only the first to mocked B
   const packet = await user.query(api.seriesReview.packet, { seriesId });
   expect(packet.rows).toHaveLength(5);
   for (const row of packet.rows) expect(row.snapshot.holds).toEqual([]);
-  await user.mutation(api.queuePlanning.reserve, {
-    seriesId,
-    postId: postIds[4],
-  });
+  await reservePlace(t, { userId: "editor", brandId: "corvo", seriesId, postId: postIds[4], destination });
   gates();
   const mock = provider();
-  const reviewId = await user.mutation(api.queueRelease.prepare, {
-    brandId: "corvo",
-    seriesId,
-    postIds: [postIds[0]],
-  });
-  await user.action(internal.bufferLive.queueSelected, { reviewId });
+  await user.action(internal.bufferLive.submit, { postId: postIds[0] });
   expect(mock.payloads).toMatchObject([{ text: "Independent post 1" }]);
 });

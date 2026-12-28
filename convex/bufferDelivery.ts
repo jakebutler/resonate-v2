@@ -65,13 +65,8 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
      await ctx.db.patch(intent._id,{activeBufferClaimKey:undefined});
  } else if(attempt && ["queued","publishing","published","cancelled","removed","failed"].includes(args.providerStateStatus)){
   const terminal=["published","cancelled","removed","failed"].includes(args.providerStateStatus);
-  const claim=await reconcileAllocation(ctx,attempt._id,terminal?"released":"confirmed",state.providerPostId);
+  await reconcileAllocation(ctx,attempt._id,terminal?"released":"confirmed",state.providerPostId);
   if(["pending","ambiguous"].includes(attempt.status)){await ctx.db.patch(attempt._id,{status:args.providerStateStatus==="failed"?"permanent-failure":"success",providerPostId:state.providerPostId,observedDeliveryStatus:args.providerStateStatus,updatedAt:Date.now()});const intent=await ctx.db.get(attempt.intentId);if(intent?.activeBufferClaimKey===attempt.idempotencyKey)await ctx.db.patch(intent._id,{activeBufferClaimKey:undefined});}
-  if(claim?.reviewRowId){
-   const row=await ctx.db.get(claim.reviewRowId);
-   const retainHold=!currentVersionMatches || row?.status==="needs-review";
-   await ctx.db.patch(claim.reviewRowId,{status:retainHold?"needs-review":["queued","publishing","published"].includes(args.providerStateStatus)?"queued":"held",providerPostId:state.providerPostId,deliveryStatus:args.providerStateStatus,reason:retainHold?row?.reason??"Saved editorial version differs from the accepted receipt; review required.":terminal?`Verified ${args.providerStateStatus}; no replay of this accepted post.`:undefined,updatedAt:Date.now()});
-  }
  }
 
  const status=!currentVersionMatches?"needs-review":args.providerStateStatus==="not-submitted"?post.status:args.providerStateStatus==="cancel-intent-recorded"?"needs-review":args.providerStateStatus;
@@ -103,7 +98,7 @@ export function readBufferControl(ctx: QueryCtx) {
 }
 export const control=internalQuery({args:{},returns:v.any(),handler:readBufferControl});
 /** Take the one Buffer reading lock. Only the holder of the same token can release it. */
-export async function claimPollLock(ctx: MutationCtx, token?: string) {
+export async function claimPollLock(ctx: MutationCtx, token: string) {
   const row = await readBufferControl(ctx);
   const now = Date.now();
   if ((row?.backoffUntil ?? 0) > now || (row?.claimedUntil ?? 0) > now) return false;
@@ -112,16 +107,14 @@ export async function claimPollLock(ctx: MutationCtx, token?: string) {
   else await ctx.db.insert("bufferPollControl", { key: "buffer", ...claim });
   return true;
 }
-// ponytail: `token` is optional only for checks that were already running when
-// this was deployed. Make it required in the next cleanup.
 export const claimPoll = internalMutation({
-  args: { token: v.optional(v.string()) },
+  args: { token: v.string() },
   returns: v.boolean(),
   handler: (ctx, { token }) => claimPollLock(ctx, token),
 });
 export const finishPoll = internalMutation({
   args: {
-    token: v.optional(v.string()),
+    token: v.string(),
     backoffUntil: v.optional(v.number()),
     requests: v.optional(v.number()),
     monthly: v.optional(v.object({ remaining: v.number(), resetsAt: v.number() })),
@@ -171,7 +164,7 @@ export const reconcileLegacyCancellation=internalMutation({args:{providerStateId
  const events=await ctx.db.query("v2AuditEvents").withIndex("by_post",q=>q.eq("postId",post._id)).order("desc").take(50);
  const proof=events.find(e=>["provider.buffer_cancel","provider.buffer_unpublish"].includes(e.action)&&e.metadata?.providerPostId===state.providerPostId&&e.metadata?.sanitizedResponse?.providerId==="buffer");const next=proof?(proof.action==="provider.buffer_unpublish"?"removed":"cancelled"):"needs-review";
  await ctx.db.patch(state._id,{status:next,lastCheckedAt:Date.now(),lastResponseSummary:proof?"Confirmed from the recorded Buffer deletion receipt.":"Legacy cancel intent lacks a definitive matching deletion receipt; review required."});await ctx.db.patch(post._id,{status:next});
- if(proof && state.lastAttemptId){const attempt=await ctx.db.get(state.lastAttemptId);if(attempt?.postId===post._id){const claim=await reconcileAllocation(ctx,attempt._id,"released",state.providerPostId);if(claim?.reviewRowId)await ctx.db.patch(claim.reviewRowId,{status:"held",providerPostId:state.providerPostId,deliveryStatus:next,reason:`Verified ${next}; no replay of this accepted post.`,updatedAt:Date.now()});}}
+ if(proof && state.lastAttemptId){const attempt=await ctx.db.get(state.lastAttemptId);if(attempt?.postId===post._id)await reconcileAllocation(ctx,attempt._id,"released",state.providerPostId);}
  await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.legacy_cancel_reconciled",summary:proof?"Reconciled recorded deletion proof; no provider write.":"No deletion proof; cancellation remains unverified.",metadata:{evidenceEventId:proof?._id}});return Boolean(proof);
 }});
 /** Keep finished uploads when a confirmation stops before its claim, so the next try does not start over. */

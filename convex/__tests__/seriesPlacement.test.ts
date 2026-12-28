@@ -171,7 +171,7 @@ it("refuses mixed direct attachments and helper calls before membership, revisio
   expect(state.links.filter(link => link.postId === postId)).toMatchObject([{ seriesId: state.campaigns[0].seriesId }]);
 });
 
-it("holds a forcibly linked part out of selection, release, reservation and queue capacity", async () => {
+it("holds a forcibly linked part out of selection and sending", async () => {
   const { user, rows, t, series, refuses } = await drafted();
   const seriesId = await series("sequence");
   const { partId, post, intent } = rows[0];
@@ -184,10 +184,6 @@ it("holds a forcibly linked part out of selection, release, reservation and queu
     await db.patch(intent!._id, schedule);
   });
   await refuses(() => user.mutation(api.seriesReview.select, { seriesId, postIds: [postId], expectedRevision: 0 }));
-  await refuses(() => user.mutation(api.queueRelease.prepare, { seriesId, brandId, postIds: [postId] }));
-  await refuses(() => user.mutation(api.queuePlanning.reserve, { seriesId, postId }));
-  const plan = await user.query(api.queuePlanning.plan, { seriesId, brandId });
-  expect(plan.candidates).toMatchObject([{ eligible: false, hold: message }]);
   expect(await t.query(internal.publishing.getBufferSubmissionContext, { postId, userId })).toMatchObject({ eligible: false, reason: message });
 });
 

@@ -1,5 +1,6 @@
 import schema from "../convex/schema";
 import type { TestConvex } from "convex-test";
+import type { Id } from "../convex/_generated/dataModel";
 import {
   destinationIdentity,
   type BufferDestination,
@@ -49,4 +50,14 @@ export async function seedCapacity(
       },
     });
   });
+}
+/** A place kept for one post. No screen makes these any more, but sending still counts and uses them. */
+export function reservePlace(
+  t: TestConvex<typeof schema>,
+  { destination, ...row }: { userId: string; brandId: "corvo" | "lower-db"; seriesId: Id<"postSeries">; postId: Id<"v2Posts">; destination: BufferDestination },
+) {
+  return t.run((ctx) => ctx.db.insert("queueReservations", {
+    ...row, identity: destinationIdentity(destination), channelId: destination.channelId, organizationId: destination.organizationId,
+    status: "reserved", actor: row.userId, updatedAt: Date.now(),
+  }));
 }

@@ -6,11 +6,10 @@ import { audit, requireBrandAccess } from "./campaignAccess";
 /**
  * Campaign → series bridge (spec deliverable C2). Campaign materialization
  * produces `v2Posts` with `sourceCampaignId`, but batch review
- * (`seriesReview`) and queue release (`queueRelease`) operate on `postSeries`
- * membership. This module links a campaign's materialized posts into a
- * reviewable series — automatically, at materialization — so the campaign
- * queue can drive batch review and queue release. It changes ownership and
- * review grouping only: no approval, no dispatch, no gating change.
+ * (`seriesReview`) operates on `postSeries` membership. This module links a
+ * campaign's materialized posts into a reviewable series — automatically, at
+ * materialization — so the campaign queue can drive batch review. It changes
+ * ownership and review grouping only: no approval, no dispatch, no gating change.
  */
 
 type BridgeDraft = {

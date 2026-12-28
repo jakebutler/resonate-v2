@@ -5,6 +5,7 @@ import type { Id } from "../_generated/dataModel";
 import { deliverySummary } from "../../lib/deliverySummary";
 import { manualPublication } from "../markedByHand";
 import { publicationHold, recentCopies } from "../publicationHold";
+import { queueCapacity } from "../queuePlanning";
 import schema from "../schema";
 import { reviewRow } from "../seriesReview";
 import { confirmFixture } from "./helpers/confirm.fixture";
@@ -1077,13 +1078,13 @@ describe("posted by hand", () => {
     expect(await f.detail(postId)).toMatchObject({ status: "live", at: NOW - DAY });
   });
 
-  it("is out on the older screens too, and takes no place in the queue plan", async () => {
+  it("is out on the older screens too, and cannot be sent", async () => {
     const f = await setup();
     const postId = await f.add({ day: "2026-03-04", approved: true });
-    const plan = async () => (await f.user.query(api.queuePlanning.plan, { brandId: "corvo" })).candidates[0];
-    expect((await plan()).hold).not.toMatch(/already published/);
+    const send = () => f.t.query(internal.publishing.getBufferSubmissionContext, { postId, userId: "owner" });
+    expect((await send()).reason).not.toMatch(/already published/);
     await f.mark(postId, { at: NOW - DAY });
-    expect(await plan()).toMatchObject({ eligible: false, hold: expect.stringMatching(/already published/) });
+    expect(await send()).toMatchObject({ eligible: false, reason: expect.stringMatching(/already published/) });
     const item = (await f.user.query(api.publishing.getCalendarItem, { postId }))!;
     expect(deliverySummary([item as never])).toMatchObject({ published: 1, notSubmitted: 0 });
     expect(deliverySummary([{ ...item, postedCopy: true } as never])).toMatchObject({ published: 0, notSubmitted: 0 });
@@ -1352,7 +1353,7 @@ describe("posted by hand", () => {
     expect(f.service.creates).toEqual([]);
     const page = await f.user.query(api.feed.overview, { brandId: "corvo" });
     expect(page).toMatchObject({ sendable: false, linked: false, buffer: null, accountName: null });
-    expect(await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }))
+    expect(await f.t.run((ctx) => queueCapacity(ctx, { userId: f.userId, brandId: "corvo", channelId: "linkedin" })))
       .toMatchObject({ claims: [], destination: null, snapshot: null, projection: { unknown: expect.stringMatching(/another workspace/) } });
     expect(page.items.map((item) => item.kind)).toEqual(["post"]);
     // The other screens read the same account, and may not say which one it is either.

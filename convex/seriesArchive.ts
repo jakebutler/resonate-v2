@@ -69,9 +69,7 @@ export function blockedMessage(blocked: Blocked, ids: Iterable<Post["_id"]>) {
   return null;
 }
 
-// Working lists already have their posts. Saved queue snapshots contain only
-// IDs, so for those we also load campaign membership through its index.
-export async function archivedPostIds(ctx: QueryCtx, userId: string, posts?: Post[]) {
+async function archivedPostIds(ctx: QueryCtx, userId: string, posts: Post[]) {
   const blocked: Blocked = new Map();
   const archived = await ctx.db
     .query("postSeries")
@@ -88,32 +86,14 @@ export async function archivedPostIds(ctx: QueryCtx, userId: string, posts?: Pos
     remaining -= links.length;
     if (remaining < 0) throw new ConvexError(overflowMessage);
     for (const link of links) blocked.set(link.postId, series._id);
-    if (!series.campaignId) continue;
-    campaigns.set(series.campaignId, series._id);
-    if (!posts) {
-      const drafts = await ctx.db
-        .query("v2Posts")
-        .withIndex("by_user_and_campaign", (q) =>
-          q.eq("userId", userId).eq("sourceCampaignId", series.campaignId),
-        )
-        .take(remaining + 1);
-      remaining -= drafts.length;
-      if (remaining < 0) throw new ConvexError(overflowMessage);
-      for (const post of drafts) blocked.set(post._id, series._id);
-    }
+    if (series.campaignId) campaigns.set(series.campaignId, series._id);
   }
-  if (posts && campaigns.size)
-    for (const post of posts) {
-      const id = post.sourceCampaignId && campaigns.get(post.sourceCampaignId);
-      if (id) blocked.set(post._id, id);
-    }
-  // Last, because restoring its series does not bring such a post back.
-  const alone = posts?.filter((post) => post.archivedAt !== undefined) ?? await ctx.db
-    .query("v2Posts")
-    .withIndex("by_user_and_archived", (q) => q.eq("userId", userId).gt("archivedAt", undefined))
-    .take(remaining + 1);
-  if (alone.length > remaining) throw new ConvexError(overflowMessage);
-  for (const post of alone) blocked.set(post._id, null);
+  for (const post of posts) {
+    const id = post.sourceCampaignId && campaigns.get(post.sourceCampaignId);
+    // Restoring its series does not bring back a post that was archived by itself.
+    if (post.archivedAt !== undefined) blocked.set(post._id, null);
+    else if (id) blocked.set(post._id, id);
+  }
   return blocked;
 }
 

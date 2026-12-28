@@ -11,7 +11,7 @@ import {
 } from "../../lib/articleContracts";
 import { blogEditorialFingerprint } from "../../lib/blogContract";
 import { socialReleaseVersion } from "../../lib/socialPayload";
-import { campaignFixture } from "./helpers/campaignFixture";
+import { campaignFixture, FIXTURE_USER } from "./helpers/campaignFixture";
 
 const modules = import.meta.glob("../**/*.ts");
 afterEach(() => vi.restoreAllMocks());
@@ -19,7 +19,7 @@ afterEach(() => vi.restoreAllMocks());
 /**
  * Campaign → series bridge (spec deliverable C2): materialized campaign
  * posts form a reviewable series automatically, so seriesReview batch
- * approval and queueRelease.prepare can run on a campaign-driven set.
+ * approval and sending can run on a campaign-driven set.
  */
 async function bridgeFixture() {
   const t = convexTest(schema, modules);
@@ -302,33 +302,21 @@ describe("campaign → series bridge (C2)", () => {
       });
     }
 
-    const reviewId = await fixture.asUser.mutation(api.queueRelease.prepare, {
-      brandId: "corvo",
-      seriesId: seriesId as never,
-      postIds: linkedinIds as never[],
-    });
-    const review = await fixture.asUser.query(api.queueRelease.latest, {
-      brandId: "corvo",
-      seriesId: seriesId as never,
-    });
-    expect(String(review.review._id)).toBe(String(reviewId));
-    expect(review.review.seriesId ? String(review.review.seriesId) : null).toBe(seriesId);
-    expect(review.rows).toHaveLength(linkedinIds.length);
-    expect(review.rows.every((row: { status: string }) => row.status === "ready")).toBe(true);
-    // Prep reviews payloads; no provider submission happened.
+    // Every post could go out now, and none did.
+    for (const postId of linkedinIds)
+      expect(await t.query(internal.publishing.getBufferSubmissionContext, { postId: postId as never, userId: FIXTURE_USER.subject })).toMatchObject({ eligible: true });
     expect(await t.run((ctx) => ctx.db.query("v2PublishAttempts").collect())).toHaveLength(0);
   });
 
-  it("rejects a campaign-driven release containing non-LinkedIn slots with the existing error", async () => {
-    const { fixture, seriesId, postIds } = await bridgeFixture();
-
-    await expect(
-      fixture.asUser.mutation(api.queueRelease.prepare, {
-        brandId: "corvo",
-        seriesId: seriesId as never,
-        postIds: postIds as never[],
-      })
-    ).rejects.toThrow("Queue review accepts LinkedIn posts only.");
+  it("sends only the LinkedIn posts of a campaign to LinkedIn", async () => {
+    const { t, postIds } = await bridgeFixture();
+    const kinds = await Promise.all(postIds.map(async (postId) => {
+      const { channelId } = (await t.run((ctx) => ctx.db.get(postId as never) as Promise<{ channelId: string } | null>))!;
+      return [channelId, (await t.query(internal.publishing.getBufferSubmissionContext, { postId: postId as never, userId: FIXTURE_USER.subject })).reason];
+    }));
+    const refused = kinds.filter(([, reason]) => /only available for LinkedIn posts/.test(reason));
+    expect(refused).toEqual(kinds.filter(([channelId]) => channelId !== "linkedin"));
+    expect(refused.map(([channelId]) => channelId)).toContain("corvo-blog");
   });
 
   it("keeps the bridge series owned by the campaign owner: another brand owner cannot review it", async () => {

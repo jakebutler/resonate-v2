@@ -10,6 +10,8 @@ import {
   articleArtifactVersion,
 } from "../../lib/articleContracts";
 import { socialReleaseVersion } from "../../lib/socialPayload";
+import { queueCapacity } from "../queuePlanning";
+import { reservePlace } from "../../test-support/queueCapacityFixture";
 const modules = import.meta.glob("../**/*.ts");
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -95,15 +97,14 @@ async function fixture() {
   });
   const reservations = [];
   for (const p of posts.slice(0, 2))
-    reservations.push(
-      await user.mutation(api.queuePlanning.reserve, {
-        seriesId,
-        postId: p.postId,
-      }),
-    );
-  return { t, user, seriesId, posts, reservations, identity, destination };
+    reservations.push(await reservePlace(t, { userId: "editor", brandId: "corvo", seriesId, postId: p.postId, destination }));
+  const places = () => t.run(async (ctx) => (await queueCapacity(ctx, { userId: "editor", brandId: "corvo", channelId: "linkedin" })).projection);
+  /** Why a post cannot have a place now, or null. */
+  const hold = (postId: (typeof posts)[number]["postId"]) =>
+    t.run(async (ctx) => (await dispatchCapacity(ctx, (await ctx.db.get(postId))!)).reason);
+  return { t, user, seriesId, posts, reservations, identity, destination, places, hold };
 }
-describe("durable queue planning", () => {
+describe("places in the queue", () => {
   it("gives the last place to a post that has a reservation, also when more are reserved, and to no other", async () => {
     const { t, posts, identity } = await fixture();
     const reasons = async (used: number) => {
@@ -117,46 +118,15 @@ describe("durable queue planning", () => {
     expect(await reasons(9)).toEqual([null, null, full]);
     expect(await reasons(10)).toEqual([full, full, full]);
   });
-  it("permits eight backlog posts, persists holds and rejects foreign ownership", async () => {
-    const { t, user, reservations } = await fixture();
-    const plan = await user.query(api.queuePlanning.plan, { brandId: "corvo" });
-    expect(
-      plan.candidates.filter((p: { eligible: boolean }) => p.eligible),
-    ).toHaveLength(8);
-    expect(plan.projection).toMatchObject({
-      availableForBacklog: 8,
-      channelReserved: 2,
-    });
-    await user.mutation(api.queuePlanning.saveDryRun, { brandId: "corvo" });
-    expect(
-      (
-        await user.query(api.queuePlanning.lastPlan, { brandId: "corvo" })
-      ).rows.filter((r: { hold: string | null }) => r.hold),
-    ).toHaveLength(2);
-    const foreign = t.withIdentity({ subject: "foreign" });
-    await expect(
-      foreign.mutation(api.queuePlanning.release, {
-        reservationId: reservations[0],
-      }),
-    ).rejects.toThrow(/not found/);
-    await user.mutation(api.queuePlanning.release, {
-      reservationId: reservations[0],
-    });
-    expect(
-      (await user.query(api.queuePlanning.plan, { brandId: "corvo" }))
-        .projection.availableForBacklog,
-    ).toBe(9);
-    expect(
-      await t.run((ctx) => ctx.db.query("v2PublishAttempts").collect()),
-    ).toHaveLength(0);
-    expect(
-      (await t.run((ctx) => ctx.db.query("v2AuditEvents").collect())).some(
-        (e) => e.action === "queue.dry_run",
-      ),
-    ).toBe(true);
+  it("keeps two of ten places for the posts that have a reservation, until one is given back", async () => {
+    const { t, reservations, posts, places, hold } = await fixture();
+    expect(await places()).toMatchObject({ availableForBacklog: 8, channelReserved: 2 });
+    for (const { postId } of posts) expect(await hold(postId)).toBeNull();
+    await t.run((ctx) => ctx.db.patch(reservations[0], { status: "released" }));
+    expect(await places()).toMatchObject({ availableForBacklog: 9, channelReserved: 1 });
   });
   it("consumes only a confirmed reservation outcome without counting the provider item twice", async () => {
-    const { t, user, posts, identity } = await fixture();
+    const { t, user, posts, identity, places, reservations } = await fixture();
     const original = (await t.run((ctx) => ctx.db.get(posts[0].postId)))!;
     const articleId = (await t.run((ctx) =>
       ctx.db.query("seriesEntries").first(),
@@ -257,30 +227,22 @@ describe("durable queue planning", () => {
         ],
       },
     });
-    const plan = await user.query(api.queuePlanning.plan, { brandId: "corvo" });
-    expect(plan.projection).toMatchObject({
+    expect(await places()).toMatchObject({
       channelUsed: 1,
       channelReserved: 1,
       availableForBacklog: 8,
     });
-    expect(
-      plan.reservations.find((r) => r.postId === posts[0].postId)?.status,
-    ).toBe("consumed");
+    expect((await t.run((ctx) => ctx.db.get(reservations[0])))!.status).toBe("consumed");
   });
   it("holds expired dates and incomplete counts without changing copy or schedules", async () => {
-    const { t, user, posts, identity } = await fixture();
+    const { t, user, posts, identity, hold } = await fixture();
     await user.mutation(api.publishing.reschedule, {
       postId: posts[5].postId,
       expectedSaveVersion: (await user.query(api.publishing.getCalendarItem, { postId: posts[5].postId }))!.saveVersion,
       scheduledDate: "2000-01-01",
       scheduledTime: "09:00",
     });
-    let plan = await user.query(api.queuePlanning.plan, { brandId: "corvo" });
-    expect(
-      plan.candidates.find(
-        (p: { post: { _id: string } }) => p.post._id === posts[5].postId,
-      ).hold,
-    ).toMatch(/passed/);
+    expect([await hold(posts[5].postId), await hold(posts[6].postId)]).toEqual([expect.stringMatching(/passed/), null]);
     await t.mutation(internal.queuePlanning.record, {
       userId: "editor",
       brandId: "corvo",
@@ -294,10 +256,7 @@ describe("durable queue planning", () => {
         providerPosts: [],
       },
     });
-    plan = await user.query(api.queuePlanning.plan, { brandId: "corvo" });
-    expect(plan.candidates.some((p: { eligible: boolean }) => p.eligible)).toBe(
-      false,
-    );
+    for (const { postId } of posts) expect(await hold(postId)).toEqual(expect.any(String));
     expect(
       (await t.run((ctx) => ctx.db.get(posts[5].postId)))!.scheduledDate,
     ).toBe("2000-01-01");
@@ -324,18 +283,6 @@ it("rejects mismatched observation channel or organization even with a matching 
       }),
     ).rejects.toThrow(/Destination/);
 });
-it("preserves consumed reservation receipts when release is requested", async () => {
-  const f = await fixture();
-  const id = f.reservations[0];
-  await f.t.run((ctx) =>
-    ctx.db.patch(id, { status: "consumed", providerPostId: "receipt" }),
-  );
-  const before = await f.t.run((ctx) => ctx.db.get(id));
-  await expect(
-    f.user.mutation(api.queuePlanning.release, { reservationId: id }),
-  ).rejects.toThrow(/consumed/);
-  expect(await f.t.run((ctx) => ctx.db.get(id))).toEqual(before);
-});
 it("preserves destination capability facts after a transient failed refresh and holds dispatch", async () => {
   const f = await fixture();
   await f.t.mutation(internal.bufferDestinations.record, {
@@ -348,6 +295,6 @@ it("preserves destination capability facts after a transient failed refresh and 
   });
   expect(row.destination).toEqual(f.destination);
   expect(row.error).toContain("Transient");
-  const plan = await f.user.query(api.queuePlanning.plan, { brandId: "corvo" });
-  expect(plan.projection.unknown).toMatch(/refresh|failed/i);
+  expect((await f.places()).unknown).toMatch(/refresh|failed/i);
+  expect(await f.hold(f.posts[2].postId)).toMatch(/refresh|failed/i);
 });

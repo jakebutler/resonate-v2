@@ -253,27 +253,14 @@ it("checks only sent text and delivers the assembled body and comment", async ()
     firstComment: "Read more",
   });
 });
-it("holds the affected row and queues both clean rows on their own review", async () => {
-  const { t, user, submit, add } = await fixture();
+it("holds the affected post and sends the clean ones", async () => {
+  const { user, submit, add } = await fixture();
   const a = await add(),
     b = await add({ content: marker, time: "10:00" }),
     c = await add({ content: "A second update with words of its own", time: "11:00" });
-  const prepare = (postIds: (typeof a.postId)[]) =>
-    user.mutation(api.queueRelease.prepare, { brandId: "corvo", postIds });
-  const reviewId = await prepare([a.postId, b.postId, c.postId]);
-  const rows = await t.run((ctx) => ctx.db.query("queueReleaseRows").collect());
-  expect(rows.find((r) => r.postId === b.postId)).toMatchObject({
-    status: "held",
-    reason: note,
-  });
-  const ready = rows.filter((r) => r.status === "ready").map((r) => r.postId);
-  expect(ready).toEqual([a.postId, c.postId]);
-  await user.action(internal.bufferLive.queueSelected, { reviewId });
-  expect(submit).not.toHaveBeenCalled();
-  await user.action(internal.bufferLive.queueSelected, {
-    reviewId: await prepare(ready),
-  });
-  expect(submit.mock.calls.map(([s]) => s.postId)).toEqual(ready);
+  expect(await user.action(internal.bufferLive.submit, { postId: b.postId })).toMatchObject({ submitted: false, reason: note });
+  for (const { postId } of [a, c]) await user.action(internal.bufferLive.submit, { postId });
+  expect(submit.mock.calls.map(([s]) => s.postId)).toEqual([a.postId, c.postId]);
 });
 
 it("keeps the account review ahead of findings and checks findings before capacity", async () => {

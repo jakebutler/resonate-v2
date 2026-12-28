@@ -77,7 +77,6 @@ import type * as queue from "../queue.js";
 import type * as queueDispatch from "../queueDispatch.js";
 import type * as queuePlanning from "../queuePlanning.js";
 import type * as queuedCopies from "../queuedCopies.js";
-import type * as queueRelease from "../queueRelease.js";
 import type * as queueValidators from "../queueValidators.js";
 import type * as research from "../research.js";
 import type * as reviewedDispatch from "../reviewedDispatch.js";
@@ -199,7 +198,6 @@ declare const fullApi: ApiFromModules<{
   queueDispatch: typeof queueDispatch;
   queuePlanning: typeof queuePlanning;
   queuedCopies: typeof queuedCopies;
-  queueRelease: typeof queueRelease;
   queueValidators: typeof queueValidators;
   research: typeof research;
   reviewedDispatch: typeof reviewedDispatch;

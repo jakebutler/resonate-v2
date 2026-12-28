@@ -358,7 +358,6 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_user", ["userId"])
-    .index("by_user_and_archived", ["userId", "archivedAt"])
     .index("by_brand", ["brandId"])
     .index("by_user_and_heroImageStorageId", ["userId", "heroImageStorageId"])
     .index("by_brand_and_status", ["brandId", "status"])
