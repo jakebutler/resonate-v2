@@ -2110,6 +2110,10 @@ exports[`publishing page structure before extraction > records an open LinkedIn 
                               value="America/Los_Angeles"
                             />
                           </label>
+                          <p
+                            class="text-rs-sm text-rs-attention empty:hidden"
+                            role="status"
+                          />
                         </div>
                       </div>
                     </fieldset>
@@ -7221,6 +7225,10 @@ exports[`publishing page structure before extraction > records an open post hidd
                               value="America/Los_Angeles"
                             />
                           </label>
+                          <p
+                            class="text-rs-sm text-rs-attention empty:hidden"
+                            role="status"
+                          />
                         </div>
                       </div>
                     </fieldset>

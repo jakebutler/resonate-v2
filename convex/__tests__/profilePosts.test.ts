@@ -251,6 +251,8 @@ describe("two accounts about one article", () => {
     expect(dated).toBe(false);
     expect((await f.get(postId))!.goesWith).toEqual([first]);
     await expect(f.accept("personal", postId, "2026-02-04")).rejects.toEqual(refusal(/on the Corvo Labs page within two weeks/));
+    // The editor says it too, and lets the owner decide.
+    expect(await f.user.query(api.feed.dateRemark, { postId, scheduledDate: "2026-02-04", timezone: zone })).toMatch(/on the Corvo Labs page within two weeks of that day, on \w+, Feb \d+\. You can keep this date\.$/);
   });
 
   it("count from the day Buffer really sent something, also before it is found on LinkedIn", async () => {

@@ -18,7 +18,10 @@ import { afterDateWords, changedWords, dateWords, dayWords, needWords, placeWord
 import { scheduleToUtcIso } from "@/lib/schedules";
 import { CompareCopies } from "./AlreadyPosted";
 import { ArchivedPost } from "./ArchivedPost";
+import { CopyButton } from "./CopyButton";
 import { LimitForm } from "./FeedAccount";
+import { imagesSeen, PostImages } from "./PostImages";
+import { Section } from "./Section";
 import type { BrandId, Overview } from "./types";
 import { usePin } from "./usePin";
 import { usePostDetail, type Detail } from "./usePostDetail";
@@ -32,10 +35,6 @@ type Saved = { text: string; tone?: "attention"; holds: (post: Detail) => boolea
 type Draft = { day?: string; time?: string; postedDay?: string; url?: string };
 type FormProps = { page: Overview; saving: Saving; blocked: boolean; onSaved: (saved: Saved) => void; draft: Draft; onDraft: (part: Draft) => void };
 const dateFixes = ["publishing.reschedule", "scheduledDate", "scheduledTime", "timezone"];
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="space-y-1"><h3 className="text-rs-sm font-medium text-rs-ink-muted">{title}</h3>{children}</section>;
-}
 
 function More({ summary, open, children }: { summary: string; open?: boolean; children: ReactNode }) {
   return <details open={open} className="rounded-control border border-rs-line px-3 py-2">
@@ -105,15 +104,6 @@ function PostedForm({ id, seen, page, saving, blocked, onSaved, draft, onDraft }
   </form>;
 }
 
-function CopyButton({ text, primary }: { text: string; primary: boolean }) {
-  const [last, setLast] = useState<{ text: string; ok: boolean }>();
-  // "Copied" is only true for the text that was copied.
-  const now = last?.text === text ? last : undefined;
-  return <Button variant={primary ? "primary" : "ghost"} size={primary ? "default" : "sm"} onClick={() => {
-    navigator.clipboard.writeText(text).then(() => setLast({ text, ok: true }), () => setLast({ text, ok: false }));
-  }}>{now ? (now.ok ? "Copied" : "Select the text to copy it") : "Copy the text"}</Button>;
-}
-
 type BodyProps = Pick<PanelProps, "brandId" | "page" | "onOpen" | "onRead" | "onWrite" | "note"> & {
   post: Detail;
   /** A save is running. Until it ends, nothing else may start and the panel stays. */
@@ -129,8 +119,8 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
   const movable = post.kind === "post" && post.canMove;
   const version = usePin(movable ? post.version : null);
   // Everything there is to read. Only the first part goes back to the server with an answer.
-  const read = usePin(post.canEdit ? JSON.stringify([post.seen, post.title, post.firstComment]) : null);
-  const seen = read.value === null ? null : (JSON.parse(read.value) as (string | null)[])[0];
+  const read = usePin(post.canEdit ? JSON.stringify([post.seen, post.title, post.firstComment, imagesSeen(post.images)]) : null);
+  const seen = read.value === null ? null : (JSON.parse(read.value) as [string | null])[0];
   const [draft, setDraft] = useState<Draft>({});
   const forms = { page, draft, onDraft: (part: Draft) => setDraft((old) => ({ ...old, ...part })) };
   const date = useSave(onBusy);
@@ -165,6 +155,7 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
       holds: said.sending ? ({ status }) => !["not-confirmed", "confirmed"].includes(status) : ({ status }) => status === "not-confirmed",
     }));
   }
+  const imageProblem = unsent && sendable ? post.images?.problem : null;
   const need = post.kind !== "post" || held ? null
     : post.changed && sendable && (post.need === "approve" || post.need === "send") ? changedWords(post.changed, post.canEdit) : needWords(post.need, sendable, post.canEdit);
   return <>
@@ -184,6 +175,8 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {/* Stays when there is nothing to compare, so that it knows what was compared before. */}
     {post.kind === "post" && <CompareCopies postId={post.id as Id<"v2Posts">} post={post} blocked={busy} onBusy={onBusy} onAnswered={() => setOwn(() => () => true)}
       sentence={post.receipt ? "You marked this as posted, so Resonate never sends it." : undefined} />}
+    {imageProblem && <Notice tone="attention" title="The images are not ready to be sent" action={<Button asChild size="sm" variant="secondary"><Link target="_blank" href={editorOf(post.id)}>Open in the editor</Link></Button>}>{imageProblem}</Notice>}
+    {post.tooClose && <p role="status" className="text-rs-attention">{post.tooClose}</p>}
     {movable && version.value && <More summary={needsTime ? "Choose a time" : ["missed", "draft"].includes(post.status) ? "Choose a new date" : "Change the date"}
       open={needsTime || ["missed", "draft"].includes(post.status)}>
       {confirmed && <p className="pb-3 text-rs-ink-muted">With another date, you have to confirm it again.</p>}
@@ -192,6 +185,8 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {/* An older server does not say who wrote it. */}
     {unsent && post.written && marksArticles(brandId) && <Notice title="Before you post this"><ul className="list-disc space-y-1 pl-4">{draftChecks(post.text).map((line) => <li key={line}>{line}</li>)}</ul></Notice>}
     <Section title="Text"><p className="rounded-control border border-rs-line p-3 break-words whitespace-pre-wrap">{post.text}</p></Section>
+    {/* An older server says nothing about images. */}
+    {post.images && <PostImages images={post.images} editor={editorOf(post.id)} unsent={unsent} byHand={!sendable && unsent} gone={post.status === "live"} />}
     {post.firstComment && <Section title="First comment"><p className="break-words whitespace-pre-wrap">{post.firstComment}</p></Section>}
     {post.article && <Section title="Article">
       <p className="break-words">{post.articleUrl && post.article.live
@@ -225,6 +220,7 @@ type PanelProps = {
   onRead?: (id: string, version: string) => void;
 };
 
+const editorOf = (id: string) => `/?postId=${encodeURIComponent(id)}`;
 /** In a tab of its own, so that nothing that is typed or planned on this page is lost. */
 const elsewhere = (url: string) => window.open(url, "_blank", "noopener");
 
@@ -240,7 +236,7 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
   const [limits, setLimits] = useState(false);
   const { timezone } = page.cadence;
   const status = found && found.status !== "hidden" && found.status !== "cancelled" ? statusFor(found.status, page.sendable, page.canEdit, found.kind === "post" ? found.need : null) : null;
-  const editor = `/?postId=${encodeURIComponent(id)}`;
+  const editor = editorOf(id);
 
   function fix(target: string) {
     if (target === "queuePlanning.confirmConstraint") return setLimits(true);
@@ -281,6 +277,7 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
+      {byHand && Boolean(found.images?.list?.length) && <p className="text-rs-sm text-rs-ink-muted">{found.images!.count === 1 ? "This post has an image. Save it above" : `This post has ${found.images!.count} images. Save them above`}, and add {found.images!.count === 1 ? "it" : "them in the same order"} on LinkedIn.</p>}
       {byHand && /https?:\/\//.test(found.text) && <p className="text-rs-sm text-rs-ink-muted">Once you paste this, LinkedIn adds a preview card for the link. Remove the card, and leave the link in the text.</p>}
       {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">

@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { deliverySummary } from "../../lib/deliverySummary";
+import { postMediaVersion } from "../../lib/postMedia";
 import { manualPublication } from "../markedByHand";
 import { publicationHold, recentCopies } from "../publicationHold";
 import schema from "../schema";
+import { sha256 } from "../queueDispatch";
 import { reviewRow } from "../seriesReview";
 import { confirmFixture } from "./helpers/confirm.fixture";
 
@@ -77,6 +79,19 @@ async function setup() {
     url: `https://www.linkedin.com/feed/update/${count}`, links: [], linksPending: false, ...over,
   } as never));
   const detail = (postId: Id<"v2Posts">) => user.query(api.feed.detail, { id: postId });
+  const saveVersion = async (postId: Id<"v2Posts">) => (await user.query(api.publishing.getCalendarItem, { postId }))!.saveVersion;
+  /** Images as an upload stores them. */
+  const images = async (postId: Id<"v2Posts">, ...rows: { altText?: string; decorative?: boolean }[]) => {
+    const ids = await t.run(async (ctx) => Promise.all(rows.map(async (row, order) => {
+      const bytes = `image-${++count}`;
+      return ctx.db.insert("postMedia", {
+        userId: "owner", brandId: "corvo", postId, order, storageId: await ctx.storage.store(new Blob([bytes])), kind: "image", sha256: await sha256(bytes),
+        bytes: bytes.length, contentType: "image/png", fileName: `photo-${order + 1}.png`, width: 40, height: 50, decorative: false, createdAt: NOW, updatedAt: NOW, ...row,
+      } as never);
+    })));
+    await t.run(async (ctx) => ctx.db.patch(postId, { mediaVersion: postMediaVersion((await ctx.db.query("postMedia").collect()).filter((row) => row.postId === postId)) }));
+    return ids;
+  };
   const move = async (postId: Id<"v2Posts">, scheduledDate: string, scheduledTime = "09:00") => ({
     postId, scheduledDate, scheduledTime, expectedVersion: (await detail(postId))!.version!,
   });
@@ -124,7 +139,7 @@ async function setup() {
     await ctx.db.delete(_id);
     await ctx.db.insert("v2BrandMemberships", rest);
   });
-  return { t, user, add, article, evidence, publish, detail, move, accept, overview, get, dates, importPosts, runImport, rejoin, inArticleSeries, account, ...answers };
+  return { t, user, add, article, evidence, publish, detail, images, saveVersion, move, accept, overview, get, dates, importPosts, runImport, rejoin, inArticleSeries, account, ...answers };
 }
 type PublishedId = Id<"linkedInPosts"> | Id<"manualPublications"> | Id<"v2PublishAttempts">;
 type Owner = ReturnType<ReturnType<typeof convexTest>["withIdentity"]>;
@@ -505,6 +520,106 @@ describe("accepting dates", () => {
       for (const row of await ctx.db.query("v2BrandMemberships").collect()) await ctx.db.patch(row._id, { role: "viewer" });
     });
     await expect(f.accept(move)).rejects.toEqual(refusal(/editor/));
+  });
+});
+
+describe("the images of a post", () => {
+  it("shows an editor every image in its order, and why it cannot be sent with them", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-03-04" });
+    expect((await f.detail(postId))!.images).toEqual({ count: 0, problem: null, list: [] });
+    const [first, second] = await f.images(postId, { altText: "The harbor at low tide" }, {});
+    const before = (await f.detail(postId))!;
+    expect(before.images).toMatchObject({ count: 2, problem: "Describe each image or mark it decorative.", list: [
+      { id: first, fileName: "photo-1.png", altText: "The harbor at low tide", decorative: false, width: 40, height: 50, url: expect.stringMatching(/^https?:/) },
+      { id: second, altText: null, decorative: false },
+    ] });
+    // Where the file is kept, and whose it is, is nobody's business here.
+    expect(Object.keys(before.images!.list![0]).sort()).toEqual(["altText", "decorative", "fileName", "height", "id", "url", "width"]);
+    await f.user.mutation(api.postMedia.setDecorative, { postId, mediaId: second as Id<"postMedia">, decorative: true, expectedSaveVersion: await f.saveVersion(postId) });
+    const after = (await f.detail(postId))!;
+    expect(after.images).toMatchObject({ problem: null, list: [{}, { decorative: true }] });
+    // A date that was chosen for the post as it was is refused.
+    expect(after.version).not.toBe(before.version);
+    expect(after.seen).toBe(before.seen);
+  });
+  it("still lists an image whose file is gone", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-03-04" });
+    const [id] = await f.images(postId, { altText: "A boat" });
+    await f.t.run(async (ctx) => { const row = await ctx.db.get(id as Id<"postMedia">); await ctx.storage.delete(row!.storageId); });
+    expect((await f.detail(postId))!.images).toMatchObject({ count: 1, problem: expect.stringMatching(/still stored/), list: [{ altText: "A boat", url: null }] });
+  });
+  it("tells a viewer only how many there are, and nothing about a post from LinkedIn", async () => {
+    const f = await setup();
+    const postId = await f.add({ day: "2026-03-04" });
+    await f.images(postId, {}, { altText: "The harbor" });
+    const found = await f.publish();
+    expect((await f.user.query(api.feed.detail, { id: found }))!.images).toBeNull();
+    await f.t.run(async (ctx) => { for (const row of await ctx.db.query("v2BrandMemberships").collect()) await ctx.db.patch(row._id, { role: "viewer" }); });
+    const seen = (await f.detail(postId))!;
+    expect(seen.images).toEqual({ count: 2, problem: null, list: null });
+    expect(JSON.stringify(seen)).not.toContain("The harbor");
+    await expect(f.user.query(api.postMedia.list, { postId })).rejects.toThrow(/owner or editor/);
+  });
+});
+
+describe("a date close to another post about the article", () => {
+  const remark = (f: Awaited<ReturnType<typeof setup>>, postId: Id<"v2Posts">, scheduledDate: string, scheduledTime: string | undefined = "09:00") =>
+    f.user.query(api.feed.dateRemark, { postId, scheduledDate, ...(scheduledTime ? { scheduledTime } : {}), timezone: zone });
+  it("is said in the editor in the words of the queue, which refuses it", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    await f.add({ day: "2026-03-10", article });
+    const postId = await f.add({ article });
+    const words = "Another post promotes the same article within two weeks of that day, on Tuesday, Mar 10.";
+    expect(await remark(f, postId, "2026-03-17")).toBe(`${words} You can keep this date.`);
+    expect(await remark(f, postId, "2026-03-17", undefined)).toBe(`${words} You can keep this date.`);
+    await expect(f.accept(await f.move(postId, "2026-03-17"))).rejects.toEqual(refusal(new RegExp(`^${words}$`)));
+    expect(await remark(f, postId, "2026-03-24")).toBeNull();
+    expect((await f.accept(await f.move(postId, "2026-03-24"))).moved).toBe(1);
+  });
+  it("never stops the editor from saving it, and stays in sight on the queue", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    await f.add({ day: "2026-03-10", article });
+    const postId = await f.add({ article, day: "2026-04-14" });
+    expect((await f.detail(postId))!.tooClose).toBeNull();
+    await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-17", scheduledTime: "09:00", timezone: zone, expectedSaveVersion: await f.saveVersion(postId) });
+    expect(await f.dates(postId)).toEqual(["2026-03-17"]);
+    expect((await f.detail(postId))!.tooClose).toMatch(/on Tuesday, Mar 10\. You can keep this date\.$/);
+  });
+  it("is said again when an archived post comes back with its old date, on both", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    const postId = await f.add({ day: "2026-03-12", article });
+    await f.user.mutation(api.postArchive.archive, { postId });
+    await f.add({ day: "2026-03-10", article });
+    expect((await f.detail(postId))!.tooClose).toBeNull();
+    await f.user.mutation(api.postArchive.restore, { postId });
+    expect(await f.dates(postId)).toEqual(["2026-03-12"]);
+    expect((await f.detail(postId))!.tooClose).toMatch(/on Tuesday, Mar 10\. You can keep/);
+    expect(await remark(f, postId, "2026-03-12")).toMatch(/on Tuesday, Mar 10\. You can keep/);
+  });
+  it("goes by the link in the text and by the series, and says nothing without an article or about the past", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    await f.add({ day: "2026-03-10", article });
+    const linked = await f.add({ content: "Read it here: https://example.com/tides" });
+    const placed = await f.add();
+    await f.inArticleSeries(placed, article);
+    expect(await remark(f, linked, "2026-03-17")).toMatch(/Mar 10/);
+    expect(await remark(f, placed, "2026-03-17")).toMatch(/Mar 10/);
+    expect(await remark(f, await f.add(), "2026-03-10")).toBeNull();
+    expect(await remark(f, linked, "2026-02-24")).toBeNull();
+    expect(await remark(f, linked, "2026-02-31")).toBeNull();
+  });
+  it("is nobody else's to ask", async () => {
+    const f = await setup();
+    const postId = await f.add();
+    const other = f.t.withIdentity({ subject: "other" });
+    await other.mutation(api.publishing.seedMvpWorkspace, {});
+    await expect(other.query(api.feed.dateRemark, { postId, scheduledDate: "2026-03-17", timezone: zone })).rejects.toThrow(/not found/);
   });
 });
 

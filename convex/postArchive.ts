@@ -71,7 +71,7 @@ const change = (archive: boolean) => mutation({
     const problem = archive ? await archiveProblem(ctx, post, await loadDispatchEvidence(ctx, post)) : null;
     if (problem) throw new ConvexError({ code: "FEED_REFUSED", message: problem, postId });
     const now = Date.now();
-    await ctx.db.patch(postId, { archivedAt: archive ? now : undefined, updatedAt: now });
+    await ctx.db.patch(postId, { ...(archive ? { archivedAt: now } : { archivedAt: undefined, restoredAt: now }), updatedAt: now });
     if (archive) await leaveReviews(ctx, post, now);
     await audit(ctx, {
       userId, brandId: post.brandId, postId, action: archive ? "post.archive" : "post.restore",

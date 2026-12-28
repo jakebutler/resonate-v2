@@ -4,7 +4,9 @@ import { getFunctionName } from "convex/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { PersistedPublishingPanel } from "../PersistedPublishingPanel";
 
+const client = vi.hoisted(() => ({ query: async () => null }));
 vi.mock("convex/react", () => ({
+  useConvex: () => client,
   useQuery: vi.fn(), useAction: vi.fn(), useMutation: () => vi.fn(),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
 }));

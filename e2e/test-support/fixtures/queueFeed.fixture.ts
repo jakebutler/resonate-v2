@@ -20,7 +20,12 @@ type Post = {
   /** Why a confirmed post cannot go, and what changed since it was confirmed. */
   hold?: string; changed?: string[];
   archivedAt?: number;
+  images?: Picture[];
+  /** Another post about the article is close to its date. */
+  tooClose?: string;
 };
+/** Its file is invented by the test that opens it. Null when it is gone from the server. */
+export type Picture = { file: string | null; alt?: string; decorative?: boolean; width: number; height: number };
 const marking = (args: Record<string, unknown>) => args.brandId === "personal";
 type Published = { id: string; text: string; at: number; url: string; impressions: number; article?: string };
 export type QueueFeedFixture = {
@@ -47,6 +52,8 @@ export type QueueFeedFixture = {
   marked: string[];
   elsewhere: { articleId: string; at: number; ids: string[] }[];
   refuse?: { message: string; postId?: string };
+  /** The page is published a few minutes before the server that knows about images. */
+  olderServer?: boolean;
   push: () => void;
 };
 
@@ -141,6 +148,14 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
       buffer: fixture.sendable ? { identity: "harbor-org:harbor-page", ...fixture.buffer, limit: places(), checkedAt: QUEUE_NOW - 12 * 60_000, certain: true } : null,
     };
   };
+  const imagesOf = (post: Post) => {
+    const list = (post.images ?? []).map(({ file, alt, decorative = false, width, height }, index) => ({
+      id: `${post.id}-image-${index + 1}`, fileName: file ?? "gone.png", altText: alt ?? null, decorative, width, height, url: file && `https://files.example.com/${file}`,
+    }));
+    if (fixture.role === "viewer") return { count: list.length, problem: null, list: null };
+    return { count: list.length, list, problem: list.some(({ url }) => !url) ? "Check that each image is still stored and within the image limits."
+      : list.some(({ altText, decorative }) => !altText && !decorative) ? "Describe each image or mark it decorative." : null };
+  };
   const detail = (id: string) => {
     const post = fixture.posts.find((p) => p.id === id);
     const found = fixture.history.find((f) => f.id === id);
@@ -151,6 +166,7 @@ registerSyncFixture<QueueFeedFixture>("queue-feed", async (page) => {
     const key = post?.article ?? found?.article;
     return {
       ...(post ? { ...row(post), ...(post.archivedAt ? { status: "hidden", need: null, canMove: false } : {}) } : foundRow(found!)),
+      ...(fixture.olderServer ? {} : { images: post ? imagesOf(post) : null, tooClose: post && !post.archivedAt ? post.tooClose ?? null : null }),
       archivedAt: post?.archivedAt ?? null,
       canArchive: Boolean(post) && fixture.role === "editor" && !post!.archivedAt && !post!.receipt && !post!.series && ["missed", "draft", "not-confirmed", "confirmed", "failed"].includes(post!.status),
       question: asked ? { id: asked.id, text: asked.text, at: asked.at, url: asked.url, impressions: asked.impressions, seen: `${id}+${asked.id}`, from: other?.title ?? null, coming: other?.status === "in-buffer" } : null,

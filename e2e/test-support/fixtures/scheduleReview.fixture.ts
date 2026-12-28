@@ -8,6 +8,8 @@ export type ScheduleReviewFixture = {
   media?: Array<{ _id: string; order: number; fileName: string; url: string; altText: string; decorative: boolean }>;
   upload?: "progress" | "failed";
   uploadCalls?: number;
+  /** What the server says about the day in the editor. */
+  remark?: (day: string) => string | null;
   mode: ScheduleReviewMode;
   calls: { path: string; args: Record<string, unknown> }[];
   recovery?: PublishRecovery;
@@ -61,7 +63,8 @@ registerSyncFixture<ScheduleReviewFixture>("schedule-review", async page => {
   await page.route("**/api/providers/validate", r => r.fulfill({ json: { platforms: [], checkedAt: new Date(now).toISOString() } }));
   return { fixture, handlers: {
     connect(send) { push = send; },
-    value(path) {
+    value(path, args) {
+      if (path === "feed:dateRemark") return fixture.remark?.(String(args.scheduledDate)) ?? null;
       if (path === "postMedia:list") return fixture.mode === "viewer" ? [] : fixture.media ?? [];
       if (path === "publishing:listBrands") return [{ brandId: "corvo", name: "Harbor" }];
       if (path === "publishing:listCalendarItems") return [item()];

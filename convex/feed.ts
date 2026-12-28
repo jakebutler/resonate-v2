@@ -1,21 +1,23 @@
 import { ConvexError, v } from "convex/values";
 import { safeLinkedInUrl } from "../lib/bufferContracts";
-import { articleBrands, marksArticles, otherAccounts } from "../lib/feed/accounts";
+import { articleBrands, marksArticles } from "../lib/feed/accounts";
 import { feedAnswer } from "../lib/feed/answer";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { effectiveLimit } from "../lib/queueCapacity";
+import { keepWords } from "../lib/feed/words";
 import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { providerScheduleHold } from "./bufferAttempts";
 import { brandTarget } from "./bufferDestinations";
+import { inspectMedia, mediaRows } from "./bufferMedia";
 import { topUpsOn } from "./bufferLiveChecks";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  archivedWords, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, promotionsElsewhere, readCadence,
+  archivedWords, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, promotionsElsewhere, promotionsNear, readCadence, remarkOnDate, tooClose,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
@@ -142,6 +144,8 @@ function articlesToWriteAbout(
       candidate, id: article._id, title: article.title,
       /** The last time it is known to have been promoted, or will be. */
       lastAt: known.length ? Math.max(...known) : null,
+      /** When it has no known post: the day from which that is known, if older posts were not read. */
+      outSince: known.length ? null : feed.outSince,
       /** Posts about it that have no day yet. Using those costs nothing. */
       waiting: waiting.filter(({ articleIds }) => articleIds.includes(article._id)).length,
       days,
@@ -206,7 +210,7 @@ export async function overviewOf(ctx: QueryCtx | MutationCtx, feed: Feed, wanted
     suggestions,
     /** Open days that no waiting post fits, and an article to write about. */
     writing: all.filter(({ kind }) => kind === "promote"),
-    articles: articles.map(({ id, title, lastAt, waiting, days, together }) => ({ id, title, lastAt, waiting, days, together })),
+    articles: articles.map(({ id, title, lastAt, outSince, waiting, days, together }) => ({ id, title, lastAt, outSince, waiting, days, together })),
     marks: feed.membership.role === "viewer" ? null : marks,
     buffer: capacity && {
       identity: feed.identity,
@@ -238,6 +242,24 @@ export const overview = query({
     overviewOf(ctx, await loadFeed(ctx, await requireUserId(ctx), brandId, timezone), weeks),
 });
 
+/**
+ * What goes out with a post. Whoever may read the post also learns how many
+ * images it has. The images themselves are for its editors, here as in the editor.
+ */
+async function imagesOf(ctx: QueryCtx, post: Doc<"v2Posts">, canEdit: boolean) {
+  const rows = await mediaRows(ctx, post);
+  if (!canEdit) return { count: rows.length, problem: null, list: null };
+  const { reason } = await inspectMedia(ctx, post, rows);
+  return {
+    count: rows.length,
+    /** Why it cannot be sent with these images. */
+    problem: reason ?? null,
+    list: await Promise.all(rows.map(async ({ _id, storageId, fileName, altText, decorative, width, height }) => ({
+      id: _id, fileName, altText: altText?.trim() || null, decorative, width, height, url: await ctx.storage.getUrl(storageId),
+    }))),
+  };
+}
+
 /** Everything about one post, for the side panel. Works for Resonate posts and imported ones. */
 export const detail = query({
   args: { id: v.string() },
@@ -247,12 +269,16 @@ export const detail = query({
     const historyId = ctx.db.normalizeId("linkedInPosts", id);
     const stored = postId ? await ctx.db.get(postId) : historyId ? await ctx.db.get(historyId) : null;
     if (!stored || stored.userId !== userId) return null;
-    const feed = await loadFeed(ctx, userId, stored.brandId, undefined, postId);
+    const feed = await loadFeed(ctx, userId, stored.brandId, undefined, { also: postId });
     const entry = feed.entries.find(({ post }) => post._id === postId);
     const published = feed.history.find((row) => row._id === historyId) ?? null;
     if (!entry && !published) return null;
     const row = entry ? postRow(feed, entry) : historyRow(feed, published!);
     const question = entry?.question ?? null;
+    const canEdit = feed.membership.role !== "viewer";
+    // Only a date that is still ahead, and can still be another one, is worth a remark.
+    const close = entry?.articles.length && entry.place.at !== null && entry.place.at > feed.now && canEdit && moveHold(entry) === null
+      ? tooClose(feed, entry, entry.place.at, await promotionsNear(ctx, feed, entry.post, entry.articles)) : null;
     const article = row.article ? feed.articles.get(row.article.id) : undefined;
     const others = article
       ? [
@@ -277,10 +303,14 @@ export const detail = query({
       seen: entry ? await seenVersion(entry.post, null) : null,
       version: entry ? await moveVersion(feed, entry) : null,
       timezone: feed.cadence.timezone,
-      canEdit: feed.membership.role !== "viewer",
+      canEdit,
+      /** Another post about the same article is close to its date. */
+      tooClose: close && `${close.words} ${keepWords}`,
+      /** Null for what was found on LinkedIn: nobody here knows its images. */
+      images: entry ? await imagesOf(ctx, entry.post, canEdit) : null,
       /** Set when this one post was put away. */
       archivedAt: entry?.post.archivedAt ?? null,
-      canArchive: entry !== undefined && feed.membership.role !== "viewer" && !entry.archived && (await archiveProblem(ctx, entry.post, entry.evidence)) === null,
+      canArchive: entry !== undefined && canEdit && !entry.archived && (await archiveProblem(ctx, entry.post, entry.evidence)) === null,
       text: entry ? sentText(entry.post) : published!.text,
       /** Resonate wrote it. The owner may have changed it since. */
       written: entry?.post.repeatsArticle ?? false,
@@ -290,6 +320,18 @@ export const detail = query({
       articleUrl: article?.blogArtifact?.canonicalUrl ?? null,
       others,
     };
+  },
+});
+
+/** What to know about a day that is being chosen in the editor. Null when there is nothing to say. */
+export const dateRemark = query({
+  args: { postId: v.id("v2Posts"), scheduledDate: v.string(), scheduledTime: v.optional(v.string()), timezone: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { postId, ...schedule }) => {
+    const userId = await requireUserId(ctx);
+    const post = await getOwnedPost(ctx, userId, postId);
+    const at = dueAt(schedule) ?? dayAt(schedule);
+    return at === null ? null : remarkOnDate(ctx, userId, post, at, schedule.timezone);
   },
 });
 
@@ -391,13 +433,8 @@ export const acceptDates = mutation({
         ...planned.flatMap((other) =>
           other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
-      const own = { id: post._id, kind: "missed" as const, articleIds: articles, repeat: post.repeatsArticle, goesWith: post.goesWith };
-      if (restHold(own, row.at, near) !== null) {
-        if (restHold(own, row.at, near.filter(({ elsewhere }) => !elsewhere)) === null)
-          throw refuse(`There is a post about the same article on ${otherAccounts[brandId]!.name} within two weeks of that day. If the two belong together, set this date in the editor.`, post._id);
-        const close = restHold({ ...own, repeat: false }, row.at, near.map((other) => ({ ...other, repeat: false }))) !== null;
-        throw refuse(`Another post promotes the same article within ${close ? "two weeks" : "60 days"} of that day.`, post._id);
-      }
+      const close = tooClose(feed, row.entry, row.at, near);
+      if (close) throw refuse(close.elsewhere ? `${close.words} If the two belong together, set this date in the editor.` : close.words, post._id);
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {
           const place = other.series.find((s) => s.id === own.id);

@@ -162,7 +162,7 @@ export const options = query({
   args: { brandId: brandIdValidator, articleId: v.id("v2Posts"), timezone: v.optional(v.string()) },
   handler: async (ctx, { brandId, articleId, timezone }) => {
     const userId = await requireUserId(ctx);
-    const feed = await loadFeed(ctx, userId, brandId, timezone);
+    const feed = await loadFeed(ctx, userId, brandId, timezone, { about: [articleId] });
     let article: Post;
     try {
       ({ article } = openArticle(feed, articleId));
@@ -219,9 +219,22 @@ const written = v.object({ postId: v.id("v2Posts"), dated: v.boolean() });
 const refusedValidator = v.object({ refused: v.string() });
 const interrupted = "Writing was interrupted. Nothing was saved. Try again.";
 
+/** Everything that has to be right before a draft is paid for. */
+async function prepared(ctx: MutationCtx, userId: string, args: Request & Pick<Run, "day" | "goesWith">, runs: Awaited<ReturnType<typeof recentRuns>>) {
+  assertFree(runs);
+  const { feed, voice, service, from, snapshot } = await material(ctx, userId, args);
+  const place = args.day === undefined ? null : await placeOn(ctx, feed, args, args.day);
+  if (place && "problem" in place) throw refuse(place.problem);
+  const over = overLimit(spending(runs, CALLS), COSTS);
+  if (over) throw refuse(over);
+  const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
+  if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
+  return { body, snapshot, goesWith: place?.goesWith };
+}
+
 export const claim = internalMutation({
   args: requestArgs,
-  returns: v.union(written, v.object({ runId: v.id("articlePostRuns"), body: v.string() })),
+  returns: v.union(written, refusedValidator, v.object({ runId: v.id("articlePostRuns"), body: v.string() })),
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const now = Date.now();
@@ -229,24 +242,28 @@ export const claim = internalMutation({
     if (same?.postId) return { postId: same.postId, dated: same.dated ?? false };
     if (same?.status === "running" && same.leaseUntil > now) throw refuse("This draft is still being written. Try again in a minute.", { running: true });
     if (same) throw refuse(same.problem ?? interrupted);
-    const runs = await recentRuns(ctx, userId);
-    assertFree(runs);
     const note = args.note.trim();
     if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
-    const { feed, voice, service, from, snapshot } = await material(ctx, userId, { ...args, note });
-    const place = args.day === undefined ? null : await placeOn(ctx, feed, args, args.day);
-    if (place && "problem" in place) throw refuse(place.problem);
-    const over = overLimit(spending(runs, CALLS), COSTS);
-    if (over) throw refuse(over);
-    const body = newPostBody({ ...from, ...wayOf({ voice, service }, args.brandId) });
-    if (inputBudget([{ body }]).tooLarge) throw refuse("This article and your note are too long to write from.");
-    for (const run of runs.drafts) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
     const { brandId, articleId, start, day, timezone, requestId } = args;
-    const runId = await ctx.db.insert("articlePostRuns", {
-      userId, brandId, articleId, start, note, requestId, snapshot, status: "running", startedAt: now, leaseUntil: now + LEASE_MS, spentCents: oneCall(), calls: 1,
-      ...(day === undefined ? {} : { day }), ...(place?.goesWith.length ? { goesWith: place.goesWith } : {}), ...(timezone === undefined ? {} : { timezone }),
+    const order = (goesWith?: string[]) => ({
+      userId, brandId, articleId, start, note, requestId, startedAt: now,
+      ...(day === undefined ? {} : { day }), ...(goesWith?.length ? { goesWith } : {}), ...(timezone === undefined ? {} : { timezone }),
     });
-    return { runId, body };
+    const runs = await recentRuns(ctx, userId);
+    let ready;
+    try {
+      ready = await prepared(ctx, userId, { ...args, note }, runs);
+    } catch (error) {
+      const refused = refusalWords(error);
+      // Kept like one that failed later: the page can be loaded again before anyone read why, and the note was typed by hand.
+      await ctx.db.insert("articlePostRuns", { ...order(args.goesWith), snapshot: "", status: "failed", problem: refused, leaseUntil: now, spentCents: 0, calls: 0 });
+      return { refused };
+    }
+    for (const run of runs.drafts) if (run.status === "running") await ctx.db.patch(run._id, { status: "failed", problem: interrupted });
+    const runId = await ctx.db.insert("articlePostRuns", {
+      ...order(ready.goesWith), snapshot: ready.snapshot, status: "running", leaseUntil: now + LEASE_MS, spentCents: oneCall(), calls: 1,
+    });
+    return { runId, body: ready.body };
   },
 });
 
@@ -350,7 +367,8 @@ export const orders = query({
       const outcome: Outcome = run.postId ? { state: "written", postId: run.postId, dated: run.dated ?? false }
         : run.status === "running" && run.leaseUntil > now ? { state: "writing" } : { state: "failed", problem: run.problem ?? interrupted };
       const article = await ctx.db.get(articleId);
-      const title = article && (await isMember(ctx, userId, article.brandId)) ? article.title : "an article";
+      // A refused order can name any post. Only their own one is named to them.
+      const title = article?.userId === userId && (await isMember(ctx, userId, article.brandId)) ? article.title : "an article";
       return { args: { brandId, articleId, start, note, day, goesWith, timezone, requestId }, title, ...outcome };
     }));
   },
@@ -385,8 +403,9 @@ export const write = action({
   args: requestArgs,
   returns: written,
   handler: async (ctx, args): Promise<{ postId: Id<"v2Posts">; dated: boolean }> => {
-    const claimed: { postId: Id<"v2Posts">; dated: boolean } | { runId: Id<"articlePostRuns">; body: string } =
+    const claimed: { postId: Id<"v2Posts">; dated: boolean } | { refused: string } | { runId: Id<"articlePostRuns">; body: string } =
       await ctx.runMutation(internal.articlePosts.claim, args);
+    if ("refused" in claimed) throw refuse(claimed.refused);
     if ("postId" in claimed) return claimed;
     const { runId, body } = claimed;
     const ask = (body: string, kind: "drafts" | "revision") => callSeriesGateway({ body, offered: [], numbered: false }, kind);

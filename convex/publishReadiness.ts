@@ -214,7 +214,7 @@ function capacityCheck(
     case "Verify the organization queue ceiling.":
       return unknown(
         "capacity",
-        "Buffer did not report the organisation’s queue limit.",
+        "Buffer did not report the organization’s queue limit.",
         refreshCapacity,
       );
     case "Provider pagination is incomplete; capacity is unknown.":

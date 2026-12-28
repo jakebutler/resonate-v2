@@ -126,6 +126,16 @@ function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
+/** When a post last came back from the archive, by itself or with one of its series. */
+async function cameBackAt(ctx: Reader, { post, series }: FeedEntry) {
+  const { userId, sourceCampaignId } = post;
+  const [own, drafted] = await Promise.all([
+    Promise.all(series.map(({ id }) => ctx.db.get(id))),
+    sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) => q.eq("userId", userId).eq("campaignId", sourceCampaignId)).take(20) : [],
+  ]);
+  return Math.max(0, ...[post, ...own, ...drafted].map((row) => row?.restoredAt ?? 0));
+}
+
 /** The last change of what the owner confirmed, or of what keeps it from going out. */
 const lastConfirmation = (ctx: Reader, { userId, brandId }: Pick<Account, "userId" | "brandId">) =>
   ctx.db.query("sendConfirmations").withIndex("by_account_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first();
@@ -169,7 +179,11 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
   // or failed by then never is, wherever it was.
   const known = ({ id, status }: { id: string; status: string }) =>
     (status !== "needs-check" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
-  const problems = problemsOf(page, sends).map(({ id, ...problem }) => ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) }));
+  // A date that passed in the archive was put away by the owner, so coming back does not make it news.
+  const passedAway = async ({ id, status }: { id: string; status: string }) =>
+    status === "missed" && wentWrongAt(entries.get(id)!) < (await cameBackAt(ctx, entries.get(id)!));
+  const problems = await Promise.all(problemsOf(page, sends).map(async ({ id, ...problem }) =>
+    ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || await passedAway({ id, ...problem }) })));
   const monday = mondayDue(alerts, page.now);
   const found = {
     at: page.now, name, waiting: page.answer.counts.waiting, // Without a rhythm, only the browser knows which day it is there.

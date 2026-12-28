@@ -502,6 +502,28 @@ describe("emails about problems", () => {
     expect(f.sent).toEqual([]);
   });
 
+  it("shows a post as missed without an email, when its date passed while it was archived", async () => {
+    const f = await setup();
+    const alone = await f.add("Alone", "2026-03-05");
+    const part = await f.add("Part", "2026-03-05", { time: "10:00" });
+    const later = await f.add("Later", "2026-03-07");
+    const seriesId = await f.seriesOf(part);
+    for (const postId of [alone, later]) await f.user.mutation(api.postArchive.archive, { postId });
+    await f.t.run((ctx) => ctx.db.patch(part, { status: "draft" }));
+    await f.user.mutation(api.series.archive, { seriesId });
+    // No look falls between the date and the way back.
+    vi.setSystemTime(la("2026-03-06", "10:26"));
+    for (const postId of [alone, later]) await f.user.mutation(api.postArchive.restore, { postId });
+    await f.user.mutation(api.series.restore, { seriesId });
+    await f.run(la("2026-03-06", "11:25"));
+    const missed = async () => (await f.user.query(api.feed.overview, { brandId: "corvo" })).items.flatMap(({ title, status }) => (status === "missed" ? [title] : []));
+    expect(await missed()).toEqual(["Alone", "Part"]);
+    expect(f.sent).toEqual([]);
+    // A date that passes after it came back is news like any other.
+    await f.run(la("2026-03-07", "09:25"));
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Later” missed its date"]);
+  });
+
   it("remembers what it told about a post that was put away while the email was on its way", async () => {
     const f = await setup();
     const postId = await f.add("Today", "2026-03-04");

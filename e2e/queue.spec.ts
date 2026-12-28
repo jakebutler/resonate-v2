@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockSyncFixture, type QueueFeedFixture } from "./test-support/fixtures";
+import sharp from "sharp";
+import { mockSyncFixture, type Picture, type QueueFeedFixture } from "./test-support/fixtures";
+import "./test-support/fixtures/scheduleReview.fixture";
+import type { ScheduleReviewFixture } from "./test-support/fixtures/scheduleReview.fixture";
 import { readPublishingCopy } from "./test-support/publishingWords";
 
 const open = async (page: Page, set?: (fx: QueueFeedFixture) => void, url = "/queue") => {
@@ -563,4 +566,142 @@ test("the LinkedIn history leads to the voice that can learn from it", async ({ 
   await open(page);
   await expect(page.getByRole("link", { name: "Compare your voice with these posts" }))
     .toHaveAttribute("href", "/settings/voice?brand=corvo&open=chosen&return=%2Fqueue%3FbrandId%3Dcorvo");
+});
+
+const chart = { file: "harbor-1.png", alt: "A chart of the water level at the pier in twelve weeks. It rises in week eight.", width: 1200, height: 675 };
+const pier = { file: "harbor-2.png", alt: "The pier at low tide, seen from the harbor wall.", width: 1080, height: 1350 };
+const wave = { file: "harbor-3.png", decorative: true, width: 1200, height: 400 };
+/** Invented drawings, in the size the post says they have. Every file with another name cannot be loaded. */
+const drawings = (page: Page) => page.route("https://files.example.com/**", async (route) => {
+  const of = [chart, pier, wave].find(({ file }) => route.request().url().endsWith(file));
+  if (!of) return route.fulfill({ status: 404 });
+  const { width: w, height: h } = of;
+  const bars = Array.from({ length: 12 }, (_, i) => `<rect x="${w * (0.06 + i * 0.075)}" y="${h * (i === 7 ? 0.2 : 0.62 - (i % 4) * 0.07)}" width="${w * 0.05}" height="${h * (i === 7 ? 0.7 : 0.28 + (i % 4) * 0.07)}" fill="${i === 7 ? "#b4552d" : "#15616d"}"/>`).join("");
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#eef3f3"/>${bars}<rect x="4" y="4" width="${w - 8}" height="${h - 8}" fill="none" stroke="#15616d" stroke-width="8"/></svg>`;
+  await route.fulfill({ contentType: "image/png", headers: { "Access-Control-Allow-Origin": "*" }, body: await sharp(Buffer.from(drawing)).png().toBuffer() });
+});
+const loaded = (page: Page) => expect.poll(() => dialog(page).getByRole("img").evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+const withImages = (...images: Picture[]) => (fx: QueueFeedFixture) => { Object.assign(fx.posts.find((post) => post.id === "part-1")!, { images }); };
+
+for (const width of [1360, 390])
+  test(`the images of a post can be judged from its panel at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await drawings(page);
+    const fx = await open(page, withImages());
+    const shows = async (name: string, ...images: Picture[]) => {
+      withImages(...images)(fx);
+      fx.push();
+      await loaded(page);
+      const wide = await dialog(page).evaluate((panel) => [...panel.querySelectorAll("*")].some((el) => el.getBoundingClientRect().right > innerWidth + 1));
+      expect(wide).toBe(false);
+      await dialog(page).getByRole("heading", { name: /image|Text/i }).last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/queue-images-${name}-${width}.png` });
+    };
+    await row(page, "Reading the tide, part 1").click();
+    await expect(dialog(page).getByText("This post has no image.")).toBeVisible();
+    await expect(dialog(page).getByRole("link", { name: "Add one in the editor" })).toHaveAttribute("href", "/?postId=part-1");
+    await still(page);
+    await shows("none");
+
+    withImages(chart)(fx);
+    fx.push();
+    const only = dialog(page).getByRole("img", { name: chart.alt });
+    await expect(only).toBeVisible();
+    // Another image is another post, so it has to be looked at first.
+    await expect(dialog(page).getByText("This post changed while you had it open")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "I have read it" }).click();
+    await shows("one", chart);
+    const box = (await only.boundingBox())!;
+    expect(box.width).toBeGreaterThan(width === 390 ? 340 : 500);
+    await only.scrollIntoViewIfNeeded();
+    const [full] = await Promise.all([page.waitForEvent("popup"), dialog(page).getByRole("link", { name: "Open the image in full size" }).click()]);
+    expect(full.url()).toBe("https://files.example.com/harbor-1.png");
+    await full.close();
+
+    await shows("several", chart, pier, wave);
+    await expect(dialog(page).getByRole("listitem").filter({ hasText: "of 3" })).toHaveText([/^1 of 3Description: A chart/, /^2 of 3Description: The pier/, /^3 of 3Marked as decorative/]);
+    await dialog(page).getByText("2 of 3").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/queue-images-several-second-${width}.png` });
+
+    await dialog(page).getByRole("button", { name: "I have read it" }).click();
+    await shows("undescribed", { ...chart, alt: undefined });
+    await expect(dialog(page).getByText("The images are not ready to be sent")).toBeVisible();
+    await expect(dialog(page).getByText("This image has no description.")).toBeVisible();
+    await dialog(page).getByText("The images are not ready to be sent").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/queue-images-notice-${width}.png` });
+  });
+
+test("an image that does not load, or whose file is gone, is not mistaken for none", async ({ page }) => {
+  await drawings(page);
+  const fx = await open(page, withImages({ ...chart, file: "lost.png" }, { ...pier, file: null }));
+  await row(page, "Reading the tide, part 1").click();
+  await dialog(page).getByText("1 of 2").scrollIntoViewIfNeeded();
+  await expect(dialog(page).getByText("This image could not be loaded.")).toBeVisible();
+  await expect(dialog(page).getByText("The file of this image is gone.")).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-images-broken.png" });
+  await page.unroute("https://files.example.com/**");
+  await page.route("https://files.example.com/lost.png", async (route) => route.fulfill({ contentType: "image/png", body: await sharp({ create: { width: 1200, height: 675, channels: 3, background: "#15616d" } }).png().toBuffer() }));
+  await dialog(page).getByRole("button", { name: "Try again" }).click();
+  await loaded(page);
+  await expect(dialog(page).getByText("This image could not be loaded.")).toHaveCount(0);
+  // Someone who may only read the queue learns how many there are.
+  fx.role = "viewer";
+  fx.push();
+  await expect(dialog(page).getByText("This post has 2 images. Only editors of this account can see them.")).toBeVisible();
+  await expect(dialog(page).getByRole("img")).toHaveCount(0);
+});
+
+for (const width of [1360, 390])
+  test(`the images of a post for the personal profile are saved from its panel at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await drawings(page);
+    await open(page, (fx) => { fx.sendable = false; withImages(chart, { ...pier, file: "lost.png" })(fx); }, "/queue?brandId=personal");
+    await row(page, "Reading the tide, part 1").click();
+    await expect(dialog(page).getByText("This post has 2 images. Save them above, and add them in the same order on LinkedIn.")).toBeVisible();
+    const [file] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: "Save image 1" }).click()]);
+    expect(file.suggestedFilename()).toBe("1-harbor-1.png");
+    expect((await sharp(await file.path()).metadata()).width).toBe(1200);
+    await expect(dialog(page).getByText("Saved to your downloads.")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Save image 2" }).click();
+    await expect(dialog(page).getByText("It could not be saved here. Open the image and save it from there.")).toBeVisible();
+    await dialog(page).getByText("2 of 2").scrollIntoViewIfNeeded();
+    await still(page);
+    await page.screenshot({ path: `test-results/queue-images-by-hand-${width}.png` });
+  });
+
+test("the panel works with a server that knows nothing about images yet", async ({ page }) => {
+  await open(page, (fx) => { fx.olderServer = true; withImages(chart)(fx); });
+  await row(page, "Reading the tide, part 1").click();
+  await expect(dialog(page).getByRole("button", { name: "Review and confirm" })).toBeVisible();
+  await expect(dialog(page).getByText(/image/i)).toHaveCount(0);
+});
+
+const close = "Another post promotes the same article within two weeks of that day, on Tuesday, Jan 30. You can keep this date.";
+for (const width of [1360, 390])
+  test(`a day close to another post about the article is said, and can be kept, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const editing = await mockSyncFixture<ScheduleReviewFixture>(page, "schedule-review");
+    editing.remark = (day) => (day === "2035-01-25" ? close : null);
+    await page.goto("/?postId=schedule-post");
+    const editor = page.getByRole("complementary", { name: "Publishing item detail" });
+    const day = editor.getByLabel("Date", { exact: true });
+    await day.fill("2035-01-25");
+    await expect(editor.getByText(close)).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Save Composer Changes" })).toBeEnabled();
+    await day.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/editor-close-${width}.png` });
+    await day.fill("2035-03-25");
+    await expect(editor.getByText(close)).toHaveCount(0);
+  });
+
+test("an archived post that comes back near another one says so in its panel", async ({ page }) => {
+  await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "part-1")!, { archivedAt: 1, tooClose: close }); });
+  await page.getByText("Archived (1)").click();
+  await row(page, "Reading the tide, part 1").click();
+  await expect(dialog(page).getByText(close)).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Restore" }).click();
+  await expect(dialog(page).getByText(close)).toBeVisible();
+  await still(page);
+  await page.screenshot({ path: "test-results/queue-close.png" });
 });

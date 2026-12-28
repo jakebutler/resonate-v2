@@ -79,7 +79,11 @@ export function PostMediaEditor({ postId, canEdit, readOnly, run, onDirty, regis
     setUploads(uploadsRef.current);
   }
   useEffect(() => { alive.current = true; return () => { alive.current = false; uploadsRef.current.forEach(item => item.controller.abort()); }; }, []);
-  useEffect(() => { if (!editable) uploadsRef.current.forEach(item => item.controller.abort()); }, [editable]);
+  useEffect(() => {
+    // A save that was refused while nothing could be changed gets another try once it can.
+    if (editable) declined.current = "";
+    else uploadsRef.current.forEach(item => item.controller.abort());
+  }, [editable]);
   const latest = useRef({ settleDrafts, flush });
   latest.current = { settleDrafts, flush };
   useEffect(() => { if (rows) latest.current.settleDrafts(); }, [rows]);

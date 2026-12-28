@@ -77,7 +77,12 @@ async function setup() {
   const posts = () => t.run(async (ctx) => (await ctx.db.query("v2Posts").collect()).filter((row) => row.channelId === "linkedin"));
   const runs = () => t.run((ctx) => ctx.db.query("articlePostRuns").collect());
   const overview = () => user.query(api.feed.overview, { brandId: "corvo" });
-  return { t, user, voiceId, article, post, link, publish, idea, asked, answers, say, write, options, first, posts, runs, overview };
+  /** What was refused is remembered with what was typed, and was never paid for. */
+  const paidNothing = async (orders: number) => {
+    expect(asked).toEqual([]);
+    expect((await runs()).map(({ status, spentCents, calls }) => [status, spentCents, calls])).toEqual(Array(orders).fill(["failed", 0, 0]));
+  };
+  return { paidNothing, t, user, voiceId, article, post, link, publish, idea, asked, answers, say, write, options, first, posts, runs, overview };
 }
 const refusal = (message: RegExp) => expect.objectContaining({ data: expect.objectContaining({ code: "FEED_REFUSED", message: expect.stringMatching(message) }) });
 const grant = (subject = "owner") => vi.stubEnv("RESONATE_ACCESS_GRANTS", JSON.stringify([{ subject, capability: "voice:edit", scope: "corvo" }]));
@@ -294,7 +299,7 @@ describe("before anything is paid for", () => {
     await expect(f.write(tide, start, { day: "soon" })).rejects.toEqual(refusal(/passed/));
     await f.post(tide, "Words about it.", "2026-02-10");
     await expect(f.write(tide, start, { day: "2026-02-05" })).rejects.toEqual(refusal(/less than 60 days/));
-    expect([f.asked, await f.runs()]).toEqual([[], []]);
+    await f.paidNothing(4);
   });
   it("needs a live article, an editor, a voice, its permission and a service", async () => {
     const f = await setup();
@@ -332,7 +337,8 @@ describe("before anything is paid for", () => {
       await expect(f.write(tide, { kind: "article", articleId })).rejects.toEqual(refusal(/Choose again/));
     const long = await f.article("long", { content: `## One\n${part("harbor")}\n\n## Two\n${"A long story about water. ".repeat(9_000)}` });
     await expect(f.write(long, await f.first(long))).rejects.toEqual(refusal(/too long to write from/));
-    expect([f.asked, await f.runs()]).toEqual([[], []]);
+    await f.paidNothing(5);
+    expect((await f.options(tide)).cost).toMatchObject({ used: 0 });
   });
   it("saves nothing into another person's run", async () => {
     const f = await setup();
@@ -415,8 +421,15 @@ describe("what became of an order", () => {
       args: { brandId: "corvo", articleId: tide, start, note: "Say it kindly.", day: "2026-02-04", timezone: zone, requestId: "one" },
       title: expect.any(String), state: "written", postId, dated: true,
     }]);
-    // Refused before it was an order. There is nothing to come back to.
-    await expect(f.write(tide, start, { day: "2020-01-01", requestId: "never" })).rejects.toEqual(refusal(/has passed/));
+    // Refused before anything was paid for. The page may be loaded again before anyone read why.
+    await expect(f.write(tide, start, { day: "2020-01-01", note: "Mind the gulls.", requestId: "never" })).rejects.toEqual(refusal(/has passed/));
+    expect((await orders()).find(({ args }) => args.requestId === "never")).toEqual({
+      args: { brandId: "corvo", articleId: tide, start, note: "Mind the gulls.", day: "2020-01-01", timezone: zone, requestId: "never" },
+      title: "About the tide", state: "failed", problem: "This day has passed. Choose another one.",
+    });
+    await expect(f.write(tide, start, { day: "2026-02-10", requestId: "never" })).rejects.toEqual(refusal(/has passed/));
+    expect(f.asked).toHaveLength(1);
+    await f.user.mutation(api.articlePosts.close, { requestId: "never" });
     // The writing service does not answer.
     vi.setSystemTime(NOW + 1_000);
     await expect(f.write(tide, start, { note: "A long thought.", requestId: "two" })).rejects.toEqual(refusal(/Nothing was saved/));
@@ -431,9 +444,13 @@ describe("what became of an order", () => {
     const stranger = f.t.withIdentity({ subject: "stranger" });
     expect(await orders(stranger)).toEqual([]);
     await stranger.mutation(api.articlePosts.close, { requestId: "two" });
+    // Naming someone else's article in an order does not tell its title.
+    await stranger.mutation(api.publishing.seedMvpWorkspace, {});
+    await expect(f.write(tide, start, {}, stranger)).rejects.toEqual(refusal(/not confirmed as live/));
+    expect(await orders(stranger)).toMatchObject([{ title: "an article" }]);
     expect(await states()).toHaveLength(2);
     await f.user.mutation(api.articlePosts.close, { requestId: "one" });
-    await f.user.mutation(api.articlePosts.close, { requestId: "never" });
+    await f.user.mutation(api.articlePosts.close, { requestId: "unknown" });
     expect(await states()).toEqual([["two", "failed"]]);
     // Closing says it was read. The same click still gives the same draft.
     expect(await f.write(tide, start, { requestId: "one" })).toMatchObject({ postId });
@@ -573,6 +590,26 @@ describe("what is offered", () => {
     expect(page.articles.map(({ id, lastAt }) => [id, lastAt])).toEqual([[tide, sentAt], [lamp, null]]);
     expect(page.writing.map(({ candidateId, reason }) => [candidateId, reason.code])).toEqual([[lamp, "no-known-post"], [tide, "last-promoted"]]);
     expect((await f.options(tide)).sections.map(({ heading, told }) => [heading, told])).toEqual([["Sail", false], ["Keel", true]]);
+  });
+  it("says from when it knows, once LinkedIn has more old posts than it reads", async () => {
+    const f = await setup();
+    const tide = await f.article("tide", { day: "2024-05-01" });
+    const lamp = await f.article("lamp", { day: "2024-05-01" });
+    await f.link();
+    await f.publish({ text: "Long before. https://example.com/tide", sentAt: NOW - 700 * DAY });
+    await f.publish({ text: "https://example.com/lamp", sentAt: NOW - 200 * DAY });
+    const fill = (count: number) => f.t.run(async (ctx) => {
+      const { _id, _creationTime, ...row } = (await ctx.db.query("linkedInPosts").first())!;
+      for (let n = 0; n < count; n++) await ctx.db.insert("linkedInPosts", { ...row, providerPostId: `old-${count}-${n}`, text: "Something else.", sentAt: NOW - 400 * DAY });
+    });
+    await fill(998);
+    const known = async () => Object.fromEntries((await f.overview()).articles.map(({ id, lastAt, outSince }) => [id, [lastAt, outSince]]));
+    expect(await known()).toEqual({ [tide]: [NOW - 700 * DAY, null], [lamp]: [NOW - 200 * DAY, null] });
+    // One more, and the oldest is not read any more.
+    await fill(1);
+    expect(await known()).toEqual({ [tide]: [null, NOW - 400 * DAY], [lamp]: [NOW - 200 * DAY, null] });
+    // What is not read is far older than any article rests, so every day can still be filled.
+    expect((await f.overview()).complete).toBe(true);
   });
   it("counts the newest time a post went out, also when the first one was long ago", async () => {
     const f = await setup();

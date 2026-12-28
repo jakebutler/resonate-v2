@@ -26,13 +26,15 @@ export function Emails({ now, linked, typed, onTyped }: {
     save(() => saveSettings({ on: turnOn, address: to, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
   const close = () => { onTyped(undefined); setProblem(undefined); };
   const wrong = ready ? settings.problem : "setup";
+  // What was typed is kept by the page, for when emails can be sent again.
+  const open = typed !== undefined && ready;
   return <section aria-labelledby="emails" className="space-y-2">
     <div className="flex items-center justify-between gap-2">
       <h2 id="emails" className="text-rs-lg font-semibold">Emails</h2>
-      {typed === undefined && ready && <Button size="sm" variant="ghost" aria-label={on ? "Change where emails go" : undefined} onClick={() => onTyped(address ?? "")}>{on ? "Change" : "Turn on"}</Button>}
+      {!open && ready && <Button size="sm" variant="ghost" aria-label={on ? "Change where emails go" : undefined} onClick={() => onTyped(address ?? "")}>{on ? "Change" : "Turn on"}</Button>}
     </div>
     <div className="space-y-2 rounded-panel border border-rs-line bg-rs-surface px-4 py-3 text-rs-ink-muted">
-      {typed !== undefined ? <form className="space-y-3 text-rs-ink" onSubmit={(event) => {
+      {open ? <form className="space-y-3 text-rs-ink" onSubmit={(event) => {
         event.preventDefault();
         void store(true, typed).then((ok) => ok && close());
       }}>

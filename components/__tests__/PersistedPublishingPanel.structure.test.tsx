@@ -30,7 +30,9 @@ vi.mock("@/components/shell/tokens", () => ({ tokens: {
   sidebarStack: "space-y-3",
 } }));
 vi.mock("@/components/ui/button", () => import("./helpers/publishingStructureButton"));
+const client = vi.hoisted(() => ({ query: async () => null }));
 vi.mock("convex/react", () => ({
+  useConvex: () => client,
   useQuery: vi.fn(),
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),

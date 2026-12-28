@@ -24,7 +24,7 @@ export type { BufferFoundationsFixture } from "./bufferFoundations.fixture";
 export type { DestinationRefreshHoldFixture } from "./destinationRefreshHold.fixture";
 export type { EditorialVisualsFixture } from "./editorialVisuals.fixture";
 export type { PreparedImportFixture } from "./preparedImport.fixture";
-export type { QueueFeedFixture } from "./queueFeed.fixture";
+export type { Picture, QueueFeedFixture } from "./queueFeed.fixture";
 export type { SeriesPostsFixture } from "./seriesPosts.fixture";
 export type { SeriesReviewFixture } from "./seriesReview.fixture";
 export type { SeriesUrlFiltersFixture } from "./seriesUrlFilters.fixture";
