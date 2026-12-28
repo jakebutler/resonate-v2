@@ -360,7 +360,7 @@ export function PersistedPostComposer(props: {
   }
 
   const dateRemark = post.channelId === "linkedin" && !readOnly && post.archivedAt === undefined &&
-    <DateRemark postId={post._id} date={scheduledDate} time={scheduledTime} timezone={timezone} version={item.saveVersion} />;
+    <DateRemark postId={post._id} date={scheduledDate} time={scheduledTime} timezone={timezone} />;
 
   return (
     <section

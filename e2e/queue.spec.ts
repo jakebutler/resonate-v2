@@ -662,7 +662,7 @@ for (const width of [1360, 390])
     const [file] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: "Save image 1" }).click()]);
     expect(file.suggestedFilename()).toBe("1-harbor-1.png");
     expect((await sharp(await file.path()).metadata()).width).toBe(1200);
-    await expect(dialog(page).getByText("Saved to your downloads.")).toBeVisible();
+    await expect(dialog(page).getByText("The download has started.")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Save image 2" }).click();
     await expect(dialog(page).getByText("It could not be saved here. Open the image and save it from there.")).toBeVisible();
     await dialog(page).getByText("2 of 2").scrollIntoViewIfNeeded();
@@ -696,7 +696,7 @@ for (const width of [1360, 390])
   });
 
 test("an archived post that comes back near another one says so in its panel", async ({ page }) => {
-  await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "part-1")!, { archivedAt: 1, tooClose: close }); });
+  await open(page, (fx) => { Object.assign(fx.posts.find((post) => post.id === "part-1")!, { archivedAt: 1, tooClose: { at: Date.parse("2035-01-30T17:00:00Z"), within: "two weeks" } }); });
   await page.getByText("Archived (1)").click();
   await row(page, "Reading the tide, part 1").click();
   await expect(dialog(page).getByText(close)).toHaveCount(0);

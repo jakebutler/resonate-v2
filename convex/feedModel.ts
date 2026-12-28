@@ -1,6 +1,6 @@
 import { localDay } from "../lib/cadence";
 import { articleBrands, marksArticles, otherAccounts } from "../lib/feed/accounts";
-import { classifyPost, feedState, type FeedFacts, type FeedPlace } from "../lib/feed/classify";
+import { classifyPost, feedState, hasPassed, type FeedFacts, type FeedPlace } from "../lib/feed/classify";
 import { defaultCadence, type FeedCadence, type FeedItem } from "../lib/feed/schedule";
 import { ORIGINAL_REST_DAYS, restHold, type Promotion } from "../lib/feed/suggest";
 import { closeWords, keepWords } from "../lib/feed/words";
@@ -363,25 +363,22 @@ export function tooClose(feed: Feed, { post, articles }: Pick<FeedEntry, "post" 
     .sort((a, b) => Number(a.elsewhere ?? false) - Number(b.elsewhere ?? false) || Math.abs(a.at - at) - Math.abs(b.at - at));
   if (!other) return null;
   const weeks = restHold({ ...own, repeat: false }, at, [{ ...other, repeat: false }]) !== null;
-  return {
-    elsewhere: other.elsewhere ?? false,
-    words: closeWords({ day: feedDay(feed, other.at), within: weeks ? "two weeks" : "60 days", ...(other.elsewhere ? { account: otherAccounts[feed.brandId]!.name } : {}) }),
-  };
+  return { at: other.at, within: weeks ? "two weeks" : "60 days", ...(other.elsewhere ? { account: otherAccounts[feed.brandId]!.name } : {}) };
 }
 
 /**
  * The same, for a day that the owner chose by hand. They may have a reason, so
  * it is only said and never refused. A post without an article has no such day.
  */
-export async function remarkOnDate(ctx: Reader, userId: string, post: Post, at: number, timezone: string) {
-  if (post.channelId !== "linkedin" || at <= Date.now()) return null;
+export async function remarkOnDate(ctx: Reader, userId: string, post: Post, { at, noTime }: Pick<FeedPlace, "noTime"> & { at: number }, timezone: string) {
+  if (post.channelId !== "linkedin" || hasPassed(at, Date.now(), noTime)) return null;
   const library = await readArticles(ctx, userId, post.brandId);
   const { articles: planned } = await seriesPlaces(ctx, post);
   const articles = [...new Set([...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned, ...library.articlesFor(linksIn(post))])];
   if (!articles.length) return null;
   const feed = await loadFeed(ctx, userId, post.brandId, timezone, { library, about: articles });
   const close = tooClose(feed, { post, articles }, at, await promotionsNear(ctx, feed, post, articles));
-  return close && `${close.words} ${keepWords}`;
+  return close && `${closeWords(close, feed.cadence.timezone)} ${keepWords}`;
 }
 /** Every other post about its articles, on both accounts. */
 export const promotionsNear = async (ctx: Reader, feed: Feed, post: Post, articles: readonly Id<"v2Posts">[]) =>

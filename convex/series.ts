@@ -257,7 +257,7 @@ function changeArchive(archive: boolean) {
       const now = Date.now();
       // Never reactivate a review packet prepared before an archive.
       await ctx.db.patch(seriesId, {
-        ...(archive ? { archivedAt: now } : { archivedAt: undefined, restoredAt: now }),
+        ...(archive ? { archivedAt: now } : { archivedAt: undefined, lastAway: { from: series.archivedAt!, until: now } }),
         updatedAt: now,
         revision: series.revision + 1,
       });

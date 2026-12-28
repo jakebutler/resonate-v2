@@ -565,7 +565,7 @@ describe("the images of a post", () => {
 });
 
 describe("a date close to another post about the article", () => {
-  const remark = (f: Awaited<ReturnType<typeof setup>>, postId: Id<"v2Posts">, scheduledDate: string, scheduledTime: string | undefined = "09:00") =>
+  const remark = (f: Awaited<ReturnType<typeof setup>>, postId: Id<"v2Posts">, scheduledDate: string, scheduledTime: string | null = "09:00") =>
     f.user.query(api.feed.dateRemark, { postId, scheduledDate, ...(scheduledTime ? { scheduledTime } : {}), timezone: zone });
   it("is said in the editor in the words of the queue, which refuses it", async () => {
     const f = await setup();
@@ -574,7 +574,7 @@ describe("a date close to another post about the article", () => {
     const postId = await f.add({ article });
     const words = "Another post promotes the same article within two weeks of that day, on Tuesday, Mar 10.";
     expect(await remark(f, postId, "2026-03-17")).toBe(`${words} You can keep this date.`);
-    expect(await remark(f, postId, "2026-03-17", undefined)).toBe(`${words} You can keep this date.`);
+    expect(await remark(f, postId, "2026-03-17", null)).toBe(`${words} You can keep this date.`);
     await expect(f.accept(await f.move(postId, "2026-03-17"))).rejects.toEqual(refusal(new RegExp(`^${words}$`)));
     expect(await remark(f, postId, "2026-03-24")).toBeNull();
     expect((await f.accept(await f.move(postId, "2026-03-24"))).moved).toBe(1);
@@ -587,7 +587,7 @@ describe("a date close to another post about the article", () => {
     expect((await f.detail(postId))!.tooClose).toBeNull();
     await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-17", scheduledTime: "09:00", timezone: zone, expectedSaveVersion: await f.saveVersion(postId) });
     expect(await f.dates(postId)).toEqual(["2026-03-17"]);
-    expect((await f.detail(postId))!.tooClose).toMatch(/on Tuesday, Mar 10\. You can keep this date\.$/);
+    expect((await f.detail(postId))!.tooClose).toEqual({ at: Date.parse("2026-03-10T09:00:00-07:00"), within: "two weeks" });
   });
   it("is said again when an archived post comes back with its old date, on both", async () => {
     const f = await setup();
@@ -598,8 +598,26 @@ describe("a date close to another post about the article", () => {
     expect((await f.detail(postId))!.tooClose).toBeNull();
     await f.user.mutation(api.postArchive.restore, { postId });
     expect(await f.dates(postId)).toEqual(["2026-03-12"]);
-    expect((await f.detail(postId))!.tooClose).toMatch(/on Tuesday, Mar 10\. You can keep/);
+    expect((await f.detail(postId))!.tooClose).toEqual({ at: Date.parse("2026-03-10T09:00:00-07:00"), within: "two weeks" });
     expect(await remark(f, postId, "2026-03-12")).toMatch(/on Tuesday, Mar 10\. You can keep/);
+  });
+  it("still goes for a day without a time until that day is over", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    await f.add({ day: "2026-03-03", article });
+    const postId = await f.add({ article });
+    const { intent } = (await f.user.query(api.publishing.getCalendarItem, { postId }))!;
+    for (const id of [postId, intent!._id]) await f.t.run((ctx) => ctx.db.patch(id as Id<"v2Posts">, { scheduledDate: "2026-03-02", timezone: zone }));
+    const both = async () => [(await f.detail(postId))!.tooClose, await remark(f, postId, "2026-03-02", null)];
+    const said = [{ at: la("2026-03-03"), within: "two weeks" }, expect.stringMatching(/on Tuesday, Mar 3\. You can keep/)];
+    for (const time of ["08:00", "14:00", "23:59"]) {
+      vi.setSystemTime(la("2026-03-02", time));
+      expect(await both()).toEqual(said);
+    }
+    // With a time, it is over at that moment.
+    expect(await remark(f, postId, "2026-03-02", "14:00")).toBeNull();
+    vi.setSystemTime(la("2026-03-03", "00:00"));
+    expect(await both()).toEqual([null, null]);
   });
   it("goes by the link in the text and by the series, and says nothing without an article or about the past", async () => {
     const f = await setup();

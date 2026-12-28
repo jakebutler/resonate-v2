@@ -8,9 +8,8 @@ import { approvalArticleSignature, publicationMetadataSignature } from "@/lib/pu
 vi.mock("@/components/BufferDestinationPanel",()=>({BufferDestinationPanel:()=>null}));
 vi.mock("@/components/ArticleDependencyPanel",()=>({ArticleDependencyPanel:()=>null}));
 vi.mock("@/components/DeliveryReceiptPanel",()=>({DeliveryReceiptPanel:()=>null}));
-const client = vi.hoisted(() => ({ query: vi.fn(async (): Promise<string | null> => null) }));
 vi.mock("convex/react", () => ({
-  useConvex: () => client,
+  useQueries: () => ({}),
   useAction: vi.fn(),
   useMutation: vi.fn(),
   useQuery: vi.fn(),

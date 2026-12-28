@@ -126,14 +126,14 @@ function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
-/** When a post last came back from the archive, by itself or with one of its series. */
-async function cameBackAt(ctx: Reader, { post, series }: FeedEntry) {
+/** Whether a post was in the archive at that moment, by itself or with one of its series, the last time it was put away. */
+async function wasAway(ctx: Reader, { post, series }: FeedEntry, at: number) {
   const { userId, sourceCampaignId } = post;
   const [own, drafted] = await Promise.all([
     Promise.all(series.map(({ id }) => ctx.db.get(id))),
     sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) => q.eq("userId", userId).eq("campaignId", sourceCampaignId)).take(20) : [],
   ]);
-  return Math.max(0, ...[post, ...own, ...drafted].map((row) => row?.restoredAt ?? 0));
+  return [post, ...own, ...drafted].some((row) => row?.lastAway && row.lastAway.from <= at && at <= row.lastAway.until);
 }
 
 /** The last change of what the owner confirmed, or of what keeps it from going out. */
@@ -181,7 +181,7 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
     (status !== "needs-check" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
   // A date that passed in the archive was put away by the owner, so coming back does not make it news.
   const passedAway = async ({ id, status }: { id: string; status: string }) =>
-    status === "missed" && wentWrongAt(entries.get(id)!) < (await cameBackAt(ctx, entries.get(id)!));
+    status === "missed" && (await wasAway(ctx, entries.get(id)!, wentWrongAt(entries.get(id)!)));
   const problems = await Promise.all(problemsOf(page, sends).map(async ({ id, ...problem }) =>
     ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || await passedAway({ id, ...problem }) })));
   const monday = mondayDue(alerts, page.now);

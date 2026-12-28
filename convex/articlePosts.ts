@@ -243,6 +243,7 @@ export const claim = internalMutation({
     if (same?.status === "running" && same.leaseUntil > now) throw refuse("This draft is still being written. Try again in a minute.", { running: true });
     if (same) throw refuse(same.problem ?? interrupted);
     const note = args.note.trim();
+    // The form does not take a longer one, so there is nothing to keep.
     if (note.length > NOTE_LENGTH) throw refuse(`Keep your note under ${NOTE_LENGTH.toLocaleString("en-US")} characters.`);
     const { brandId, articleId, start, day, timezone, requestId } = args;
     const order = (goesWith?: string[]) => ({

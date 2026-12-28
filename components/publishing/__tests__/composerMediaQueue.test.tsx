@@ -12,8 +12,7 @@ vi.mock('@/components/LinkedFigureEvidencePanel',()=>({LinkedFigureEvidencePanel
 vi.mock('@/components/WritingFindings',()=>({WritingFindings:()=>null}));
 vi.mock('../PostDetail',()=>({Badge:()=>null}));
 vi.mock('../PostMediaEditor',()=>({PostMediaEditor:(p:{run:typeof fx.run;onDirty:typeof fx.onDirty;registerFlush:(flush:()=>Promise<void>)=>void;readOnly:boolean;reloads?:number})=>{fx.run=p.run;fx.reloads=p.reloads;fx.onDirty=p.onDirty;p.registerFlush(fx.flush);return <div data-testid="media" data-readonly={p.readOnly}/>;}}));
-const client=vi.hoisted(()=>({query:async()=>null}));
-vi.mock('convex/react',()=>({useConvex:()=>client,useAction:()=>vi.fn(),useQuery:(_ref:unknown,args:unknown)=>args==='skip'?undefined:({editableBrandIds:['corvo']})}));
+vi.mock('convex/react',()=>({useQueries:()=>({}),useAction:()=>vi.fn(),useQuery:(_ref:unknown,args:unknown)=>args==='skip'?undefined:({editableBrandIds:['corvo']})}));
 const item={saveVersion:'v1',post:{_id:'invented-post' as Id<'v2Posts'>,title:'Harbor',content:'Saved note',brandId:'corvo',channelId:'linkedin',approvalState:'unapproved',status:'draft'},intent:{},route:{kind:'brand-route'}} as PersistedCalendarItem;
 beforeEach(()=>{vi.clearAllMocks();fx.flush.mockResolvedValue(undefined);});
 function show(onSave:(values:ComposerValues)=>Promise<boolean>,value=item){return render(<PersistedPostComposer item={value} focusContent={false} onContentFocused={vi.fn()} onSave={onSave}/>);}

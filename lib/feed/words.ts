@@ -64,8 +64,8 @@ export const afterDateWords = (count: number, sendable: boolean) =>
     : `On ${count === 1 ? "that day" : "each day"}, copy the text, post it on LinkedIn and mark it as posted.`;
 
 /** Another post about the same article is too close to a day. The same sentence wherever a post gets its date. */
-export const closeWords = ({ day, within, account }: { day: string; within: string; account?: string }) =>
-  `${account ? `There is a post about the same article on ${account}` : "Another post promotes the same article"} within ${within} of that day, on ${dayWords(day, "long")}.`;
+export const closeWords = ({ at, within, account }: { at: number; within: string; account?: string }, timezone: string) =>
+  `${account ? `There is a post about the same article on ${account}` : "Another post promotes the same article"} within ${within} of that day, on ${dayWords(localDay(at, timezone), "long")}.`;
 /** Said where the owner chose the day by hand. */
 export const keepWords = "You can keep this date.";
 

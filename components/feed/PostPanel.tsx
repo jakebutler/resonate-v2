@@ -14,13 +14,13 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { localDay } from "@/lib/cadence";
 import { marksArticles } from "@/lib/feed/accounts";
 import { draftChecks } from "@/lib/feed/draftChecks";
-import { afterDateWords, changedWords, dateWords, dayWords, needWords, placeWords, statusFor, viewsWords, whenWords } from "@/lib/feed/words";
+import { afterDateWords, changedWords, closeWords, dateWords, dayWords, keepWords, needWords, placeWords, statusFor, viewsWords, whenWords } from "@/lib/feed/words";
 import { scheduleToUtcIso } from "@/lib/schedules";
 import { CompareCopies } from "./AlreadyPosted";
 import { ArchivedPost } from "./ArchivedPost";
 import { CopyButton } from "./CopyButton";
 import { LimitForm } from "./FeedAccount";
-import { imagesSeen, PostImages } from "./PostImages";
+import { imagesSeen, PostImages, takeImagesWords } from "./PostImages";
 import { Section } from "./Section";
 import type { BrandId, Overview } from "./types";
 import { usePin } from "./usePin";
@@ -176,7 +176,7 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {post.kind === "post" && <CompareCopies postId={post.id as Id<"v2Posts">} post={post} blocked={busy} onBusy={onBusy} onAnswered={() => setOwn(() => () => true)}
       sentence={post.receipt ? "You marked this as posted, so Resonate never sends it." : undefined} />}
     {imageProblem && <Notice tone="attention" title="The images are not ready to be sent" action={<Button asChild size="sm" variant="secondary"><Link target="_blank" href={editorOf(post.id)}>Open in the editor</Link></Button>}>{imageProblem}</Notice>}
-    {post.tooClose && <p role="status" className="text-rs-attention">{post.tooClose}</p>}
+    {post.tooClose && <p role="status" className="text-rs-attention">{closeWords(post.tooClose, timezone)} {keepWords}</p>}
     {movable && version.value && <More summary={needsTime ? "Choose a time" : ["missed", "draft"].includes(post.status) ? "Choose a new date" : "Change the date"}
       open={needsTime || ["missed", "draft"].includes(post.status)}>
       {confirmed && <p className="pb-3 text-rs-ink-muted">With another date, you have to confirm it again.</p>}
@@ -186,7 +186,7 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {unsent && post.written && marksArticles(brandId) && <Notice title="Before you post this"><ul className="list-disc space-y-1 pl-4">{draftChecks(post.text).map((line) => <li key={line}>{line}</li>)}</ul></Notice>}
     <Section title="Text"><p className="rounded-control border border-rs-line p-3 break-words whitespace-pre-wrap">{post.text}</p></Section>
     {/* An older server says nothing about images. */}
-    {post.images && <PostImages images={post.images} editor={editorOf(post.id)} unsent={unsent} byHand={!sendable && unsent} gone={post.status === "live"} />}
+    {post.images && <PostImages images={post.images} editor={editorOf(post.id)} unsent={unsent} byHand={postedByHand(post, sendable)} gone={post.status === "live"} />}
     {post.firstComment && <Section title="First comment"><p className="break-words whitespace-pre-wrap">{post.firstComment}</p></Section>}
     {post.article && <Section title="Article">
       <p className="break-words">{post.articleUrl && post.article.live
@@ -208,6 +208,9 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {unsent && seen && <More summary="I posted this myself" open={!sendable}><PostedForm {...forms} id={post.id} seen={seen} saving={posted} blocked={changed || busy} onSaved={onSaved} /></More>}
   </>;
 }
+
+/** The owner takes the text and the images to LinkedIn. */
+const postedByHand = (post: Detail, sendable: boolean) => post.kind === "post" && !sendable && ["not-confirmed", "missed", "draft"].includes(post.status);
 
 type PanelProps = {
   id: string; brandId: BrandId; page: Overview; left: number;
@@ -254,7 +257,8 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
   const canReview = found?.kind === "post" && page.sendable && found.canEdit && !found.question && found.need !== "time" &&
     ["not-confirmed", "confirmed", "failed", "needs-check", "in-buffer", "sending"].includes(found.status);
   const reviewLabel = found?.status === "not-confirmed" ? "Review and confirm" : found?.status === "confirmed" ? "Review it again" : found?.status === "failed" ? "Review and try again" : "Check the status";
-  const byHand = found?.kind === "post" && !page.sendable && ["not-confirmed", "missed", "draft"].includes(found.status);
+  const byHand = found && postedByHand(found, page.sendable) ? found : null;
+  const takeImages = byHand?.images?.list ? takeImagesWords(byHand.images.list) : null;
   return <>
     <SheetHeader className="gap-2 border-b border-rs-line pr-12">
       <SheetTitle className="line-clamp-3 text-rs-xl font-semibold break-words">{found?.title ?? "Post"}</SheetTitle>
@@ -277,13 +281,13 @@ function PostContent({ id, brandId, page, left, note, onOpen, onNext, onRead, on
         : <p role="status" className="text-rs-ink-muted">Opening the post…</p>}
     </div>
     <SheetFooter className="border-t border-rs-line">
-      {byHand && Boolean(found.images?.list?.length) && <p className="text-rs-sm text-rs-ink-muted">{found.images!.count === 1 ? "This post has an image. Save it above" : `This post has ${found.images!.count} images. Save them above`}, and add {found.images!.count === 1 ? "it" : "them in the same order"} on LinkedIn.</p>}
-      {byHand && /https?:\/\//.test(found.text) && <p className="text-rs-sm text-rs-ink-muted">Once you paste this, LinkedIn adds a preview card for the link. Remove the card, and leave the link in the text.</p>}
+      {takeImages && <p className="text-rs-sm text-rs-ink-muted">{takeImages}</p>}
+      {byHand && /https?:\/\//.test(byHand.text) && <p className="text-rs-sm text-rs-ink-muted">Once you paste this, LinkedIn adds a preview card for the link. Remove the card, and leave the link in the text.</p>}
       {putAway.problem && <p role="alert" className="text-rs-sm text-rs-danger">{putAway.problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canReview && <ScheduleReviewTrigger embedded plain disabled={busy} overdue={found.status === "needs-check"} postId={found.id as Id<"v2Posts">} label={reviewLabel}
           variant={found.status === "confirmed" && found.need !== "held" ? "secondary" : undefined} onFix={fix} onOutcome={() => setReviews((count) => count + 1)} />}
-        {byHand && <><CopyButton primary text={found.text} />
+        {byHand && <><CopyButton primary text={byHand.text} />
           <Button asChild variant="secondary"><a href="https://www.linkedin.com/feed/" target="_blank" rel="noreferrer">Open LinkedIn</a></Button></>}
         {onNext && <Button variant={!found || found.status === "not-confirmed" ? "secondary" : "primary"} disabled={busy} onClick={onNext}>Next post{left > 1 ? ` (${left} left)` : ""}</Button>}
         {found?.url && <Button asChild variant="secondary"><a href={found.url} target="_blank" rel="noreferrer">Open on LinkedIn</a></Button>}

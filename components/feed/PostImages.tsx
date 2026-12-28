@@ -15,6 +15,14 @@ const undescribed = ({ altText, decorative }: Image) => !altText && !decorative;
 /** What the owner decides about when they look at the images. An address can change without the image. */
 export const imagesSeen = (images: Detail["images"]) => images?.list?.map(({ id, altText, decorative }) => [id, altText, decorative]) ?? [];
 
+/** What to do with the images of a post that is posted by hand. */
+export function takeImagesWords(list: readonly Pick<Image, "url">[]) {
+  const gone = list.filter(({ url }) => !url).length;
+  if (gone) return `The file of ${list.length === 1 ? "its image" : gone === 1 ? "one of its images" : `${gone} of its images`} is gone. Add ${gone === 1 ? "it" : "them"} again in the editor before you post this.`;
+  return !list.length ? null : list.length === 1 ? "This post has an image. Save it above, and add it on LinkedIn."
+    : `This post has ${list.length} images. Save them above, and add them in the same order on LinkedIn.`;
+}
+
 /** Puts the file where the browser keeps its downloads, for a post that is posted by hand. */
 async function saveFile(url: string, name: string) {
   const answer = await fetch(url);
@@ -28,14 +36,14 @@ async function saveFile(url: string, name: string) {
 }
 
 function SaveButton({ url, name, label }: { url: string; name: string; label: string }) {
-  const [state, setState] = useState<"busy" | "saved" | "failed">();
+  const [state, setState] = useState<"busy" | "started" | "failed">();
   return <>
     <Button size="sm" variant="secondary" aria-label={label} loading={state === "busy"} onClick={() => {
       setState("busy");
-      saveFile(url, name).then(() => setState("saved"), () => setState("failed"));
+      saveFile(url, name).then(() => setState("started"), () => setState("failed"));
     }}>Save image</Button>
     <span role="status" className="order-last basis-full text-rs-sm text-rs-ink-muted empty:hidden">
-      {state === "saved" ? "Saved to your downloads." : state === "failed" ? <>It could not be saved here. <a className="text-rs-action underline" href={url} target="_blank" rel="noreferrer">Open the image</a> and save it from there.</> : null}</span>
+      {state === "started" ? "The download has started." : state === "failed" ? <>It could not be saved here. <a className="text-rs-action underline" href={url} target="_blank" rel="noreferrer">Open the image</a> and save it from there.</> : null}</span>
   </>;
 }
 

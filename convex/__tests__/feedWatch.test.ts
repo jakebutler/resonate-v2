@@ -524,6 +524,20 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Later” missed its date"]);
   });
 
+  it("still tells about a date that passed before the post was put away, or after it came back", async () => {
+    const f = await setup();
+    const before = await f.add("Before", "2026-03-05");
+    const after = await f.add("After", "2026-03-05", { time: "09:20" });
+    // Both are put away for a few minutes, and no look falls in between.
+    vi.setSystemTime(la("2026-03-05", "09:05"));
+    for (const postId of [before, after]) await f.user.mutation(api.postArchive.archive, { postId });
+    vi.setSystemTime(la("2026-03-05", "09:10"));
+    for (const postId of [before, after]) await f.user.mutation(api.postArchive.restore, { postId });
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems.map(({ status }) => status)).toEqual(["missed", "missed"]);
+    expect(f.sent.map((mail) => mail.subject)).toEqual([expect.stringContaining("2 posts")]);
+  });
+
   it("remembers what it told about a post that was put away while the email was on its way", async () => {
     const f = await setup();
     const postId = await f.add("Today", "2026-03-04");

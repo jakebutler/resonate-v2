@@ -2,12 +2,13 @@ import { ConvexError, v } from "convex/values";
 import { safeLinkedInUrl } from "../lib/bufferContracts";
 import { articleBrands, marksArticles } from "../lib/feed/accounts";
 import { feedAnswer } from "../lib/feed/answer";
+import { hasPassed } from "../lib/feed/classify";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
 import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { effectiveLimit } from "../lib/queueCapacity";
-import { keepWords } from "../lib/feed/words";
+import { closeWords } from "../lib/feed/words";
 import { dayAt, dueAt } from "../lib/schedules";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -277,7 +278,7 @@ export const detail = query({
     const question = entry?.question ?? null;
     const canEdit = feed.membership.role !== "viewer";
     // Only a date that is still ahead, and can still be another one, is worth a remark.
-    const close = entry?.articles.length && entry.place.at !== null && entry.place.at > feed.now && canEdit && moveHold(entry) === null
+    const close = entry?.articles.length && entry.place.at !== null && !hasPassed(entry.place.at, feed.now, entry.place.noTime) && canEdit && moveHold(entry) === null
       ? tooClose(feed, entry, entry.place.at, await promotionsNear(ctx, feed, entry.post, entry.articles)) : null;
     const article = row.article ? feed.articles.get(row.article.id) : undefined;
     const others = article
@@ -304,8 +305,8 @@ export const detail = query({
       version: entry ? await moveVersion(feed, entry) : null,
       timezone: feed.cadence.timezone,
       canEdit,
-      /** Another post about the same article is close to its date. */
-      tooClose: close && `${close.words} ${keepWords}`,
+      /** Another post about the same article is close to its date. The page says it, because it knows the time zone. */
+      tooClose: close,
       /** Null for what was found on LinkedIn: nobody here knows its images. */
       images: entry ? await imagesOf(ctx, entry.post, canEdit) : null,
       /** Set when this one post was put away. */
@@ -330,8 +331,9 @@ export const dateRemark = query({
   handler: async (ctx, { postId, ...schedule }) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, postId);
-    const at = dueAt(schedule) ?? dayAt(schedule);
-    return at === null ? null : remarkOnDate(ctx, userId, post, at, schedule.timezone);
+    const due = dueAt(schedule);
+    const at = due ?? dayAt(schedule);
+    return at === null ? null : remarkOnDate(ctx, userId, post, { at, ...(due === null ? { noTime: true } : {}) }, schedule.timezone);
   },
 });
 
@@ -434,7 +436,8 @@ export const acceptDates = mutation({
           other === row ? [] : other.entry.articles.map((articleId) => ({ articleId, at: other.at }))),
       ];
       const close = tooClose(feed, row.entry, row.at, near);
-      if (close) throw refuse(close.elsewhere ? `${close.words} If the two belong together, set this date in the editor.` : close.words, post._id);
+      const words = close && closeWords(close, feed.cadence.timezone);
+      if (words) throw refuse(close.account ? `${words} If the two belong together, set this date in the editor.` : words, post._id);
       for (const own of series.filter((s) => s.kind === "sequence"))
         for (const other of feed.entries) {
           const place = other.series.find((s) => s.id === own.id);

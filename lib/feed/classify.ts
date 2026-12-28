@@ -60,6 +60,9 @@ const parse = (value: string | undefined) => {
   return Number.isFinite(at) ? at : null;
 };
 
+/** One without a time keeps its day until that is over. Its moment is the middle of it. */
+export const hasPassed = (at: number, now: number, noTime?: boolean) => at + (noTime ? 12 * 60 * 60_000 : 0) <= now;
+
 /** What to show for one post. Display only: it never decides whether a post may be sent. */
 export function classifyPost(facts: FeedFacts): FeedPlace {
   const { now, provider, dueAt } = facts;
@@ -110,7 +113,7 @@ export function classifyPost(facts: FeedFacts): FeedPlace {
   });
   if (dueAt === null && facts.dayAt !== null)
     // It keeps its day, but nothing can go out before it has a time.
-    return { ...(facts.dayAt + 12 * 60 * 60_000 <= now ? place("missed", "new-date") : place("not-confirmed", "time")), at: facts.dayAt, noTime: true };
+    return { ...(hasPassed(facts.dayAt, now, true) ? place("missed", "new-date") : place("not-confirmed", "time")), at: facts.dayAt, noTime: true };
   if (dueAt === null) return place("draft", "date");
   if (dueAt <= now) return place("missed", "new-date");
   return confirmed() ?? place("not-confirmed", facts.approved ? "send" : "approve");

@@ -22,7 +22,7 @@ type Post = {
   archivedAt?: number;
   images?: Picture[];
   /** Another post about the article is close to its date. */
-  tooClose?: string;
+  tooClose?: { at: number; within: string; account?: string };
 };
 /** Its file is invented by the test that opens it. Null when it is gone from the server. */
 export type Picture = { file: string | null; alt?: string; decorative?: boolean; width: number; height: number };

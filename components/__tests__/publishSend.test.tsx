@@ -6,10 +6,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PersistedPublishingPanel } from "../PersistedPublishingPanel";
 
 const query = vi.hoisted(() => vi.fn());
-const client = vi.hoisted(() => ({ query: (...args: [Parameters<typeof getFunctionName>[0]]) => query(...args) }));
 vi.mock("convex/react", () => ({
   useQuery: vi.fn(), useQueries: vi.fn(), useAction: vi.fn(), useMutation: vi.fn(),
-  useConvex: () => client, useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
+  useConvex: () => ({ query }), useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
 }));
 vi.mock("../SocialConnectionsPanel", () => ({ SocialConnectionsPanel: () => null }));
 afterEach(() => vi.useRealTimers());
@@ -25,7 +24,7 @@ function panel(enabled: boolean, devMode = false, channelId = "linkedin") {
   const confirm = vi.fn().mockResolvedValue({ outcome: "scheduled", sentence: "Confirmed." });
   const prepare = vi.fn().mockResolvedValue(readiness); const live = vi.fn(); const simulated = vi.fn().mockResolvedValue({ submitted: true });
   const save = vi.fn().mockImplementation(args => { Object.assign(row.post, args); return Promise.resolve({ changed: true, saveVersion: "version-2" }); });
-  query.mockImplementation(async (ref) => (getFunctionName(ref) === "feed:dateRemark" ? null : readiness)); vi.mocked(useQueries).mockReturnValue({ readiness });
+  query.mockResolvedValue(readiness); vi.mocked(useQueries).mockReturnValue({ readiness });
   vi.mocked(useAction).mockImplementation(ref => ({ "bufferLive:submit": live, "prepareForPublish:prepareForPublish": prepare, "bufferLive:confirmAndSchedule": confirm })[getFunctionName(ref)] ?? vi.fn());
   vi.mocked(useMutation).mockImplementation(ref => ({ "publishing:submitMockProvider": simulated, "publishing:updateContent": save })[getFunctionName(ref)] ?? vi.fn());
   vi.mocked(useQuery).mockImplementation((ref, args) => {

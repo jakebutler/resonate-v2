@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { imagesSeen, PostImages } from "../PostImages";
+import { imagesSeen, PostImages, takeImagesWords } from "../PostImages";
 
 type Props = Parameters<typeof PostImages>[0];
 type Image = NonNullable<Props["images"]["list"]>[number];
@@ -82,7 +82,7 @@ it("gives the file and the description to someone who posts by hand", async () =
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(`${this.download} from ${this.href}`); });
   show([image(1), image(2)], { byHand: true });
   fireEvent.click(screen.getByRole("button", { name: "Save image 1" }));
-  expect(await screen.findByText("Saved to your downloads.")).toBeVisible();
+  expect(await screen.findByText("The download has started.")).toBeVisible();
   // The number keeps them in order in a folder.
   expect(saved).toEqual(["1-photo-1.png from blob:one"]);
   fireEvent.click(screen.getByRole("button", { name: "Save image 2" }));
@@ -92,6 +92,16 @@ it("gives the file and the description to someone who posts by hand", async () =
   await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeVisible());
   expect(writeText).toHaveBeenCalledExactlyOnceWith("Harbor 1");
   click.mockRestore();
+});
+
+it("says what to do with the images of a post that is posted by hand", () => {
+  const words = (...urls: (string | null)[]) => takeImagesWords(urls.map((url) => ({ url })));
+  expect(words()).toBeNull();
+  expect(words("a")).toBe("This post has an image. Save it above, and add it on LinkedIn.");
+  expect(words("a", "b")).toBe("This post has 2 images. Save them above, and add them in the same order on LinkedIn.");
+  expect(words(null)).toBe("The file of its image is gone. Add it again in the editor before you post this.");
+  expect(words("a", null)).toBe("The file of one of its images is gone. Add it again in the editor before you post this.");
+  expect(words(null, "a", null)).toBe("The file of 2 of its images is gone. Add them again in the editor before you post this.");
 });
 
 it("counts another image, order or description as a change, and another address not", () => {

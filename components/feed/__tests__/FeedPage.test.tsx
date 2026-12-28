@@ -788,9 +788,9 @@ it("lets the owner out when a save hangs", async () => {
 describe("the images of a post in its panel", () => {
   const picture = { id: "image-1", fileName: "photo.png", altText: null as string | null, decorative: false, width: 40, height: 50, url: "https://files.example.com/1" };
   const images = (over: Partial<typeof picture> = {}, problem: string | null = null) => ({ images: { count: 1, problem, list: [{ ...picture, ...over }] } });
-  const open = async (over: Record<string, unknown>, sendable = true) => {
+  const open = async (over: Record<string, unknown>, sendable = true, timezone = "UTC") => {
     const row = { ...missed, status: "not-confirmed", need: "send", at: Date.parse("2035-02-06T09:00:00Z") };
-    fx.answer = page({ sendable, weeks: feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] }) }, [row]);
+    fx.answer = page({ sendable, cadence: { ...cadence, timezone }, weeks: feedWeeks({ cadence, now, weeks: 3, items: [{ id: "one", at: row.at, state: "needs-you" }] }) }, [row]);
     fx.detail = detail({ ...row, ...over });
     const ui = render(<FeedPage />);
     fireEvent.click(screen.getByRole("button", { name: /Three questions/ }));
@@ -821,14 +821,24 @@ describe("the images of a post in its panel", () => {
     // Resonate sends nothing here, so nothing stands in its way.
     expect(panel.queryByText("The images are not ready to be sent")).toBeNull();
   });
+  it("offers the files as well while the owner still has to compare the post, and says when one is gone", async () => {
+    const question = { id: "found", text: "Three questions.", at: now - 86_400_000, url: null, impressions: null, coming: false, seen: "q1", from: null };
+    const { ui, row, panel } = await open({ ...images({ altText: "The harbor" }), need: "answer", question }, false);
+    expect(panel.getByText("This post has an image. Save it above, and add it on LinkedIn.")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Save the image" })).toBeVisible();
+    change(ui, () => { fx.detail = detail({ ...row, ...images({ altText: "The harbor", url: null as never }) }); });
+    expect(panel.getByText("The file of its image is gone. Add it again in the editor before you post this.")).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Save the image" })).toBeNull();
+  });
   it("says nothing about images or dates while the server is older than the page", async () => {
     const { panel } = await open({});
     expect(panel.queryByText(/image/i)).toBeNull();
     expect(panel.queryByText(/same article/)).toBeNull();
   });
   it("says that another post about the article is close", async () => {
-    const { panel } = await open({ tooClose: "Another post promotes the same article. You can keep this date." });
-    expect(panel.getByText("Another post promotes the same article. You can keep this date.")).toBeVisible();
+    // Eight in the evening in Los Angeles, and the next day in UTC already.
+    const { panel } = await open({ tooClose: { at: Date.parse("2035-02-14T04:00:00Z"), within: "two weeks" } }, true, "America/Los_Angeles");
+    expect(panel.getByText("Another post promotes the same article within two weeks of that day, on Tuesday, Feb 13. You can keep this date.")).toBeVisible();
   });
 });
 
