@@ -613,6 +613,21 @@ describe("evidence-marker hold", () => {
     expect((await approve(fresh)).approved).toBe(true);
   });
 
+  it("asks to read a packet again that was prepared before withdrawals were kept", async () => {
+    const f = await fixture();
+    const id = await packet(f);
+    await f.t.run(async (ctx) => {
+      // As it was saved then, and a withdrawal that left nothing behind.
+      const rows = await ctx.db.query("seriesReviewRows").collect();
+      for (const row of rows)
+        await ctx.db.patch(row._id, { reviewVersion: JSON.stringify((JSON.parse(row.reviewVersion) as unknown[]).filter((part) => !(part && typeof part === "object" && "approvalWithdrawnAt" in part))) });
+      await ctx.db.patch(f.one, { approvalState: "unapproved" });
+    });
+    const answer = await f.user.mutation(api.seriesReview.approve, { packetId: id, expectedSelectionRevision: 1 });
+    expect(answer).toMatchObject({ approved: false, errors: expect.arrayContaining([{ postId: f.one, reason: expect.stringMatching(/refresh the packet/) }]) });
+    expect((await f.t.run((ctx) => ctx.db.get(f.one)))!.approvalState).toBe("unapproved");
+  });
+
   it("blocks batch approval of marker rows until they are explicitly confirmed", async () => {
     const f = await fixture();
     await f.t.run(async (ctx) => {

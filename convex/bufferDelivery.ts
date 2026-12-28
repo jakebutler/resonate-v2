@@ -40,9 +40,9 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
      args.providerStateStatus = actual;
    }
  }
- if(updated&&state.providerUpdatedAt&&updated<state.providerUpdatedAt){await ctx.db.patch(state._id,looked);return {updated:false};}
  if(args.ok===false){await ctx.db.patch(state._id,{...looked,lastReadError:"Provider status could not be verified; delivery receipt retained.",updatedAt:Date.now()});await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_read_failed",summary:"Provider lookup failed; no terminal delivery state inferred.",metadata:{receipt,checkedAt}});return {updated:false};}
- if(!mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,looked);return {updated:false};}
+ // An answer that is older than what is saved, or goes back on it, is no answer: it is asked again soon.
+ if(updated&&state.providerUpdatedAt&&updated<state.providerUpdatedAt || !mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,{...looked,lastReadError:"Buffer answered with something older than what is saved; delivery receipt retained."});return {updated:false};}
  const publishedUrl=typeof receipt.publishedUrl==="string"&&/^https:\/\/(www\.)?linkedin\.com\//.test(receipt.publishedUrl)?receipt.publishedUrl:undefined;
  await ctx.db.patch(state._id,{status:args.providerStateStatus,lastCheckedAt:checkedAt,cancelRequestedAt:undefined,providerUpdatedAt:updated&&Number.isFinite(updated)?updated:state.providerUpdatedAt,dueAt:typeof receipt.dueAt==="string"?receipt.dueAt:state.dueAt,publishedAt:typeof receipt.publishedAt==="string"?receipt.publishedAt:state.publishedAt,publishedUrl:publishedUrl??state.publishedUrl,lastReceipt:receipt,lastReadError:undefined,lastResponseSummary:args.reason??`Verified Buffer ${args.providerStateStatus}`,updatedAt:Date.now()});
  const snapshot = attempt?.submissionSnapshot;

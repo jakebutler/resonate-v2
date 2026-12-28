@@ -4,7 +4,7 @@ import {convexTest} from "convex-test";
 import schema from "../schema";
 import {api,internal} from "../_generated/api";
 import {socialReleaseVersion} from "../../lib/socialPayload";
-import {destinationIdentity} from "../../lib/bufferContracts";
+import {askTurn,destinationIdentity} from "../../lib/bufferContracts";
 const modules=import.meta.glob("../**/*.ts");
 async function fixture(){const t=convexTest(schema,modules);const user=t.withIdentity({subject:"editor"});await user.mutation(api.publishing.seedMvpWorkspace,{});const {postId,intentId}=await user.mutation(api.publishing.createPostWithIntent,{brandId:"corvo",channelId:"linkedin",title:"Fixture",content:"Exact original copy",scheduledDate:"2030-10-07",scheduledTime:"09:00",timezone:"America/Los_Angeles"});const destination={channelId:"fixture-page",organizationId:"fixture-org",displayName:"Fixture Company",handle:"corvo-labs-us",accountType:"page",disconnected:false,locked:false,queuePaused:false,flagsVerified:true,checkedAt:Date.now(),firstComment:{value:"unknown" as const,source:"unknown" as const,checkedAt:Date.now(),evidence:"Unknown fixture plan"}};await t.mutation(internal.bufferDestinations.record,{userId:"editor",brandId:"corvo",destination});await seedCapacity(t,"editor","corvo",destination);return {t,user,postId,intentId,destination};}
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -334,4 +334,24 @@ it("starts the day of a cancellation from before it was written down with the fi
   await look(3000, true);
   expect(await state()).toMatchObject({ status: "queued" });
   expect(await state()).not.toHaveProperty("cancelRequestedAt");
+});
+it("asks again soon when Buffer's answer is older than what is saved, or goes back on it", async () => {
+  const { t, postId, intentId } = await fixture();
+  const HOUR = 3_600_000;
+  const due = Date.UTC(2033, 4, 18);
+  const saved = "2033-05-18T00:05:00.000Z", before = "2033-05-17T00:00:00.000Z";
+  for (const [status, providerStateStatus, ok, providerUpdatedAt] of [
+    ["queued", "queued", false, before], ["queued", "queued", true, before], ["publishing", "queued", true, saved],
+  ] as const) {
+    const id = await t.run((ctx) => ctx.db.insert("v2ProviderStates", {
+      postId, intentId, providerId: "buffer", status, providerPostId: "p", dueAt: new Date(due).toISOString(), providerUpdatedAt: Date.parse(saved), createdAt: 1, updatedAt: 1, lastCheckedAt: due + HOUR,
+    }));
+    const now = due + 6.5 * HOUR;
+    await t.mutation(internal.publishing.recordBufferStatusRefresh, { providerStateId: id, postId, providerStateStatus, providerPostId: "p", ok, checkedAt: now, sanitizedResponse: { providerUpdatedAt } });
+    const state = (await t.run((ctx) => ctx.db.get(id)))!;
+    expect(state).toMatchObject({ status, lastCheckedAt: now, lastReadError: expect.any(String) });
+    expect(askTurn(state, null, now + HOUR)).toBe("first");
+    // Not for ever, or it would use up the requests of the others.
+    expect(askTurn({ ...state, lastCheckedAt: due + 12.5 * HOUR }, null, due + 13.5 * HOUR)).toBeNull();
+  }
 });

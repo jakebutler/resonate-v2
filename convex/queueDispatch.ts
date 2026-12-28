@@ -166,8 +166,11 @@ export async function releasePin(
     // Only there when it was withdrawn, so reviews of other posts stay valid.
     ...(post.approvalWithdrawnAt === undefined ? {} : { approvalWithdrawnAt: post.approvalWithdrawnAt }),
   };
+  const version = await sha256(JSON.stringify(facts));
   return {
-    version: await sha256(JSON.stringify(facts)),
+    version,
+    // What a queue review keeps. Those from before a withdrawn approval counted have no 2, and are made again.
+    reviewVersion: `2:${version}`,
     payloadHash: await sha256(
       JSON.stringify({
         media: post.mediaVersion,

@@ -2513,7 +2513,7 @@ export const claimBufferSubmission = internalMutation({
         Date.now() - review.createdAt > 300000 ||
         reviewRow.status !== "ready" ||
         Boolean(reviewRow.retry) !== Boolean(args.retry) ||
-        reviewRow.reviewVersion !== pin.version ||
+        reviewRow.reviewVersion !== pin.reviewVersion ||
         (series && series.revision !== review?.seriesRevision)
       )
         return {

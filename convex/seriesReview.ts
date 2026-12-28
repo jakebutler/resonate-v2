@@ -235,9 +235,10 @@ export async function reviewRow(
     source,
     approvalError,
     holds,
-    // Only there when it was marked, or its approval withdrawn, so reviews of other posts stay valid.
+    // Always there, so a packet from before a withdrawn approval counted is read again.
+    { approvalWithdrawnAt: post.approvalWithdrawnAt ?? null },
+    // Only there when it was marked, so reviews of other posts stay valid.
     ...(posted.postedAt === null ? [] : [posted]),
-    ...(post.approvalWithdrawnAt === undefined ? [] : [{ approvalWithdrawnAt: post.approvalWithdrawnAt }]),
   ]);
   return { snapshot, editorialVersion: editorialVersion(post), reviewVersion };
 }

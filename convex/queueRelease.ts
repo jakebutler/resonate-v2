@@ -128,7 +128,7 @@ export const prepare = mutation({
         remaining--;
       const data = {
         postId: id,
-        reviewVersion: pin.version,
+        reviewVersion: pin.reviewVersion,
         payloadHash: pin.payloadHash,
         retry,
         snapshot,
@@ -238,7 +238,7 @@ export const latest = query({
             },
             capacity,
           );
-          if (pin.version !== row.reviewVersion || !context.eligible)
+          if (pin.reviewVersion !== row.reviewVersion || !context.eligible)
             staleReason ??= !context.eligible
               ? context.reason
               : "Review facts changed; prepare a new review.";
@@ -368,7 +368,7 @@ export const begin = internalMutation({
         },
         capacity,
       );
-      if (row.reviewVersion !== pin.version || !context.eligible) {
+      if (row.reviewVersion !== pin.reviewVersion || !context.eligible) {
         const why = !context.eligible
           ? context.reason
           : "Payload, destination, schedule, article evidence, reservation or capacity review changed.";

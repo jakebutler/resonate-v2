@@ -541,6 +541,19 @@ describe("explicit reviewed queue execution", () => {
     expect(p.creates()).toBe(sent + 1);
   });
 
+  it("does not send from a review that was made before withdrawals were kept", async () => {
+    const f = await fixture(3);
+    gates();
+    const p = provider();
+    const reviewId = await review(f);
+    await f.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("queueReleaseRows").collect())
+        await ctx.db.patch(row._id, { reviewVersion: row.reviewVersion.replace(/^2:/, "") });
+    });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    expect(p.creates()).toBe(0);
+  });
+
   it("can release a post again after a look-alike stopped it and the owner said it is another post", async () => {
     const f = await fixture(3);
     gates();
