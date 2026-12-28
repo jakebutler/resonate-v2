@@ -535,8 +535,9 @@ describe("explicit reviewed queue execution", () => {
     expect(rows.find((row) => row.postId === first)).toMatchObject({ status: "queued" });
     expect(rows.find((row) => row.postId === second)?.status).not.toBe("queued");
     expect(p.payloads.map(({ text }) => text)).not.toContainEqual(expect.stringContaining("Exact 42% body 3."));
-    // Reviewed again, it goes.
+    // Reviewed again, with its account, it goes.
     const sent = p.creates();
+    await f.user.mutation(api.bufferDestinations.pin, { postId: second, expectedVersion: socialReleaseVersion((await f.t.run((ctx) => ctx.db.get(second)))!), identity: destinationIdentity(f.destination) });
     await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f, [second]) });
     expect(p.creates()).toBe(sent + 1);
   });

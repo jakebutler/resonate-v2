@@ -100,6 +100,42 @@ it("sends one that was unapproved once it is reviewed again, and one that was on
   expect(f.service.creates).toHaveLength(1);
 });
 
+it.each(["text", "hashtags"])("does not send from a review of before an edit of the %s that ended the approval, also when it is undone", async (field) => {
+  const f = await confirmFixture();
+  const { postId, destination } = f;
+  const post = async () => (await f.state()).post;
+  const approve = () => f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
+  await approve();
+  await f.user.mutation(api.bufferDestinations.pin, { postId, expectedVersion: socialReleaseVersion(await post()), identity: destinationIdentity(destination) });
+  const reviewed = (await f.read()).reviewed!;
+  const { content, platformSettings } = await post();
+  for (const back of [false, true]) {
+    const { saveVersion } = (await f.user.query(api.publishing.getCalendarItem, { postId }))!;
+    const save = { postId, expectedSaveVersion: saveVersion, acknowledgeApprovalReset: true };
+    if (field === "text") await f.user.mutation(api.publishing.updateContent, { ...save, content: back ? content : "Other words" });
+    else await f.user.mutation(api.publishing.updatePlatformSettings, { ...save, platformSettings: back ? platformSettings! : { hashtags: ["Other"] } });
+  }
+  expect(await post()).toMatchObject({ content, platformSettings, approvalState: "unapproved" });
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: ["approval"] });
+  // Nor from the older review of the account alone.
+  await approve();
+  expect(await f.user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(f.service.creates).toEqual([]);
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+});
+
+it("does not send from an account review of before an approval was withdrawn", async () => {
+  const f = await confirmFixture();
+  const { postId, destination } = f;
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId, approvalState });
+  await approval("approved");
+  await f.user.mutation(api.bufferDestinations.pin, { postId, expectedVersion: socialReleaseVersion((await f.state()).post), identity: destinationIdentity(destination) });
+  await approval("unapproved");
+  await approval("approved");
+  expect(await f.user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(f.service.creates).toEqual([]);
+});
+
 it("asks again for a review from before withdrawn approvals were kept, but keeps what was confirmed then", async () => {
   const f = await confirmFixture();
   const { approval, ...before } = JSON.parse(f.reviewed);

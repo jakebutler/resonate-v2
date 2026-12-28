@@ -511,6 +511,19 @@ it.each([
   expect([f.media.uploads, f.service.creates.length]).toEqual([1, 1]);
 });
 
+it("does not send from a review of before an image description was changed and changed back", async () => {
+  const f = await fixture(1);
+  await f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState: "approved" });
+  const reviewed = (await f.read()).reviewed!;
+  const [image] = await f.t.run((ctx) => ctx.db.query("postMedia").collect());
+  for (const altText of ["Something else", image.altText!]) {
+    const { saveVersion } = (await f.user.query(api.publishing.getCalendarItem, { postId: f.postId }))!;
+    await f.user.mutation(api.postMedia.setAltText, { postId: f.postId, mediaId: image._id, altText, expectedSaveVersion: saveVersion, acknowledgeApprovalReset: true });
+  }
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: expect.arrayContaining(["approval"]) });
+  await f.noClaim();
+});
+
 it("waits as long as Buffer asks after an upload rate limit", async () => {
   const f = await fixture(3);
   f.media.upload = async () => new Response(null, { status: 429, headers: { "Retry-After": "600" } });
