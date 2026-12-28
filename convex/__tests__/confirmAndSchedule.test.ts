@@ -126,7 +126,7 @@ it.each(["text", "hashtags"])("does not send from a review of before an edit of 
 });
 
 it("lets nobody from outside send a post that was not reviewed as a whole", () => {
-  expect(submit).toMatchObject({ isInternal: true });
+  expect(Reflect.get(submit, "isInternal")).toBe(true);
 });
 
 it("does not send from an account review of before an approval was withdrawn", async () => {
