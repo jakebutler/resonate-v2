@@ -295,20 +295,6 @@ describe("importing what was published", () => {
     expect(await balance(t)).toBe(900);
   });
 
-  it("lets a check that started before the deploy finish, without freeing a newer lock", async () => {
-    const { t } = await setup();
-    const control = () => t.run((ctx) => ctx.db.query("bufferPollControl").first());
-    await t.run((ctx) => ctx.db.insert("bufferPollControl", { key: "buffer", claimedUntil: Date.now() + DAY }));
-    const wait = Date.now() - 1;
-    await t.mutation(internal.bufferDelivery.finishPoll, { backoffUntil: wait });
-    expect(await control()).toMatchObject({ backoffUntil: wait });
-    expect((await control())?.claimedUntil).toBeUndefined();
-    expect(await t.mutation(internal.bufferDelivery.claimPoll, { token: "new" })).toBe(true);
-    const longer = Date.now() + DAY;
-    await t.mutation(internal.bufferDelivery.finishPoll, { backoffUntil: longer });
-    expect(await control()).toMatchObject({ claimToken: "new", claimedUntil: expect.any(Number), backoffUntil: longer });
-  });
-
   it("respects Buffer’s wait and a status check that is already running", async () => {
     const { t, owner } = await setup();
     await t.mutation(internal.bufferDelivery.claimPoll, { token: "status" });

@@ -46,7 +46,6 @@ async function setup() {
     return {
       posts: (await user.query(api.publishing.listPosts, {})).filter((post: { channelId: string }) => post.channelId === "linkedin").map((post: { _id: string }) => post._id).sort(),
       calendar: (await user.query(api.publishing.listCalendarItems, {})).filter((row) => row.post.channelId === "linkedin").map((row) => row.post._id as string).sort(),
-      queue: (await user.query(api.queuePlanning.plan, { brandId })).candidates.map((row: { post: { _id: string } }) => row.post._id).sort(),
       feed: page.items.map((item) => item.id).sort(),
       fill: page.candidates.map((candidate) => candidate.id).sort(),
     };
@@ -73,12 +72,12 @@ describe("archiving one post", () => {
     const { postId: missed } = await f.add("A test — LinkedIn 2", "2026-02-10");
     const { postId: kept } = await f.add("Kept", "2026-02-12");
     const [before, visible, page] = [await f.everything(), await f.lists(), await f.overview()];
-    expect(visible).toEqual({ posts: [missed, kept].sort(), calendar: [missed, kept].sort(), queue: [missed, kept].sort(), feed: [missed, kept].sort(), fill: [missed, kept].sort() });
+    expect(visible).toEqual({ posts: [missed, kept].sort(), calendar: [missed, kept].sort(), feed: [missed, kept].sort(), fill: [missed, kept].sort() });
     expect(page.answer.counts).toMatchObject({ missed: 2 });
     expect(await f.user.query(api.feed.detail, { id: missed })).toMatchObject({ canArchive: true, archivedAt: null });
 
     await f.archive(missed);
-    expect(await f.lists()).toEqual({ posts: [kept], calendar: [kept], queue: [kept], feed: [kept], fill: [kept] });
+    expect(await f.lists()).toEqual({ posts: [kept], calendar: [kept], feed: [kept], fill: [kept] });
     expect(await f.overview()).toMatchObject({ answer: { counts: { missed: 1 } }, archived: [{ id: missed, title: "A test" }], suggestions: [{ candidateId: kept }] });
     expect(await f.user.query(api.feed.detail, { id: missed })).toMatchObject({ canArchive: false, archivedAt: NOW, status: "hidden", canMove: false, question: null });
     expect(await f.user.query(api.publishing.getCalendarItem, { postId: missed })).toMatchObject({ post: { archivedAt: NOW } });
@@ -110,12 +109,8 @@ describe("archiving one post", () => {
   it("stops everything that could change or send it", async () => {
     const f = await setup();
     const { postId, intentId } = await f.add("Quiet", "2026-02-10");
-    const { postId: other } = await f.add("Other", "2026-03-20");
     const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
     const { version, seen } = (await f.user.query(api.feed.detail, { id: postId }))!;
-    const reviewId = await f.user.mutation(api.queueRelease.prepare, { brandId, postIds: [other, postId] });
-    await f.user.mutation(api.queuePlanning.saveDryRun, { brandId });
-    expect((await f.user.query(api.queuePlanning.lastPlan, { brandId })).rows).toHaveLength(2);
     await f.archive(postId);
     // A send that already passed every earlier check when the post was put away.
     const attemptId = await f.t.run((ctx) => ctx.db.insert("v2PublishAttempts", {
@@ -127,7 +122,6 @@ describe("archiving one post", () => {
       approve: () => f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" }),
       date: () => f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-20", expectedSaveVersion: saveVersion }),
       text: () => f.user.mutation(api.publishing.updateContent, { postId, content: "Edited", expectedSaveVersion: saveVersion }),
-      release: () => f.user.mutation(api.queueRelease.prepare, { brandId, postIds: [other, postId] }),
       simulate: () => f.user.mutation(api.publishing.submitMockProvider, { postId }),
     })) await expect(action(), name).rejects.toThrow(alone);
     for (const [name, action] of Object.entries({
@@ -138,10 +132,8 @@ describe("archiving one post", () => {
     expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed: "old" })).toMatchObject({ outcome: "refused", sentence: expect.stringMatching(alone) });
     for (const reviewed of [undefined, "old"])
       expect(await f.t.mutation(internal.publishing.claimBufferSubmission, { postId, userId: "owner", reviewed })).toMatchObject({ eligible: false, reason: expect.stringMatching(alone) });
-    expect(await f.t.mutation(internal.queueRelease.begin, { reviewId, userId: "owner", runId: "batch" })).toMatchObject({ execute: false, reason: expect.stringMatching(alone) });
     expect(await f.t.mutation(internal.publishing.revalidateBufferClaim, { attemptId, userId: "owner" })).toMatch(alone);
     expect(await f.t.query(internal.publishing.getBufferCancelContext, { postId, userId: "owner" })).toMatchObject({ eligible: false, reason: expect.stringMatching(alone) });
-    expect((await f.user.query(api.queuePlanning.lastPlan, { brandId })).rows).toHaveLength(1);
     expect(await f.user.query(api.publishReadiness.getPublishReadiness, { postId })).toMatchObject({
       ready: false, checks: [{ sentence: expect.stringMatching(alone), fix: { kind: "action", target: "postArchive.restore" } }],
     });

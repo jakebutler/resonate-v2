@@ -56,8 +56,6 @@ export async function executeBufferSubmit(
     postId: Id<"v2Posts">;
     reviewed?: string;
     retry?: boolean;
-    reviewRowId?: Id<"queueReleaseRows">;
-    runId?: string;
     /** Set when Resonate sends by itself what the owner confirmed earlier. */
     confirmationId?: Id<"sendConfirmations">;
     /** Asked once the images are there. Without a yes, nothing is claimed. */
@@ -81,7 +79,7 @@ export async function executeBufferSubmit(
     };
   }
   let uploads;
-  if (args.reviewed !== undefined && !args.retry && !args.reviewRowId && !args.runId) {
+  if (args.reviewed !== undefined && !args.retry) {
     const plan = await ctx.runQuery(internal.publishReadiness.reviewedUploads, {
       postId: args.postId, userId, reviewed: args.reviewed,
     });
@@ -114,8 +112,6 @@ export async function executeBufferSubmit(
       confirmationId: args.confirmationId,
       uploads,
       retry: args.retry,
-      reviewRowId: args.reviewRowId,
-      runId: args.runId,
     },
   );
 
@@ -524,104 +520,4 @@ export const refreshCapacity = action({
 });
 export const refreshPostCapacity = action({
   args: { postId: v.id("v2Posts") }, handler: async (ctx, args) => refreshCapacityFor(ctx, args, await requireActionUserId(ctx)),
-});
-
-/**
- * The same for a batch: it does not see that a confirmation was taken back.
- * Nobody can call it from outside, and no screen does.
- */
-export const queueSelected = internalAction({
-  args: { reviewId: v.id("queueReleaseReviews") },
-  returns: v.any(),
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{ started: boolean; reason?: string }> => {
-    const userId = await requireActionUserId(ctx);
-    if (
-      !isBufferLiveGateOn() ||
-      !bufferLiveChecks().validation ||
-      !process.env.BUFFER_API_KEY?.trim()
-    )
-      return {
-        started: false,
-        reason:
-          "Live Buffer submission, provider validation approval and configured server credential are required.",
-      };
-    const runId = crypto.randomUUID();
-    const begin = await ctx.runMutation(internal.queueRelease.begin, {
-      ...args,
-      userId,
-      runId,
-    });
-    if (!begin.execute) return { started: false, reason: begin.reason };
-    const packet = await ctx.runQuery(internal.queueRelease.read, {
-      ...args,
-      userId,
-    });
-    const budget: BufferRequestBudget = {
-      remaining: Math.min(
-        30,
-        ...(packet.observation?.observation.apiWindows ?? [])
-          .filter((w: { resetsAt: number }) => w.resetsAt > Date.now())
-          .map((w: { remaining: number }) => w.remaining),
-      ),
-    };
-    let reason: string | undefined;
-    try {
-      for (const rowId of begin.rowIds ?? []) {
-        const row = packet.rows.find(
-          (r: { _id: Id<"queueReleaseRows"> }) => r._id === rowId,
-        );
-        if (!row) continue;
-        if (budget.remaining < 3 || (budget.backoffUntil ?? 0) > Date.now()) {
-          reason =
-            "Provider request budget or backoff reached; refresh and review remaining posts.";
-          await ctx.runMutation(internal.queueRelease.hold, {
-            rowId,
-            userId,
-            reason,
-          });
-          break;
-        }
-        const result = await executeBufferSubmit(
-          ctx,
-          { postId: row.postId, reviewRowId: row._id, runId, retry: row.retry },
-          userId,
-          budget,
-        );
-        if (
-          !result.submitted ||
-          !["queued", "publishing", "published"].includes(
-            result.deliveryStatus ?? "",
-          )
-        ) {
-          reason =
-            result.reason ??
-            "Submission held; inspect its receipt and review remaining posts.";
-          await ctx.runMutation(internal.queueRelease.hold, {
-            rowId,
-            userId,
-            reason,
-          });
-          break;
-        }
-      }
-    } catch {
-      reason =
-        "Execution interrupted; inspect retained attempts and receipts before reviewing remaining posts.";
-    } finally {
-      if (budget.backoffUntil)
-        await ctx.runMutation(internal.bufferDelivery.recordBackoff, {
-          backoffUntil: budget.backoffUntil,
-        });
-      await ctx.runMutation(internal.queueRelease.finish, {
-        ...args,
-        userId,
-        runId,
-        reason,
-      });
-    }
-    return { started: true, reason };
-  },
 });

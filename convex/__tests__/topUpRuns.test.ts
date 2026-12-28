@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { MONTHLY_RESERVE } from "../linkedInHistory";
+import { queueCapacity } from "../queuePlanning";
 import { day, DAY, HOUR, NOW, topUpFixture } from "./helpers/topUp.fixture";
 
 type Fixture = Awaited<ReturnType<typeof topUpFixture>>;
@@ -561,7 +562,7 @@ describe("whether there is a place", () => {
     // They are kept to compare them.
     expect(JSON.stringify(await f.t.run((ctx) => ctx.db.query("queueObservations").collect()))).toContain("Private words");
     const told = async () => JSON.stringify([
-      await f.user.query(api.queuePlanning.plan, { brandId: "corvo" }), await f.overview(), await f.read(f.posts[0]),
+      await f.t.run((ctx) => queueCapacity(ctx, { userId: "owner", brandId: "corvo", channelId: "linkedin" })), await f.overview(), await f.read(f.posts[0]),
     ]);
     expect(await told()).toContain(`"providerPosts":[{"channelId"`);
     expect(await told()).not.toContain("Private words");

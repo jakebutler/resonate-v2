@@ -84,14 +84,14 @@
     },
     {
       "id": "ux-34a-delivery",
-      "name": "Five dated LinkedIn parts reach reviewed release",
+      "name": "Five dated LinkedIn parts can be sent one by one",
       "runner": "convex-test",
       "tier": "offline-fixture",
-      "target": "convex/__tests__/queueRelease.test.ts",
+      "target": "convex/__tests__/bufferSubmission.test.ts",
       "fixtures": [],
       "prerequisites": [],
       "dependsOn": [],
-      "description": "Checks details, queue planning, series review, reservation and release with one mocked Buffer create."
+      "description": "Checks details, series review, a reserved place and sending with one mocked Buffer create."
     },
     {
       "id": "ux-34a-imports",

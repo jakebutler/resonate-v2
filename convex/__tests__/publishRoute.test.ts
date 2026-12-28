@@ -6,6 +6,7 @@ import { socialReleaseVersion } from "../../lib/socialPayload";
 import { seedCapacity } from "../../test-support/queueCapacityFixture";
 import { api, internal } from "../_generated/api";
 import { previewSeedPosts } from "../previewSeedData";
+import { dispatchCapacity } from "../queueDispatch";
 import schema from "../schema";
 
 const modules = import.meta.glob("../**/*.ts");
@@ -108,22 +109,16 @@ it("creates, edits and saves an unmapped draft without allowing a send", async (
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("refuses account sends and planning before attempts, audits, reviews or reservations", async () => {
+it("refuses account sends before attempts, audits, reviews or reservations", async () => {
   const { user, t, postId, approve, assign, snapshot, fetch } = await fixture(true);
   await approve();
-  const seriesId = await user.mutation(api.series.create, { brandId, title: "Fixture" });
-  const article = await user.mutation(api.publishing.createPostWithIntent, { brandId, channelId: "corvo-blog", title: "Article", content: "Article" });
-  await user.mutation(api.series.attach, { seriesId, key: "fixture", articlePostId: article.postId, companionPostIds: [postId] });
   await assign();
   const before = await snapshot();
   const reason = expect.stringMatching(/accounts are not ready/i);
   expect(await t.mutation(internal.publishing.claimBufferSubmission, { postId, userId })).toMatchObject({ eligible: false, reason });
   expect(await user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason });
   expect(await user.mutation(api.publishing.submitMockProvider, { postId })).toMatchObject({ submitted: false, reason });
-  expect((await user.query(api.queuePlanning.plan, { brandId })).candidates).toMatchObject([{ eligible: false, hold: reason }]);
-  await expect(user.mutation(api.queuePlanning.reserve, { postId, seriesId })).rejects.toThrow(/accounts are not ready/i);
-  await expect(user.mutation(api.queuePlanning.saveDryRun, { brandId })).rejects.toThrow(/accounts are not ready/i);
-  await expect(user.mutation(api.queueRelease.prepare, { brandId, postIds: [postId] })).rejects.toThrow(/accounts are not ready/i);
+  expect(await t.run(async (ctx) => dispatchCapacity(ctx, (await ctx.db.get(postId))!))).toMatchObject({ reason });
   expect(fetch).not.toHaveBeenCalled();
   expect(await snapshot()).toEqual(before);
 });

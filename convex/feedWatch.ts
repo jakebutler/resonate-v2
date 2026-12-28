@@ -182,7 +182,7 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
   const found = {
     at: page.now, name, waiting: page.answer.counts.waiting, // Without a rhythm, only the browser knows which day it is there.
     changedAt: page.cadence.saved || timezone ? await lastChange(ctx, account) : undefined,
-    turnsAt: nextTurn({ now: page.now, items: page.items, timezone: page.cadence.timezone }), lateAt: undefined, timezone,
+    turnsAt: nextTurn({ now: page.now, items: page.items, timezone: page.cadence.timezone }), timezone,
     watched: feed.entries.filter(({ place }) => ["in-buffer", "sending", "needs-check", "failed"].includes(place.status))
       .flatMap(({ evidence }) => evidence.providerStates.map((state) => ({ id: state._id, seen: seenOf(state) }))).slice(0, MOST_WATCHED),
     problems, putAway: [...told].filter((key) => archived.has(key.slice(0, key.indexOf(":")))),

@@ -1,5 +1,5 @@
 import { attachSequencePart } from "../series";
-import { confirmAndSchedule, queueSelected, submit } from "../bufferLive";
+import { confirmAndSchedule, submit } from "../bufferLive";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import { lastingParts } from "../publishReview";
@@ -126,7 +126,7 @@ it.each(["text", "hashtags"])("does not send from a review of before an edit of 
 });
 
 it("lets nobody from outside send a post that was not reviewed as a whole", () => {
-  for (const old of [submit, queueSelected]) expect(Reflect.get(old, "isInternal")).toBe(true);
+  expect(Reflect.get(submit, "isInternal")).toBe(true);
   expect(Reflect.get(confirmAndSchedule, "isInternal")).toBeUndefined();
 });
 
@@ -425,8 +425,6 @@ it("refuses archived posts before a provider call and allows a fresh review afte
   expect(f.fetch).not.toHaveBeenCalled();
   expect(await f.state()).toStrictEqual(before);
   await user.mutation(api.series.restore, {seriesId});
-  const reservationId = await user.mutation(api.queuePlanning.reserve, {seriesId,postId});
-  await user.mutation(api.queuePlanning.release, {reservationId});
   expect((await f.read()).ready).toBe(true);
   expect((await f.confirm((await f.read()).reviewed)).outcome).toBe("scheduled");
   expect(f.service.creates).toHaveLength(1);

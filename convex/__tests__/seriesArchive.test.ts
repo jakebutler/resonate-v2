@@ -54,19 +54,17 @@ it("archives both membership paths once and restores unchanged dates, approvals 
     setup: (await user.query(api.seriesSetup.listInSetup, {})).map((s) => s._id),
     posts: (await user.query(api.publishing.listPosts, {})).map((p) => p._id),
     calendar: (await user.query(api.publishing.listCalendarItems, {})).map((p) => p.post._id),
-    queue: (await user.query(api.queuePlanning.plan, { brandId })).candidates.map(
-      (p: { post: { _id: string } }) => p.post._id,
-    ),
+    feed: (await user.query(api.feed.overview, { brandId })).items.map((item) => item.id),
   });
   const before = await snapshot();
   const visible = await lists();
-  expect(visible.queue).toEqual(expect.arrayContaining([postId, second.postId]));
+  expect(visible.feed).toEqual([postId]);
   await archive();
   const hidden = await read();
   expect(hidden.archivedAt).toEqual(expect.any(Number));
   await archive();
   expect(await read()).toEqual(hidden);
-  expect(await lists()).toEqual({ series: [], setup: [], posts: [], calendar: [], queue: [] });
+  expect(await lists()).toEqual({ series: [], setup: [], posts: [], calendar: [], feed: [] });
   expect(await user.query(api.series.list, { archived: true })).toMatchObject([{ _id: seriesId }]);
   for (const id of [postId, second.postId]) {
     expect(await user.query(api.publishing.getCalendarItem, { postId: id })).toMatchObject({
@@ -97,9 +95,9 @@ it("keeps shared posts visible until their last active series is archived", asyn
   await t.run((ctx) => attachSequencePart(ctx, userId, seriesId, "bud", postId));
   await archive();
   expect(await user.query(api.publishing.listPosts, {})).toMatchObject([{ _id: postId }]);
-  expect((await user.query(api.queuePlanning.plan, { brandId })).candidates).toMatchObject([
-    { post: { _id: postId }, hold: expect.stringMatching(archived) },
-  ]);
+  expect(await user.query(api.publishReadiness.getPublishReadiness, { postId })).toMatchObject({
+    ready: false, checks: [{ sentence: expect.stringMatching(archived) }],
+  });
   await user.mutation(api.series.archive, { seriesId });
   expect(await user.query(api.publishing.listCalendarItems, {})).toEqual([]);
   await restore();
@@ -230,7 +228,7 @@ it("permits a purely simulated receipt", async () => {
   await archive();
 });
 
-it("guards existing reviews, queue release, publication, placement and editing, then reopens on restore", async () => {
+it("guards existing reviews, sending, publication, placement and editing, then reopens on restore", async () => {
   const { user, postId, seriesId, campaignId, archive, restore, snapshot } = await fixture();
   const postIds = [postId];
   const { saveVersion } = await user.query(api.publishing.getPostById, { postId });
@@ -241,8 +239,6 @@ it("guards existing reviews, queue release, publication, placement and editing, 
       scheduledDate: "2035-05-01",
       expectedSaveVersion: saveVersion,
     });
-  const prepare = () => user.mutation(api.queueRelease.prepare, { brandId, postIds });
-  const reviewId = await prepare();
   await user.mutation(api.seriesReview.select, { seriesId, postIds, expectedRevision: 0 });
   const packetId = await user.mutation(api.seriesReview.prepare, { seriesId, expectedRevision: 1 });
   const review = () => user.mutation(api.seriesReview.approve, { packetId, expectedSelectionRevision: 1 });
@@ -251,9 +247,7 @@ it("guards existing reviews, queue release, publication, placement and editing, 
   for (const action of [
     approve,
     date,
-    prepare,
     review,
-    () => user.mutation(api.queuePlanning.reserve, { seriesId, postId }),
     () =>
       user.mutation(api.publishing.claimBlogExport, { postId, fingerprint: "", schedule: "", key: "leaf" }),
     () => user.mutation(api.publishing.submitMockProvider, { postId }),
@@ -275,10 +269,6 @@ it("guards existing reviews, queue release, publication, placement and editing, 
     outcome: "refused",
     sentence: expect.stringMatching(archived),
   });
-  expect(await user.query(api.queueRelease.latest, { brandId })).toBeNull();
-  expect(
-    await user.mutation(internal.queueRelease.begin, { reviewId, userId, runId: "batch" }),
-  ).toMatchObject({ execute: false, reason: expect.stringMatching(archived) });
   for (const reviewed of [undefined, "old"])
     expect(
       await user.mutation(internal.publishing.claimBufferSubmission, { postId, userId, reviewed }),
@@ -289,7 +279,6 @@ it("guards existing reviews, queue release, publication, placement and editing, 
     approved: false,
     errors: [{ reason: expect.stringMatching(/changed|stale/i) }],
   });
-  await prepare();
   await date();
   await approve();
   const fresh = await user.mutation(api.seriesReview.prepare, { seriesId, expectedRevision: 1 });
@@ -298,17 +287,13 @@ it("guards existing reviews, queue release, publication, placement and editing, 
   ).toMatchObject({ approved: true });
 });
 
-it("filters saved queue plans, series pickers and campaign-only dated drafts", async () => {
+it("filters series pickers and campaign-only dated drafts", async () => {
   const { user, t, archive, restore, second, seriesId, postId } = await fixture();
   await t.run(({ db }) => db.patch(second.intentId, { placement: undefined }));
   const target = await user.mutation(api.series.create, { brandId, title: "Other notes" });
   const pick = () =>
     user.query(api.series.picker, { seriesId: target, paginationOpts: { cursor: null, numItems: 20 } });
-  const last = () => user.query(api.queuePlanning.lastPlan, { brandId });
-  await user.mutation(api.queuePlanning.saveDryRun, { brandId });
-  expect((await last()).rows).toHaveLength(2);
   await archive();
-  expect((await last()).rows).toEqual([]);
   expect((await pick()).page).toEqual([]);
   expect(await user.query(api.publishing.listCalendarItems, { seriesId })).toEqual([]);
   expect(await user.query(api.publishing.listCalendarItems, {})).toEqual([]);
@@ -317,7 +302,6 @@ it("filters saved queue plans, series pickers and campaign-only dated drafts", a
     user.mutation(api.seriesReview.select, { seriesId, postIds: [postId], expectedRevision: 0 }),
   ).rejects.toThrow(archived);
   await restore();
-  expect((await last()).rows).toHaveLength(2);
   expect((await pick()).page).toHaveLength(2);
 });
 

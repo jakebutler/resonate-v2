@@ -50,8 +50,6 @@ export const feedAlertTables = {
     turnsAt: v.optional(v.union(v.number(), v.null())),
     /** Where the owner's browser is. It counts the days of an account without a saved rhythm. */
     timezone: v.optional(v.string()),
-    /** Part of `turnsAt` now. */
-    lateAt: v.optional(v.union(v.number(), v.null())),
     /** What Buffer said about the posts it has. Something else means it is time to look again. */
     watched: v.array(v.object({ id: v.id("v2ProviderStates"), seen: v.string() })),
     /** What is wrong now, and whether the owner was told or never has to be. */
