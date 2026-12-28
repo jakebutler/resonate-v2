@@ -231,7 +231,7 @@ describe("explicit reviewed queue execution", () => {
     });
     expect(packet.rows.every((r) => r.status === "ready")).toBe(true);
     expect(packet.rows[0].payloadHash).toMatch(/^[a-f0-9]{64}$/);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
     expect(
       p.payloads.every(
@@ -258,7 +258,7 @@ describe("explicit reviewed queue execution", () => {
         await f.t.run((ctx) => ctx.db.query("queueReservations").collect())
       ).every((r) => r.status === "reserved"),
     ).toBe(true);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
     await expect(f.user.mutation(api.publishing.updateContent, {
       postId: f.posts[2],
@@ -272,7 +272,7 @@ describe("explicit reviewed queue execution", () => {
       approvalState: "approved",
     });
     const changed = await review(f, [f.posts[2]]);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: changed });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: changed });
     expect(p.creates()).toBe(8);
   });
   it("reviews and sends eight posts beside a long history without reading it again for each", async () => {
@@ -296,7 +296,7 @@ describe("explicit reviewed queue execution", () => {
     const reviewId = await review(f);
     const read = () => f.user.query(api.queueRelease.latest, { brandId: "corvo", seriesId: f.seriesId });
     expect((await read()).rows.every((r) => r.status === "ready" && !r.staleReason)).toBe(true);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(8);
   });
   it.each([
@@ -368,7 +368,7 @@ describe("explicit reviewed queue execution", () => {
     gates();
     const p = provider({ fullAt: 2 });
     const reviewId = await review(f);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(2);
     const packet = await f.user.query(api.queueRelease.latest, {
       brandId: "corvo",
@@ -389,11 +389,11 @@ describe("explicit reviewed queue execution", () => {
         .projection.unknown,
     ).toBeTruthy();
     const remainingReview = await review(f, [f.posts[4]]);
-    await f.user.action(api.bufferLive.queueSelected, {
+    await f.user.action(internal.bufferLive.queueSelected, {
       reviewId: remainingReview,
     });
     expect(p.creates()).toBe(2);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(2);
     await seedCapacity(f.t, "editor", "corvo", f.destination, 10);
     const freshReview = await review(f, f.posts.slice(3));
@@ -404,7 +404,7 @@ describe("explicit reviewed queue execution", () => {
     expect(freshPacket.rows.map((r) => r.retry)).toEqual([true, false]);
     expect(freshPacket.rows.every((r) => r.status === "ready")).toBe(true);
     expect(p.creates()).toBe(2); // A fresh review alone never retries.
-    await f.user.action(api.bufferLive.queueSelected, {
+    await f.user.action(internal.bufferLive.queueSelected, {
       reviewId: freshReview,
     });
     expect(p.creates()).toBe(4);
@@ -414,7 +414,7 @@ describe("explicit reviewed queue execution", () => {
       expect.stringContaining("Exact 42% body 3"),
       expect.stringContaining("Exact 42% body 4"),
     ]);
-    await f.user.action(api.bufferLive.queueSelected, {
+    await f.user.action(internal.bufferLive.queueSelected, {
       reviewId: freshReview,
     });
     expect(p.creates()).toBe(4);
@@ -485,7 +485,7 @@ describe("explicit reviewed queue execution", () => {
       seriesId: f.seriesId,
     });
     expect(displayed?.stale).toBe(true);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.fetch).not.toHaveBeenCalled();
     expect(
       await f.t.run((ctx) => ctx.db.query("v2PublishAttempts").collect()),
@@ -510,7 +510,7 @@ describe("explicit reviewed queue execution", () => {
       },
     });
     const reviewId = await review(f);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(0);
     expect(
       (await f.t.run((ctx) => ctx.db.query("queueDispatchClaims").collect()))[0]
@@ -530,7 +530,7 @@ describe("explicit reviewed queue execution", () => {
           await f.user.mutation(api.publishing.setApproval, { postId: second, approvalState });
       },
     });
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
     const rows = await f.t.run((ctx) => ctx.db.query("queueReleaseRows").collect());
     expect(rows.find((row) => row.postId === first)).toMatchObject({ status: "queued" });
     expect(rows.find((row) => row.postId === second)?.status).not.toBe("queued");
@@ -538,7 +538,7 @@ describe("explicit reviewed queue execution", () => {
     // Reviewed again, with its account, it goes.
     const sent = p.creates();
     await f.user.mutation(api.bufferDestinations.pin, { postId: second, expectedVersion: socialReleaseVersion((await f.t.run((ctx) => ctx.db.get(second)))!), identity: destinationIdentity(f.destination) });
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f, [second]) });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f, [second]) });
     expect(p.creates()).toBe(sent + 1);
   });
 
@@ -551,7 +551,7 @@ describe("explicit reviewed queue execution", () => {
       for (const row of await ctx.db.query("queueReleaseRows").collect())
         await ctx.db.patch(row._id, { reviewVersion: row.reviewVersion.replace(/^2:/, "") });
     });
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(0);
   });
 
@@ -575,15 +575,15 @@ describe("explicit reviewed queue execution", () => {
         }));
       },
     });
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
     expect(p.creates()).toBe(0);
     const { question, status, need } = (await f.user.query(api.feed.detail, { id: postId }))!;
     expect([status, need]).toEqual(["failed", "answer"]);
     // Still stopped until somebody answers.
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
     expect(p.creates()).toBe(0);
     await f.user.mutation(api.feed.keepSeparate, { postId, publishedId: question!.id, seen: question!.seen });
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: await review(f) });
     expect(p.creates()).toBe(1);
     expect(await f.user.query(api.feed.detail, { id: postId })).toMatchObject({ status: "in-buffer" });
   });
@@ -623,7 +623,7 @@ describe("explicit reviewed queue execution", () => {
     gates();
     const p = provider({ ambiguousAt: 1 });
     const reviewId = await review(f);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId });
     expect(p.creates()).toBe(1);
     const claims = await f.t.run((ctx) =>
       ctx.db.query("queueDispatchClaims").collect(),
@@ -654,7 +654,7 @@ describe("explicit reviewed queue execution", () => {
         })
       ).rows[0].status,
     ).toBe("held");
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: newReview });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: newReview });
     expect(p.creates()).toBe(1);
   });
   it("retains accepted ID when persistence fails and never replays createPost", async () => {
@@ -735,7 +735,7 @@ describe("explicit reviewed queue execution", () => {
     gates();
     const p = provider();
     const id = await review(f, [...f.posts]);
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: id });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
     expect(p.creates()).toBe(3);
     expect(
       (
@@ -769,7 +769,7 @@ describe("explicit reviewed queue execution", () => {
       seriesId: f.seriesId,
     });
     expect(packet.rows[0].reason).toContain("daily");
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: id });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
     expect(p.fetch).not.toHaveBeenCalled();
   });
   it("recovers an interrupted pending claim with no blind create, and rejects foreign release IDs", async () => {
@@ -793,7 +793,7 @@ describe("explicit reviewed queue execution", () => {
     );
     expect(claimed.eligible).toBe(true);
     await f.t.run((ctx) => ctx.db.patch(id, { claimedUntil: Date.now() - 1 }));
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: id });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
     expect(p.fetch).not.toHaveBeenCalled();
     const packet = await f.user.query(api.queueRelease.latest, {
       brandId: "corvo",
@@ -806,7 +806,7 @@ describe("explicit reviewed queue execution", () => {
     ).toBe("active");
     const other = f.t.withIdentity({ subject: "other" });
     await expect(
-      other.action(api.bufferLive.queueSelected, { reviewId: id }),
+      other.action(internal.bufferLive.queueSelected, { reviewId: id }),
     ).rejects.toThrow(/not found/);
   });
   it("resumes from confirmed receipts and dispatches only untouched reviewed rows", async () => {
@@ -849,7 +849,7 @@ describe("explicit reviewed queue execution", () => {
       sanitizedResponse: { status: "scheduled" },
     });
     await f.t.run((ctx) => ctx.db.patch(id, { claimedUntil: Date.now() - 1 }));
-    await f.user.action(api.bufferLive.queueSelected, { reviewId: id });
+    await f.user.action(internal.bufferLive.queueSelected, { reviewId: id });
     expect(p.creates()).toBe(1);
     const packet = await f.user.query(api.queueRelease.latest, {
       brandId: "corvo",
@@ -940,7 +940,7 @@ describe("explicit reviewed queue execution", () => {
         vi.stubEnv("LIVE_PROVIDER_VALIDATION_APPROVED", "off");
       const p = provider({ mockId: kind === "mock", draft: kind === "draft" });
       const reviewId = await review(f);
-      await f.user.action(api.bufferLive.queueSelected, { reviewId });
+      await f.user.action(internal.bufferLive.queueSelected, { reviewId });
       const packet = await f.user.query(api.queueRelease.latest, {
         brandId: "corvo",
         seriesId: f.seriesId,
@@ -1115,7 +1115,7 @@ it("keeps an in-flight editorial hold during subsequent read-only receipt refres
   gates();
   const p = provider();
   const reviewId = await review(f, f.posts);
-  await f.user.action(api.bufferLive.queueSelected, { reviewId });
+  await f.user.action(internal.bufferLive.queueSelected, { reviewId });
   const packet = await f.user.query(api.queueRelease.latest, {
     brandId: "corvo",
     seriesId: f.seriesId,
@@ -1215,6 +1215,6 @@ it("reviews five independent LinkedIn parts and sends only the first to mocked B
     seriesId,
     postIds: [postIds[0]],
   });
-  await user.action(api.bufferLive.queueSelected, { reviewId });
+  await user.action(internal.bufferLive.queueSelected, { reviewId });
   expect(mock.payloads).toMatchObject([{ text: "Independent post 1" }]);
 });

@@ -195,7 +195,7 @@ it("only Schedule review can upload or claim, including Queue and explicit retry
     postIds: [postId],
   });
   expect(
-    (await f.user.action(api.bufferLive.queueSelected, { reviewId })).reason,
+    (await f.user.action(internal.bufferLive.queueSelected, { reviewId })).reason,
   ).toMatch(/Schedule review/);
   expect(
     (

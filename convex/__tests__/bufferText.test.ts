@@ -268,9 +268,9 @@ it("holds the affected row and queues both clean rows on their own review", asyn
   });
   const ready = rows.filter((r) => r.status === "ready").map((r) => r.postId);
   expect(ready).toEqual([a.postId, c.postId]);
-  await user.action(api.bufferLive.queueSelected, { reviewId });
+  await user.action(internal.bufferLive.queueSelected, { reviewId });
   expect(submit).not.toHaveBeenCalled();
-  await user.action(api.bufferLive.queueSelected, {
+  await user.action(internal.bufferLive.queueSelected, {
     reviewId: await prepare(ready),
   });
   expect(submit.mock.calls.map(([s]) => s.postId)).toEqual(ready);

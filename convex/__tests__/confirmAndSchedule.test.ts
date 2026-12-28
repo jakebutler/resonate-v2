@@ -1,5 +1,5 @@
 import { attachSequencePart } from "../series";
-import { submit } from "../bufferLive";
+import { confirmAndSchedule, queueSelected, submit } from "../bufferLive";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import { lastingParts } from "../publishReview";
@@ -126,7 +126,8 @@ it.each(["text", "hashtags"])("does not send from a review of before an edit of 
 });
 
 it("lets nobody from outside send a post that was not reviewed as a whole", () => {
-  expect(Reflect.get(submit, "isInternal")).toBe(true);
+  for (const old of [submit, queueSelected]) expect(Reflect.get(old, "isInternal")).toBe(true);
+  expect(Reflect.get(confirmAndSchedule, "isInternal")).toBeUndefined();
 });
 
 it("does not send from an account review of before an approval was withdrawn", async () => {
