@@ -1,4 +1,4 @@
-import { archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
+import { cameBack, archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { postedByHand } from "./markedByHand";
 import { v } from "convex/values";
@@ -257,7 +257,7 @@ function changeArchive(archive: boolean) {
       const now = Date.now();
       // Never reactivate a review packet prepared before an archive.
       await ctx.db.patch(seriesId, {
-        ...(archive ? { archivedAt: now } : { archivedAt: undefined, lastAway: { from: series.archivedAt!, until: now } }),
+        ...(archive ? { archivedAt: now } : cameBack(series, now)),
         updatedAt: now,
         revision: series.revision + 1,
       });

@@ -57,7 +57,7 @@ function Picture({ url, image, name }: { url: string; image: Image; name: string
   // Its room is kept while it loads, so that nothing below it moves.
   return <a href={url} target="_blank" rel="noreferrer" aria-label={`Open ${name} in full size`} style={{ aspectRatio: `${image.width} / ${image.height}` }}
     className="relative block max-h-112 w-full overflow-hidden rounded-control border border-rs-line bg-rs-sunken">
-    <img src={url} alt={image.altText ?? ""} width={image.width} height={image.height} loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 size-full object-contain" />
+    <img src={url} alt={image.decorative ? "" : image.altText ?? ""} width={image.width} height={image.height} loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 size-full object-contain" />
   </a>;
 }
 

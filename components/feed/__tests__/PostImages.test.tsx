@@ -12,7 +12,8 @@ const show = (list: Image[] | null, over: Partial<Props> = {}) => render(
 afterEach(() => vi.unstubAllGlobals());
 
 it("shows every image in its order, whole, with its description, and opens it in full size", () => {
-  show([image(1), image(2, { altText: null, decorative: true })]);
+  // What was typed before it was marked is kept, and not sent.
+  show([image(1), image(2, { altText: "An old description", decorative: true })]);
   expect(screen.getByRole("heading")).toHaveTextContent("2 images, in this order");
   const [first, second] = screen.getAllByRole("listitem");
   expect(within(first).getByText("1 of 2")).toBeVisible();
@@ -20,6 +21,7 @@ it("shows every image in its order, whole, with its description, and opens it in
   expect(within(first).getByRole("link", { name: "Open image 1 in full size" })).toHaveAttribute("href", "https://files.example.com/1");
   expect(first).toHaveTextContent("Description: Harbor 1");
   expect(second).toHaveTextContent("Marked as decorative, so it goes out without a description.");
+  expect(second.querySelector("img")).toHaveAttribute("alt", "");
   expect(screen.queryByRole("button")).toBeNull();
 });
 

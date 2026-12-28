@@ -11,6 +11,10 @@ export const ARCHIVED_POST_MESSAGE = "This post is archived. Restore it before c
 export const isArchiveMessage = (value: unknown): value is string =>
   value === ARCHIVED_MESSAGE || value === ARCHIVED_POST_MESSAGE;
 
+/** Back from the archive. The times away stay known, because no look may have come in between. */
+export const cameBack = ({ archivedAt, aways = [] }: Pick<Post, "archivedAt" | "aways">, now: number) =>
+  ({ archivedAt: undefined, aways: [...aways, { from: archivedAt!, until: now }].slice(-20) });
+
 export function requireActiveSeries(series: Series) {
   if (series.archivedAt !== undefined) throw new ConvexError(ARCHIVED_MESSAGE);
 }

@@ -524,6 +524,27 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Later” missed its date"]);
   });
 
+  it("knows about every time it was away, also when no look came in between", async () => {
+    const f = await setup();
+    const alone = await f.add("Alone", "2026-03-05");
+    const [first, second] = [await f.add("First part", "2026-03-05"), await f.add("Second part", "2026-03-05", { time: "09:12" })];
+    const seriesId = await f.seriesOf(first);
+    await f.t.run(async (ctx) => {
+      const { entryId } = (await ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", first)).first())!;
+      await ctx.db.insert("seriesPostLinks", { seriesId, entryId, postId: second });
+      for (const postId of [first, second]) await ctx.db.patch(postId, { status: "draft" });
+    });
+    // Away from 08:55 to 09:05, over the first two dates, and again from 09:10 to 09:15.
+    for (const [time, change] of [["08:55", "archive"], ["09:05", "restore"], ["09:10", "archive"], ["09:15", "restore"]] as const) {
+      vi.setSystemTime(la("2026-03-05", time));
+      await f.user.mutation(api.postArchive[change], { postId: alone });
+      await f.user.mutation(api.series[change], { seriesId });
+    }
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems).toEqual(Array(3).fill(expect.objectContaining({ status: "missed", told: true })));
+    expect(f.sent).toEqual([]);
+  });
+
   it("still tells about a date that passed before the post was put away, or after it came back", async () => {
     const f = await setup();
     const before = await f.add("Before", "2026-03-05");

@@ -280,13 +280,18 @@ export type Feed = Awaited<ReturnType<typeof loadFeed>>;
 /** On a page with single posts, it has to be clear that a series is meant. */
 export const archivedWords = (hold: string) =>
   hold === ARCHIVED_MESSAGE ? "This post belongs to an archived series. Restore the series first." : ARCHIVED_POST_MESSAGE;
-/** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
-export function moveHold({ place, intent, evidence, question, held, crowded, archived }: FeedEntry): string | null {
+/** Why the date of a post cannot be another one, or null. */
+export function dateHold({ place, intent, evidence, held, archived }: FeedEntry): string | null {
   if (archived) return archivedWords(archived);
   if (place.status === "hidden" || !intent) return "This post cannot get a date here.";
-  if (held || !allowedTransition("change-date", evidence).allowed) return "This post was already sent, or is being sent.";
-  if (question) return "First say whether this post repeats another one.";
-  if (crowded) return "This post is part of too many series to move it here. Change its date in the editor.";
+  return held || !allowedTransition("change-date", evidence).allowed ? "This post was already sent, or is being sent." : null;
+}
+/** Why a post cannot get another date here, or null. The page, its suggestions and the change itself all ask this. */
+export function moveHold(entry: FeedEntry): string | null {
+  const hold = dateHold(entry);
+  if (hold) return hold;
+  if (entry.question) return "First say whether this post repeats another one.";
+  if (entry.crowded) return "This post is part of too many series to move it here. Change its date in the editor.";
   return null;
 }
 
@@ -370,11 +375,11 @@ export function tooClose(feed: Feed, { post, articles }: Pick<FeedEntry, "post" 
  * The same, for a day that the owner chose by hand. They may have a reason, so
  * it is only said and never refused. A post without an article has no such day.
  */
-export async function remarkOnDate(ctx: Reader, userId: string, post: Post, { at, noTime }: Pick<FeedPlace, "noTime"> & { at: number }, timezone: string) {
+export async function remarkOnDate(ctx: Reader, userId: string, post: Post, { at, noTime }: Pick<FeedPlace, "noTime"> & { at: number }, timezone: string, links = linksIn(post)) {
   if (post.channelId !== "linkedin" || hasPassed(at, Date.now(), noTime)) return null;
   const library = await readArticles(ctx, userId, post.brandId);
   const { articles: planned } = await seriesPlaces(ctx, post);
-  const articles = [...new Set([...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned, ...library.articlesFor(linksIn(post))])];
+  const articles = [...new Set([...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned, ...library.articlesFor(links)])];
   if (!articles.length) return null;
   const feed = await loadFeed(ctx, userId, post.brandId, timezone, { library, about: articles });
   const close = tooClose(feed, { post, articles }, at, await promotionsNear(ctx, feed, post, articles));

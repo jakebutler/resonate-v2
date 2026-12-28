@@ -580,7 +580,8 @@ const drawings = (page: Page) => page.context().route("https://files.example.com
   const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#eef3f3"/>${bars}<rect x="4" y="4" width="${w - 8}" height="${h - 8}" fill="none" stroke="#15616d" stroke-width="8"/></svg>`;
   await route.fulfill({ contentType: "image/png", headers: { "Access-Control-Allow-Origin": "*" }, body: await sharp(Buffer.from(drawing)).png().toBuffer() });
 });
-const loaded = (page: Page) => expect.poll(() => dialog(page).getByRole("img").evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+/** Also the decorative ones, which have no role. */
+const loaded = (page: Page, count: number) => expect.poll(() => dialog(page).locator("li img").evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth > 0))).toEqual(Array(count).fill(true));
 const withImages = (...images: Picture[]) => (fx: QueueFeedFixture) => { Object.assign(fx.posts.find((post) => post.id === "part-1")!, { images }); };
 
 for (const width of [1360, 390])
@@ -591,7 +592,7 @@ for (const width of [1360, 390])
     const shows = async (name: string, ...images: Picture[]) => {
       withImages(...images)(fx);
       fx.push();
-      await loaded(page);
+      await loaded(page, images.length);
       const wide = await dialog(page).evaluate((panel) => [...panel.querySelectorAll("*")].some((el) => el.getBoundingClientRect().right > innerWidth + 1));
       expect(wide).toBe(false);
       await dialog(page).getByRole("heading", { name: /image|Text/i }).last().scrollIntoViewIfNeeded();
@@ -643,7 +644,7 @@ test("an image that does not load, or whose file is gone, is not mistaken for no
   await page.context().unroute("https://files.example.com/**");
   await page.route("https://files.example.com/lost.png", async (route) => route.fulfill({ contentType: "image/png", body: await sharp({ create: { width: 1200, height: 675, channels: 3, background: "#15616d" } }).png().toBuffer() }));
   await dialog(page).getByRole("button", { name: "Try again" }).click();
-  await loaded(page);
+  await loaded(page, 1);
   await expect(dialog(page).getByText("This image could not be loaded.")).toHaveCount(0);
   // Someone who may only read the queue learns how many there are.
   fx.role = "viewer";

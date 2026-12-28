@@ -248,7 +248,8 @@ export const claim = internalMutation({
     const { brandId, articleId, start, day, timezone, requestId } = args;
     const order = (goesWith?: string[]) => ({
       userId, brandId, articleId, start, note, requestId, startedAt: now,
-      ...(day === undefined ? {} : { day }), ...(goesWith?.length ? { goesWith } : {}), ...(timezone === undefined ? {} : { timezone }),
+      // A day that does not exist is refused, and no form could show it again.
+      ...(day === undefined || dayAt({ scheduledDate: day, timezone: "UTC" }) === null ? {} : { day }), ...(goesWith?.length ? { goesWith } : {}), ...(timezone === undefined ? {} : { timezone }),
     });
     const runs = await recentRuns(ctx, userId);
     let ready;

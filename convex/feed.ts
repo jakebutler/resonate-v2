@@ -5,7 +5,7 @@ import { feedAnswer } from "../lib/feed/answer";
 import { hasPassed } from "../lib/feed/classify";
 import { cadenceProblem, feedWeeks, MOST_DATES } from "../lib/feed/schedule";
 import { nearElsewhere, orderCandidates, restHold, suggestForDays, type Candidate, type Promotion } from "../lib/feed/suggest";
-import { historyLinkKeys, sameLinkedInPost } from "../lib/linkedInLinks";
+import { historyLinkKeys, linkKey, sameLinkedInPost } from "../lib/linkedInLinks";
 import { allowedTransition } from "../lib/postDispatchState";
 import { effectiveLimit } from "../lib/queueCapacity";
 import { closeWords } from "../lib/feed/words";
@@ -18,7 +18,7 @@ import { inspectMedia, mediaRows } from "./bufferMedia";
 import { topUpsOn } from "./bufferLiveChecks";
 import { audit, brandIdValidator, requireBrandAccess, requireUserId } from "./campaignAccess";
 import {
-  archivedWords, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, promotionsElsewhere, promotionsNear, readCadence, remarkOnDate, tooClose,
+  archivedWords, dateHold, feedDay, feedItems, loadFeed, moveHold, moveVersion, promotions, promotionsElsewhere, promotionsNear, readCadence, remarkOnDate, tooClose,
   type Feed, type FeedEntry, type Published,
 } from "./feedModel";
 import { feedCadenceValidator, publishedIdValidator } from "./feedTables";
@@ -277,9 +277,9 @@ export const detail = query({
     const row = entry ? postRow(feed, entry) : historyRow(feed, published!);
     const question = entry?.question ?? null;
     const canEdit = feed.membership.role !== "viewer";
-    // Only a date that is still ahead, and can still be another one, is worth a remark.
-    const close = entry?.articles.length && entry.place.at !== null && !hasPassed(entry.place.at, feed.now, entry.place.noTime) && canEdit && moveHold(entry) === null
-      ? tooClose(feed, entry, entry.place.at, await promotionsNear(ctx, feed, entry.post, entry.articles)) : null;
+    // Only a date that is still ahead, and can still be another one, is worth a remark. The post it may repeat is left out: that may be this one.
+    const close = entry?.articles.length && entry.place.at !== null && !hasPassed(entry.place.at, feed.now, entry.place.noTime) && canEdit && dateHold(entry) === null
+      ? tooClose(feed, entry, entry.place.at, (await promotionsNear(ctx, feed, entry.post, entry.articles)).filter(({ ids }) => !question || !ids?.includes(question.id))) : null;
     const article = row.article ? feed.articles.get(row.article.id) : undefined;
     const others = article
       ? [
@@ -326,14 +326,18 @@ export const detail = query({
 
 /** What to know about a day that is being chosen in the editor. Null when there is nothing to say. */
 export const dateRemark = query({
-  args: { postId: v.id("v2Posts"), scheduledDate: v.string(), scheduledTime: v.optional(v.string()), timezone: v.string() },
+  args: {
+    postId: v.id("v2Posts"), scheduledDate: v.string(), scheduledTime: v.optional(v.string()), timezone: v.string(),
+    /** The addresses in the text as it is in the editor, which may not be saved yet. */
+    links: v.optional(v.array(v.string())),
+  },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, { postId, ...schedule }) => {
+  handler: async (ctx, { postId, links, ...schedule }) => {
     const userId = await requireUserId(ctx);
     const post = await getOwnedPost(ctx, userId, postId);
     const due = dueAt(schedule);
     const at = due ?? dayAt(schedule);
-    return at === null ? null : remarkOnDate(ctx, userId, post, { at, ...(due === null ? { noTime: true } : {}) }, schedule.timezone);
+    return at === null ? null : remarkOnDate(ctx, userId, post, { at, ...(due === null ? { noTime: true } : {}) }, schedule.timezone, links?.map((link) => linkKey(link)));
   },
 });
 

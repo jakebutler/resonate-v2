@@ -115,12 +115,15 @@ type BodyProps = Pick<PanelProps, "brandId" | "page" | "onOpen" | "onRead" | "on
 function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, onBusy, reviews }: BodyProps) {
   const { timezone } = page.cadence;
   const { sendable } = page;
-  const unsent = post.kind === "post" && ["missed", "draft", "not-confirmed", "confirmed", "failed"].includes(post.status) && !post.question;
+  const editable = post.kind === "post" && ["missed", "draft", "not-confirmed", "confirmed", "failed"].includes(post.status);
+  const unsent = editable && !post.question;
   const movable = post.kind === "post" && post.canMove;
   const version = usePin(movable ? post.version : null);
   // Everything there is to read. Only the first part goes back to the server with an answer.
-  const read = usePin(post.canEdit ? JSON.stringify([post.seen, post.title, post.firstComment, imagesSeen(post.images)]) : null);
+  const read = usePin(post.canEdit ? JSON.stringify([post.seen, post.title, post.firstComment]) : null);
   const seen = read.value === null ? null : (JSON.parse(read.value) as [string | null])[0];
+  // Also while the text is compared with another post: the images are part of neither. An older server says nothing about them.
+  const pictures = usePin(post.canEdit && post.images?.list ? JSON.stringify(imagesSeen(post.images)) : null);
   const [draft, setDraft] = useState<Draft>({});
   const forms = { page, draft, onDraft: (part: Draft) => setDraft((old) => ({ ...old, ...part })) };
   const date = useSave(onBusy);
@@ -140,9 +143,9 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     setOwn(undefined);
     if (own(post)) version.release();
   }
-  const changed = !busy && ((movable && version.changed) || ((movable || unsent) && read.changed));
+  const changed = !busy && ((movable && version.changed) || ((movable || unsent) && read.changed) || (editable && pictures.changed));
   const onSaved = (saved: Saved) => { setOwn(() => saved.holds); setSaved(saved); };
-  const shown = movable && !version.changed && !read.changed ? post.version : null;
+  const shown = movable && !version.changed && !read.changed && !pictures.changed ? post.version : null;
   useEffect(() => { if (shown) onRead?.(post.id, shown); }, [post.id, shown, onRead]);
   // On an account Resonate cannot send to, the owner picks the moment. Only the day matters there.
   const needsTime = post.need === "time" && sendable;
@@ -162,7 +165,7 @@ function PostBody({ post, brandId, page, note, onOpen, onRead, onWrite, busy, on
     {post.archivedAt !== null && <ArchivedPost postId={post.id as Id<"v2Posts">} canEdit={post.canEdit} blocked={busy} onBusy={onBusy} />}
     {note && !saved && <Notice tone="success" title="The draft is written">{note}</Notice>}
     {saved?.holds(post) && <Notice tone={saved.tone ?? "success"}>{saved.text}</Notice>}
-    {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={() => { version.release(); read.release(); }}>I have read it</Button>}>
+    {changed && <Notice tone="attention" title="This post changed while you had it open" action={<Button size="sm" variant="secondary" onClick={() => { version.release(); read.release(); pictures.release(); }}>I have read it</Button>}>
       What you see now is the newest version. Read it again before you go on.</Notice>}
     {need && <Notice tone={post.need === "check" || post.need === "retry" ? "danger" : "attention"}>{need}</Notice>}
     {confirmed && <Notice tone={held ? "attention" : "info"} title={held ? "You confirmed this, but it cannot go out yet" : undefined}

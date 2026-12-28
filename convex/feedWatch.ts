@@ -126,14 +126,14 @@ function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
-/** Whether a post was in the archive at that moment, by itself or with one of its series, the last time it was put away. */
+/** Whether a post was in the archive at that moment, by itself or with one of its series. */
 async function wasAway(ctx: Reader, { post, series }: FeedEntry, at: number) {
   const { userId, sourceCampaignId } = post;
   const [own, drafted] = await Promise.all([
     Promise.all(series.map(({ id }) => ctx.db.get(id))),
     sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) => q.eq("userId", userId).eq("campaignId", sourceCampaignId)).take(20) : [],
   ]);
-  return [post, ...own, ...drafted].some((row) => row?.lastAway && row.lastAway.from <= at && at <= row.lastAway.until);
+  return [post, ...own, ...drafted].some((row) => row?.aways?.some(({ from, until }) => from <= at && at <= until));
 }
 
 /** The last change of what the owner confirmed, or of what keeps it from going out. */

@@ -814,6 +814,18 @@ describe("the images of a post in its panel", () => {
     fireEvent.click(panel.getByRole("button", { name: "I have read it" }));
     expect(changed()).toBeNull();
   });
+  it("says so too while the post is still compared with another one, but not when the server only starts to tell", async () => {
+    const question = { id: "found", text: "Three questions.", at: now - 86_400_000, url: null, impressions: null, coming: false, seen: "q1", from: null };
+    const asked = { need: "answer", question, canMove: false };
+    const { ui, row, panel } = await open(asked, false);
+    const changed = () => panel.queryByText("This post changed while you had it open");
+    change(ui, () => { fx.detail = detail({ ...row, ...asked, ...images({ altText: "The harbor" }) }); });
+    expect(changed()).toBeNull();
+    change(ui, () => { fx.detail = detail({ ...row, ...asked, ...images({ altText: "The pier" }) }); });
+    expect(changed()).toBeVisible();
+    fireEvent.click(panel.getByRole("button", { name: "I have read it" }));
+    expect(changed()).toBeNull();
+  });
   it("reminds the owner of them where the post is posted by hand", async () => {
     const { panel } = await open(images({ altText: "The harbor" }, "Check that each image is still stored and within the image limits."), false);
     expect(panel.getByText("This post has an image. Save it above, and add it on LinkedIn.")).toBeVisible();

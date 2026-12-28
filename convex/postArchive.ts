@@ -6,6 +6,7 @@ import { scheduleHold } from "./bufferAttempts";
 import { audit, requireUserId } from "./campaignAccess";
 import { getOwnedPost } from "./ownedPost";
 import { loadDispatchEvidence } from "./postDispatchEvidence";
+import { cameBack } from "./seriesArchive";
 
 type Post = Doc<"v2Posts">;
 type Evidence = Awaited<ReturnType<typeof loadDispatchEvidence>>;
@@ -71,7 +72,7 @@ const change = (archive: boolean) => mutation({
     const problem = archive ? await archiveProblem(ctx, post, await loadDispatchEvidence(ctx, post)) : null;
     if (problem) throw new ConvexError({ code: "FEED_REFUSED", message: problem, postId });
     const now = Date.now();
-    await ctx.db.patch(postId, { ...(archive ? { archivedAt: now } : { archivedAt: undefined, lastAway: { from: post.archivedAt!, until: now } }), updatedAt: now });
+    await ctx.db.patch(postId, { ...(archive ? { archivedAt: now } : cameBack(post, now)), updatedAt: now });
     if (archive) await leaveReviews(ctx, post, now);
     await audit(ctx, {
       userId, brandId: post.brandId, postId, action: archive ? "post.archive" : "post.restore",

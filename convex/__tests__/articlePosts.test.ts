@@ -300,6 +300,8 @@ describe("before anything is paid for", () => {
     await f.post(tide, "Words about it.", "2026-02-10");
     await expect(f.write(tide, start, { day: "2026-02-05" })).rejects.toEqual(refusal(/less than 60 days/));
     await f.paidNothing(4);
+    // A form that is opened again can show each day that was kept.
+    expect((await f.t.run((ctx) => ctx.db.query("articlePostRuns").collect())).map((run) => run.day)).toEqual(["2026-02-04", "2026-02-01", undefined, "2026-02-05"]);
   });
   it("needs a live article, an editor, a voice, its permission and a service", async () => {
     const f = await setup();

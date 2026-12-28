@@ -632,6 +632,33 @@ describe("a date close to another post about the article", () => {
     expect(await remark(f, linked, "2026-02-24")).toBeNull();
     expect(await remark(f, linked, "2026-02-31")).toBeNull();
   });
+  it("goes by the links that are in the editor, before they are saved", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    await f.add({ day: "2026-03-10", article });
+    const asked = (postId: Id<"v2Posts">, ...links: string[]) => f.user.query(api.feed.dateRemark, { postId, links, scheduledDate: "2026-03-17", timezone: zone });
+    const [plain, linked, placed] = [await f.add(), await f.add({ content: "Read it here: https://example.com/tides" }), await f.add()];
+    await f.inArticleSeries(placed, article);
+    expect(await asked(plain, "https://www.example.com/tides/?from=post")).toMatch(/Mar 10/);
+    expect(await asked(plain, "https://example.com/other", "not an address")).toBeNull();
+    // The link was just taken out. A place in a series stays.
+    expect(await asked(linked)).toBeNull();
+    expect(await asked(placed)).toMatch(/Mar 10/);
+  });
+  it("is said while a look-alike is still to be answered, but not about that look-alike", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    const text = "Why the harbor floods every spring, in five numbers. https://example.com/tides";
+    const postId = await f.add({ content: text, day: "2026-03-12" });
+    const found = await f.publish({ text, sentAt: NOW - DAY });
+    const row = (await f.detail(postId))!;
+    expect(row).toMatchObject({ need: "answer", canMove: false, question: { id: found }, tooClose: null });
+    await f.add({ day: "2026-03-10", article });
+    expect((await f.detail(postId))!.tooClose).toEqual({ at: Date.parse("2026-03-10T09:00:00-07:00"), within: "two weeks" });
+    // It is another post after all, so that one counts too.
+    await f.keep(postId, found);
+    expect((await f.detail(postId))!.tooClose).toMatchObject({ within: "two weeks" });
+  });
   it("is nobody else's to ask", async () => {
     const f = await setup();
     const postId = await f.add();
