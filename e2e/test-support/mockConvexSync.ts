@@ -9,7 +9,7 @@ type Args = Record<string, unknown>;
  * message. Handlers must not throw anything else.
  */
 export class SyncMutationFailure extends Error {
-  constructor(message: string, readonly errorData?: { code: string }) {
+  constructor(message: string, readonly errorData?: { code: string; message?: string }) {
     super(message);
   }
 }

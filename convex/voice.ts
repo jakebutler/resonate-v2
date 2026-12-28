@@ -4,6 +4,8 @@ import { hasGrant, requireGrant } from "./accessGrants";
 import { requireBrandAccess, requireUserId } from "./campaignAccess";
 import { query, mutation, internalQuery, type QueryCtx, type MutationCtx } from "./_generated/server";
 import { brandIdValidator, type BrandId } from "./campaignAccess";
+import { staleVoice } from "../lib/voiceWords";
+import { refuse } from "./writingRuns";
 
 type ReadContext = QueryCtx | MutationCtx;
 
@@ -26,10 +28,10 @@ export const LONGEST_VOICE = 40_000;
 function validateText(nameInput: string, markdownInput: string) {
   const name = nameInput.trim();
   const markdown = markdownInput.trim();
-  if (!name) throw new Error("Give this voice a name.");
-  if (name.length > 80) throw new Error("Use a name of 80 characters or fewer.");
-  if (!markdown) throw new Error("Add some text for this voice.");
-  if (markdown.length > LONGEST_VOICE) throw new Error("Use 40,000 characters or fewer for this voice.");
+  if (!name) throw refuse("Give this voice a name.");
+  if (name.length > 80) throw refuse("Use a name of 80 characters or fewer.");
+  if (!markdown) throw refuse("Add some text for this voice.");
+  if (markdown.length > LONGEST_VOICE) throw refuse("Use 40,000 characters or fewer for this voice.");
   return { name, markdown };
 }
 
@@ -43,14 +45,14 @@ async function requireWrite(ctx: MutationCtx, brandId: BrandId) {
 async function requireProfile(ctx: ReadContext, profileId: Id<"voiceProfiles">) {
   const userId = await requireUserId(ctx);
   const profile = await ctx.db.get(profileId);
-  if (!profile) throw new Error("Voice not found.");
+  if (!profile) throw refuse("Voice not found.");
   await requireBrandAccess(ctx, userId, profile.brandId);
   return { userId, profile };
 }
 
 async function checkName(ctx: ReadContext, brandId: BrandId, name: string, profileId?: Id<"voiceProfiles">) {
   const matching = await ctx.db.query("voiceProfiles").withIndex("by_brand_name", q => q.eq("brandId", brandId).eq("name", name)).collect();
-  if (matching.some(profile => profile._id !== profileId)) throw new Error("A voice with that name already exists for this brand.");
+  if (matching.some(profile => profile._id !== profileId)) throw refuse("A voice with that name already exists for this brand.");
 }
 
 function summary(profile: Doc<"voiceProfiles">) {
@@ -98,7 +100,7 @@ export const getVersion = query({
   handler: async (ctx, { profileId, version }) => {
     const { profile, userId } = await requireProfile(ctx, profileId);
     const kept = profile.versions.find(revision => revision.version === version);
-    if (!kept) throw new Error("This version is no longer available.");
+    if (!kept) throw refuse("This version is no longer available.");
     const { markdown, ...metadata } = kept;
     return { profileId, ...metadata, ...(await hasGrant(ctx, userId, "voice:edit", profile.brandId) ? { markdown } : {}) };
   },
@@ -109,15 +111,15 @@ export const addStartingChoice = mutation({
   handler: async (ctx, { brandId, key }) => {
     const userId = await requireWrite(ctx, brandId);
     if (brandId !== "corvo" || key !== "voice-jake-personal") {
-      throw new Error("That starting voice is not available for this brand.");
+      throw refuse("That starting voice is not available for this brand.");
     }
     const existing = await ctx.db.query("voiceProfiles")
       .withIndex("by_brand_starting_key", q => q.eq("brandId", brandId).eq("startingKey", key)).first();
-    if (existing) throw new Error("That voice has already been added.");
+    if (existing) throw refuse("That voice has already been added.");
     // Only this explicit setup operation reads the old starting text.
     const { DEFAULT_WORKSPACE_STATE } = await import("../lib/domain");
     const starting = DEFAULT_WORKSPACE_STATE.voicePacks.find(profile => profile.brandId === brandId && profile.id === key);
-    if (!starting) throw new Error("That starting voice is not available for this brand.");
+    if (!starting) throw refuse("That starting voice is not available for this brand.");
     return insertProfile(ctx, brandId, userId, "Jake Butler, personal", starting.markdown, key);
   },
 });
@@ -135,7 +137,7 @@ export const saveProfile = mutation({
     const { profile } = await requireProfile(ctx, profileId);
     const userId = await requireWrite(ctx, profile.brandId);
     if (profile.version !== expectedVersion) {
-      throw new Error("This voice was changed somewhere else. Reload to see the latest version.");
+      throw refuse(staleVoice);
     }
     const { name, markdown } = validateText(nameInput, markdownInput);
     await checkName(ctx, profile.brandId, name, profileId);
@@ -148,8 +150,8 @@ export const chooseVoice = mutation({
   handler: async (ctx, { brandId, profileId }) => {
     await requireWrite(ctx, brandId);
     const profile = await ctx.db.get(profileId);
-    if (!profile) throw new Error("Voice not found.");
-    if (profile.brandId !== brandId) throw new Error("This voice belongs to a different brand.");
+    if (!profile) throw refuse("Voice not found.");
+    if (profile.brandId !== brandId) throw refuse("This voice belongs to a different brand.");
     if (profile.chosen) return null;
     const chosen = await ctx.db.query("voiceProfiles")
       .withIndex("by_brand_chosen", q => q.eq("brandId", brandId).eq("chosen", true)).collect();

@@ -14,6 +14,9 @@ vi.mock("../../lib/domain", async importOriginal => {
 const modules = import.meta.glob("../**/*.ts");
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
+/** Production sends the browser no other words of an error than these. */
+const refused = (message: string) => ({ data: { code: "FEED_REFUSED", message } });
+
 it("does not create or borrow a voice when no voice has been chosen", async () => {
   const t = convexTest(schema, modules);
   for (const brandId of ["corvo", "personal", "freshproof", "lower-db"] as const) {
@@ -77,14 +80,14 @@ it.each([
   ["Voice", "x".repeat(40001), "Use 40,000 characters or fewer for this voice."],
 ])("refuses invalid create input without writing", async (name, markdown, message) => {
   const { t, owner } = await setup();
-  await expect(owner.mutation(ref.create, { brandId: "corvo", name, markdown })).rejects.toThrow(message);
+  await expect(owner.mutation(ref.create, { brandId: "corvo", name, markdown })).rejects.toMatchObject(refused(message));
   expect(await t.run(ctx => ctx.db.query("voiceProfiles").collect())).toEqual([]);
 });
 
 it("accepts exact limits and refuses duplicate trimmed names within a brand", async () => {
   const { owner } = await setup();
   await owner.mutation(ref.create, { brandId: "corvo", name: "n".repeat(80), markdown: "x".repeat(40000) });
-  await expect(owner.mutation(ref.create, { brandId: "corvo", name: " " + "n".repeat(80) + " ", markdown: "Other invented text" })).rejects.toThrow("A voice with that name already exists for this brand.");
+  await expect(owner.mutation(ref.create, { brandId: "corvo", name: " " + "n".repeat(80) + " ", markdown: "Other invented text" })).rejects.toMatchObject(refused("A voice with that name already exists for this brand."));
 });
 
 it("requires two explicit acts to add and choose the starting voice, and never borrows brands", async () => {
@@ -104,11 +107,11 @@ it("requires two explicit acts to add and choose the starting voice, and never b
   const snapshot = await t.run(ctx => ctx.db.query("voiceProfiles").collect());
   await owner.mutation(ref.choose, { brandId: "corvo", profileId });
   expect(await t.run(ctx => ctx.db.query("voiceProfiles").collect())).toEqual(snapshot);
-  await expect(owner.mutation(ref.start, { brandId: "corvo", key: "voice-jake-personal" })).rejects.toThrow("That voice has already been added.");
-  for (const key of ["voice-corvo-placeholder", "unknown"]) await expect(owner.mutation(ref.start, { brandId: "corvo", key })).rejects.toThrow("That starting voice is not available for this brand.");
+  await expect(owner.mutation(ref.start, { brandId: "corvo", key: "voice-jake-personal" })).rejects.toMatchObject(refused("That voice has already been added."));
+  for (const key of ["voice-corvo-placeholder", "unknown"]) await expect(owner.mutation(ref.start, { brandId: "corvo", key })).rejects.toMatchObject(refused("That starting voice is not available for this brand."));
   vi.stubEnv(setting, JSON.stringify([{ subject: "user_granted", capability: "voice:edit", scope: "personal" }]));
-  await expect(owner.mutation(ref.start, { brandId: "personal", key: "voice-jake-personal" })).rejects.toThrow("That starting voice is not available for this brand.");
-  await expect(owner.mutation(ref.choose, { brandId: "personal", profileId })).rejects.toThrow("This voice belongs to a different brand.");
+  await expect(owner.mutation(ref.start, { brandId: "personal", key: "voice-jake-personal" })).rejects.toMatchObject(refused("That starting voice is not available for this brand."));
+  await expect(owner.mutation(ref.choose, { brandId: "personal", profileId })).rejects.toMatchObject(refused("This voice belongs to a different brand."));
   expect(await t.run(ctx => ctx.db.query("voiceProfiles").collect())).toEqual(snapshot);
 });
 
@@ -125,12 +128,12 @@ it("retains exactly the latest six versions, rejects stale saves and switches th
     expect(await owner.query(ref.version, { profileId, version })).toMatchObject({ version, markdown: `Invented v${version}` });
     expect(JSON.stringify(await other.query(ref.version, { profileId, version }))).not.toContain("Invented");
   }
-  for (const version of [1, 2]) await expect(owner.query(ref.version, { profileId, version })).rejects.toThrow("This version is no longer available.");
+  for (const version of [1, 2]) await expect(owner.query(ref.version, { profileId, version })).rejects.toMatchObject(refused("This version is no longer available."));
   expect(await owner.query(ref.profile, { profileId })).toMatchObject({ version: 8, versions: [3,4,5,6,7,8].map(version => ({ version })) });
   expect(await t.query(ctx => voiceForBrand(ctx, "corvo"))).toMatchObject({ profileId, version: 8, markdown: "Invented v8" });
   const snapshot = await t.run(ctx => ctx.db.query("voiceProfiles").collect());
-  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 7, name: "Stale", markdown: "Stale invented text" })).rejects.toThrow("This voice was changed somewhere else. Reload to see the latest version.");
-  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 8, name: "Second", markdown: "Duplicate invented text" })).rejects.toThrow("A voice with that name already exists for this brand.");
+  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 7, name: "Stale", markdown: "Stale invented text" })).rejects.toMatchObject(refused("This voice was changed somewhere else. Reload to see the latest version."));
+  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 8, name: "Second", markdown: "Duplicate invented text" })).rejects.toMatchObject(refused("A voice with that name already exists for this brand."));
   expect(await t.run(ctx => ctx.db.query("voiceProfiles").collect())).toEqual(snapshot);
   expect((await owner.query(ref.list, { brandId: "corvo" })).filter((p: { chosen: boolean }) => p.chosen)).toHaveLength(1);
 });
@@ -144,7 +147,7 @@ it.each([
   const { t, owner } = await setup();
   const profileId = await owner.mutation(ref.create, { brandId: "corvo", name: "Notes", markdown: "Invented" });
   const before = await t.run(ctx => ctx.db.query("voiceProfiles").collect());
-  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 1, name, markdown })).rejects.toThrow(message);
+  await expect(owner.mutation(ref.save, { profileId, expectedVersion: 1, name, markdown })).rejects.toMatchObject(refused(message));
   expect(await t.run(ctx => ctx.db.query("voiceProfiles").collect())).toEqual(before);
 });
 

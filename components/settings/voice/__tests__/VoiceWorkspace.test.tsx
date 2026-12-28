@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { getFunctionName } from "convex/server";
+import { ConvexError } from "convex/values";
 import { VoiceWorkspace, safeReturnPath } from "../VoiceWorkspace";
 
 const state = vi.hoisted(() => ({
@@ -31,6 +32,9 @@ function withVoice(version = 1, chosen = false) {
   state.rows = [{ profileId: "voice-one", brandId: "corvo", name: "Harbor notes", version, chosen, savedAt: 1797033600000 }];
   state.profile = { ...state.rows[0], markdown: revision(version).markdown, versions: Array.from({length: version}, (_, i) => revision(i + 1)) };
 }
+/** What reaches the browser in production: the text of the error is gone, its data is not. */
+const redacted = <T extends Error>(error: T) => Object.assign(error, { message: "[CONVEX M(voice:saveProfile)] [Request ID: 0a1b2c3d] Server Error\n  Called by client" });
+const refused = (message: string) => redacted(new ConvexError({ code: "FEED_REFUSED", message }));
 function deferred<T>() {
   let resolve!: (value: T) => void;
   return { promise: new Promise<T>((done) => { resolve = done; }), resolve: (value: T) => resolve(value) };
@@ -87,7 +91,7 @@ describe("Voice workspace", () => {
     expect(await screen.findByText("Saved as version 2.")).toBeInTheDocument();
   });
   it("keeps stale unsaved text across live updates until Reload", async () => {
-    withVoice(); state.mutate.mockRejectedValue(new Error("This voice was changed somewhere else. Reload to see the latest version."));
+    withVoice(); state.mutate.mockRejectedValue(refused("This voice was changed somewhere else. Reload to see the latest version."));
     const view = render(<VoiceWorkspace initialBrand="corvo" />); await open();
     fireEvent.click(screen.getByRole("button", {name:"Edit", exact:true}));
     fireEvent.change(screen.getByLabelText("Voice text"), {target:{value:"Unsaved invented text"}});
@@ -99,13 +103,37 @@ describe("Voice workspace", () => {
     expect(screen.getByLabelText("Voice text")).toHaveValue("Invented harbor text 2");
   });
   it("shows server validation next to the field", async () => {
-    withVoice(); state.mutate.mockRejectedValue(new Error("Use 40,000 characters or fewer for this voice."));
+    withVoice(); state.mutate.mockRejectedValue(refused("Use 40,000 characters or fewer for this voice."));
     render(<VoiceWorkspace initialBrand="corvo" />); await open();
     fireEvent.click(screen.getByRole("button", {name:"Edit", exact:true}));
     fireEvent.change(screen.getByLabelText("Voice text"), {target:{value:"changed"}});
     fireEvent.click(screen.getByRole("button", {name:"Save", exact:true}));
     await waitFor(() => expect(screen.getByLabelText("Voice text")).toHaveAttribute("aria-invalid", "true"));
     expect(screen.getByLabelText("Voice text")).toHaveAccessibleDescription("Markdown source. Use 40,000 characters or fewer for this voice.");
+  });
+  it.each([
+    [refused("Use a name of 80 characters or fewer."), "Name", "80 characters or fewer. Use a name of 80 characters or fewer."],
+    [refused("A voice with that name already exists for this brand."), "Name", "80 characters or fewer. A voice with that name already exists for this brand."],
+    [refused("Add some text for this voice."), "Voice text", "Markdown source. Add some text for this voice."],
+  ])("gives the right reason beside its field when the server only sends data: %#", async (error, label, description) => {
+    withVoice(); state.mutate.mockRejectedValue(error);
+    render(<VoiceWorkspace initialBrand="corvo" />); await open();
+    fireEvent.click(screen.getByRole("button", {name:"Edit", exact:true}));
+    fireEvent.change(screen.getByLabelText("Voice text"), {target:{value:"changed"}});
+    fireEvent.click(screen.getByRole("button", {name:"Save", exact:true}));
+    await waitFor(() => expect(screen.getByRole("textbox", {name:label})).toHaveAccessibleDescription(description));
+  });
+  it.each([
+    [refused("This voice belongs to a different brand."), "This voice belongs to a different brand."],
+    [redacted(new ConvexError({ code: "GRANT_REQUIRED", capability: "voice:edit" })), "Changing a voice needs access that is set on the server."],
+    // Nobody wrote these words for the owner, so they are not shown.
+    [redacted(new Error("Voice not found.")), "This change could not be saved. Try again."],
+  ])("says why a voice could not be chosen: %#", async (error, words) => {
+    withVoice(); state.mutate.mockRejectedValue(error);
+    render(<VoiceWorkspace initialBrand="corvo" />); await open();
+    fireEvent.click(screen.getByRole("button", {name:"Use this voice for Corvo Labs"}));
+    expect(await screen.findByText(words)).toBeVisible();
+    expect(screen.queryByText(/Server Error/)).toBeNull();
   });
   it("makes a replacement choice explicit", async () => {
     withVoice(); state.rows.push({ ...state.rows[0], profileId:"voice-two", name:"Meadow notes", chosen:true }); state.mutate.mockResolvedValue(null);

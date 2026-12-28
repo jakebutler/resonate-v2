@@ -7,6 +7,8 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { BRANDS } from "@/lib/domain";
+import { refusalText } from "@/lib/feed/refusal";
+import { staleVoice } from "@/lib/voiceWords";
 import type { BrandId } from "@/convex/campaignAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,11 +31,10 @@ export function safeReturnPath(value?: string) {
 const date = (value: number) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(value);
 type Profile = FunctionReturnType<typeof api.voice.getProfile>;
 type Revision = Profile["versions"][number];
-const staleMessage = "This voice was changed somewhere else. Reload to see the latest version.";
-const serverMessages = [staleMessage, "Give this voice a name.", "Use a name of 80 characters or fewer.", "Add some text for this voice.", "Use 40,000 characters or fewer for this voice.", "A voice with that name already exists for this brand.", "That voice has already been added.", "That starting voice is not available for this brand.", "Voice not found.", "This version is no longer available."];
+/** Production removes the text of any other error, so only what the server says on purpose can be read here. */
 function errorCopy(error: unknown) {
-  const raw = error instanceof Error ? error.message : "";
-  return serverMessages.find(message => raw.includes(message)) ?? "This change could not be saved. Try again.";
+  if ((error as { data?: { code?: string } } | null)?.data?.code === "GRANT_REQUIRED") return "Changing a voice needs access that is set on the server.";
+  return refusalText(error, "This change could not be saved. Try again.");
 }
 function fieldErrors(message: string) {
   return { name: /name/.test(message) ? message : undefined, markdown: /some text|40,000/.test(message) ? message : undefined };
@@ -187,14 +188,14 @@ function VoiceEditor({initial, toComparison, saved, brandId, brandName, chosen, 
   return <Panel ref={panel} title={viewed ? `Version ${viewed.version}` : loaded.name}>
     <div className="space-y-4">
       {success && <Notice tone="success">{success}</Notice>}
-      {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger" action={error === staleMessage ? <Button className={control} onClick={() => onReload()}>Reload</Button> : undefined}>{error}</Notice>}
+      {error && !Object.values(fieldErrors(error)).some(Boolean) && <Notice tone="danger" action={error === staleVoice ? <Button className={control} onClick={() => onReload()}>Reload</Button> : undefined}>{error}</Notice>}
       <EditorFields name={viewed?.name ?? name} markdown={viewed?.markdown ?? markdown} readOnly={!editing || busy || Boolean(viewed)} error={error} onName={value => {setName(value); onDirty(value !== loaded.name || markdown !== loaded.markdown);}} onMarkdown={value => {setMarkdown(value); onDirty(name !== loaded.name || value !== loaded.markdown);}} />
       <div className="flex flex-wrap gap-2">
         {viewed ? <><Button className={control} disabled={busy} onClick={() => void save(viewed)}>Restore this version</Button><Button className={control} variant="secondary" disabled={busy} onClick={() => setViewed(null)}>Back to current version</Button></> : editing ? <><Button className={control} disabled={!changed || busy} onClick={() => void save()}>Save</Button><Button className={control} variant="secondary" disabled={busy} onClick={cancel}>Cancel</Button></> : <Button className={control} variant="secondary" disabled={busy} onClick={() => {setEditing(true); setSuccess("");}}>Edit</Button>}
         {!viewed && chosen?.profileId !== loaded.profileId && <Button className={control} disabled={busy || editing} onClick={() => void choose()}>Use this voice for {brandName}{chosen ? ` instead of ${chosen.name}` : ""}</Button>}
       </div>
       {initial.version > loaded.version && !busy
-        ? !viewed && !editing && <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleMessage}</Notice>
+        ? !viewed && !editing && <Notice tone="attention" action={<Button className={control} variant="secondary" onClick={() => onReload()}>Reload</Button>}>{staleVoice}</Notice>
         // Out of sight, so that what was ticked is still there afterwards.
         : <div hidden={Boolean(viewed) || editing}><VoiceComparison key={loaded.version} profileId={loaded.profileId} version={loaded.version} onSaved={onReload} onBusy={(value) => {setBusy(value); onBusy(value);}} /></div>}
       <section aria-label="Versions" className="space-y-3"><h3 className="text-rs-lg font-semibold">Versions</h3><List>{[...loaded.versions].reverse().map(revision => <ListRow key={revision.version} title={`Version ${revision.version}`} secondary={`Saved ${date(revision.savedAt)}`} trailing={<Button className={control} variant="secondary" aria-label={`View version ${revision.version}`} disabled={busy || editing} onClick={() => setViewed(revision)}>View</Button>} />)}</List></section>
