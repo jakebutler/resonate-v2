@@ -174,8 +174,10 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
     const { missed } = entries.get(id)!.post;
     return status === "missed" && missed?.inArchive === true && missed.at === wentWrongAt(entries.get(id)!);
   };
-  const problems = problemsOf(page, sends).map(({ id, ...problem }) =>
-    ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || passedAway({ id, ...problem }) }));
+  const problems = problemsOf(page, sends).map(({ id, ...problem }) => (passedAway({ id, ...problem })
+    // Nobody was told, so it is not kept as if they were: noon and the end of that day have the same key.
+    ? { ...problem, key: `${problem.key}:away`, told: true }
+    : { ...problem, told: told.has(problem.key) || known({ id, ...problem }) }));
   const monday = mondayDue(alerts, page.now);
   const found = {
     at: page.now, name, waiting: page.answer.counts.waiting, // Without a rhythm, only the browser knows which day it is there.

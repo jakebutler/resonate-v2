@@ -537,6 +537,31 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Still open” missed its date"]);
   });
 
+  it("tells about the end of a day, also when its noon was the time that passed in the archive", async () => {
+    for (const away of [true, false]) {
+      const f = await setup();
+      const postId = await f.add("Noon", "2026-03-05", { time: "12:00" });
+      const other = await f.add("Set back by hand", "2026-03-20");
+      vi.setSystemTime(la("2026-03-05", "11:55"));
+      if (away) await f.user.mutation(api.postArchive.archive, { postId });
+      vi.setSystemTime(la("2026-03-05", "12:05"));
+      if (away) await f.user.mutation(api.postArchive.restore, { postId });
+      await f.run(la("2026-03-05", "12:25"));
+      expect(f.sent.map((mail) => mail.subject)).toEqual(away ? [] : ["“Noon” missed its date"]);
+      const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
+      await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-05", expectedSaveVersion: saveVersion });
+      await f.run(la("2026-03-06", "00:25"));
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: postId, status: "missed", noTime: true }, { id: other }]);
+      expect(f.sent.map((mail) => mail.subject)).toEqual(["“Noon” missed its date"]);
+      // A date that is set in the past by hand is told, wherever the post was before.
+      const { saveVersion: next } = await f.user.query(api.publishing.getPostById, { postId: other });
+      await f.user.mutation(api.publishing.reschedule, { postId: other, scheduledDate: "2026-03-05", scheduledTime: "08:00", expectedSaveVersion: next });
+      await f.run(la("2026-03-07", "00:25"));
+      expect(f.sent.at(-1)!.subject).toBe("“Set back by hand” missed its date");
+      vi.setSystemTime(NOW);
+    }
+  });
+
   it("knows about every time it was away, also when no look came in between", async () => {
     const f = await setup();
     const alone = await f.add("Alone", "2026-03-05");
