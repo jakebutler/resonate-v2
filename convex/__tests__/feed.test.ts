@@ -688,6 +688,19 @@ describe("a date close to another post about the article", () => {
       expect(await remark(f, postId, "2026-03-12")).toMatch(/You can keep/);
     }
   });
+  it("says nothing about a post that is out, also when its saved date is still ahead", async () => {
+    const f = await setup();
+    const article = await f.article("tides");
+    const text = "Why the harbor floods every spring, in five numbers. https://example.com/tides";
+    const postId = await f.add({ content: text, day: "2026-03-03", article });
+    const url = "https://www.linkedin.com/feed/update/urn:li:share:7100000000000000001";
+    await f.mark(postId, { at: NOW - 60_000, url });
+    await f.importPosts({ providerPostId: "one", text, sentAt: NOW - 60_000, url });
+    expect((await f.detail(postId))!.tooClose).toBeNull();
+    expect(await remark(f, postId, "2026-03-03")).toBeNull();
+    // It does count for the next post about the article.
+    expect(await remark(f, await f.add({ article }), "2026-03-03")).toMatch(/You can keep/);
+  });
   it("is nobody else's to ask", async () => {
     const f = await setup();
     const postId = await f.add();

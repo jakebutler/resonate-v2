@@ -382,6 +382,9 @@ export async function remarkOnDate(ctx: Reader, userId: string, post: Post, { at
   const articles = [...new Set([...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned, ...library.articlesFor(links)])];
   if (!articles.length) return null;
   const feed = await loadFeed(ctx, userId, post.brandId, timezone, { library, about: articles, also: post._id });
+  // As in the panel: a post that is out can have no other date, and would be compared with itself.
+  const entry = feed.entries.find((entry) => entry.post._id === post._id);
+  if (!entry || dateHold(entry)) return null;
   const close = tooClose(feed, { post, articles }, at, await promotionsNear(ctx, feed, post, articles));
   return close && `${closeWords(close, feed.cadence.timezone)} ${keepWords}`;
 }
