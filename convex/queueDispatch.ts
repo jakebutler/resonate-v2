@@ -1,7 +1,6 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { scheduleToUtcIso } from "../lib/schedules";
-import { serverRoute } from "./bufferDestinations";
 import { queueCapacity } from "./queuePlanning";
 import { destinationIdentity } from "../lib/bufferContracts";
 import {
@@ -21,7 +20,6 @@ export async function sha256(value: string) {
     b.toString(16).padStart(2, "0"),
   ).join("");
 }
-export { priorBufferAttempts, priorDispatchHold } from "./bufferAttempts";
 const FULL = "Queue capacity is full or retained for launch reservations.";
 
 /**
@@ -31,10 +29,8 @@ const FULL = "Queue capacity is full or retained for launch reservations.";
 export async function dispatchCapacity(
   ctx: QueryCtx | MutationCtx,
   post: Doc<"v2Posts">,
-  sharedCapacity?: Awaited<ReturnType<typeof queueCapacity>>,
 ) {
-  const capacity = sharedCapacity && serverRoute(post).kind === "brand-route"
-    ? sharedCapacity : await queueCapacity(ctx, post);
+  const capacity = await queueCapacity(ctx, post);
   const own = capacity.reservations.find(
     (r) =>
       r.postId === post._id &&

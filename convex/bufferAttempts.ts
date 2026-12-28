@@ -13,9 +13,6 @@ export async function priorBufferAttempts(ctx: QueryCtx | MutationCtx, postId: I
     overflow: rows.length > 100,
   };
 }
-export async function priorDispatchHold(ctx: QueryCtx | MutationCtx, postId: Id<"v2Posts">) {
-  return dispatchHistoryHold(await priorBufferAttempts(ctx, postId));
-}
 
 type AttemptHistory = Awaited<ReturnType<typeof priorBufferAttempts>>;
 function dispatchHistoryHold({ rows, overflow }: AttemptHistory) {

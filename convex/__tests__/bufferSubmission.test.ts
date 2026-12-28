@@ -4,6 +4,7 @@ import { getFunctionName } from "convex/server";
 import schema from "../schema";
 import { api, internal } from "../_generated/api";
 import { executeBufferSubmit } from "../bufferLive";
+import { dispatchCapacity } from "../queueDispatch";
 import { queueCapacity } from "../queuePlanning";
 import { reservePlace, seedCapacity } from "../../test-support/queueCapacityFixture";
 import { destinationIdentity } from "../../lib/bufferContracts";
@@ -790,15 +791,23 @@ it("rejects rescheduling after a pending dispatch without changing dates or appr
 });
 
 it.each([
-  { scheduledDate: "2000-01-01", scheduledTime: "09:00", timezone: "UTC" },
-  { scheduledDate: "2030-02-30", scheduledTime: "09:00", timezone: "UTC" },
-  { scheduledDate: "2030-10-07", scheduledTime: "09:00", timezone: "Bad/Zone" },
-])(
-  "holds an invalid or expired exact schedule with no daily limit (%j)",
-  async (schedule) => {
+  [/has passed/, { scheduledDate: "2000-01-01", scheduledTime: "09:00", timezone: "UTC" }],
+  [/Invalid calendar date/, { scheduledDate: "2030-02-30", scheduledTime: "09:00", timezone: "UTC" }],
+  [/Invalid calendar date/, { scheduledDate: "2030-10-07", scheduledTime: "09:00", timezone: "Bad/Zone" }],
+] as const)(
+  "holds an invalid or expired exact schedule with no daily limit: %s",
+  async (reason, schedule) => {
     const f = await fixture(1);
-    await f.t.run((ctx) => ctx.db.patch(f.posts[0], schedule));
+    gates();
+    const p = provider();
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(f.posts[0], schedule);
+      for (const intent of await ctx.db.query("v2PublishingIntents").collect())
+        if (intent.postId === f.posts[0]) await ctx.db.patch(intent._id, schedule);
+    });
+    expect(await f.t.run(async (ctx) => (await dispatchCapacity(ctx, (await ctx.db.get(f.posts[0]))!)).reason)).toMatch(reason);
     expect(await f.submit(f.posts[0])).toMatchObject({ submitted: false });
+    expect(p.fetch).not.toHaveBeenCalled();
     expect(
       await f.t.run((ctx) => ctx.db.query("v2PublishAttempts").collect()),
     ).toHaveLength(0);
