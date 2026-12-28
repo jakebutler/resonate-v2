@@ -325,10 +325,10 @@ describe("explicit reviewed queue execution", () => {
         ? Response.json(answered(await response.json()), { status }) : response;
     });
     const [first, second] = f.posts.slice(2);
-    await f.user.action(api.bufferLive.submit, { postId: first });
+    await f.user.action(internal.bufferLive.submit, { postId: first });
     expect(p.creates()).toBe(1);
     // Neither the same post nor another one with the same words goes out again.
-    await f.user.action(api.bufferLive.submit, { postId: first }).catch(() => null);
+    await f.user.action(internal.bufferLive.submit, { postId: first }).catch(() => null);
     expect(p.creates()).toBe(1);
     const read = (postId: typeof first) => f.t.run(async (ctx) => (await ctx.db.get(postId))!);
     await f.t.run(async (ctx) => ctx.db.patch(second, { content: (await ctx.db.get(first))!.content }));
@@ -337,7 +337,7 @@ describe("explicit reviewed queue execution", () => {
       postId: second, expectedVersion: socialReleaseVersion(await read(second)), identity: destinationIdentity(f.destination),
     });
     expect((await f.user.query(api.feed.detail, { id: second }))!.question).toMatchObject({ coming: true });
-    expect(await f.user.action(api.bufferLive.submit, { postId: second })).toMatchObject({ submitted: false, reason: expect.stringMatching(/already out or on its way/) });
+    expect(await f.user.action(internal.bufferLive.submit, { postId: second })).toMatchObject({ submitted: false, reason: expect.stringMatching(/already out or on its way/) });
     expect(p.creates()).toBe(1);
   });
   it("gives no place in the queue to a post that was published by hand", async () => {
@@ -640,7 +640,7 @@ describe("explicit reviewed queue execution", () => {
       postId: f.posts[2],
       approvalState: "approved",
     });
-    await f.user.action(api.bufferLive.submit, {
+    await f.user.action(internal.bufferLive.submit, {
       postId: f.posts[2],
       retry: true,
     });
@@ -695,7 +695,7 @@ describe("explicit reviewed queue execution", () => {
       status: "uncertain",
       providerPostId: "external-fixture-1",
     });
-    await f.user.action(api.bufferLive.submit, { postId: f.posts[2] });
+    await f.user.action(internal.bufferLive.submit, { postId: f.posts[2] });
     expect(p.creates()).toBe(1);
     const restored = await f.t.query(internal.bufferDelivery.refreshContext, {
       postId: f.posts[2],

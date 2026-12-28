@@ -184,7 +184,7 @@ it("only Schedule review can upload or claim, including Queue and explicit retry
   const f = await fixture();
   const { postId, brandId, userId } = f;
   for (const retry of [true, false]) {
-    const result = await f.user.action(api.bufferLive.submit, {
+    const result = await f.user.action(internal.bufferLive.submit, {
       postId,
       retry,
     });
@@ -387,7 +387,7 @@ it("never repeats an uncertain create after a lost reply", async () => {
   f.service.create = new Error("lost");
   expect((await f.send()).outcome).toBe("unknown");
   await f.send();
-  await f.user.action(api.bufferLive.submit, { postId: f.postId, retry: true });
+  await f.user.action(internal.bufferLive.submit, { postId: f.postId, retry: true });
   expect(f.service.creates).toHaveLength(1);
   expect((await f.state()).claims[0].status).toBe("uncertain");
 });

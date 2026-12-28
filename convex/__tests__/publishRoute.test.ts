@@ -118,7 +118,7 @@ it("refuses account sends and planning before attempts, audits, reviews or reser
   const before = await snapshot();
   const reason = expect.stringMatching(/accounts are not ready/i);
   expect(await t.mutation(internal.publishing.claimBufferSubmission, { postId, userId })).toMatchObject({ eligible: false, reason });
-  expect(await user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason });
+  expect(await user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason });
   expect(await user.mutation(api.publishing.submitMockProvider, { postId })).toMatchObject({ submitted: false, reason });
   expect((await user.query(api.queuePlanning.plan, { brandId })).candidates).toMatchObject([{ eligible: false, hold: reason }]);
   await expect(user.mutation(api.queuePlanning.reserve, { postId, seriesId })).rejects.toThrow(/accounts are not ready/i);

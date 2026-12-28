@@ -1,4 +1,5 @@
 import { attachSequencePart } from "../series";
+import { submit } from "../bufferLive";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import { lastingParts } from "../publishReview";
@@ -119,9 +120,13 @@ it.each(["text", "hashtags"])("does not send from a review of before an edit of 
   expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: ["approval"] });
   // Nor from the older review of the account alone.
   await approve();
-  expect(await f.user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(await f.user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
   expect(f.service.creates).toEqual([]);
   expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+});
+
+it("lets nobody from outside send a post that was not reviewed as a whole", () => {
+  expect(submit).toMatchObject({ isInternal: true });
 });
 
 it("does not send from an account review of before an approval was withdrawn", async () => {
@@ -132,7 +137,7 @@ it("does not send from an account review of before an approval was withdrawn", a
   await f.user.mutation(api.bufferDestinations.pin, { postId, expectedVersion: socialReleaseVersion((await f.state()).post), identity: destinationIdentity(destination) });
   await approval("unapproved");
   await approval("approved");
-  expect(await f.user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(await f.user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
   expect(f.service.creates).toEqual([]);
 });
 
@@ -414,7 +419,7 @@ it("refuses archived posts before a provider call and allows a fresh review afte
   await user.mutation(api.series.archive, {seriesId});
   const before = await f.state();
   expect(await f.confirm()).toMatchObject({outcome:"refused", sentence:expect.stringMatching(/series is archived/i)});
-  expect(await user.action(api.bufferLive.submit, {postId})).toMatchObject({submitted:false, reason:expect.stringMatching(/series is archived/i)});
+  expect(await user.action(internal.bufferLive.submit, {postId})).toMatchObject({submitted:false, reason:expect.stringMatching(/series is archived/i)});
   expect((await f.read()).ready).toBe(false);
   expect(f.fetch).not.toHaveBeenCalled();
   expect(await f.state()).toStrictEqual(before);

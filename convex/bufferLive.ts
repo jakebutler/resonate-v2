@@ -285,7 +285,11 @@ export const confirmAndSchedule = action({
   },
 });
 
-export const submit = action({
+/**
+ * The way to send from before a post was reviewed as a whole. It only asks for
+ * a review of the account, so nobody can call it from outside. No screen does.
+ */
+export const submit = internalAction({
   args: { postId: v.id("v2Posts"), retry: v.optional(v.boolean()) },
   returns: v.object({
     submitted: v.boolean(),
