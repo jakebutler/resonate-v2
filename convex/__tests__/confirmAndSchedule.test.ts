@@ -1,6 +1,8 @@
 import { attachSequencePart } from "../series";
+import { confirmAndSchedule, queueSelected, submit } from "../bufferLive";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
+import { lastingParts } from "../publishReview";
 import { destinationIdentity } from "../../lib/bufferContracts";
 import { postScheduleVersion, socialReleaseVersion } from "../../lib/socialPayload";
 import { seedCapacity } from "../../test-support/queueCapacityFixture";
@@ -21,6 +23,7 @@ it.each([
   "evidence",
   "post",
   "attempt",
+  "approval",
 ])(
   "rejects a stale %s without changing approval, review, schedule, attempts, claims or audit",
   async (field) => {
@@ -59,6 +62,12 @@ it.each([
       case "attempt":
         await t.mutation(internal.publishing.claimBufferSubmission, { userId, postId, reviewed });
         break;
+      case "approval":
+        // Read while it was approved, and unapproved in another tab after that.
+        await f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
+        reviewed = (await f.read()).reviewed!;
+        await f.user.mutation(api.publishing.setApproval, { postId, approvalState: "unapproved" });
+        break;
     }
     const before = await f.state();
     const result = await f.confirm(reviewed);
@@ -74,6 +83,76 @@ it.each([
     expect(f.fetch).not.toHaveBeenCalled();
   },
 );
+
+it("sends one that was unapproved once it is reviewed again, and one that was only approved in the meantime", async () => {
+  const f = await confirmFixture();
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState });
+  await approval("approved");
+  // Approving is no reason to ask again: it is what the button does as well.
+  expect((await f.read()).reviewed).toBe(f.reviewed);
+  await approval("unapproved");
+  expect((await f.confirm()).outcome).toBe("stale-review");
+  // Approving it again does not bring back a review from before.
+  await approval("approved");
+  expect((await f.confirm()).outcome).toBe("stale-review");
+  await approval("unapproved");
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+  expect((await f.state()).post.approvalState).toBe("approved");
+  expect(f.service.creates).toHaveLength(1);
+});
+
+it.each(["text", "hashtags"])("does not send from a review of before an edit of the %s that ended the approval, also when it is undone", async (field) => {
+  const f = await confirmFixture();
+  const { postId, destination } = f;
+  const post = async () => (await f.state()).post;
+  const approve = () => f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
+  await approve();
+  await f.user.mutation(api.bufferDestinations.pin, { postId, expectedVersion: socialReleaseVersion(await post()), identity: destinationIdentity(destination) });
+  const reviewed = (await f.read()).reviewed!;
+  const { content, platformSettings } = await post();
+  for (const back of [false, true]) {
+    const { saveVersion } = (await f.user.query(api.publishing.getCalendarItem, { postId }))!;
+    const save = { postId, expectedSaveVersion: saveVersion, acknowledgeApprovalReset: true };
+    if (field === "text") await f.user.mutation(api.publishing.updateContent, { ...save, content: back ? content : "Other words" });
+    else await f.user.mutation(api.publishing.updatePlatformSettings, { ...save, platformSettings: back ? platformSettings! : { hashtags: ["Other"] } });
+  }
+  expect(await post()).toMatchObject({ content, platformSettings, approvalState: "unapproved" });
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: ["approval"] });
+  // Nor from the older review of the account alone.
+  await approve();
+  expect(await f.user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(f.service.creates).toEqual([]);
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+});
+
+it("lets nobody from outside send a post that was not reviewed as a whole", () => {
+  for (const old of [submit, queueSelected]) expect(Reflect.get(old, "isInternal")).toBe(true);
+  expect(Reflect.get(confirmAndSchedule, "isInternal")).toBeUndefined();
+});
+
+it("does not send from an account review of before an approval was withdrawn", async () => {
+  const f = await confirmFixture();
+  const { postId, destination } = f;
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId, approvalState });
+  await approval("approved");
+  await f.user.mutation(api.bufferDestinations.pin, { postId, expectedVersion: socialReleaseVersion((await f.state()).post), identity: destinationIdentity(destination) });
+  await approval("unapproved");
+  await approval("approved");
+  expect(await f.user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(/review/i) });
+  expect(f.service.creates).toEqual([]);
+});
+
+it("asks again for a review from before withdrawn approvals were kept, but keeps what was confirmed then", async () => {
+  const f = await confirmFixture();
+  const { approval, ...before } = JSON.parse(f.reviewed);
+  expect(approval).toBeTruthy();
+  const reviewed = JSON.stringify(before);
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: ["approval"] });
+  expect(f.fetch).not.toHaveBeenCalled();
+  // A standing confirmation is about the post itself, and ends with the approval in another way.
+  expect(lastingParts(reviewed)).toBe(lastingParts(f.reviewed));
+  expect((await f.confirm()).outcome).toBe("scheduled");
+});
 
 it.each(["viewer", "capacity", "wait", "switch", "key", "validation"])(
   "refuses %s before writing anything",
@@ -341,7 +420,7 @@ it("refuses archived posts before a provider call and allows a fresh review afte
   await user.mutation(api.series.archive, {seriesId});
   const before = await f.state();
   expect(await f.confirm()).toMatchObject({outcome:"refused", sentence:expect.stringMatching(/series is archived/i)});
-  expect(await user.action(api.bufferLive.submit, {postId})).toMatchObject({submitted:false, reason:expect.stringMatching(/series is archived/i)});
+  expect(await user.action(internal.bufferLive.submit, {postId})).toMatchObject({submitted:false, reason:expect.stringMatching(/series is archived/i)});
   expect((await f.read()).ready).toBe(false);
   expect(f.fetch).not.toHaveBeenCalled();
   expect(await f.state()).toStrictEqual(before);

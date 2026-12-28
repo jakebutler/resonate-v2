@@ -82,7 +82,7 @@ async function fixture(futureAccount = false) {
   }));
   const refusedThenRecover = async () => {
     const count = fetch.mock.calls.length;
-    expect(await user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false });
+    expect(await user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false });
     expect(fetch).toHaveBeenCalledTimes(count);
     expect((await evidence()).attempts).toEqual([]);
     serve(...success);
@@ -204,7 +204,7 @@ it.each(["account", "capacity"])("an interrupted %s refresh is blocked before I/
   await vi.waitFor(() => expect(f.fetch).toHaveBeenCalledOnce());
   try {
     expect((await f.read()).ready).toBe(false);
-    expect((await f.user.action(api.bufferLive.submit, { postId: f.postId })).submitted).toBe(false);
+    expect((await f.user.action(internal.bufferLive.submit, { postId: f.postId })).submitted).toBe(false);
     await refresh();
     f.serve(channels, org, queue);
   } finally {

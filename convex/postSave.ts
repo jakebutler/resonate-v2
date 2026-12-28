@@ -68,6 +68,15 @@ export function assertApprovalReset(
     throw new ConvexError({ code: "SAVE_NEEDS_ACKNOWLEDGEMENT", message: "Confirm that this edit will clear approval." });
 }
 
+/**
+ * What is saved when a change ends an approval. Every review from before ends
+ * with it, also the one of the account, even if the change is undone later.
+ */
+export const approvalCleared = (post: Pick<Doc<"v2Posts">, "approvalState">, now: number) => ({
+  approvalState: "unapproved" as const,
+  ...(post.approvalState === "approved" ? { approvalWithdrawnAt: now, destinationReview: undefined } : {}),
+});
+
 export function unchanged(
   post: Doc<"v2Posts">,
   intent: Doc<"v2PublishingIntents"> | null,

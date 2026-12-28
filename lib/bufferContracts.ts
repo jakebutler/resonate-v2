@@ -23,20 +23,27 @@ const HOUR = 3_600_000;
 /**
  * When the hourly check asks Buffer about a post: first, after the others, or
  * not at all. One that waits only changes when its time comes. Asking about ten
- * of them every hour would use more than twice the requests of a month.
+ * of them every hour would use more than twice the requests of a month. One that
+ * was taken back is asked about every hour for a day: some never settle, and
+ * those would use up the requests of all the others.
  */
 export function askTurn(
-  state: { status: string; dueAt?: string; lastCheckedAt?: number },
+  state: { status: string; dueAt?: string; lastCheckedAt?: number; lastReadError?: string; cancelRequestedAt?: number },
   /** Its last send: when that was, and for when. */
   send: { at: number; dueAt: number | null } | null,
   now: number,
 ): "first" | "later" | null {
   const last = state.lastCheckedAt ?? 0;
-  if (state.status.startsWith("cancel")) return "first";
-  const due = state.dueAt ? Date.parse(state.dueAt) : (send?.dueAt ?? NaN);
+  // Settled from what is saved, without asking Buffer.
+  if (state.status === "cancel-intent-recorded") return "first";
+  if (state.status === "cancel-requested" && now - (state.cancelRequestedAt ?? now) < 24 * HOUR) return "first";
+  const read = state.dueAt ? Date.parse(state.dueAt) : NaN;
+  const due = Number.isNaN(read) ? (send?.dueAt ?? NaN) : read;
   // Its time, and for one that is not just waiting, the moment it was sent.
   const changes = state.status === "queued" || !send ? [due] : [due, send.at];
-  if (changes.some((at) => at <= now && last < at + 6 * HOUR)) return "first";
+  // A read that failed is no answer, so it goes on for a while longer.
+  const until = (state.lastReadError ? 12 : 6) * HOUR;
+  if (changes.some((at) => at <= now && last < at + until)) return "first";
   return now - last >= 23 * HOUR ? "later" : null;
 }
 export const TERMINAL_BUFFER_STATES=["published","cancelled","removed"] as const;

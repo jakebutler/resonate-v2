@@ -9,6 +9,7 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import { getOwnedPost, requireMediaUserId } from "./ownedPost";
 import {
+  approvalCleared,
   assertCurrentSave,
   assertPostTransition,
   assertApprovalReset,
@@ -55,7 +56,7 @@ async function changed(
     now = Date.now();
   await ctx.db.patch(post._id, {
     mediaVersion: postMediaVersion(rows),
-    approvalState: "unapproved",
+    ...approvalCleared(post, now),
     status: "draft",
     updatedAt: now,
     ...(post.sourceSlotId ? { editedAt: now } : {}),

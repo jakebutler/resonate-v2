@@ -1,5 +1,5 @@
 import { requireActivePost, archiveVisibility } from "./seriesArchive";
-import { assertPostTransition, latestSaveVersion } from "./postSave";
+import { approvalCleared, assertPostTransition, latestSaveVersion } from "./postSave";
 import { providerScheduleHold } from "./bufferAttempts";
 import { articleArtifactVersion, articlePublicationSourceVersion } from "../lib/articleContracts";
 import { articleBrands } from "../lib/feed/accounts";
@@ -392,7 +392,7 @@ export const applyLink = mutation({
       destinationReview: undefined,
       ...(changed
         ? {
-            approvalState: "unapproved" as const,
+            ...approvalCleared(post, Date.now()),
             contentFingerprint: fingerprint,
             updatedAt: Date.now(),
           }

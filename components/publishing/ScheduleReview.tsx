@@ -39,7 +39,7 @@ export type ScheduleReviewProps = {
 
 const unknownSentence = "We could not confirm this went out. Check the account before trying again.";
 const unavailableSentence = "We could not check this post. Check again before scheduling.";
-const changeNames: Record<string, string> = { post: "post", text: "text", media: "media", hashtags: "hashtags", firstComment: "first comment", time: "time", timezone: "timezone", account: "account", evidence: "checks", attempt: "earlier send" };
+const changeNames: Record<string, string> = { post: "post", text: "text", media: "media", hashtags: "hashtags", firstComment: "first comment", time: "time", timezone: "timezone", account: "account", evidence: "checks", attempt: "earlier send", approval: "approval" };
 const unknownChecks: Record<string, string> = { account: "the account", "first-comment": "first-comment support", "earlier-send": "the earlier send", "service-wait": "when Buffer can be checked again", article: "the article", access: "your access" };
 const fixNames: Record<string, string> = {
   "bufferLive.refreshPostDestination": "Check account",

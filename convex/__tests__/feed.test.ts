@@ -1160,8 +1160,8 @@ describe("posted by hand", () => {
     const packet = async (postId: Id<"v2Posts">) => f.t.run(async (ctx) => (await reviewRow(ctx, (await ctx.db.get(postId))!)).reviewVersion);
     const calendar = (postId: Id<"v2Posts">) => f.user.query(api.publishing.getCalendarItem, { postId });
     const clean = await packet(twin);
-    // Reviews saved before posts could be marked have these six parts, and must stay valid.
-    expect(JSON.parse(clean)).toHaveLength(6);
+    // The review of a post that was never marked has these seven parts, and a mark on another post adds none.
+    expect(JSON.parse(clean)).toHaveLength(7);
     await f.mark(out, { at: NOW - 3 * DAY, url: share(1) });
     expect(await packet(twin)).toBe(clean);
     await f.mark(twin, { publishedId: (await f.detail(twin))!.question!.id });

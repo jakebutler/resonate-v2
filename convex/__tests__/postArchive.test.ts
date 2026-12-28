@@ -134,7 +134,7 @@ describe("archiving one post", () => {
       accept: () => f.user.mutation(api.feed.acceptDates, { brandId, timezone: zone, moves: [{ postId, scheduledDate: "2026-03-20", scheduledTime: "09:00", expectedVersion: version! }] }),
       mark: () => f.user.mutation(api.feed.markPosted, { postId, seen: seen!, at: NOW - 1000 }),
     })) await expect(action(), name).rejects.toEqual(refusal(alone));
-    expect(await f.user.action(api.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(alone) });
+    expect(await f.user.action(internal.bufferLive.submit, { postId })).toMatchObject({ submitted: false, reason: expect.stringMatching(alone) });
     expect(await f.user.action(api.bufferLive.confirmAndSchedule, { postId, reviewed: "old" })).toMatchObject({ outcome: "refused", sentence: expect.stringMatching(alone) });
     for (const reviewed of [undefined, "old"])
       expect(await f.t.mutation(internal.publishing.claimBufferSubmission, { postId, userId: "owner", reviewed })).toMatchObject({ eligible: false, reason: expect.stringMatching(alone) });

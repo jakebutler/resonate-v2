@@ -185,7 +185,7 @@ it.each([
       scheduledDate: "2030-10-07",
     });
     expect(
-      await user.action(api.bufferLive.submit, {
+      await user.action(internal.bufferLive.submit, {
         postId,
         retry: kind === "retry",
       }),
@@ -220,7 +220,7 @@ it.each([
         return false;
       },
     );
-  expect((await user.action(api.bufferLive.submit, { postId })).submitted).toBe(
+  expect((await user.action(internal.bufferLive.submit, { postId })).submitted).toBe(
     approved,
   );
 });
@@ -232,7 +232,7 @@ it.each(["pending", "success"] as const)(
     await attempt(status);
     const before = await state();
     expect(
-      (await user.action(api.bufferLive.submit, { postId })).reason,
+      (await user.action(internal.bufferLive.submit, { postId })).reason,
     ).toMatch(status === "pending" ? /pending/ : /receipt/);
     expect(await state()).toEqual(before);
     expect(submit).not.toHaveBeenCalled();
@@ -245,7 +245,7 @@ it("checks only sent text and delivers the assembled body and comment", async ()
     tags: ["plants"],
     comment: "  Read more  ",
   });
-  expect((await user.action(api.bufferLive.submit, { postId })).submitted).toBe(
+  expect((await user.action(internal.bufferLive.submit, { postId })).submitted).toBe(
     true,
   );
   expect(submit.mock.calls[0][0]).toMatchObject({
@@ -268,9 +268,9 @@ it("holds the affected row and queues both clean rows on their own review", asyn
   });
   const ready = rows.filter((r) => r.status === "ready").map((r) => r.postId);
   expect(ready).toEqual([a.postId, c.postId]);
-  await user.action(api.bufferLive.queueSelected, { reviewId });
+  await user.action(internal.bufferLive.queueSelected, { reviewId });
   expect(submit).not.toHaveBeenCalled();
-  await user.action(api.bufferLive.queueSelected, {
+  await user.action(internal.bufferLive.queueSelected, {
     reviewId: await prepare(ready),
   });
   expect(submit.mock.calls.map(([s]) => s.postId)).toEqual(ready);
@@ -283,11 +283,11 @@ it("keeps the account review ahead of findings and checks findings before capaci
     for (const row of await ctx.db.query("queueObservations").collect())
       await ctx.db.delete(row._id);
   });
-  expect((await user.action(api.bufferLive.submit, { postId })).reason).toBe(
+  expect((await user.action(internal.bufferLive.submit, { postId })).reason).toBe(
     note,
   );
   await t.run((ctx) => ctx.db.patch(postId, { destinationReview: undefined }));
-  expect((await user.action(api.bufferLive.submit, { postId })).reason).toMatch(
+  expect((await user.action(internal.bufferLive.submit, { postId })).reason).toMatch(
     /Review/,
   );
   expect(submit).not.toHaveBeenCalled();

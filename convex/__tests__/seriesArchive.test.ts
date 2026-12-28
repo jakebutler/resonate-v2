@@ -267,7 +267,7 @@ it("guards existing reviews, queue release, publication, placement and editing, 
       }),
   ])
     await expect(action()).rejects.toThrow(archived);
-  expect(await user.action(api.bufferLive.submit, { postId })).toMatchObject({
+  expect(await user.action(internal.bufferLive.submit, { postId })).toMatchObject({
     submitted: false,
     reason: expect.stringMatching(archived),
   });

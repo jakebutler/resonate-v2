@@ -14,7 +14,7 @@ import { bufferLiveRefusal, bufferWaitUntil } from "./bufferLiveChecks";
 import { bufferReceiptValidator, dispatchProofValidator, reviewedOutcomeValidator, reviewedResult } from "./reviewedDispatch";
 import { latestIntent, refuseUnplaced, UNPLACED_MESSAGE } from "./intentPlacement";
 import { postSaveVersion } from "../lib/postVersion";
-import { assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
+import { approvalCleared, assertCurrentSave, assertPostTransition, editorialSaveArgs, latestSaveVersion, saved, saveResult, unchanged } from "./postSave";
 import { assertPublishable } from "@/lib/publishableText";
 import {postScheduleVersion} from "../lib/socialPayload";
 import { isProductionConvexDeployment } from "../lib/convexDeployment";
@@ -1137,6 +1137,8 @@ export async function applyEditorialApproval(ctx: MutationCtx, userId: string, p
       status: nextStatus,
       contentFingerprint: fingerprint,
       approvedMediaVersion,
+      // Stays when it is approved again, so that a review from before this never sends it.
+      ...(approvalState === "approved" ? {} : { approvalWithdrawnAt: now, destinationReview: undefined }),
       updatedAt: now,
     });
     await ctx.db.patch(intent._id, {
@@ -1410,7 +1412,7 @@ export const updateContent = mutation({
       content,
       linkedinFirstComment,
       ...(post.sourceSlotId ? { editedAt: now } : {}),
-      approvalState: "unapproved",
+      ...approvalCleared(post, now),
       status: "draft",
       contentFingerprint: contentFingerprint(title, content, linkedinFirstComment),
       updatedAt: now,
@@ -1445,7 +1447,7 @@ export const updatePlatformSettings = mutation({
     if (entries(args.platformSettings) === entries(post.platformSettings ?? {})) return unchanged(post, intent);
     await assertCurrentSave(ctx, post, intent, args);
     const now = Date.now();
-    await ctx.db.patch(args.postId, { platformSettings: args.platformSettings, approvalState: "unapproved", status: "draft", updatedAt: now });
+    await ctx.db.patch(args.postId, { platformSettings: args.platformSettings, ...approvalCleared(post, now), status: "draft", updatedAt: now });
     await ctx.db.patch(intent._id, { approvalState: "unapproved", updatedAt: now });
     await audit(ctx, { userId, brandId: post.brandId, postId: args.postId, intentId: intent._id, action: "post.platform_settings_change", summary: "Platform settings change cleared approval.", metadata: { channelId: post.channelId } });
     return saved(ctx, post);
@@ -2513,7 +2515,7 @@ export const claimBufferSubmission = internalMutation({
         Date.now() - review.createdAt > 300000 ||
         reviewRow.status !== "ready" ||
         Boolean(reviewRow.retry) !== Boolean(args.retry) ||
-        reviewRow.reviewVersion !== pin.version ||
+        reviewRow.reviewVersion !== pin.reviewVersion ||
         (series && series.revision !== review?.seriesRevision)
       )
         return {
@@ -3055,6 +3057,7 @@ export const recordBufferCancelResult = internalMutation({
       providerPostId: args.providerPostId ?? providerState?.providerPostId,
       lastResponseSummary: confirmed ? summary : "Cancellation remains unverified; inspect the receipt before retrying.",
       lastReceipt:sanitizeProviderResponse(args.sanitizedResponse),lastCheckedAt:now,
+      cancelRequestedAt: nextStatus === "cancel-requested" ? now : undefined,
       updatedAt: now,
     };
     if (providerState) {

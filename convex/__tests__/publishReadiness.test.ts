@@ -151,7 +151,7 @@ async function fixture({ approved = true, future = false, firstComment = true } 
   }
   const read = (): Promise<PublishReadiness> =>
     user.query(api.publishReadiness.getPublishReadiness, { postId });
-  const send = (retry = false) => user.action(api.bufferLive.submit, { postId, retry });
+  const send = (retry = false) => user.action(internal.bufferLive.submit, { postId, retry });
   const state = () =>
     t.run(async ({ db }) => ({
       post: await db.get(postId),

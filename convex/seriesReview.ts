@@ -235,6 +235,8 @@ export async function reviewRow(
     source,
     approvalError,
     holds,
+    // Always there, so a packet from before a withdrawn approval counted is read again.
+    { approvalWithdrawnAt: post.approvalWithdrawnAt ?? null },
     // Only there when it was marked, so reviews of other posts stay valid.
     ...(posted.postedAt === null ? [] : [posted]),
   ]);

@@ -18,6 +18,7 @@ const fields = [
   "account",
   "evidence",
   "attempt",
+  "approval",
 ] as const;
 export type ReviewField = (typeof fields)[number];
 
@@ -41,10 +42,11 @@ export function reviewAgainWords(changed: readonly ReviewField[]) {
 
 /**
  * What a review says about the post itself. The rest is about the moment of
- * sending, and is new at every check. `also` leaves out one part more.
+ * sending, and is new at every check. A confirmation approves the post, and ends
+ * with that approval in another way. `also` leaves out one part more.
  */
 export function lastingParts(reviewed: string, also?: ReviewField) {
-  const parts = Object.entries(JSON.parse(reviewed)).filter(([key]) => !["evidence", "version", also].includes(key));
+  const parts = Object.entries(JSON.parse(reviewed)).filter(([key]) => !["evidence", "version", "approval", also].includes(key));
   return JSON.stringify(Object.fromEntries(parts));
 }
 
@@ -100,6 +102,9 @@ export async function buildReviewed(
       confirmation?.takenBackAt,
     ],
     attempt: [attempt, facts.priorFailure],
+    // Only that it was withdrawn. Being approved, or not yet, is no reason to ask again: sending approves the post.
+    // Always there, so that a review from before this was kept has to be read again too.
+    approval: post.approvalWithdrawnAt ?? null,
   };
   const digests = await Promise.all(
     fields

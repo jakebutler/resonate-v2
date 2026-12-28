@@ -4,7 +4,7 @@ import {convexTest} from "convex-test";
 import schema from "../schema";
 import {api,internal} from "../_generated/api";
 import {socialReleaseVersion} from "../../lib/socialPayload";
-import {destinationIdentity} from "../../lib/bufferContracts";
+import {askTurn,destinationIdentity} from "../../lib/bufferContracts";
 const modules=import.meta.glob("../**/*.ts");
 async function fixture(){const t=convexTest(schema,modules);const user=t.withIdentity({subject:"editor"});await user.mutation(api.publishing.seedMvpWorkspace,{});const {postId,intentId}=await user.mutation(api.publishing.createPostWithIntent,{brandId:"corvo",channelId:"linkedin",title:"Fixture",content:"Exact original copy",scheduledDate:"2030-10-07",scheduledTime:"09:00",timezone:"America/Los_Angeles"});const destination={channelId:"fixture-page",organizationId:"fixture-org",displayName:"Fixture Company",handle:"corvo-labs-us",accountType:"page",disconnected:false,locked:false,queuePaused:false,flagsVerified:true,checkedAt:Date.now(),firstComment:{value:"unknown" as const,source:"unknown" as const,checkedAt:Date.now(),evidence:"Unknown fixture plan"}};await t.mutation(internal.bufferDestinations.record,{userId:"editor",brandId:"corvo",destination});await seedCapacity(t,"editor","corvo",destination);return {t,user,postId,intentId,destination};}
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -285,5 +285,73 @@ it("counts from the send, not from the draft, and asks about posts that are due 
     expect(await asked(1)).toEqual(["due"]);
   } finally {
     vi.useRealTimers();
+  }
+});
+it("still finds out what came of the others while cancellations never settle", async () => {
+  const { t, postId, intentId } = await fixture();
+  const HOUR = 3_600_000;
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  try {
+    const start = Date.now();
+    const add = (providerPostId: string, status: "cancel-requested" | "queued", dueAt: number) => t.run((ctx) =>
+      ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status, providerPostId, dueAt: new Date(dueAt).toISOString(), createdAt: 1, updatedAt: 1, lastCheckedAt: start }));
+    const stuck = [];
+    for (let n = 0; n < 6; n++) stuck.push(await add(`stuck-${n}`, "queued", start + 300 * HOUR));
+    const due = await add("due", "queued", start + 30 * HOUR);
+    // The owner takes six back, and Buffer never says that they are gone.
+    for (const id of stuck) {
+      const intent = await t.run(async (ctx) => ctx.db.insert("v2PublishingIntents", (({ _id, _creationTime, ...rest }) => rest)((await ctx.db.get(intentId))!)));
+      await t.run((ctx) => ctx.db.patch(id, { intentId: intent }));
+      const providerPostId = (await t.run((ctx) => ctx.db.get(id)))!.providerPostId!;
+      await t.mutation(internal.publishing.recordBufferCancelResult, { postId, intentId: intent, userId: "editor", brandId: "corvo", intentType: "cancel", providerPostId, providerStateStatus: "cancelled", ok: false, sanitizedResponse: {} });
+      expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ status: "cancel-requested", cancelRequestedAt: start });
+    }
+    const asked: string[][] = [];
+    for (let hour = 1; hour <= 31; hour++) {
+      vi.setSystemTime(start + hour * HOUR);
+      const rows = await t.query(internal.bufferDelivery.oldestActive, { limit: 6 }) as { _id: typeof due; providerPostId: string }[];
+      asked.push(rows.map((row) => row.providerPostId));
+      for (const row of rows) await t.run((ctx) => ctx.db.patch(row._id, { lastCheckedAt: Date.now() }));
+    }
+    expect(asked[0]).toHaveLength(6);
+    expect(asked[0].every((id) => id.startsWith("stuck"))).toBe(true);
+    // After a day the others get their daily look, and the post is asked about as soon as its time has come.
+    expect(asked.slice(23)).toEqual([["due"], [], [], [], [], [], ["due"], ["due"]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("starts the day of a cancellation from before it was written down with the first look", async () => {
+  const { t, postId, intentId } = await fixture();
+  const id = await t.run((ctx) => ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status: "cancel-requested", providerPostId: "old", createdAt: 1, updatedAt: 1 }));
+  const look = (checkedAt: number, ok: boolean) => t.mutation(internal.publishing.recordBufferStatusRefresh, { providerStateId: id, postId, providerStateStatus: "queued", providerPostId: "old", ok, checkedAt });
+  const state = () => t.run((ctx) => ctx.db.get(id));
+  await look(1000, false);
+  expect(await state()).toMatchObject({ status: "cancel-requested", cancelRequestedAt: 1000 });
+  await look(2000, false);
+  expect(await state()).toMatchObject({ lastCheckedAt: 2000, cancelRequestedAt: 1000 });
+  // Buffer still has it, so it was not deleted.
+  await look(3000, true);
+  expect(await state()).toMatchObject({ status: "queued" });
+  expect(await state()).not.toHaveProperty("cancelRequestedAt");
+});
+it("asks again soon when Buffer's answer is older than what is saved, or goes back on it", async () => {
+  const { t, postId, intentId } = await fixture();
+  const HOUR = 3_600_000;
+  const due = Date.UTC(2033, 4, 18);
+  const saved = "2033-05-18T00:05:00.000Z", before = "2033-05-17T00:00:00.000Z";
+  for (const [status, providerStateStatus, ok, providerUpdatedAt] of [
+    ["queued", "queued", false, before], ["queued", "queued", true, before], ["publishing", "queued", true, saved],
+  ] as const) {
+    const id = await t.run((ctx) => ctx.db.insert("v2ProviderStates", {
+      postId, intentId, providerId: "buffer", status, providerPostId: "p", dueAt: new Date(due).toISOString(), providerUpdatedAt: Date.parse(saved), createdAt: 1, updatedAt: 1, lastCheckedAt: due + HOUR,
+    }));
+    const now = due + 6.5 * HOUR;
+    await t.mutation(internal.publishing.recordBufferStatusRefresh, { providerStateId: id, postId, providerStateStatus, providerPostId: "p", ok, checkedAt: now, sanitizedResponse: { providerUpdatedAt } });
+    const state = (await t.run((ctx) => ctx.db.get(id)))!;
+    expect(state).toMatchObject({ status, lastCheckedAt: now, lastReadError: expect.any(String) });
+    expect(askTurn(state, null, now + HOUR)).toBe("first");
+    // Not for ever, or it would use up the requests of the others.
+    expect(askTurn({ ...state, lastCheckedAt: due + 12.5 * HOUR }, null, due + 13.5 * HOUR)).toBeNull();
   }
 });

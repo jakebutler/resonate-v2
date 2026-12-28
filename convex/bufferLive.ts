@@ -285,7 +285,11 @@ export const confirmAndSchedule = action({
   },
 });
 
-export const submit = action({
+/**
+ * The way to send from before a post was reviewed as a whole. It only asks for
+ * a review of the account, so nobody can call it from outside. No screen does.
+ */
+export const submit = internalAction({
   args: { postId: v.id("v2Posts"), retry: v.optional(v.boolean()) },
   returns: v.object({
     submitted: v.boolean(),
@@ -522,7 +526,11 @@ export const refreshPostCapacity = action({
   args: { postId: v.id("v2Posts") }, handler: async (ctx, args) => refreshCapacityFor(ctx, args, await requireActionUserId(ctx)),
 });
 
-export const queueSelected = action({
+/**
+ * The same for a batch: it does not see that a confirmation was taken back.
+ * Nobody can call it from outside, and no screen does.
+ */
+export const queueSelected = internalAction({
   args: { reviewId: v.id("queueReleaseReviews") },
   returns: v.any(),
   handler: async (

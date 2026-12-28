@@ -184,7 +184,7 @@ it("only Schedule review can upload or claim, including Queue and explicit retry
   const f = await fixture();
   const { postId, brandId, userId } = f;
   for (const retry of [true, false]) {
-    const result = await f.user.action(api.bufferLive.submit, {
+    const result = await f.user.action(internal.bufferLive.submit, {
       postId,
       retry,
     });
@@ -195,7 +195,7 @@ it("only Schedule review can upload or claim, including Queue and explicit retry
     postIds: [postId],
   });
   expect(
-    (await f.user.action(api.bufferLive.queueSelected, { reviewId })).reason,
+    (await f.user.action(internal.bufferLive.queueSelected, { reviewId })).reason,
   ).toMatch(/Schedule review/);
   expect(
     (
@@ -387,7 +387,7 @@ it("never repeats an uncertain create after a lost reply", async () => {
   f.service.create = new Error("lost");
   expect((await f.send()).outcome).toBe("unknown");
   await f.send();
-  await f.user.action(api.bufferLive.submit, { postId: f.postId, retry: true });
+  await f.user.action(internal.bufferLive.submit, { postId: f.postId, retry: true });
   expect(f.service.creates).toHaveLength(1);
   expect((await f.state()).claims[0].status).toBe("uncertain");
 });
@@ -479,6 +479,49 @@ it("keeps finished uploads when the claim is refused", async () => {
   await f.noClaim();
   expect((await f.confirm((await f.read()).reviewed)).outcome).toBe("scheduled");
   expect(f.media.uploads).toBe(1);
+});
+
+it.each([
+  ["approved before", "", true],
+  ["never approved", "", false],
+  ["approved before, with automatic sending on", "on", true],
+  ["never approved, with automatic sending on", "on", false],
+])("does not approve a post again that was unapproved during the upload: %s", async (_, topUps, approved) => {
+  const f = await fixture(1);
+  vi.stubEnv("BUFFER_TOP_UPS", topUps);
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState });
+  if (approved) await approval("approved");
+  const reviewed = (await f.read()).reviewed!;
+  const upload = f.media.upload;
+  f.media.upload = async (id) => {
+    await approval("unapproved");
+    return upload(id);
+  };
+  expect(await f.confirm(reviewed)).toMatchObject({
+    outcome: "stale-review",
+    changed: ["approval"],
+    sentence: "Review the post again because the approval changed.",
+  });
+  await f.noClaim();
+  const { post, intent } = await f.state();
+  expect([post.approvalState, intent.approvalState]).toEqual(["unapproved", "unapproved"]);
+  // The owner reads it again and wants it after all. The image is with Buffer already.
+  f.media.upload = upload;
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+  expect([f.media.uploads, f.service.creates.length]).toEqual([1, 1]);
+});
+
+it("does not send from a review of before an image description was changed and changed back", async () => {
+  const f = await fixture(1);
+  await f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState: "approved" });
+  const reviewed = (await f.read()).reviewed!;
+  const [image] = await f.t.run((ctx) => ctx.db.query("postMedia").collect());
+  for (const altText of ["Something else", image.altText!]) {
+    const { saveVersion } = (await f.user.query(api.publishing.getCalendarItem, { postId: f.postId }))!;
+    await f.user.mutation(api.postMedia.setAltText, { postId: f.postId, mediaId: image._id, altText, expectedSaveVersion: saveVersion, acknowledgeApprovalReset: true });
+  }
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: expect.arrayContaining(["approval"]) });
+  await f.noClaim();
 });
 
 it("waits as long as Buffer asks after an upload rate limit", async () => {
