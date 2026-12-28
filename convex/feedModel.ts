@@ -381,12 +381,16 @@ export async function remarkOnDate(ctx: Reader, userId: string, post: Post, { at
   const { articles: planned } = await seriesPlaces(ctx, post);
   const articles = [...new Set([...(post.companionLink ? [post.companionLink.articlePostId] : []), ...planned, ...library.articlesFor(links)])];
   if (!articles.length) return null;
-  const feed = await loadFeed(ctx, userId, post.brandId, timezone, { library, about: articles });
+  const feed = await loadFeed(ctx, userId, post.brandId, timezone, { library, about: articles, also: post._id });
   const close = tooClose(feed, { post, articles }, at, await promotionsNear(ctx, feed, post, articles));
   return close && `${closeWords(close, feed.cadence.timezone)} ${keepWords}`;
 }
-/** Every other post about its articles, on both accounts. */
-export const promotionsNear = async (ctx: Reader, feed: Feed, post: Post, articles: readonly Id<"v2Posts">[]) =>
-  [...promotions(feed, new Set([post._id])), ...(await promotionsElsewhere(ctx, feed, articles)).list];
+/** Every other post about its articles, on both accounts. One that it may repeat is left out until the owner answers: that may be this post. */
+export async function promotionsNear(ctx: Reader, feed: Feed, { _id: postId }: Post, articles: readonly Id<"v2Posts">[]) {
+  const question = feed.entries.find(({ post }) => post._id === postId)?.question;
+  const alike = new Set<string | undefined>(question ? [question.id, question.postId] : []);
+  return [...promotions(feed, new Set([postId])), ...(await promotionsElsewhere(ctx, feed, articles)).list]
+    .filter(({ ids }) => !ids?.some((id) => alike.has(id)));
+}
 
 export const feedDay = (feed: Feed, at: number) => localDay(at, feed.cadence.timezone);

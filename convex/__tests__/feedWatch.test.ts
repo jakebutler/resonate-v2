@@ -545,6 +545,25 @@ describe("emails about problems", () => {
     expect(f.sent).toEqual([]);
   });
 
+  it("still knows that a post was away with its series after it left that series", async () => {
+    const f = await setup();
+    const part = await f.add("Part", "2026-03-05");
+    const alone = await f.add("Alone", "2026-03-05", { time: "09:12" });
+    const seriesId = await f.seriesOf(part);
+    await f.t.run((ctx) => ctx.db.patch(part, { status: "draft" }));
+    const at = (time: string) => vi.setSystemTime(la("2026-03-05", time));
+    at("08:55");
+    await f.user.mutation(api.series.archive, { seriesId });
+    at("09:05");
+    await f.user.mutation(api.series.restore, { seriesId });
+    const { entryId } = (await f.t.run((ctx) => ctx.db.query("seriesPostLinks").first()))!;
+    await f.user.mutation(api.series.detach, { seriesId, entryId });
+    expect(await f.t.run((ctx) => ctx.db.query("seriesPostLinks").collect())).toEqual([]);
+    await f.run(la("2026-03-05", "09:25"));
+    expect((await f.t.run((ctx) => ctx.db.query("feedLooks").first()))!.problems.map(({ title, told }) => [title, told])).toEqual([["Part", true], ["Alone", true]]);
+    expect(f.sent.map((mail) => mail.subject)).toEqual(["“Alone” missed its date"]);
+  });
+
   it("still tells about a date that passed before the post was put away, or after it came back", async () => {
     const f = await setup();
     const before = await f.add("Before", "2026-03-05");

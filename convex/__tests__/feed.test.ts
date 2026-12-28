@@ -653,11 +653,40 @@ describe("a date close to another post about the article", () => {
     const found = await f.publish({ text, sentAt: NOW - DAY });
     const row = (await f.detail(postId))!;
     expect(row).toMatchObject({ need: "answer", canMove: false, question: { id: found }, tooClose: null });
+    expect(await remark(f, postId, "2026-03-12")).toBeNull();
     await f.add({ day: "2026-03-10", article });
     expect((await f.detail(postId))!.tooClose).toEqual({ at: Date.parse("2026-03-10T09:00:00-07:00"), within: "two weeks" });
+    expect(await remark(f, postId, "2026-03-12")).toMatch(/on Tuesday, Mar 10/);
     // It is another post after all, so that one counts too.
     await f.keep(postId, found);
     expect((await f.detail(postId))!.tooClose).toMatchObject({ within: "two weeks" });
+  });
+  it("leaves a look-alike out in the panel and in the editor, also one that went out from another post here", async () => {
+    const text = "Why the harbor floods every spring, in five numbers. https://example.com/tides";
+    for (const from of ["by hand", "with Buffer"]) {
+      const f = await setup();
+      await f.article("tides");
+      const other = await f.add({ content: text, day: "2026-03-01" });
+      if (from === "by hand") await f.mark(other, { at: NOW - DAY });
+      else await f.t.run(async (ctx) => {
+        const intent = (await ctx.db.query("v2PublishingIntents").withIndex("by_post", (q) => q.eq("postId", other)).first())!;
+        const rest = { postId: other, intentId: intent._id, providerId: "buffer" as const, providerPostId: "real", createdAt: NOW - DAY, updatedAt: NOW - DAY };
+        const lastAttemptId = await ctx.db.insert("v2PublishAttempts", {
+          ...rest, userId: "owner", status: "success", idempotencyKey: "k", retryCount: 0, sanitizedResponse: {},
+          submissionSnapshot: { postId: other, brandId: "corvo", channelId: "linkedin", title: "t", content: text, timezone: zone },
+        });
+        await ctx.db.insert("v2ProviderStates", { ...rest, status: "published", publishedAt: new Date(NOW - DAY).toISOString(), lastAttemptId });
+        await ctx.db.patch(other, { status: "published" });
+      });
+      const postId = await f.add({ content: text, day: "2026-03-12" });
+      const { question, tooClose } = (await f.detail(postId))!;
+      expect(question).not.toBeNull();
+      expect(question!.id).not.toBe(other);
+      expect([tooClose, await remark(f, postId, "2026-03-12")]).toEqual([null, null]);
+      await f.keep(postId, question!.id);
+      expect((await f.detail(postId))!.tooClose).toMatchObject({ within: "two weeks" });
+      expect(await remark(f, postId, "2026-03-12")).toMatch(/You can keep/);
+    }
   });
   it("is nobody else's to ask", async () => {
     const f = await setup();

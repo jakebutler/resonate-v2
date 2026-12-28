@@ -277,9 +277,9 @@ export const detail = query({
     const row = entry ? postRow(feed, entry) : historyRow(feed, published!);
     const question = entry?.question ?? null;
     const canEdit = feed.membership.role !== "viewer";
-    // Only a date that is still ahead, and can still be another one, is worth a remark. The post it may repeat is left out: that may be this one.
+    // Only a date that is still ahead, and can still be another one, is worth a remark.
     const close = entry?.articles.length && entry.place.at !== null && !hasPassed(entry.place.at, feed.now, entry.place.noTime) && canEdit && dateHold(entry) === null
-      ? tooClose(feed, entry, entry.place.at, (await promotionsNear(ctx, feed, entry.post, entry.articles)).filter(({ ids }) => !question || !ids?.includes(question.id))) : null;
+      ? tooClose(feed, entry, entry.place.at, await promotionsNear(ctx, feed, entry.post, entry.articles)) : null;
     const article = row.article ? feed.articles.get(row.article.id) : undefined;
     const others = article
       ? [

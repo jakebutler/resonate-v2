@@ -1,4 +1,4 @@
-import { cameBack, archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
+import { awaysOf, cameBack, archiveVisibility, assertArchivable, requireActiveSeries, requireActivePost } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { postedByHand } from "./markedByHand";
 import { v } from "convex/values";
@@ -471,6 +471,8 @@ export const detach = mutation({
       if (!link || link.entryId !== entry._id)
         throw new Error("Link not found");
       await ctx.db.delete(link._id);
+      const post = series.aways && await ctx.db.get(id);
+      if (post) await ctx.db.patch(id, awaysOf(post, series));
     }
     if (parsed.kind === "article" && args.postId)
       await ctx.db.patch(entry._id, {
