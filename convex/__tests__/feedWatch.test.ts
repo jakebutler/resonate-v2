@@ -564,6 +564,25 @@ describe("emails about problems", () => {
     expect(f.sent.map((mail) => mail.subject)).toEqual(["“Alone” missed its date"]);
   });
 
+  it("tells about a date that passed before the post was put into a series that was away then, also after it left", async () => {
+    for (const leaves of [false, true]) {
+      const f = await setup();
+      const late = await f.add("Late", "2026-03-05");
+      const seriesId = await f.user.mutation(api.series.create, { brandId: "corvo", title: "Articles", kind: "article" }) as Id<"postSeries">;
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      await f.user.mutation(api.series.archive, { seriesId });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      await f.user.mutation(api.series.restore, { seriesId });
+      vi.setSystemTime(la("2026-03-05", "09:10"));
+      const articlePostId = await f.add("Article", undefined, { blog: true });
+      const entryId = await f.user.mutation(api.series.attach, { seriesId, key: "one", articlePostId, companionPostIds: [late] });
+      if (leaves) await f.user.mutation(api.series.detach, { seriesId, entryId, postId: late });
+      await f.run(la("2026-03-05", "09:25"));
+      expect(f.sent.map((mail) => mail.subject)).toEqual(["“Late” missed its date"]);
+      vi.setSystemTime(NOW);
+    }
+  });
+
   it("still tells about a date that passed before the post was put away, or after it came back", async () => {
     const f = await setup();
     const before = await f.add("Before", "2026-03-05");

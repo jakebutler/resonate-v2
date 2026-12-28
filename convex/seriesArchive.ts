@@ -15,9 +15,12 @@ export const isArchiveMessage = (value: unknown): value is string =>
 export const cameBack = ({ archivedAt, aways = [] }: Pick<Post, "archivedAt" | "aways">, now: number) =>
   ({ archivedAt: undefined, aways: [...aways, { from: archivedAt!, until: now }].slice(-20) });
 
-/** For a post that leaves a series: it was away together with it. */
-export const awaysOf = (post: Post, series: Series) =>
-  ({ aways: [...(post.aways ?? []), ...(series.aways ?? [])].sort((a, b) => a.until - b.until).slice(-20) });
+/** When a post was away with a series: only since it was put in there. */
+export const awaysWith = (series: Series | null, link: Doc<"seriesPostLinks">) =>
+  (series?.aways ?? []).filter(({ until }) => until > link._creationTime);
+/** For a post that leaves a series: it still was away together with it. */
+export const awaysAfter = (post: Post, series: Series, link: Doc<"seriesPostLinks">) =>
+  ({ aways: [...(post.aways ?? []), ...awaysWith(series, link)].sort((a, b) => a.until - b.until).slice(-20) });
 
 export function requireActiveSeries(series: Series) {
   if (series.archivedAt !== undefined) throw new ConvexError(ARCHIVED_MESSAGE);

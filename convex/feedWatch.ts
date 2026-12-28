@@ -18,6 +18,7 @@ import { mailPart, mailProblem } from "./feedAlertTables";
 import { loadFeed, readCadence, type FeedEntry } from "./feedModel";
 import { linkedInAccountFor, stillLinked } from "./linkedInLink";
 import { sha256 } from "./queueDispatch";
+import { awaysWith } from "./seriesArchive";
 
 type Reader = QueryCtx | MutationCtx;
 type Account = Doc<"linkedInAccounts">;
@@ -127,13 +128,14 @@ function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
 }
 
 /** Whether a post was in the archive at that moment, by itself or with one of its series. */
-async function wasAway(ctx: Reader, { post, series }: FeedEntry, at: number) {
+async function wasAway(ctx: Reader, { post }: FeedEntry, at: number) {
   const { userId, sourceCampaignId } = post;
-  const [own, drafted] = await Promise.all([
-    Promise.all(series.map(({ id }) => ctx.db.get(id))),
+  const links = await ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", post._id)).collect();
+  const [linked, drafted] = await Promise.all([
+    Promise.all(links.map(async (link) => awaysWith(await ctx.db.get(link.seriesId), link))),
     sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) => q.eq("userId", userId).eq("campaignId", sourceCampaignId)).take(20) : [],
   ]);
-  return [post, ...own, ...drafted].some((row) => row?.aways?.some(({ from, until }) => from <= at && at <= until));
+  return [...linked.flat(), ...[post, ...drafted].flatMap(({ aways }) => aways ?? [])].some(({ from, until }) => from <= at && at <= until);
 }
 
 /** The last change of what the owner confirmed, or of what keeps it from going out. */
