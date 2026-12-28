@@ -92,9 +92,7 @@ describe("archiving one post", () => {
     expect(await f.lists()).toEqual(visible);
     const after = await f.everything();
     expect(after.posts.find((post) => post._id === missed)).not.toHaveProperty("archivedAt");
-    // Only when it was away is new.
-    expect(after.posts.find((post) => post._id === missed)).toMatchObject({ aways: [{ from: NOW, until: NOW + 1000 }] });
-    expect({ ...after, posts: after.posts.map((post) => ({ ...post, updatedAt: 0, aways: undefined })) }).toEqual({ ...before, posts: before.posts.map((post) => ({ ...post, updatedAt: 0 })) });
+    expect({ ...after, posts: after.posts.map((post) => ({ ...post, updatedAt: 0 })) }).toEqual({ ...before, posts: before.posts.map((post) => ({ ...post, updatedAt: 0 })) });
     const events = await f.t.run((ctx) => ctx.db.query("v2AuditEvents").withIndex("by_post", (q) => q.eq("postId", missed)).collect());
     expect(events.map((event) => event.action).filter((action) => /archive|restore/.test(action))).toEqual(["post.archive", "post.restore"]);
   });

@@ -81,6 +81,11 @@ export function dueAt(post: { scheduledDate?: string; scheduledTime?: string; ti
 }
 /** The middle of the saved day, for a post that has a date but no usable time. */
 export const dayAt = (post: { scheduledDate?: string; timezone: string }) => dueAt({ ...post, scheduledTime: "12:00" });
+/** The moment from which a post that did not go out is late. Without a time, that is the end of its day. */
+export function lateFrom(post: { scheduledDate?: string; scheduledTime?: string; timezone: string }) {
+  const day = dayAt(post);
+  return dueAt(post) ?? (day === null ? null : day + 43_200_000);
+}
 export function calendarDayOffset(
   date: string,
   days: number,

@@ -18,7 +18,6 @@ import { mailPart, mailProblem } from "./feedAlertTables";
 import { loadFeed, readCadence, type FeedEntry } from "./feedModel";
 import { linkedInAccountFor, stillLinked } from "./linkedInLink";
 import { sha256 } from "./queueDispatch";
-import { awaysWith } from "./seriesArchive";
 
 type Reader = QueryCtx | MutationCtx;
 type Account = Doc<"linkedInAccounts">;
@@ -127,17 +126,6 @@ function wentWrongAt({ place, evidence, confirmation }: FeedEntry) {
   return Math.max(state?.updatedAt ?? 0, last ? last.updatedAt + (last.status === "pending" ? SENDING_MS : 0) : 0);
 }
 
-/** Whether a post was in the archive at that moment, by itself or with one of its series. */
-async function wasAway(ctx: Reader, { post }: FeedEntry, at: number) {
-  const { userId, sourceCampaignId } = post;
-  const links = await ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", post._id)).collect();
-  const [linked, drafted] = await Promise.all([
-    Promise.all(links.map(async (link) => awaysWith(await ctx.db.get(link.seriesId), link))),
-    sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) => q.eq("userId", userId).eq("campaignId", sourceCampaignId)).take(20) : [],
-  ]);
-  return [...linked.flat(), ...[post, ...drafted].flatMap(({ aways }) => aways ?? [])].some(({ from, until }) => from <= at && at <= until);
-}
-
 /** The last change of what the owner confirmed, or of what keeps it from going out. */
 const lastConfirmation = (ctx: Reader, { userId, brandId }: Pick<Account, "userId" | "brandId">) =>
   ctx.db.query("sendConfirmations").withIndex("by_account_and_change", (q) => q.eq("userId", userId).eq("brandId", brandId)).order("desc").first();
@@ -182,10 +170,10 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
   const known = ({ id, status }: { id: string; status: string }) =>
     (status !== "needs-check" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
   // A date that passed in the archive was put away by the owner, so coming back does not make it news.
-  const passedAway = async ({ id, status }: { id: string; status: string }) =>
-    status === "missed" && (await wasAway(ctx, entries.get(id)!, wentWrongAt(entries.get(id)!)));
-  const problems = await Promise.all(problemsOf(page, sends).map(async ({ id, ...problem }) =>
-    ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || await passedAway({ id, ...problem }) })));
+  const passedAway = ({ id, status }: { id: string; status: string }) =>
+    status === "missed" && entries.get(id)!.post.missedInArchive === wentWrongAt(entries.get(id)!);
+  const problems = problemsOf(page, sends).map(({ id, ...problem }) =>
+    ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || passedAway({ id, ...problem }) }));
   const monday = mondayDue(alerts, page.now);
   const found = {
     at: page.now, name, waiting: page.answer.counts.waiting, // Without a rhythm, only the browser knows which day it is there.
