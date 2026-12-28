@@ -481,6 +481,36 @@ it("keeps finished uploads when the claim is refused", async () => {
   expect(f.media.uploads).toBe(1);
 });
 
+it.each([
+  ["approved before", "", true],
+  ["never approved", "", false],
+  ["approved before, with automatic sending on", "on", true],
+  ["never approved, with automatic sending on", "on", false],
+])("does not approve a post again that was unapproved during the upload: %s", async (_, topUps, approved) => {
+  const f = await fixture(1);
+  vi.stubEnv("BUFFER_TOP_UPS", topUps);
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState });
+  if (approved) await approval("approved");
+  const reviewed = (await f.read()).reviewed!;
+  const upload = f.media.upload;
+  f.media.upload = async (id) => {
+    await approval("unapproved");
+    return upload(id);
+  };
+  expect(await f.confirm(reviewed)).toMatchObject({
+    outcome: "stale-review",
+    changed: ["approval"],
+    sentence: "Review the post again because the approval changed.",
+  });
+  await f.noClaim();
+  const { post, intent } = await f.state();
+  expect([post.approvalState, intent.approvalState]).toEqual(["unapproved", "unapproved"]);
+  // The owner reads it again and wants it after all. The image is with Buffer already.
+  f.media.upload = upload;
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+  expect([f.media.uploads, f.service.creates.length]).toEqual([1, 1]);
+});
+
 it("waits as long as Buffer asks after an upload rate limit", async () => {
   const f = await fixture(3);
   f.media.upload = async () => new Response(null, { status: 429, headers: { "Retry-After": "600" } });

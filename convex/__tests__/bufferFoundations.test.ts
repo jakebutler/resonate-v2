@@ -287,3 +287,37 @@ it("counts from the send, not from the draft, and asks about posts that are due 
     vi.useRealTimers();
   }
 });
+it("still finds out what came of the others while cancellations never settle", async () => {
+  const { t, postId, intentId } = await fixture();
+  const HOUR = 3_600_000;
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  try {
+    const start = Date.now();
+    const add = (providerPostId: string, status: "cancel-requested" | "queued", dueAt: number) => t.run((ctx) =>
+      ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status, providerPostId, dueAt: new Date(dueAt).toISOString(), createdAt: 1, updatedAt: 1, lastCheckedAt: start }));
+    const stuck = [];
+    for (let n = 0; n < 6; n++) stuck.push(await add(`stuck-${n}`, "queued", start + 300 * HOUR));
+    const due = await add("due", "queued", start + 30 * HOUR);
+    // The owner takes six back, and Buffer never says that they are gone.
+    for (const id of stuck) {
+      const intent = await t.run(async (ctx) => ctx.db.insert("v2PublishingIntents", (({ _id, _creationTime, ...rest }) => rest)((await ctx.db.get(intentId))!)));
+      await t.run((ctx) => ctx.db.patch(id, { intentId: intent }));
+      const providerPostId = (await t.run((ctx) => ctx.db.get(id)))!.providerPostId!;
+      await t.mutation(internal.publishing.recordBufferCancelResult, { postId, intentId: intent, userId: "editor", brandId: "corvo", intentType: "cancel", providerPostId, providerStateStatus: "cancelled", ok: false, sanitizedResponse: {} });
+      expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ status: "cancel-requested", cancelRequestedAt: start });
+    }
+    const asked: string[][] = [];
+    for (let hour = 1; hour <= 31; hour++) {
+      vi.setSystemTime(start + hour * HOUR);
+      const rows = await t.query(internal.bufferDelivery.oldestActive, { limit: 6 }) as { _id: typeof due; providerPostId: string }[];
+      asked.push(rows.map((row) => row.providerPostId));
+      for (const row of rows) await t.run((ctx) => ctx.db.patch(row._id, { lastCheckedAt: Date.now() }));
+    }
+    expect(asked[0]).toHaveLength(6);
+    expect(asked[0].every((id) => id.startsWith("stuck"))).toBe(true);
+    // After a day the others get their daily look, and the post is asked about as soon as its time has come.
+    expect(asked.slice(23)).toEqual([["due"], [], [], [], [], [], ["due"], ["due"]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -349,6 +349,8 @@ export default defineSchema({
     humanizer: v.optional(humanizerValidator),
     contentFingerprint: v.string(),
     approvedMediaVersion: v.optional(v.string()),
+    /** When an approval was last taken back. A review from before that sends nothing. */
+    approvalWithdrawnAt: v.optional(v.number()),
     platformSettings: v.optional(v2PlatformSettings),
     /** When the owner put this one post away. It is hidden and never sent until it is restored. */
     archivedAt: v.optional(v.number()),
@@ -407,6 +409,8 @@ export default defineSchema({
     lastResponseSummary: v.optional(v.string()),
     lastCheckedAt:v.optional(v.number()), providerUpdatedAt:v.optional(v.number()),
     dueAt:v.optional(v.string()), publishedAt:v.optional(v.string()), publishedUrl:v.optional(v.string()),
+    /** When Buffer was asked to delete it, for as long as it is not known whether it did. */
+    cancelRequestedAt: v.optional(v.number()),
     destination:v.optional(destinationValidator), lastReceipt:v.optional(v.any()), lastReadError:v.optional(v.string()),
     simulated: v.optional(v.boolean()),
     createdAt: v.number(),

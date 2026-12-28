@@ -21,6 +21,7 @@ it.each([
   "evidence",
   "post",
   "attempt",
+  "approval",
 ])(
   "rejects a stale %s without changing approval, review, schedule, attempts, claims or audit",
   async (field) => {
@@ -59,6 +60,12 @@ it.each([
       case "attempt":
         await t.mutation(internal.publishing.claimBufferSubmission, { userId, postId, reviewed });
         break;
+      case "approval":
+        // Read while it was approved, and unapproved in another tab after that.
+        await f.user.mutation(api.publishing.setApproval, { postId, approvalState: "approved" });
+        reviewed = (await f.read()).reviewed!;
+        await f.user.mutation(api.publishing.setApproval, { postId, approvalState: "unapproved" });
+        break;
     }
     const before = await f.state();
     const result = await f.confirm(reviewed);
@@ -74,6 +81,23 @@ it.each([
     expect(f.fetch).not.toHaveBeenCalled();
   },
 );
+
+it("sends one that was unapproved once it is reviewed again, and one that was only approved in the meantime", async () => {
+  const f = await confirmFixture();
+  const approval = (approvalState: "approved" | "unapproved") => f.user.mutation(api.publishing.setApproval, { postId: f.postId, approvalState });
+  await approval("approved");
+  // Approving is no reason to ask again: it is what the button does as well.
+  expect((await f.read()).reviewed).toBe(f.reviewed);
+  await approval("unapproved");
+  expect((await f.confirm()).outcome).toBe("stale-review");
+  // Approving it again does not bring back a review from before.
+  await approval("approved");
+  expect((await f.confirm()).outcome).toBe("stale-review");
+  await approval("unapproved");
+  expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
+  expect((await f.state()).post.approvalState).toBe("approved");
+  expect(f.service.creates).toHaveLength(1);
+});
 
 it.each(["viewer", "capacity", "wait", "switch", "key", "validation"])(
   "refuses %s before writing anything",

@@ -1137,6 +1137,8 @@ export async function applyEditorialApproval(ctx: MutationCtx, userId: string, p
       status: nextStatus,
       contentFingerprint: fingerprint,
       approvedMediaVersion,
+      // Stays when it is approved again, so that a review from before this never sends it.
+      ...(approvalState === "approved" ? {} : { approvalWithdrawnAt: now }),
       updatedAt: now,
     });
     await ctx.db.patch(intent._id, {
@@ -3053,6 +3055,7 @@ export const recordBufferCancelResult = internalMutation({
       providerPostId: args.providerPostId ?? providerState?.providerPostId,
       lastResponseSummary: confirmed ? summary : "Cancellation remains unverified; inspect the receipt before retrying.",
       lastReceipt:sanitizeProviderResponse(args.sanitizedResponse),lastCheckedAt:now,
+      cancelRequestedAt: nextStatus === "cancel-requested" ? now : undefined,
       updatedAt: now,
     };
     if (providerState) {
