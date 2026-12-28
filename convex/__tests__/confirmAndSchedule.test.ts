@@ -1,6 +1,7 @@
 import { attachSequencePart } from "../series";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
+import { lastingParts } from "../publishReview";
 import { destinationIdentity } from "../../lib/bufferContracts";
 import { postScheduleVersion, socialReleaseVersion } from "../../lib/socialPayload";
 import { seedCapacity } from "../../test-support/queueCapacityFixture";
@@ -97,6 +98,18 @@ it("sends one that was unapproved once it is reviewed again, and one that was on
   expect((await f.confirm((await f.read()).reviewed!)).outcome).toBe("scheduled");
   expect((await f.state()).post.approvalState).toBe("approved");
   expect(f.service.creates).toHaveLength(1);
+});
+
+it("asks again for a review from before withdrawn approvals were kept, but keeps what was confirmed then", async () => {
+  const f = await confirmFixture();
+  const { approval, ...before } = JSON.parse(f.reviewed);
+  expect(approval).toBeTruthy();
+  const reviewed = JSON.stringify(before);
+  expect(await f.confirm(reviewed)).toMatchObject({ outcome: "stale-review", changed: ["approval"] });
+  expect(f.fetch).not.toHaveBeenCalled();
+  // A standing confirmation is about the post itself, and ends with the approval in another way.
+  expect(lastingParts(reviewed)).toBe(lastingParts(f.reviewed));
+  expect((await f.confirm()).outcome).toBe("scheduled");
 });
 
 it.each(["viewer", "capacity", "wait", "switch", "key", "validation"])(

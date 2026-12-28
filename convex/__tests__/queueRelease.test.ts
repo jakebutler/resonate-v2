@@ -517,6 +517,30 @@ describe("explicit reviewed queue execution", () => {
         .status,
     ).toBe("released");
   });
+  it("does not send a row whose approval was withdrawn while the batch ran, also when it was approved again", async () => {
+    const f = await fixture(5);
+    gates();
+    const [first, second] = f.posts.slice(2);
+    let done = false;
+    const p = provider({
+      beforeChannels: async () => {
+        if (done) return;
+        done = true;
+        for (const approvalState of ["unapproved", "approved"] as const)
+          await f.user.mutation(api.publishing.setApproval, { postId: second, approvalState });
+      },
+    });
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f) });
+    const rows = await f.t.run((ctx) => ctx.db.query("queueReleaseRows").collect());
+    expect(rows.find((row) => row.postId === first)).toMatchObject({ status: "queued" });
+    expect(rows.find((row) => row.postId === second)?.status).not.toBe("queued");
+    expect(p.payloads.map(({ text }) => text)).not.toContainEqual(expect.stringContaining("Exact 42% body 3."));
+    // Reviewed again, it goes.
+    const sent = p.creates();
+    await f.user.action(api.bufferLive.queueSelected, { reviewId: await review(f, [second]) });
+    expect(p.creates()).toBe(sent + 1);
+  });
+
   it("can release a post again after a look-alike stopped it and the owner said it is another post", async () => {
     const f = await fixture(3);
     gates();

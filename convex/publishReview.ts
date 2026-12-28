@@ -103,11 +103,12 @@ export async function buildReviewed(
     ],
     attempt: [attempt, facts.priorFailure],
     // Only that it was withdrawn. Being approved, or not yet, is no reason to ask again: sending approves the post.
-    approval: post.approvalWithdrawnAt,
+    // Always there, so that a review from before this was kept has to be read again too.
+    approval: post.approvalWithdrawnAt ?? null,
   };
   const digests = await Promise.all(
     fields
-      .filter((field) => !["media", "approval"].includes(field) || parts[field] !== undefined)
+      .filter((field) => field !== "media" || parts.media !== undefined)
       .map(async (field) => [
         field,
         field === "media" ? parts.media : await sha256(JSON.stringify(parts[field])),

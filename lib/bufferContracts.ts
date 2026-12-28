@@ -36,7 +36,7 @@ export function askTurn(
   const last = state.lastCheckedAt ?? 0;
   // Settled from what is saved, without asking Buffer.
   if (state.status === "cancel-intent-recorded") return "first";
-  if (state.status === "cancel-requested" && now - (state.cancelRequestedAt ?? 0) < 24 * HOUR) return "first";
+  if (state.status === "cancel-requested" && now - (state.cancelRequestedAt ?? now) < 24 * HOUR) return "first";
   const read = state.dueAt ? Date.parse(state.dueAt) : NaN;
   const due = Number.isNaN(read) ? (send?.dueAt ?? NaN) : read;
   // Its time, and for one that is not just waiting, the moment it was sent.

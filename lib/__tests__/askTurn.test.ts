@@ -46,8 +46,8 @@ describe("when Buffer is asked about a post", () => {
     expect(askTurn(taken(23), sent(200), NOW)).toBe("first");
     expect(askTurn(taken(24), sent(200), NOW)).toBeNull();
     expect(askTurn(taken(30, { lastCheckedAt: NOW - 23 * HOUR }), sent(200), NOW)).toBe("later");
-    // From before this was written down.
-    expect(askTurn(taken(), sent(200), NOW)).toBeNull();
+    // From before this was written down. That look writes it down.
+    expect(askTurn(taken(), sent(200), NOW)).toBe("first");
     // Whether it went out all the same shows at its time.
     expect(askTurn(taken(90, { dueAt: at(-1), lastCheckedAt: NOW - 2 * HOUR }), sent(200), NOW)).toBe("first");
     // This one is settled from what is saved, without asking Buffer.
@@ -69,7 +69,7 @@ describe("when Buffer is asked about a post", () => {
       const last = Math.max(...posts.map((post) => Date.parse(post.dueAt!)));
       posts = posts.map((post) => (Date.parse(post.dueAt!) <= now ? state({ dueAt: new Date(last + 56 * HOUR).toISOString(), lastCheckedAt: now }) : post));
     }
-    expect(asked).toBeGreaterThan(300);
-    expect(asked).toBeLessThan(400);
+    // The same as before #406, which only adds requests for posts that did not simply go out.
+    expect(asked).toBe(314);
   });
 });

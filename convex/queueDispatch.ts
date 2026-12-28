@@ -163,6 +163,8 @@ export async function releasePin(
     reservation: reservation
       ? { id: reservation._id, updatedAt: reservation.updatedAt }
       : null,
+    // Only there when it was withdrawn, so reviews of other posts stay valid.
+    ...(post.approvalWithdrawnAt === undefined ? {} : { approvalWithdrawnAt: post.approvalWithdrawnAt }),
   };
   return {
     version: await sha256(JSON.stringify(facts)),

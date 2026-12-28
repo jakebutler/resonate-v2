@@ -321,3 +321,17 @@ it("still finds out what came of the others while cancellations never settle", a
     vi.useRealTimers();
   }
 });
+it("starts the day of a cancellation from before it was written down with the first look", async () => {
+  const { t, postId, intentId } = await fixture();
+  const id = await t.run((ctx) => ctx.db.insert("v2ProviderStates", { postId, intentId, providerId: "buffer", status: "cancel-requested", providerPostId: "old", createdAt: 1, updatedAt: 1 }));
+  const look = (checkedAt: number, ok: boolean) => t.mutation(internal.publishing.recordBufferStatusRefresh, { providerStateId: id, postId, providerStateStatus: "queued", providerPostId: "old", ok, checkedAt });
+  const state = () => t.run((ctx) => ctx.db.get(id));
+  await look(1000, false);
+  expect(await state()).toMatchObject({ status: "cancel-requested", cancelRequestedAt: 1000 });
+  await look(2000, false);
+  expect(await state()).toMatchObject({ lastCheckedAt: 2000, cancelRequestedAt: 1000 });
+  // Buffer still has it, so it was not deleted.
+  await look(3000, true);
+  expect(await state()).toMatchObject({ status: "queued" });
+  expect(await state()).not.toHaveProperty("cancelRequestedAt");
+});

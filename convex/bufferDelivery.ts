@@ -17,6 +17,8 @@ import {dueAt} from "../lib/schedules";
 export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferReceipt?:BufferReceipt;providerStateId:Id<"v2ProviderStates">;postId:Id<"v2Posts">;providerStateStatus:Doc<"v2ProviderStates">["status"];providerPostId?:string;reason?:string;sanitizedResponse?:unknown;checkedAt?:number;expectedAttemptId?:Id<"v2PublishAttempts">;ok?:boolean}){
  const state=await ctx.db.get(args.providerStateId);const post=await ctx.db.get(args.postId);const checkedAt=args.checkedAt??Date.now();
  if(!state||!post||state.postId!==post._id||state.simulated===true||state.providerId!=="buffer"||args.expectedAttemptId&&args.expectedAttemptId!==state.lastAttemptId||args.providerPostId&&args.providerPostId!==state.providerPostId||(state.lastCheckedAt??0)>checkedAt)return {updated:false};
+ // One that was taken back before the time of that was written down: its day starts with this look.
+ const looked={lastCheckedAt:checkedAt,...(state.status==="cancel-requested"&&state.cancelRequestedAt===undefined?{cancelRequestedAt:checkedAt}:{})};
  const receipt=sanitizeProviderResponse((args.sanitizedResponse??{}) as Record<string,unknown>);const updated=typeof receipt.providerUpdatedAt==="string"?Date.parse(receipt.providerUpdatedAt):undefined;
  const attempt=state.lastAttemptId?await ctx.db.get(state.lastAttemptId):null;
  if (attempt?.reviewed) {
@@ -25,7 +27,7 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
    if(access.reason || !claim || recovery?.attemptId!==attempt._id ||
       !["refresh","inspect"].includes(recovery.nextAction)) {
      // Only the background poll should advance rotation after a denied read.
-     if (args.poll) await ctx.db.patch(state._id, {lastCheckedAt: checkedAt, lastReadError: "Access or send history could not be verified. The receipt was retained."});
+     if (args.poll) await ctx.db.patch(state._id, {...looked, lastReadError: "Access or send history could not be verified. The receipt was retained."});
      return {updated:false};
    }
    const actual = reviewedDeliveryStatus(args.bufferReceipt?.status);
@@ -38,11 +40,11 @@ export async function applyRefresh(ctx:MutationCtx,args:{poll?:boolean;bufferRec
      args.providerStateStatus = actual;
    }
  }
- if(updated&&state.providerUpdatedAt&&updated<state.providerUpdatedAt){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt});return {updated:false};}
- if(args.ok===false){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt,lastReadError:"Provider status could not be verified; delivery receipt retained.",updatedAt:Date.now()});await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_read_failed",summary:"Provider lookup failed; no terminal delivery state inferred.",metadata:{receipt,checkedAt}});return {updated:false};}
- if(!mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,{lastCheckedAt:checkedAt});return {updated:false};}
+ if(updated&&state.providerUpdatedAt&&updated<state.providerUpdatedAt){await ctx.db.patch(state._id,looked);return {updated:false};}
+ if(args.ok===false){await ctx.db.patch(state._id,{...looked,lastReadError:"Provider status could not be verified; delivery receipt retained.",updatedAt:Date.now()});await audit(ctx,{userId:post.userId,brandId:post.brandId,postId:post._id,action:"provider.status_read_failed",summary:"Provider lookup failed; no terminal delivery state inferred.",metadata:{receipt,checkedAt}});return {updated:false};}
+ if(!mayApplyDelivery(state.status,args.providerStateStatus)){await ctx.db.patch(state._id,looked);return {updated:false};}
  const publishedUrl=typeof receipt.publishedUrl==="string"&&/^https:\/\/(www\.)?linkedin\.com\//.test(receipt.publishedUrl)?receipt.publishedUrl:undefined;
- await ctx.db.patch(state._id,{status:args.providerStateStatus,lastCheckedAt:checkedAt,providerUpdatedAt:updated&&Number.isFinite(updated)?updated:state.providerUpdatedAt,dueAt:typeof receipt.dueAt==="string"?receipt.dueAt:state.dueAt,publishedAt:typeof receipt.publishedAt==="string"?receipt.publishedAt:state.publishedAt,publishedUrl:publishedUrl??state.publishedUrl,lastReceipt:receipt,lastReadError:undefined,lastResponseSummary:args.reason??`Verified Buffer ${args.providerStateStatus}`,updatedAt:Date.now()});
+ await ctx.db.patch(state._id,{status:args.providerStateStatus,lastCheckedAt:checkedAt,cancelRequestedAt:undefined,providerUpdatedAt:updated&&Number.isFinite(updated)?updated:state.providerUpdatedAt,dueAt:typeof receipt.dueAt==="string"?receipt.dueAt:state.dueAt,publishedAt:typeof receipt.publishedAt==="string"?receipt.publishedAt:state.publishedAt,publishedUrl:publishedUrl??state.publishedUrl,lastReceipt:receipt,lastReadError:undefined,lastResponseSummary:args.reason??`Verified Buffer ${args.providerStateStatus}`,updatedAt:Date.now()});
  const snapshot = attempt?.submissionSnapshot;
  const currentVersionMatches = matchesMedia(post, await mediaRows(ctx, post), snapshot?.media) &&
    (!snapshot || (snapshot.title === post.title &&
