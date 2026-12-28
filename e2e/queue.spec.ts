@@ -572,7 +572,7 @@ const chart = { file: "harbor-1.png", alt: "A chart of the water level at the pi
 const pier = { file: "harbor-2.png", alt: "The pier at low tide, seen from the harbor wall.", width: 1080, height: 1350 };
 const wave = { file: "harbor-3.png", decorative: true, width: 1200, height: 400 };
 /** Invented drawings, in the size the post says they have. Every file with another name cannot be loaded. */
-const drawings = (page: Page) => page.route("https://files.example.com/**", async (route) => {
+const drawings = (page: Page) => page.context().route("https://files.example.com/**", async (route) => {
   const of = [chart, pier, wave].find(({ file }) => route.request().url().endsWith(file));
   if (!of) return route.fulfill({ status: 404 });
   const { width: w, height: h } = of;
@@ -615,7 +615,7 @@ for (const width of [1360, 390])
     expect(box.width).toBeGreaterThan(width === 390 ? 340 : 500);
     await only.scrollIntoViewIfNeeded();
     const [full] = await Promise.all([page.waitForEvent("popup"), dialog(page).getByRole("link", { name: "Open the image in full size" }).click()]);
-    expect(full.url()).toBe("https://files.example.com/harbor-1.png");
+    await expect(full).toHaveURL("https://files.example.com/harbor-1.png");
     await full.close();
 
     await shows("several", chart, pier, wave);
@@ -640,7 +640,7 @@ test("an image that does not load, or whose file is gone, is not mistaken for no
   await expect(dialog(page).getByText("The file of this image is gone.")).toBeVisible();
   await still(page);
   await page.screenshot({ path: "test-results/queue-images-broken.png" });
-  await page.unroute("https://files.example.com/**");
+  await page.context().unroute("https://files.example.com/**");
   await page.route("https://files.example.com/lost.png", async (route) => route.fulfill({ contentType: "image/png", body: await sharp({ create: { width: 1200, height: 675, channels: 3, background: "#15616d" } }).png().toBuffer() }));
   await dialog(page).getByRole("button", { name: "Try again" }).click();
   await loaded(page);

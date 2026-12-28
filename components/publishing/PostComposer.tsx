@@ -478,6 +478,7 @@ export function PersistedPostComposer(props: {
               value={scheduledDate}
             />
           </label>
+          {dateRemark}
           <label className="block text-xs font-semibold text-gray-600">
             Time
             <input
@@ -495,7 +496,6 @@ export function PersistedPostComposer(props: {
               value={timezone}
             />
           </label>
-          {dateRemark}
           {post.channelId === "corvo-blog" && (
             <BlogFields
               {...{
