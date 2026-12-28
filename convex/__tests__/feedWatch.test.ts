@@ -541,7 +541,6 @@ describe("emails about problems", () => {
     for (const away of [true, false]) {
       const f = await setup();
       const postId = await f.add("Noon", "2026-03-05", { time: "12:00" });
-      const other = await f.add("Set back by hand", "2026-03-20");
       vi.setSystemTime(la("2026-03-05", "11:55"));
       if (away) await f.user.mutation(api.postArchive.archive, { postId });
       vi.setSystemTime(la("2026-03-05", "12:05"));
@@ -551,13 +550,27 @@ describe("emails about problems", () => {
       const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
       await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate: "2026-03-05", expectedSaveVersion: saveVersion });
       await f.run(la("2026-03-06", "00:25"));
-      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: postId, status: "missed", noTime: true }, { id: other }]);
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: postId, status: "missed", noTime: true }]);
       expect(f.sent.map((mail) => mail.subject)).toEqual(["“Noon” missed its date"]);
-      // A date that is set in the past by hand is told, wherever the post was before.
-      const { saveVersion: next } = await f.user.query(api.publishing.getPostById, { postId: other });
-      await f.user.mutation(api.publishing.reschedule, { postId: other, scheduledDate: "2026-03-05", scheduledTime: "08:00", expectedSaveVersion: next });
-      await f.run(la("2026-03-07", "00:25"));
-      expect(f.sent.at(-1)!.subject).toBe("“Set back by hand” missed its date");
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("tells about a date in the past that the owner sets by hand, also when it passed in the archive before", async () => {
+    for (const away of [true, false]) {
+      const f = await setup();
+      const postId = await f.add("Back again", "2026-03-05");
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      if (away) await f.user.mutation(api.postArchive.archive, { postId });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      if (away) await f.user.mutation(api.postArchive.restore, { postId });
+      for (const [scheduledDate, sent] of [["2026-03-07", 0], ["2026-03-05", 1]] as const) {
+        const { saveVersion } = await f.user.query(api.publishing.getPostById, { postId });
+        await f.user.mutation(api.publishing.reschedule, { postId, scheduledDate, scheduledTime: "09:00", expectedSaveVersion: saveVersion });
+        // Without a deadline in between, the daily look finds it.
+        await f.run(la(sent ? "2026-03-06" : "2026-03-05", "09:25"));
+        expect(f.sent.map((mail) => mail.subject)).toEqual(Array(sent).fill("“Back again” missed its date"));
+      }
       vi.setSystemTime(NOW);
     }
   });

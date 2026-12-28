@@ -1191,6 +1191,8 @@ export async function writeSchedule(
     ...date,
     timezone: timezone ?? post.timezone,
     status: post.approvalState === "approved" ? "scheduled" : post.status,
+    // A new choice of the owner, also when it is a date that passed before.
+    missed: undefined,
     updatedAt: now,
   });
   await ctx.db.patch(intent._id, { ...date, timezone: timezone ?? intent.timezone, updatedAt: now });
