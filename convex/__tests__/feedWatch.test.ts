@@ -561,7 +561,7 @@ describe("emails about problems", () => {
   it("still knows that a post was away with its series after it left that series", async () => {
     const f = await setup();
     const part = await f.add("Part", "2026-03-05");
-    const alone = await f.add("Alone", "2026-03-05", { time: "09:12" });
+    await f.add("Alone", "2026-03-05", { time: "09:12" });
     const seriesId = await f.seriesOf(part);
     await f.t.run((ctx) => ctx.db.patch(part, { status: "draft" }));
     const at = (time: string) => vi.setSystemTime(la("2026-03-05", time));
@@ -595,6 +595,28 @@ describe("emails about problems", () => {
       expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: shared, status: "missed" }]);
       await f.run(la("2026-03-05", "09:25"));
       expect(f.sent.map((mail) => mail.subject)).toEqual(["“Shared” missed its date"]);
+      vi.setSystemTime(NOW);
+    }
+  });
+
+  it("remembers where a post was on its date, also when it leaves its series before the others come back", async () => {
+    // It leaves the series that kept it on the page, or the one that came back first.
+    for (const seen of [true, false]) {
+      const f = await setup();
+      const shared = await f.add("Shared", "2026-03-05");
+      await f.t.run((ctx) => ctx.db.patch(shared, { status: "draft" }));
+      const [away, other] = [await f.seriesOf(shared), await f.seriesOf(shared)];
+      vi.setSystemTime(la("2026-03-05", "08:55"));
+      await f.user.mutation(api.series.archive, { seriesId: away });
+      if (!seen) await f.user.mutation(api.series.archive, { seriesId: other });
+      vi.setSystemTime(la("2026-03-05", "09:05"));
+      if (!seen) await f.user.mutation(api.series.restore, { seriesId: other });
+      const { entryId } = (await f.t.run((ctx) => ctx.db.query("seriesPostLinks").withIndex("by_series", (q) => q.eq("seriesId", other)).first()))!;
+      await f.user.mutation(api.series.detach, { seriesId: other, entryId });
+      await f.user.mutation(api.series.restore, { seriesId: away });
+      await f.run(la("2026-03-05", "09:25"));
+      expect((await f.user.query(api.feed.overview, { brandId: "corvo" })).items).toMatchObject([{ id: shared, status: "missed" }]);
+      expect(f.sent.map((mail) => mail.subject)).toEqual(seen ? ["“Shared” missed its date"] : []);
       vi.setSystemTime(NOW);
     }
   });

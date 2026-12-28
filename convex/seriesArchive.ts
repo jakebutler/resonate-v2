@@ -63,28 +63,28 @@ export async function requireActivePost(ctx: QueryCtx, post: Post) {
 }
 
 /**
- * Asked before a post comes back from the archive: did its date pass while it
- * was out of sight? One that is also in an active series stays on the page, so
- * there it is news.
+ * Asked before a post comes back from the archive or leaves a series, because
+ * after that nobody can tell: was it out of sight when its date passed? One
+ * that is also in an active series stays on the page. The first answer stays.
  */
-async function missedAway(ctx: QueryCtx, post: Post, now: number) {
+export async function settleMissed(ctx: MutationCtx, post: Post, now: number) {
   const at = lateFrom(post);
-  if (at === null || at > now) return null;
+  if (at === null || at > now || post.missed?.at === at) return;
   const away = (row: Post | Series | null) => row?.archivedAt !== undefined && row.archivedAt <= at;
-  if (!away(post)) {
-    const [links, drafted] = await Promise.all([
-      ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", post._id)).collect(),
-      post.sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) =>
-        q.eq("userId", post.userId).eq("campaignId", post.sourceCampaignId)).collect() : [],
-    ]);
-    const homes = [...drafted, ...await Promise.all(links.map(({ seriesId }) => ctx.db.get(seriesId)))];
-    if (!homes.length || !homes.every(away)) return null;
-  }
-  return { missedInArchive: at };
+  const [links, drafted] = await Promise.all([
+    ctx.db.query("seriesPostLinks").withIndex("by_post", (q) => q.eq("postId", post._id)).collect(),
+    post.sourceCampaignId ? ctx.db.query("postSeries").withIndex("by_user_campaign_archive", (q) =>
+      q.eq("userId", post.userId).eq("campaignId", post.sourceCampaignId)).collect() : [],
+  ]);
+  const homes = [...drafted, ...await Promise.all(links.map(({ seriesId }) => ctx.db.get(seriesId)))];
+  // What is put away after the date can never have hidden it, so then there is nothing to keep.
+  if (away(post) || homes.some(away)) await ctx.db.patch(post._id, { missed: { at, inArchive: away(post) || homes.every(away) } });
 }
 
-export const bringPostBack = async (ctx: MutationCtx, post: Post, now: number) =>
-  ctx.db.patch(post._id, { ...(await missedAway(ctx, post, now)), archivedAt: undefined, updatedAt: now });
+export async function bringPostBack(ctx: MutationCtx, post: Post, now: number) {
+  await settleMissed(ctx, post, now);
+  await ctx.db.patch(post._id, { archivedAt: undefined, updatedAt: now });
+}
 
 export async function bringSeriesBack(ctx: MutationCtx, series: Series, now: number) {
   const { _id, userId, campaignId } = series;
@@ -98,10 +98,7 @@ export async function bringSeriesBack(ctx: MutationCtx, series: Series, now: num
     const post = posts.get(postId) ?? await ctx.db.get(postId);
     if (post) posts.set(postId, post);
   }
-  for (const post of posts.values()) {
-    const missed = await missedAway(ctx, post, now);
-    if (missed) await ctx.db.patch(post._id, missed);
-  }
+  for (const post of posts.values()) await settleMissed(ctx, post, now);
   await ctx.db.patch(_id, { archivedAt: undefined, updatedAt: now, revision: series.revision + 1 });
 }
 

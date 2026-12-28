@@ -352,8 +352,8 @@ export default defineSchema({
     platformSettings: v.optional(v2PlatformSettings),
     /** When the owner put this one post away. It is hidden and never sent until it is restored. */
     archivedAt: v.optional(v.number()),
-    /** Its date, when that passed while the post was in the archive. Coming back does not make it news. */
-    missedInArchive: v.optional(v.number()),
+    /** Where the post was when this date of it passed. If it was in the archive, coming back does not make it news. */
+    missed: v.optional(v.object({ at: v.number(), inArchive: v.boolean() })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

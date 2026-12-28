@@ -170,8 +170,10 @@ async function lookNow(ctx: MutationCtx, account: Account, browser?: string) {
   const known = ({ id, status }: { id: string; status: string }) =>
     (status !== "needs-check" || !(last && last.at > from)) && wentWrongAt(entries.get(id)!) < from;
   // A date that passed in the archive was put away by the owner, so coming back does not make it news.
-  const passedAway = ({ id, status }: { id: string; status: string }) =>
-    status === "missed" && entries.get(id)!.post.missedInArchive === wentWrongAt(entries.get(id)!);
+  const passedAway = ({ id, status }: { id: string; status: string }) => {
+    const { missed } = entries.get(id)!.post;
+    return status === "missed" && missed?.inArchive === true && missed.at === wentWrongAt(entries.get(id)!);
+  };
   const problems = problemsOf(page, sends).map(({ id, ...problem }) =>
     ({ ...problem, told: told.has(problem.key) || known({ id, ...problem }) || passedAway({ id, ...problem }) }));
   const monday = mondayDue(alerts, page.now);

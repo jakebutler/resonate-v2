@@ -1,4 +1,4 @@
-import { archiveVisibility, assertArchivable, bringSeriesBack, requireActiveSeries, requireActivePost } from "./seriesArchive";
+import { archiveVisibility, assertArchivable, bringSeriesBack, requireActiveSeries, requireActivePost, settleMissed } from "./seriesArchive";
 import { latestIntent, refuseUnplaced } from "./intentPlacement";
 import { postedByHand } from "./markedByHand";
 import { v } from "convex/values";
@@ -458,6 +458,7 @@ export const detach = mutation({
     const ids = args.postId ? [args.postId] : parsed.postIds;
     if (parsed.kind === "article" && args.postId === parsed.articlePostId)
       throw new Error("Detach the article entry with its links");
+    const now = Date.now();
     for (const id of ids) {
       const link = await ctx.db
         .query("seriesPostLinks")
@@ -467,6 +468,8 @@ export const detach = mutation({
         .first();
       if (!link || link.entryId !== entry._id)
         throw new Error("Link not found");
+      const post = await ctx.db.get(id);
+      if (post) await settleMissed(ctx, post, now);
       await ctx.db.delete(link._id);
     }
     if (parsed.kind === "article" && args.postId)
@@ -478,7 +481,7 @@ export const detach = mutation({
     else await ctx.db.delete(entry._id);
     await ctx.db.patch(series._id, {
       revision: series.revision + 1,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
     await audit(ctx, {
       userId,
